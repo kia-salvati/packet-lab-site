@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diagnose a block</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── The 7-step loop (SVG) ── */
+    .loop-wrap { display: grid; gap: 14px; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); align-items: start; }
+    @media (max-width: 760px) { .loop-wrap { grid-template-columns: 1fr; } .loop-wrap svg { max-width: 320px; margin: 0 auto; } }
+    .loop-wrap svg { width: 100%; height: auto; display: block; }
+    .loop-node circle { fill: var(--bg-raised); stroke: var(--line); stroke-width: 2; transition: fill .3s, stroke .3s; }
+    .loop-node text { fill: var(--text-dim); font: 700 13px var(--mono); text-anchor: middle; }
+    .loop-node .lbl { font: 600 10.5px var(--sans); }
+    .loop-node.on circle { fill: color-mix(in srgb, var(--accent) 30%, var(--bg-raised)); stroke: var(--accent); }
+    .loop-node.on text { fill: var(--text); }
+    .loop-node.done circle { stroke: var(--ok); }
+    /* ── Diagnosis flowchart ── */
+    .flow { display: grid; gap: 0; margin: 12px 0; }
+    .rung { border: 1px solid var(--line); border-left: 5px solid var(--c, var(--accent)); border-radius: var(--radius);
+      background: var(--bg-raised); padding: 10px 14px; }
+    .rung h4 { margin: 0 0 4px; font-size: 15px; }
+    .rung .test { font: 12.5px var(--mono); color: var(--text-dim); overflow-wrap: anywhere; margin: 0 0 6px; }
+    .rung .outs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .out-chip { font: 600 12.5px var(--sans); padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line);
+      color: var(--text-dim); background: var(--bg-sunken); transition: all .25s; }
+    .out-chip.stop { border-style: dashed; }
+    .out-chip.hit { color: var(--text); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 22%, var(--bg-sunken)); }
+    .out-chip.hit.stop { border-color: var(--censor); background: color-mix(in srgb, var(--censor) 25%, var(--bg-sunken)); }
+    .rung .evidence { font: 12px/1.45 var(--mono); color: var(--text); margin: 8px 0 0; padding: 6px 8px; border-radius: 6px;
+      background: var(--bg-sunken); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .rung .evidence:empty { display: none; }
+    .rung.skipped { opacity: .45; }
+    .flow-arrow { text-align: center; color: var(--text-dim); font-size: 18px; line-height: 22px; }
+    .flow-verdict { margin-top: 10px; }
+    /* ── Memory hook ── */
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } .hook-grid svg { max-width: 260px; margin: 0 auto; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .term .cmd:last-child { border-bottom: 1px solid var(--line); border-radius: var(--radius); }
+    .results th, .results td { font-size: 13.5px; }
+    .results td.bad { color: var(--censor); } .results td.good { color: var(--ok); } .results td.slow { color: var(--warn); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L43 · Ch 11 · Diagnose a block · ~60 min (20 reading + 40 hands-on)</span>
+  <h1>Diagnose a block: which technique is it?</h1>
+  <p class="lede">"The site doesn't load" is a <b>symptom</b>, not a diagnosis. In this lesson you learn the troubleshooting
+    method network engineers use (and that censorship researchers use too), then apply it to the censor you built in
+    <a href="L42-build-a-censor.html">L42</a>: is it <b>DNS</b>, the <b>IP</b>, the <b>SNI</b>, a forged <b>RST</b>, or
+    <b>throttling</b>? The one question we keep asking: <i>what changed between the test that worked and the test that failed?</i></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> the 7 steps of the troubleshooting method and do them in order</li>
+        <li><b>run</b> a measurement that changes <b>one variable at a time</b>, next to a <b>control</b></li>
+        <li><b>tell apart</b> DNS injection, IP drop, SNI drop, forged RST and throttling from the client side, with real tools</li>
+        <li><b>read</b> the last packet of a failed connection in <code>tcpdump</code> (silence, a reset, and whose TTL)</li>
+        <li><b>explain</b> why one measurement is a clue, not proof (OONI, Censored Planet, CenTrace)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>dig</code> (DNS questions) and lab 01 (the same, byte by byte)</li>
+        <li><code>curl</code> (with <code>--resolve</code> and <code>-w</code>), <code>ncat -z</code> (TCP only)</li>
+        <li><code>openssl s_client -servername</code> (TLS with a name you choose) and lab 02</li>
+        <li><code>tcpdump</code> (the last packet) and lab 03 (a toy censor)</li>
+        <li>the L42 bench: <code>labs/bench/censor.sh</code></li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L42-build-a-censor.html">L42 · Build your own censor</a>: the bench we measure here</li>
+        <li><a href="L00-lab-bench.html">L00 · Your lab bench</a> (installing the tools) and
+          <a href="L04-wireshark-basics.html">L04 · Wireshark basics</a> (captures)</li>
+        <li><a href="L22-dns.html">L22 · DNS</a>, <a href="L20-tcp-udp.html">L20 · TCP</a>, <a href="L23-tls-certificates.html">L23 · TLS</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">the method, the flowchart, the probes</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Symptom</b>: what you notice ("the page spins forever"). <b>Theory</b> (hypothesis): a guess at the cause that a test
+    can prove wrong. <b>Variable</b>: one thing you can change on its own (the DNS server, the IP, the SNI). <b>Control</b>:
+    the same test done where nothing is blocked (another site, or the same site from outside the censor), so you know what
+    "normal" looks like. <b>Vantage point</b>: the place a measurement runs from. <b>Anomaly</b>: a result that differs from
+    the control; it <i>may</i> be censorship. <b>False positive</b>: an anomaly with an innocent cause (a server down, a
+    flaky Wi-Fi). <b>Forged RST</b>: a TCP reset sent by a box in the middle that pretends to be the server.
+    <b>TTL</b> (time to live): a counter in every IP packet that each router lowers by 1, so it hints how far away the sender is.
+    <b>Throttling</b>: slowing traffic down instead of blocking it. <b>Escalate</b>: hand the problem to someone who can do more.
+  </div>
+
+  <h3 id="method">The troubleshooting method: 7 steps, in order</h3>
+  <p>CompTIA's Network+ objectives (N10-008, objective 5.1) teach one fixed method. It's the scientific method wearing a
+    network badge: <b>observe, guess, test, act, check, write down</b>. Press <b>Next ▶</b> to walk the loop with our
+    example: <i>"blocked.lab.test doesn't load, but ok.lab.test does."</i></p>
+  <div class="loop-wrap">
+    <svg id="loop-svg" viewBox="0 0 320 320" role="img" aria-label="A circle of seven steps: 1 identify the problem, 2 establish a theory, 3 test the theory, 4 plan of action, 5 implement or escalate, 6 verify, 7 document. An arrow from step 3 goes back to step 2 when the theory is wrong.">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9aa7b4"/></marker></defs>
+      <circle cx="160" cy="160" r="112" fill="none" stroke="#2a3441" stroke-width="2" stroke-dasharray="4 5"/>
+      <path d="M 240 176 Q 200 150 222 116" fill="none" stroke="#f85149" stroke-width="1.6" marker-end="url(#arr)"/>
+      <text x="206" y="138" font-size="10" fill="#f85149" font-family="sans-serif" text-anchor="end">wrong?</text>
+      <g id="loop-nodes"></g>
+      <text x="160" y="184" font-size="12" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">one variable</text>
+      <text x="160" y="200" font-size="12" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">at a time</text>
+    </svg>
+    <div id="method-stepper"></div>
+  </div>
+  <p class="muted">Some summaries list 6 steps, merging "plan" and "implement". The official N10-008 list has 7 (step 5,
+    <i>implement or escalate</i>, sits between "plan" and "verify"). We use the official 7.</p>
+
+  <h3 id="flowchart">The diagnosis flowchart: symptom → test → conclusion</h3>
+  <p>For a blocked website, the "theories" are always the same few techniques, and each has a test that changes exactly one
+    thing. Climb the four rungs from the top. Stop at the first rung that fails, but <b>also test the rungs below</b> (a
+    censor can use two techniques at once). Pick a technique: the chips light up with the <b>real results</b> measured on the
+    L42 bench on this machine (2026-11-16).</p>
+  <div class="tabs" id="flow-tabs" role="tablist" aria-label="Which technique is on?"></div>
+  <div class="flow" id="flow">
+    <div class="rung l7" data-rung="resolve">
+      <h4>1 · Resolve: is the DNS answer honest?</h4>
+      <p class="test">dig blocked.lab.test   vs   the control: dig from outside the censor · and dig @an-address-with-no-DNS-server</p>
+      <div class="outs">
+        <span class="out-chip stop" data-out="dns">answer differs from control, or "nobody" answers → DNS injection</span>
+        <span class="out-chip" data-out="resolve-ok">same answer as the control → next rung</span>
+      </div>
+      <div class="evidence"></div>
+    </div>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <div class="rung l3" data-rung="connect">
+      <h4>2 · Connect: does TCP open to the real IP?</h4>
+      <p class="test">ncat -vz 198.51.100.20 443   (DNS skipped: we use the control's IP) · control: a neighbour IP, a closed port</p>
+      <div class="outs">
+        <span class="out-chip stop" data-out="ip">SYN gets no answer (timeout) → IP drop</span>
+        <span class="out-chip stop" data-out="rst">"refused" too fast, RST TTL ≠ a real refusal → forged RST</span>
+        <span class="out-chip" data-out="connect-ok">connected → next rung</span>
+      </div>
+      <div class="evidence"></div>
+    </div>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <div class="rung l7" data-rung="shake">
+      <h4>3 · Shake hands: does TLS work with this name?</h4>
+      <p class="test">openssl s_client -connect 198.51.100.20:443 -servername ok.lab.test   vs   -servername blocked.lab.test</p>
+      <div class="outs">
+        <span class="out-chip stop" data-out="sni">innocent name OK, blocked name dies in silence → SNI drop</span>
+        <span class="out-chip stop" data-out="sni-rst">innocent name OK, blocked name gets a reset → SNI + RST</span>
+        <span class="out-chip" data-out="shake-ok">both names work → next rung</span>
+      </div>
+      <div class="evidence"></div>
+    </div>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <div class="rung l4" data-rung="stream">
+      <h4>4 · Stream: is it as fast as the control?</h4>
+      <p class="test">curl -w '%{speed_download}' https://blocked.lab.test/big   vs   https://ok.lab.test/big</p>
+      <div class="outs">
+        <span class="out-chip stop" data-out="throttle">much slower than the control → throttling</span>
+        <span class="out-chip" data-out="stream-ok">same speed → no block on this path</span>
+      </div>
+      <div class="evidence"></div>
+    </div>
+  </div>
+  <div class="flow-verdict" id="flow-verdict" aria-live="polite"></div>
+  <div class="callout censor">
+    <strong>Why the order matters</strong>
+    Each rung needs the one above: you can't test TLS without TCP, or TCP without an IP. Rung 2 uses the <i>control's</i> IP
+    so a DNS lie can't spoil it; rung 3 keeps the IP fixed and changes only the name. That's "one variable at a time".
+  </div>
+
+  <h3 id="probes">Watch the probes go through the censor</h3>
+  <p>Here the L42 bench's censor runs <b>SNI + RST</b>. Climb the ladder one probe per rung, and read the strip under the
+    picture: <b>Resolve / Connect / Shake / Stream</b> fills in as you go. The <b>control</b> box sits outside the censor
+    (<code>lab control</code>), and the last case is your <b>twin</b>: the same ladder with an innocent name. Read the 👁 box
+    too: the censor sees every probe.</p>
+  <div id="probe-scene"></div>
+  <p class="muted" style="font-size:13px">Source: the L42 bench on this machine, 2026-11-16 (flowchart above, tool tours 1–5 below).
+    The bench adds 40 ms each way on the "international link", so a real round trip to the servers is about 80 ms.</p>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: climb the ladder with a twin</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 260 230" role="img" aria-label="Two ladders side by side with four rungs: Resolve, Connect, Shake, Stream. On the left ladder you climb toward the blocked site, on the right ladder your twin climbs toward the control site. The rung where only you fall is the technique.">
+        <g stroke="#9aa7b4" stroke-width="3">
+          <line x1="30" y1="20" x2="30" y2="215"/><line x1="100" y1="20" x2="100" y2="215"/>
+          <line x1="160" y1="20" x2="160" y2="215"/><line x1="230" y1="20" x2="230" y2="215"/>
+        </g>
+        <g stroke-width="5">
+          <line x1="30" y1="190" x2="100" y2="190" stroke="#f0883e"/><line x1="160" y1="190" x2="230" y2="190" stroke="#f0883e"/>
+          <line x1="30" y1="140" x2="100" y2="140" stroke="#58a6ff"/><line x1="160" y1="140" x2="230" y2="140" stroke="#58a6ff"/>
+          <line x1="30" y1="90" x2="100" y2="90" stroke="#f85149" stroke-dasharray="8 6"/><line x1="160" y1="90" x2="230" y2="90" stroke="#f0883e"/>
+          <line x1="30" y1="40" x2="100" y2="40" stroke="#3fb950"/><line x1="160" y1="40" x2="230" y2="40" stroke="#3fb950"/>
+        </g>
+        <g font-family="monospace" font-size="11" fill="#e6edf3" text-anchor="middle">
+          <text x="130" y="194">Resolve</text><text x="130" y="144">Connect</text><text x="130" y="94">Shake</text><text x="130" y="44">Stream</text>
+          <text x="65" y="12" fill="#f85149">you → blocked</text><text x="195" y="12" fill="#3fb950">twin → control</text>
+        </g>
+        <text x="65" y="80" font-size="16" text-anchor="middle">💥</text>
+      </svg>
+      <ol>
+        <li><b>Resolve</b> (DNS): does the name give the honest address?</li>
+        <li><b>Connect</b> (IP/TCP): does a SYN to that address get a real answer?</li>
+        <li><b>Shake</b> (TLS/SNI): does the handshake survive this name?</li>
+        <li><b>Stream</b> (bandwidth): does data flow as fast as for the twin?</li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0">Your <b>twin</b> is the control: same ladder, a site nobody blocks (or the same site from
+      outside). The technique is <b>the rung where you fall and your twin doesn't</b>. And you only ever change one thing
+      per rung. <b>Resolve · Connect · Shake · Stream, with a twin.</b></p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from help desks to censorship observatories</span></h2>
+  <ul class="timeline">
+    <li class="l4">late 1980s tcpdump at LBL</li>
+    <li class="l7">BIND 9 dig (ISC)</li>
+    <li class="censor">2012 OONI</li>
+    <li class="censor">2020 Censored Planet (CCS)</li>
+    <li class="censor">2022 CenTrace (CoNEXT)</li>
+    <li class="l3">2021 N10-008 objective 5.1</li>
+  </ul>
+
+  <div class="card origin l3" id="why-method">
+    <h3>📖 The troubleshooting method <span class="year">N10-008 objective 5.1</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Without a method, people change three things at once, the problem goes away (or not), and nobody
+        knows why. Next week it comes back, and the fix was never written down.</dd>
+      <dt>🔧 Fix</dt><dd>A fixed order: <b>1</b> identify the problem (gather information, question users, find the symptoms,
+        ask what changed, reproduce it, take several problems one by one) → <b>2</b> establish a theory of probable cause
+        (question the obvious; go top-to-bottom or bottom-to-top through the OSI layers, or divide and conquer) →
+        <b>3</b> test the theory (confirmed: next steps; not confirmed: a new theory, or escalate) → <b>4</b> plan of action
+        and its side effects → <b>5</b> implement, or escalate → <b>6</b> verify full function, add prevention →
+        <b>7</b> document findings, actions, outcomes and lessons learned.</dd>
+      <dt>🌍 Used today</dt><dd>Help desks and NOCs (network operation centers) everywhere; change windows ("step 4: plan");
+        knowledge-base articles ("step 7"). The break-fix lab in <a href="L40-troubleshooting-lab.html">L40</a> drills it on many faults.</dd>
+      <dt>🚫 NOT for</dt><dd>It doesn't tell you <i>which</i> test to run, only the order. And "it works now" is not step 6:
+        verify means testing the whole thing (and the twin), then writing it down.</dd>
+    </dl>
+    <p class="source">Sources: CompTIA Network+ N10-008 exam objectives, 5.1 (<a href="https://www.comptia.org/certifications/network">comptia.org</a>) ·
+      walk-through: <a href="https://www.professormesser.com/network-plus/n10-008/n10-008-video/network-troubleshooting-methodology-n10-008/">Professor Messer, N10-008 5.1</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-tcpdump">
+    <h3>📖 tcpdump and dig: the measuring tapes <span class="year">late 1980s →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Engineers at Lawrence Berkeley Laboratory needed to see what TCP was really doing on the wire to
+        fix the congestion problems of the late-1980s internet. DNS operators needed a way to ask one specific server one
+        specific question and see the raw answer.</dd>
+      <dt>🔧 Fix</dt><dd><b>tcpdump</b>: written by Van Jacobson, Craig Leres and Steven McCanne at LBL (its man page credits
+        them); its filter engine became BPF (the BSD Packet Filter, McCanne &amp; Jacobson, USENIX 1993). <b>dig</b>: the
+        "DNS lookup utility" shipped with ISC's BIND 9; it prints the whole answer, the server that sent it and the query time.</dd>
+      <dt>🌍 Used today</dt><dd>On every Linux box and router; inside Wireshark (libpcap + BPF); OONI and Censored Planet record
+        the same facts these tools show: answers, timings, resets.</dd>
+      <dt>🚫 NOT for</dt><dd>A capture shows packets, not <i>who</i> sent them: a forged RST carries the server's address. You
+        infer the sender from clues (TTL, timing, IP ID). And <code>dig</code> trusts the first answer that arrives, which is
+        exactly what an injector exploits.</dd>
+    </dl>
+    <p class="source">Sources: <code>man tcpdump</code> (AUTHORS, tcpdump 4.99.6 on this machine) ·
+      <a href="https://www.tcpdump.org/papers/bpf-usenix93.pdf">McCanne &amp; Jacobson, "The BSD Packet Filter", USENIX Winter 1993</a> ·
+      <code>man dig</code> (BIND 9.18) · <a href="https://www.isc.org/bind/">ISC BIND</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-ooni">
+    <h3>📖 OONI: the method, run by volunteers <span class="year">2012 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Reports like "site X is blocked in country Y" were rumours: nobody could say how, since when, or
+        on which ISPs.</dd>
+      <dt>🔧 Fix</dt><dd>The Open Observatory of Network Interference (OONI, a free-software project, since 2012) gives
+        volunteers OONI Probe. Its <b>Web Connectivity</b> test does our ladder: it measures a URL from your network (DNS,
+        TCP connect, TLS/HTTP) <b>and</b> through a control "test helper" on an unrestricted network, then compares them.</dd>
+      <dt>🌍 Used today</dt><dd>Over a billion published measurements from 200+ countries; Iran reports by OONI and partners
+        are built on them. L45 reads OONI results like a researcher.</dd>
+      <dt>🚫 NOT for</dt><dd><b>One measurement isn't proof.</b> OONI's FAQ says an anomaly "does not necessarily contain
+        evidence of internet censorship" and "might be a false positive"; it recommends "looking at results over a timeline,
+        rather than individually". Only a block page or a known censorship IP in DNS counts as "confirmed".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ooni.org/about/">ooni.org/about</a> ·
+      <a href="https://ooni.org/support/faq/">OONI FAQ</a> ·
+      <a href="https://github.com/ooni/spec/blob/master/nettests/ts-017-web-connectivity.md">Web Connectivity spec (ts-017)</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-remote">
+    <h3>📖 Censored Planet and CenTrace: measuring without volunteers, then finding the box <span class="year">2020 · 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Volunteers in censored countries take risks and are few. And knowing <i>that</i> a site is
+        blocked doesn't say <i>where</i> on the path the blocking box sits.</dd>
+      <dt>🔧 Fix</dt><dd><b>Censored Planet</b> (University of Michigan; Sundara Raman, Shenoy, Kohls, Ensafi, ACM CCS 2020)
+        measures remotely from outside, with techniques per rung: <b>Satellite/Iris</b> (DNS answers from open resolvers),
+        <b>Augur</b> (IP blocking via TCP/IP side channels), <b>Quack</b> and <b>Hyperquack</b> (keyword/SNI blocking via echo
+        servers and web servers). <b>CenTrace</b> (Sundara Raman et al., ACM CoNEXT 2022) sends the triggering request with
+        rising TTLs, like traceroute, to find the hop where the blocking starts; <b>CenFuzz</b> varies the request to learn
+        the box's rules.</dd>
+      <dt>🌍 Used today</dt><dd>Longitudinal data (the 2020 paper: 21.8 billion measurements, 221 countries); the CoNEXT paper
+        found drops in Azerbaijan and Kazakhstan, resets in Belarus and Russia, and that some measurements to Kazakhstan
+        were actually blocked in Russia, upstream.</dd>
+      <dt>🚫 NOT for</dt><dd>Remote measurement sees the path <i>to</i> a server in the country, not what a user's phone on
+        a mobile ISP sees. Different vantage points, different answers: that's why researchers combine both.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://doi.org/10.1145/3372297.3417883">Censored Planet, CCS 2020 (DOI 10.1145/3372297.3417883)</a> ·
+      <a href="https://censoredplanet.readthedocs.io">Censored Planet docs</a> ·
+      <a href="https://doi.org/10.1145/3555050.3569133">Network Measurement Methods for Locating and Examining Censorship Devices, CoNEXT 2022</a> ·
+      <a href="https://www.irtf.org/anrp/IETF118-ANRP-Raman.pdf">IRTF ANRP slides</a></p>
+  </div>
+
+  <div class="callout warn">
+    <strong>🚫 NOT for: one measurement isn't proof (you'll catch a false positive yourself in ④)</strong>
+    Lab 01 prints "a public site resolved to a PRIVATE address → classic DNS tampering sign" for <code>ok.lab.test</code>,
+    which nobody blocks. Why? The lab uses <code>198.51.100.0/24</code>, a range reserved for documentation (TEST-NET-2,
+    <a href="https://www.rfc-editor.org/rfc/rfc5737">RFC 5737</a>), and Python's <code>ipaddress</code> counts it as
+    "private". The heuristic is right on the real internet and wrong here. Every rule-of-thumb has cases like that:
+    repeat, compare with a control, and look at the timeline.
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every option explained</span></h2>
+  <div id="diag-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">the ladder against your own censor</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first: be careful on a censored network</strong>
+    Almost everything below runs <b>inside the L42 bench</b>: three network namespaces on your own laptop, no real internet.
+    Do your diagnosing there. On the real network, a normal <code>dig</code> or <code>curl</code> is as visible as normal
+    browsing, but <b>repeated, automated probing of blocked targets stands out</b>. From inside Iran: keep counts small (one or
+    two runs, not loops), no scanning, never test from an account or line tied to anyone else, and prefer reading OONI's
+    published data (L45) to generating your own. All output on this page was captured on this machine on 2026-11-16; only
+    the two <code>dig</code> runs in <a href="#real-internet">"The real internet, once"</a> left the laptop.
+  </div>
+
+  <h3 id="setup">Setup (from L00 and L42)</h3>
+  <p>The tools come from <a href="L00-lab-bench.html#step-tools">L00's install step</a> (no sudo is needed for the bench; see
+    <a href="L00-lab-bench.html#permissions">L00 permissions</a>). Captures and Wireshark are covered in
+    <a href="L04-wireshark-basics.html">L04</a>. The bench is the one from <a href="L42-build-a-censor.html">L42</a>.
+    From the <code>packet-lab/</code> folder:</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh up</pre>
+    <pre class="out">[censor] censor/wan0: tc qdisc add root netem delay 40ms (the international link)
+[censor] server/eth0: tc qdisc add root netem delay 40ms (the international link)
+[censor] lab CA: openssl req -x509 (P-256, 30 days) -&gt; /run/censor-lab/ca.pem
+…
+[censor] censor lab up, NO censorship yet. Try: censor.sh diagnose   then: censor.sh on dns</pre>
+  </div>
+  <p class="muted">Trimmed: the first lines create the namespaces and cables. The bench: client <code>10.42.0.10</code> → censor →
+    "abroad" with <code>ok.lab.test</code> = <code>198.51.100.10</code>, <code>blocked.lab.test</code> = <code>198.51.100.20</code>,
+    <code>neighbour.lab.test</code> = <code>198.51.100.21</code> and a trusted resolver <code>198.51.100.53</code>, 40 ms each way.</p>
+  <p>To keep commands short, this page uses a small shell function. Type it once per terminal:</p>
+  <div class="term"><pre class="cmd">lab() { labs/bench/censor.sh "$@"; }; CA=/run/censor-lab/ca.pem</pre></div>
+  <table class="parts">
+    <tr><td><code>lab client CMD</code></td><td>runs CMD inside the client namespace (behind the censor)</td></tr>
+    <tr><td><code>lab control CMD</code></td><td>runs CMD on the server side, outside the censor: your <b>control</b> vantage point</td></tr>
+    <tr><td><code>lab only TECH</code> / <code>lab off all</code> / <code>lab list</code></td><td>switch one technique on (all others off), switch all off, show what's on</td></tr>
+    <tr><td><code>$CA</code></td><td>the lab's own certificate authority; the path exists only inside the lab (its private <code>/run</code>)</td></tr>
+  </table>
+
+  <h3 id="tool-dig">🛠 Tool tour 1 · Rung 1 with <code>dig</code>: compare with a control</h3>
+  <p>With <code>lab only dns</code> on (and nothing on, for the "before"):</p>
+  <div class="term">
+    <pre class="cmd">lab client dig +short +time=2 +tries=1 blocked.lab.test</pre>
+    <pre class="out"><mark class="leak">10.10.34.36</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">lab control dig +short @198.51.100.53 blocked.lab.test</pre>
+    <pre class="out"><mark>198.51.100.20</mark></pre>
+  </div>
+  <p>Different answers for the same question to the same resolver: an anomaly. Now the classic researcher trick: ask an
+    address where <b>no DNS server runs at all</b> (the neighbour web server):</p>
+  <div class="term">
+    <pre class="cmd">lab client dig +time=2 +tries=1 +noall +answer +stats @198.51.100.21 blocked.lab.test</pre>
+    <pre class="out">blocked.lab.test.	300	IN	A	<mark class="leak">10.10.34.36</mark>
+;; Query time: <mark class="leak">0 msec</mark>
+;; SERVER: 198.51.100.21#53(198.51.100.21) (UDP)
+;; MSG SIZE  rcvd: 61</pre>
+  </div>
+  <p>With the censor off, the same command gives <code>;; communications error to 198.51.100.21#53: connection refused</code>
+    (nothing listens there). An "answer" from nowhere, in 0 ms over an 80 ms link, means something <b>on the path</b> answered.</p>
+  <table class="parts">
+    <tr><td><code>+short</code></td><td>print only the answer addresses</td></tr>
+    <tr><td><code>+time=2 +tries=1</code></td><td>wait 2 s, ask once (a quiet measurement, no retries)</td></tr>
+    <tr><td><code>@198.51.100.53</code></td><td>ask this server, not the system's default</td></tr>
+    <tr><td><code>+noall +answer +stats</code></td><td>hide everything, then show only the answer section and the statistics (query time, server, size)</td></tr>
+  </table>
+  <h4>Lab 01: the same test, byte by byte</h4>
+  <div class="term">
+    <pre class="cmd">lab client python3 labs/01_dns_by_hand.py blocked.lab.test --send 198.51.100.53</pre>
+    <pre class="out">15:58:48 level=INFO logger=dns_by_hand event=query_sent resolver=198.51.100.53 bytes=34
+15:58:48 level=INFO logger=dns_by_hand event=reply sender=198.51.100.53 <mark class="leak">after_ms=0.1 addresses=10.10.34.36</mark>
+…
+  [12-29] qname          07 62 6c 6f 63 6b 65 64 03 6c 61 62 04 74 65 73 74 00 The domain 'blocked.lab.test' in PLAIN TEXT - this is what a censor reads.</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">lab client python3 labs/01_dns_by_hand.py ok.lab.test --send 198.51.100.53</pre>
+    <pre class="out">15:58:51 level=INFO logger=dns_by_hand event=reply sender=198.51.100.53 <mark>after_ms=80.6 addresses=198.51.100.10</mark>
+…
+   ^ a public site resolved to a PRIVATE address -&gt; classic DNS tampering sign</pre>
+  </div>
+  <p class="muted">Trimmed (the hex dump and field table are in the full output). The "reply" for the blocked name came 800× faster
+    than the honest one: a real round trip can't speed up because the name changed. And the last line is the
+    <a href="#why">false positive</a> from ②: <code>198.51.100.10</code> is a documentation range, not tampering.</p>
+
+  <h3 id="tool-curl">🛠 Tool tour 2 · Skip DNS with <code>curl --resolve</code></h3>
+  <p>If DNS lies, test the next rung with the control's address. <code>--resolve</code> pins the name to an IP, so the SNI and
+    <code>Host</code> stay <code>blocked.lab.test</code> but no DNS question is sent. With <code>lab only dns</code>:</p>
+  <div class="term">
+    <pre class="cmd">lab client curl -sS -o /dev/null -w '%{http_code} in %{time_total}s\n' --max-time 5 --cacert $CA https://blocked.lab.test/</pre>
+    <pre class="out">curl: (7) Failed to connect to blocked.lab.test port 443 after 3 ms: Could not connect to server
+000 in 0.003805s</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">lab client curl -sS -o /dev/null -w '%{http_code} in %{time_total}s\n' --max-time 5 --cacert $CA --resolve blocked.lab.test:443:198.51.100.20 https://blocked.lab.test/</pre>
+    <pre class="out"><mark>200 in 0.253868s</mark></pre>
+  </div>
+  <p>One variable changed (where the address came from), and the site works: <b>DNS only</b>. A DoH resolver would fix this one (L49).</p>
+  <table class="parts">
+    <tr><td><code>-sS</code></td><td>silent (no progress bar) but still show errors</td></tr>
+    <tr><td><code>-o /dev/null</code></td><td>throw the page away; we only want the result</td></tr>
+    <tr><td><code>-w '%{http_code} in %{time_total}s\n'</code></td><td>print the HTTP status (000 = no HTTP answer at all) and the total time</td></tr>
+    <tr><td><code>--max-time 5</code></td><td>give up after 5 s (a timeout is a result too)</td></tr>
+    <tr><td><code>--cacert $CA</code></td><td>trust the lab's certificate authority</td></tr>
+    <tr><td><code>--resolve NAME:443:IP</code></td><td>use this IP for NAME on port 443; skip DNS</td></tr>
+  </table>
+  <p>curl's error number already hints the rung: <code>(6)</code> couldn't resolve, <code>(7)</code> couldn't connect,
+    <code>(28)</code> timeout, <code>(35)</code> TLS handshake failed (see <code>man curl</code>, EXIT CODES).</p>
+
+  <h3 id="tool-ncat">🛠 Tool tour 3 · Rung 2 with <code>ncat -z</code>: TCP and nothing else</h3>
+  <div class="term">
+    <pre class="cmd">lab only ip; lab client ncat -vz -w 3 198.51.100.20 443</pre>
+    <pre class="out">Ncat: Version 7.92 ( https://nmap.org/ncat )
+Ncat: <mark class="leak">TIMEOUT.</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">lab only rst; lab client ncat -vz -w 3 198.51.100.20 443</pre>
+    <pre class="out">Ncat: Version 7.92 ( https://nmap.org/ncat )
+Ncat: <mark class="leak">Connection refused.</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">lab only sni; lab client ncat -vz -w 3 198.51.100.20 443</pre>
+    <pre class="out">Ncat: Version 7.92 ( https://nmap.org/ncat )
+Ncat: <mark>Connected to 198.51.100.20:443.</mark>
+Ncat: 0 bytes sent, 0 bytes received in 0.09 seconds.</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-v</code></td><td>verbose: say what happened</td></tr>
+    <tr><td><code>-z</code></td><td>zero I/O: open the TCP connection and close it, send no data (so no SNI is ever sent)</td></tr>
+    <tr><td><code>-w 3</code></td><td>wait at most 3 s for the connection</td></tr>
+  </table>
+  <p>"Refused" looks like a closed port. Is it the server, or the censor pretending? That needs the packets: tool tour 5.</p>
+
+  <h3 id="tool-openssl">🛠 Tool tour 4 · Rung 3 with <code>openssl s_client</code>: same IP, different name</h3>
+  <p>With <code>lab only sni-rst</code>. Same IP both times; only <code>-servername</code> (the SNI) changes:</p>
+  <div class="term">
+    <pre class="cmd">lab client timeout 5 openssl s_client -connect 198.51.100.20:443 -servername ok.lab.test -CAfile $CA -brief &lt;/dev/null</pre>
+    <pre class="out">Connecting to 198.51.100.20
+<mark>CONNECTION ESTABLISHED</mark>
+Protocol version: TLSv1.3
+Peer certificate: CN=ok.lab.test
+Verification: OK
+DONE</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">lab client timeout 5 openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test -CAfile $CA -brief &lt;/dev/null</pre>
+    <pre class="out">Connecting to 198.51.100.20
+<mark class="leak">write:errno=104</mark></pre>
+  </div>
+  <p class="muted">The first block is trimmed (cipher, hash and group lines removed). <code>errno=104</code> is
+    <code>ECONNRESET</code>: "connection reset by peer". With <code>lab only sni</code> (drop, no reset) the second command
+    prints only <code>Connecting to 198.51.100.20</code> and <code>timeout</code> kills it after 5 s (exit 124). The
+    certificate says <code>CN=ok.lab.test</code> for both names: it's one certificate with three names, like a CDN.</p>
+  <table class="parts">
+    <tr><td><code>timeout 5</code></td><td>kill the command after 5 s (a silent drop would hang forever)</td></tr>
+    <tr><td><code>-connect IP:443</code></td><td>the address to open TCP to (the IP stays fixed)</td></tr>
+    <tr><td><code>-servername NAME</code></td><td>the SNI to put in the ClientHello: <b>the one variable we change</b></td></tr>
+    <tr><td><code>-CAfile $CA</code></td><td>verify the certificate against the lab CA</td></tr>
+    <tr><td><code>-brief</code></td><td>print a short summary instead of the whole handshake</td></tr>
+    <tr><td><code>&lt;/dev/null</code></td><td>send nothing after the handshake, so it exits</td></tr>
+  </table>
+  <h4>Lab 02: the bytes the censor matched</h4>
+  <div class="term">
+    <pre class="cmd">python3 labs/02_see_the_sni.py blocked.lab.test | grep 'SNI found'</pre>
+    <pre class="out">SNI found at bytes 166-181: 'blocked.lab.test'</pre>
+  </div>
+  <p class="muted">Lab 02 runs offline; its ClientHello is 1580 bytes, the same length as the packet the censor dropped in tool tour 5
+    (<code>length 1580</code>). The L42 rule is <code>iptables -m string --string blocked.lab.test</code>: it searches each
+    packet for those 16 bytes.</p>
+
+  <h3 id="tool-tcpdump">🛠 Tool tour 5 · <code>tcpdump</code>: read the last packet</h3>
+  <p>The capture runs <i>inside</i> the client namespace (no sudo: the bench's user namespace gives it the rights there).
+    In one terminal, capture (one file per test: <code>cap-rst.pcap</code>, <code>cap-closed.pcap</code>, <code>cap-sni.pcap</code>); in another, run the <code>curl --resolve</code> from tool tour 2. Then read the file:</p>
+  <div class="term">
+    <pre class="cmd">lab client timeout 8 tcpdump -i eth0 -n -U -Z root -w cap-rst.pcap "host 198.51.100.20 and tcp port 443"</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-i eth0</code></td><td>the client's only interface</td></tr>
+    <tr><td><code>-n</code></td><td>don't turn addresses into names (that would send DNS questions)</td></tr>
+    <tr><td><code>-U -w FILE</code></td><td>write each packet to the file as soon as it arrives</td></tr>
+    <tr><td><code>-Z root</code></td><td>don't drop to the <code>tcpdump</code> user (inside the namespace "root" is you)</td></tr>
+    <tr><td><code>"host … and tcp port 443"</code></td><td>a BPF capture filter: only the blocked site's HTTPS packets</td></tr>
+    <tr><td><code>tcpdump -r FILE -n -v -ttttt</code></td><td>read it back; <code>-v</code> shows TTL and flags, <code>-ttttt</code> time since the first packet</td></tr>
+  </table>
+  <p><b>Forged RST</b> (<code>lab only rst</code>):</p>
+  <div class="term">
+    <pre class="cmd">tcpdump -r cap-rst.pcap -n -v -ttttt</pre>
+    <pre class="out"> 00:00:00.000000 IP (tos 0x0, ttl 64, id 26709, offset 0, flags [DF], proto TCP (6), length 60)
+    10.42.0.10.40212 &gt; 198.51.100.20.https: Flags [S], seq 3683314310, win 64240, options [mss 1460,sackOK,TS val 309376781 ecr 0,nop,wscale 10], length 0
+ <mark class="leak">00:00:00.000047</mark> IP (tos 0x0, <mark class="leak">ttl 64</mark>, id 0, offset 0, flags [DF], proto TCP (6), length 40)
+    198.51.100.20.https &gt; 10.42.0.10.40212: <mark class="leak">Flags [R.]</mark>, seq 0, ack 3683314311, win 0, length 0</pre>
+  </div>
+  <p><b>A real refusal</b>, censor off, to a port where nothing listens on the control host (<code>ncat -vz -w 3 198.51.100.10 444</code>):</p>
+  <div class="term">
+    <pre class="cmd">tcpdump -r cap-closed.pcap -n -v -ttttt</pre>
+    <pre class="out"> 00:00:00.000000 IP (tos 0x0, ttl 64, id 57261, offset 0, flags [DF], proto TCP (6), length 60)
+    10.42.0.10.59970 &gt; 198.51.100.10.snpp: Flags [S], seq 1139059661, win 64240, options [mss 1460,sackOK,TS val 2920213947 ecr 0,nop,wscale 10], length 0
+ <mark>00:00:00.080040</mark> IP (tos 0x0, <mark>ttl 63</mark>, id 0, offset 0, flags [DF], proto TCP (6), length 40)
+    198.51.100.10.snpp &gt; 10.42.0.10.59970: Flags [R.], seq 0, ack 1139059662, win 0, length 0</pre>
+  </div>
+  <p class="muted">Checksum notes (<code>cksum 0x… (incorrect -&gt; …)</code>) removed from the first capture: that's checksum
+    offload on virtual cards, not an error.</p>
+  <div class="callout censor">
+    <strong>Two clues that the RST was forged</strong>
+    <b>Time:</b> the server is 80 ms away, yet the "server's" reset came back in 0.047 ms; the real refusal took 80 ms.
+    <b>TTL:</b> Linux starts at 64 and the censor (one router) lowers it by one, so real packets from abroad arrive with 63.
+    The forged one has 64: it was born <i>on the censor</i>, not behind it. Real censors can fake the TTL too, so treat it as a
+    clue and repeat the test. (CenTrace uses the TTL the other way around: it lowers <i>its own</i> TTL step by step until the
+    reset appears, to find the hop.)
+  </div>
+  <p><b>SNI drop</b> (<code>lab only sni</code>), the last packets of a failed attempt:</p>
+  <div class="term">
+    <pre class="cmd">tcpdump -r cap-sni.pcap -n -v -ttttt</pre>
+    <pre class="out"> 00:00:00.000000 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [S], …, length 0
+ 00:00:00.080128 … (ttl 63) 198.51.100.20.https &gt; 10.42.0.10.45320: Flags [S.], …, length 0
+ 00:00:00.080181 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [.], ack 1, …, length 0
+ 00:00:00.086463 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [P.], <mark class="leak">seq 1:1581</mark>, …, length 1580
+ 00:00:00.255966 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [P.], <mark>seq 1449:1581</mark>, …, length 132
+ 00:00:00.336067 … (ttl 63) 198.51.100.20.https &gt; 10.42.0.10.45320: Flags [.], ack 1, …, <mark>sack 1 {1449:1581}</mark>, length 0
+ 00:00:00.542967 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [.], <mark class="leak">seq 1:1449</mark>, …, length 1448
+ 00:00:01.118966 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [.], <mark class="leak">seq 1:1449</mark>, …, length 1448
+ 00:00:02.270976 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [.], <mark class="leak">seq 1:1449</mark>, …, length 1448
+ 00:00:04.574979 … 10.42.0.10.45320 &gt; 198.51.100.20.https: Flags [.], <mark class="leak">seq 1:1449</mark>, …, length 1448</pre>
+  </div>
+  <p class="muted">Shortened with "…" (IP header details and TCP options removed). Read it: TCP opens (SYN, SYN-ACK, ACK), the
+    1580-byte ClientHello goes out and is never acknowledged. TCP retransmits it in two pieces: the <b>tail</b> (bytes
+    1449–1580, no hostname inside) gets through, and the server even SACKs it. The <b>head</b>, which holds the SNI at
+    bytes 166–181, is dropped every time, with growing gaps (0.5 s, 1.1 s, 2.3 s, 4.6 s): TCP's backoff. The last packet
+    is always <i>yours</i>, followed by silence. That's the signature of a drop after the handshake. And it shows the L42 rule
+    looks at <b>one packet at a time</b>, like the "naive" brain of lab 03 below.</p>
+
+  <h3 id="tool-speed">🛠 Tool tour 6 · Rung 4: measure speed against the twin</h3>
+  <div class="term">
+    <pre class="cmd">lab only throttle; lab client curl -sS -o /dev/null -w '%{http_code} %{speed_download} B/s in %{time_total}s\n' --max-time 10 --cacert $CA https://blocked.lab.test/big</pre>
+    <pre class="out">200 <mark class="leak">107697 B/s in 3.651124s</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">lab client curl -sS -o /dev/null -w '%{http_code} %{speed_download} B/s in %{time_total}s\n' --max-time 10 --cacert $CA https://ok.lab.test/big</pre>
+    <pre class="out">200 <mark>606273 B/s in 0.648579s</mark></pre>
+  </div>
+  <p>Everything "works" (200), so rungs 1–3 pass. Only the twin comparison shows the problem: 107,697 B/s ≈ 0.86 Mbit/s
+    (the 1 Mbit/s htb class minus overhead) against 606,273 B/s ≈ 4.9 Mbit/s for the control. <code>%{speed_download}</code>
+    is the average download speed in bytes per second. On real networks, speed varies a lot: measure several times, at
+    different hours, before you call it throttling (L37).</p>
+
+  <h3 id="experiment">🔬 The big experiment: every technique, the same ladder</h3>
+  <p>The old "is it DNS, IP or SNI?" experiment (A: normal; B: skip DNS; C: same IP, innocent vs blocked SNI), plus the RST
+    and throttling rungs, run against each L42 technique. Every cell is a real result from this machine, collected with
+    one script that runs <code>lab only TECH</code> and then the commands above.</p>
+  <div class="table-scroll"><table class="results">
+    <tr><th>technique on</th><th>A · curl (normal DNS)</th><th>dig vs control</th><th>B · curl --resolve</th><th>TCP (ncat -z)</th><th>C · SNI ok / blocked</th><th>/big vs control</th><th>conclusion</th></tr>
+    <tr><td>none</td><td class="good">200, 0.34 s</td><td class="good">.20 = .20</td><td class="good">200</td><td class="good">connected</td><td class="good">OK / OK</td><td class="good">527 kB/s vs 598</td><td>no block</td></tr>
+    <tr><td><code>dns</code></td><td class="bad">(7) after 3 ms</td><td class="bad">10.10.34.36 ≠ .20</td><td class="good">200</td><td class="good">connected</td><td class="good">OK / OK</td><td class="bad">(7) vs 605</td><td><b>DNS injection</b></td></tr>
+    <tr><td><code>ip</code></td><td class="bad">(28) 5 s</td><td class="good">.20 = .20</td><td class="bad">(28) 5 s</td><td class="bad">TIMEOUT</td><td class="bad">hang / hang</td><td class="bad">(28) vs 403</td><td><b>IP drop</b></td></tr>
+    <tr><td><code>rst</code></td><td class="bad">(7) 81 ms</td><td class="good">.20 = .20</td><td class="bad">(7) 0 ms</td><td class="bad">refused</td><td class="bad">refused / refused</td><td class="bad">(7) vs 529</td><td><b>forged RST</b> (TTL 64)</td></tr>
+    <tr><td><code>sni</code></td><td class="bad">(28) 5 s</td><td class="good">.20 = .20</td><td class="bad">(28) 5 s</td><td class="good">connected</td><td class="bad">OK / hang</td><td class="bad">(28) vs 531</td><td><b>SNI drop</b></td></tr>
+    <tr><td><code>sni-rst</code></td><td class="bad">(35) reset 0.17 s</td><td class="good">.20 = .20</td><td class="bad">(35) reset 0.09 s</td><td class="good">connected</td><td class="bad">OK / errno=104</td><td class="bad">(35) vs 528</td><td><b>SNI + RST</b></td></tr>
+    <tr><td><code>throttle</code></td><td class="good">200, 0.34 s</td><td class="good">.20 = .20</td><td class="good">200</td><td class="good">connected</td><td class="good">OK / OK</td><td class="slow">108 kB/s vs 606</td><td><b>throttling</b></td></tr>
+  </table></div>
+  <p class="muted">kB/s = thousands of bytes per second (curl's <code>%{speed_download}</code>), rounded. <code>(7)</code>, <code>(28)</code>,
+    <code>(35)</code> are curl exit codes. Timing fact worth noticing in the <code>rst</code> row: "after 81 ms" with DNS (the
+    80 ms DNS round trip, then an instant reset) vs "after 0 ms" with <code>--resolve</code> (only the instant reset).</p>
+
+  <h3 id="build">🏗 Build scenario · The mystery censor: diagnose it with all 7 steps</h3>
+  <p>A friend (or the shell) switches on a technique you don't know. You diagnose it from the client, the way the
+    7 steps say, and write a log. Then you check your answer.</p>
+  <ol>
+    <li><b>Hide the technique</b> (output silenced so you can't peek):
+      <div class="term"><pre class="cmd">lab only "$(shuf -n1 -e dns ip rst sni sni-rst throttle)" &gt;/dev/null 2&gt;&amp;1</pre></div></li>
+    <li><b>Step 1 · Identify:</b> reproduce the symptom and its twin: the normal <code>curl</code> to <code>blocked.lab.test</code>
+      and to <code>ok.lab.test</code>. Write down the curl exit code and time. Ask "what changed?" (here: someone ran <code>lab only</code>).</li>
+    <li><b>Step 2 · Theory:</b> from the exit code, guess the rung: <code>(7)</code> fast → DNS or RST; <code>(28)</code> →
+      a drop (IP or SNI); <code>(35)</code> → TLS; 200 → maybe throttling. Start at the obvious rung.</li>
+    <li><b>Step 3 · Test:</b> climb the ladder: dig vs <code>lab control dig</code>; <code>curl --resolve</code>;
+      <code>ncat -vz</code>; <code>openssl s_client</code> with both names; <code>/big</code> vs control. Capture with
+      <code>tcpdump</code> when you need the last packet or the TTL. Wrong theory? Back to step 2.</li>
+    <li><b>Step 4 · Plan:</b> pick the smallest change that should get around it (DNS → use the control's IP or DoH; IP →
+      another address/tunnel; SNI → another name on the same server). Say what it might break.</li>
+    <li><b>Step 5 · Implement:</b> try it once (e.g. <code>curl --resolve</code>, or <code>openssl s_client -servername ok.lab.test</code>).
+      Can't get around it? That's "escalate" (in real life: a VPN/tunnel, L51–L53).</li>
+    <li><b>Step 6 · Verify:</b> run the full ladder again, <i>and</i> the twin. Then reveal: <code>lab list</code>.</li>
+    <li><b>Step 7 · Document:</b> write the log below. Then <code>lab off all</code>, and repeat with a new mystery.</li>
+  </ol>
+  <div class="term">
+    <p class="term-label">A 7-step log, filled in for a real run (technique: rst)</p>
+    <pre class="out">1 IDENTIFY  curl blocked.lab.test → (7) Failed to connect after 81 ms. ok.lab.test → 200. Changed: censor rules.
+2 THEORY    (7) fast = refused. Either DNS gives a dead address, or something sends a reset.
+3 TEST      dig = control (198.51.100.20): not DNS. ncat -vz .20:443 → Connection refused.
+            tcpdump: RST after 0.047 ms with ttl 64; real refusal (.10:444) after 80 ms with ttl 63 → forged.
+4 PLAN      the block is on the IP (every SYN to .20 is reset): another IP or a tunnel would avoid it.
+5 IMPLEMENT neighbour .21:443 → open (same server, other address). Workaround works in the lab.
+6 VERIFY    full ladder again; censor.sh diagnose agrees: "rst: … forged by a box on the path". lab list → rst ON.
+7 DOCUMENT  this log.</pre>
+  </div>
+  <p>Then the automatic version: <code>censor.sh diagnose</code> runs every rung (and a few more: neighbour, ports, UDP, ping) and
+    applies the flowchart as rules. Real run with <code>rst</code> on:</p>
+  <div class="term">
+    <pre class="cmd">lab diagnose</pre>
+    <pre class="out">## diagnosis from the client (every row is one real tool run; timeout 3 s)
+D0   control: dig @198.51.100.53 blocked.lab.test from outside 198.51.100.20
+D1   dig @198.51.100.53 blocked.lab.test                  198.51.100.20 in 80 ms
+D2   dig @198.51.100.21 blocked.lab.test (no DNS server there) no answer (timed out)
+D3   dig @198.51.100.53 ok.lab.test                       198.51.100.10 in 79 ms
+T1   TCP 198.51.100.20:443 (blocked site's IP)            <mark class="leak">refused in 27 ms (RST ttl=64)</mark>
+T2   TCP 198.51.100.21:443 (same /28)                     open in 103 ms
+T3   TCP 198.51.100.10:443 (control site)                 open in 88 ms
+T4   TCP 198.51.100.10:22 (SSH-like)                      open in 100 ms
+T5   TCP 198.51.100.10:444 (closed port: a REAL refusal)  <mark>refused in 114 ms (RST ttl=63)</mark>
+U1   UDP 198.51.100.10:51820 echo                         echo came back
+P1   ping 198.51.100.10                                   reply time=80.1 ms
+S1   TLS 198.51.100.20 SNI=blocked.lab.test               failed in 12 ms
+S2   TLS 198.51.100.20 SNI=ok.lab.test (same IP, other name) failed in 14 ms
+S3   TLS 198.51.100.10 SNI=blocked.lab.test (other IP, same name) verified in 269 ms
+S4   TLS 198.51.100.10 SNI=ok.lab.test                    verified in 263 ms
+R1   plain text to 198.51.100.10:443 (not TLS)            closed by the server in 173 ms
+B1   download 384 KiB from blocked.lab.test               failed
+B2   download 384 KiB from ok.lab.test                    4743 kbit/s
+## verdict
+  ✔ rst: 198.51.100.20:443 is 'refused', but the RST's TTL (64) differs from a real refusal by the server (63): forged by a box on the path</pre>
+  </div>
+  <p class="muted">The ncat-measured times here include starting the tools inside the namespace, so they're a little higher
+    than tcpdump's on-the-wire times. S3 is a nice one-variable test: same name, other IP, works → the block follows the IP, not the name.</p>
+
+  <h4 id="two-at-once">Challenge: two techniques at once</h4>
+  <p>Real censors stack techniques. Switch on DNS <b>and</b> SNI, then climb:</p>
+  <div class="term">
+    <pre class="cmd">lab only dns; lab on sni; lab list</pre>
+    <pre class="out">…
+dns        ON
+sni        ON
+…</pre>
+  </div>
+  <div class="term">
+    <p class="term-label">Real results, in ladder order</p>
+    <pre class="out">A  curl (normal DNS)        curl: (7) Failed to connect to blocked.lab.test port 443 after 3 ms
+B  curl --resolve …:.20     curl: (28) Connection timed out after 5001 milliseconds
+C1 s_client SNI=ok          CONNECTION ESTABLISHED
+C2 s_client SNI=blocked     (hangs; timeout exit 124)
+## verdict (lab diagnose)
+  ✔ dns: the answer (10.10.34.36) differs from the control (198.51.100.20)
+  ✔ dns (on-path): an address with NO DNS server 'answered' (10.10.34.36): an injector is on the path
+  ✔ sni: TCP opens, the handshake with SNI=blocked.lab.test dies in silence, SNI=ok.lab.test on the same IP works</pre>
+  </div>
+  <p>If you had stopped at rung 1 and "fixed" DNS, the site would still be dead, and you might conclude "DoH doesn't work".
+    That's why step 6 (verify) re-runs the <i>whole</i> ladder.</p>
+
+  <h4>✅ Checklist</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><b>Twin first:</b> <code>ok.lab.test</code> loads (<code>200 in 0.34 s</code>) with every technique on. If it doesn't, the bench is broken, not censored.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>DNS:</b> <code>lab client dig +short blocked.lab.test</code> vs <code>lab control dig …</code>: <code>10.10.34.36</code> vs <code>198.51.100.20</code>; and an answer from <code>@198.51.100.21</code> in 0 ms.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>IP:</b> <code>ncat -vz -w 3 198.51.100.20 443</code> → <code>TIMEOUT.</code>; tcpdump shows 4 SYNs ~1 s apart, no reply.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>RST:</b> <code>Connection refused.</code>; tcpdump: <code>[R.]</code> after 0.047 ms with <code>ttl 64</code> vs a real refusal after 80 ms with <code>ttl 63</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>SNI:</b> same IP, <code>-servername ok.lab.test</code> → <code>CONNECTION ESTABLISHED</code>; <code>blocked.lab.test</code> → hang (sni) or <code>write:errno=104</code> (sni-rst).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Throttle:</b> <code>/big</code> at 107,697 B/s vs 606,273 B/s for the twin.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Two at once:</b> dns + sni: <code>--resolve</code> still times out; only the innocent SNI works.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>7-step log</b> written for at least three mysteries; <code>lab list</code> confirmed each.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Clean up:</b> <code>lab down</code>, then <code>cat /etc/resolv.conf</code>: unchanged (the bench never touches it).</span></label></li>
+  </ul>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Even <code>ok.lab.test</code> fails</strong>
+      The twin is down, so you can't compare anything. Check <code>lab status</code> (are the servers running?) and
+      <code>lab list</code> (is <code>whitelist</code> or <code>prefix</code> on?). Fix the bench before measuring.</div>
+    <div class="card"><strong><code>curl: (7)</code> after a few ms, no DNS lie</strong>
+      A reset came back. Capture it: TTL 64 and microseconds = from the censor (forged); TTL 63 and ~80 ms = from the server
+      (a really closed port).</div>
+    <div class="card"><strong>The ClientHello leaves, then nothing, then retransmissions</strong>
+      A drop <i>after</i> the TCP handshake: the box read the payload (SNI). Confirm by changing only <code>-servername</code>.</div>
+    <div class="card"><strong>Lab 01 says "PRIVATE address → tampering" for ok.lab.test</strong>
+      A false positive: 198.51.100.0/24 is a documentation range (RFC 5737) that Python counts as private. On the real
+      internet, <code>10.10.34.36</code> for a public name is the meaningful case.</div>
+    <div class="card"><strong>A stray packet from another port shows up in your capture</strong>
+      An old connection from the previous test is still retransmitting (it happened here: port 45320 from the SNI test
+      showed up during the sni-rst test, and got reset). Wait a few seconds between tests, or filter by port.
+      Clean state is part of "one variable at a time".</div>
+    <div class="card"><strong>Speeds jump around between runs</strong>
+      Normal: CPU and other traffic vary. Compare with the twin <i>in the same minute</i>, and repeat 3 times. A 5× gap
+      that stays is a signal; a 20% gap is noise.</div>
+    <div class="card"><strong><code>Cannot open netns</code> / "the bench is not up"</strong>
+      Run <code>lab up</code> again (safe to repeat). Each bench keeps its state in <code>BENCH_STATE_DIR</code>.</div>
+    <div class="card"><strong><code>tcpdump: … Permission denied</code></strong>
+      You ran it outside the lab. Use <code>lab client tcpdump …</code> (no sudo), or on the host
+      <code>sudo tcpdump</code> / the <code>wireshark</code> group (<a href="L00-lab-bench.html#permissions">L00</a>).</div>
+  </div>
+
+  <h3 id="toy-dpi">🧪 Lab 03: a toy censor in one process</h3>
+  <p>Lab 03 builds a tiny censor on <code>127.0.0.1</code> with two "brains" and resets connections it doesn't like
+    (with <code>SO_LINGER=0</code>, which makes <code>close()</code> send RST):</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/03_toy_dpi.py --matrix</pre>
+    <pre class="out">censor brain   client split result
+----------------------------------------------------------------
+naive          none         BLOCKED      (RST - connection reset by censor)
+naive          sni-middle   <mark>GOT THROUGH  (server got 1579 bytes)</mark>
+reassembling   none         BLOCKED      (RST - connection reset by censor)
+reassembling   sni-middle   BLOCKED      (RST - connection reset by censor)</pre>
+  </div>
+  <p class="muted">Trimmed: the log lines above the table. The naive brain looks at one TCP chunk at a time, like the L42
+    <code>iptables -m string</code> rule you saw let the hostname-free tail through. Cutting the ClientHello into pieces is
+    <a href="07-crafting-packets.html">L47 · Splitting packets</a>; the map of which trick beats which block is
+    <a href="04-evasion-ideas.html">L46 · Evasion map</a>.</p>
+  <p><b>Challenges:</b> (1) add <code>--split tls-record</code> (two TLS records) and predict who wins, then check against L46's
+    simulator; (2) add a brain that reassembles TLS records too; (3) make the naive brain case-insensitive and send
+    <code>WWW.YouTube.COM</code>. A reference solution for 1 and 2 is in <code>labs/05_split_and_decoy.py</code>
+    (with <code>labs/packet_tools/tls_records.py</code>), explained in <a href="07-crafting-packets.html">L47</a>.</p>
+
+  <h3 id="real-internet">🌍 The real internet, once</h3>
+  <p>Two <code>dig</code> runs on a real home line in Iran, with the same control idea: an unblocked name as the twin.</p>
+  <div class="term">
+    <pre class="cmd">dig @1.1.1.1 +tries=1 +time=3 example.com A +noall +answer +stats</pre>
+    <pre class="out">example.com.		203	IN	A	172.66.147.243
+example.com.		203	IN	A	104.20.23.154
+;; Query time: <mark>131 msec</mark>
+;; SERVER: 1.1.1.1#53(1.1.1.1) (UDP)
+;; MSG SIZE  rcvd: 72</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">dig @1.1.1.1 +tries=1 +time=3 youtube.com A +noall +answer +stats</pre>
+    <pre class="out">youtube.com.		418	IN	A	<mark class="leak">10.10.34.36</mark>
+;; Query time: <mark class="leak">57 msec</mark>
+;; SERVER: 1.1.1.1#53(1.1.1.1) (UDP)
+;; MSG SIZE  rcvd: <mark class="leak">45</mark></pre>
+  </div>
+  <p class="muted">The <code>WHEN</code> lines are removed. Same three clues as in the lab: a private address for a public name,
+    an answer faster than the honest round trip (57 vs 131 ms), and a smaller message. 45 bytes is exactly a 12-byte header
+    + the 17-byte question + one 16-byte answer: no EDNS OPT record, which a real 1.1.1.1 reply carries (the 72-byte answer
+    is 12 + 17 + 2×16 + 11). One run each is a clue; OONI's timeline for youtube.com on your ISP is the evidence (L45).</p>
+  <p>The rest of the old experiment (B: <code>curl --resolve www.youtube.com:443:A_GOOGLE_IP</code>; C: <code>openssl s_client
+    -connect A_GOOGLE_IP:443 -servername www.google.com</code> vs <code>www.youtube.com</code>) works exactly like in the lab.
+    It was <b>not</b> run here on purpose, to keep the real-network footprint to the two queries above. If you run it,
+    run each command once, by hand.</p>
+
+  <h3 id="next">Where next</h3>
+  <ul>
+    <li><a href="06-fingerprints.html">L44 · Fingerprints</a>: when every rung passes and it still fails, the censor may recognise <i>your software</i> (JA3/JA4).</li>
+    <li><a href="04-evasion-ideas.html">L46 · Evasion map</a> and <a href="07-crafting-packets.html">L47 · Splitting packets</a>: each diagnosis points to a bypass.</li>
+    <li><a href="08-tiny-tunnel.html">L51 · Tiny tunnel</a>: "escalate" in our world means a tunnel.</li>
+    <li><a href="L55-research-method.html">L55 · Research method</a>: the same method, done carefully over time.</li>
+  </ul>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: diagnose a block</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The 7 steps (N10-008 5.1)</h3>
+        <ol>
+          <li>Identify (symptoms, what changed, reproduce)</li>
+          <li>Theory (question the obvious; up/down the layers; divide and conquer)</li>
+          <li>Test (wrong → new theory or escalate)</li>
+          <li>Plan (and side effects)</li>
+          <li>Implement or escalate</li>
+          <li>Verify everything (+ the twin), prevent</li>
+          <li>Document</li>
+        </ol>
+        <h3>Ladder: Resolve · Connect · Shake · Stream, with a twin</h3>
+        <ul>
+          <li>DNS: answer ≠ control, or an "answer" from a non-DNS IP</li>
+          <li>IP drop: SYNs, no reply (curl 28, ncat TIMEOUT)</li>
+          <li>Forged RST: refused too fast, TTL ≠ real (64 vs 63 in the lab)</li>
+          <li>SNI: same IP, innocent name OK, blocked name hangs / resets (curl 35)</li>
+          <li>Throttle: 200 OK but ≪ twin's speed</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>dig +short NAME</code> vs <code>dig @CONTROL NAME</code> · <code>dig @NON_DNS_IP NAME</code></li>
+          <li><code>curl -sS -o /dev/null -w '%{http_code} %{time_total}\n' URL</code></li>
+          <li><code>curl --resolve NAME:443:IP https://NAME/</code> (skip DNS)</li>
+          <li><code>ncat -vz -w 3 IP 443</code> (TCP only)</li>
+          <li><code>openssl s_client -connect IP:443 -servername NAME -brief &lt;/dev/null</code></li>
+          <li><code>tcpdump -i IF -n -v "host IP and tcp port 443"</code> → last packet, TTL</li>
+          <li><code>curl -w '%{speed_download}' …/big</code> vs the twin</li>
+          <li>Bench: <code>censor.sh up · only T · list · diagnose · control CMD · down</code></li>
+        </ul>
+        <h3>Rules</h3>
+        <ul>
+          <li>One variable per test. Always a control. Clean state between tests.</li>
+          <li>One measurement = a clue. Repeat; look at the timeline (OONI).</li>
+          <li>In Iran: few, manual runs; no scanning.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://ooni.org/support/faq/">OONI FAQ (anomalies vs confirmed)</a> ·
+    <a href="https://github.com/ooni/spec/blob/master/nettests/ts-017-web-connectivity.md">OONI Web Connectivity spec</a> ·
+    <a href="https://censoredplanet.readthedocs.io">Censored Planet docs</a> ·
+    <a href="https://www.irtf.org/anrp/IETF118-ANRP-Raman.pdf">CenTrace / CenFuzz slides (IRTF ANRP)</a> ·
+    <code>man tcpdump</code>, <code>man dig</code>, <code>man curl</code> (EXIT CODES), <code>man s_client</code>.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L42-build-a-censor.html"><small>← previous</small>L42 · Build your own censor</a>
+    <a class="next" href="06-fingerprints.html"><small>next →</small>L44 · Fingerprints</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+
+  /* ── ① The 7-step loop ── */
+  const METHOD = [
+    { short: "Identify", title: "1 · Identify the problem",
+      html: "<p>Gather facts before touching anything. Reproduce it: <code>curl https://blocked.lab.test/</code> fails; the twin <code>ok.lab.test</code> works. Ask: <b>what changed?</b> (Here: someone switched on a censor rule.) Several problems? Take them one at a time.</p>" },
+    { short: "Theory", title: "2 · Establish a theory of probable cause",
+      html: "<p>Question the obvious first (is the bench up? does the twin work?). Then pick a direction: <b>bottom-up</b> through the layers (DNS → TCP → TLS → speed, our ladder) or <b>divide and conquer</b> (start in the middle: does <code>curl --resolve</code> work?). Theory: <i>\"DNS is lying.\"</i></p>" },
+    { short: "Test", title: "3 · Test the theory",
+      html: "<p>Change <b>one variable</b>: <code>dig</code> vs the control <code>dig</code> from outside. Same answer? The theory is wrong: back to step 2 with a new one (\"the SNI is filtered\"). Out of theories? <b>Escalate.</b></p>" },
+    { short: "Plan", title: "4 · Establish a plan of action",
+      html: "<p>The cause is confirmed (say: SNI). Plan the smallest change that fixes it, and its side effects: \"use a different name on the same server\" might break the certificate check. In a company this goes into a change window.</p>" },
+    { short: "Implement", title: "5 · Implement the solution or escalate",
+      html: "<p>Do it once, carefully. You can't remove a national censor, so for us \"implement\" means applying a workaround (DoH, another IP, a tunnel), and \"escalate\" means handing it to a tool or person that can do more.</p>" },
+    { short: "Verify", title: "6 · Verify full system functionality",
+      html: "<p>Run the <b>whole ladder</b> again, plus the twin. Fixing DNS when the censor also filters SNI leaves the site dead: only a full re-test catches it. Add prevention if you can.</p>" },
+    { short: "Document", title: "7 · Document findings, actions and outcomes",
+      html: "<p>Write the log: symptom, each test and its real output, the cause, the fix, what you learned. Next time (or the next researcher) starts at step 3, not step 1. OONI's whole database is \"step 7\" at planet scale.</p>" },
+  ];
+  const nodeGroup = document.getElementById("loop-nodes");
+  METHOD.forEach((step, i) => {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / METHOD.length;
+    const x = 160 + 112 * Math.cos(angle), y = 160 + 112 * Math.sin(angle);
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    g.setAttribute("class", "loop-node");
+    g.innerHTML = `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="30"></circle>
+      <text x="${x.toFixed(1)}" y="${(y - 3).toFixed(1)}">${i + 1}</text>
+      <text class="lbl" x="${x.toFixed(1)}" y="${(y + 11).toFixed(1)}">${step.short}</text>`;
+    nodeGroup.append(g);
+  });
+  const loopNodes = [...nodeGroup.children];
+  PacketLab.createStepper(document.getElementById("method-stepper"), METHOD, (step, index) => {
+    loopNodes.forEach((node, i) => {
+      node.classList.toggle("on", i === index);
+      node.classList.toggle("done", i < index);
+    });
+  });
+
+  /* ── ① Flowchart: real results per technique (measured on the L42 bench, 2026-11-16) ── */
+  const FLOW = {
+    none: { label: "nothing on", hits: ["resolve-ok", "connect-ok", "shake-ok", "stream-ok"],
+      ev: { resolve: "client: 198.51.100.20 · control: 198.51.100.20 · @198.51.100.21: connection refused (no DNS there)",
+            connect: "Ncat: Connected to 198.51.100.20:443.",
+            shake: "SNI=ok.lab.test: CONNECTION ESTABLISHED · SNI=blocked.lab.test: CONNECTION ESTABLISHED",
+            stream: "blocked /big: 527288 B/s · ok /big: 597617 B/s" },
+      verdict: ["pass", "no block: every rung matches the twin"] },
+    dns: { label: "dns", hits: ["dns"], stopAt: "resolve",
+      ev: { resolve: "client: 10.10.34.36 · control: 198.51.100.20\n@198.51.100.21 (no DNS server): 10.10.34.36, Query time: 0 msec",
+            connect: "(with the control's IP) Ncat: Connected to 198.51.100.20:443. · curl --resolve: 200",
+            shake: "SNI=blocked.lab.test on the real IP: CONNECTION ESTABLISHED" },
+      verdict: ["block", "DNS injection: only the name lookup lies"] },
+    ip: { label: "ip", hits: ["resolve-ok", "ip"], stopAt: "connect",
+      ev: { resolve: "client: 198.51.100.20 · control: 198.51.100.20",
+            connect: "Ncat: TIMEOUT.\ntcpdump: 4 SYNs at 0, 1.0, 2.0, 3.1 s, no reply",
+            shake: "both names: no TCP, so no handshake (timeout, exit 124)" },
+      verdict: ["block", "IP drop: SYNs to 198.51.100.20 vanish"] },
+    rst: { label: "rst", hits: ["resolve-ok", "rst"], stopAt: "connect",
+      ev: { resolve: "client: 198.51.100.20 · control: 198.51.100.20",
+            connect: "Ncat: Connection refused.\ntcpdump: [R.] after 0.047 ms, ttl 64 · real refusal (.10:444): after 80 ms, ttl 63",
+            shake: "both names: connect:errno=111 (refused before TLS)" },
+      verdict: ["block", "forged RST: the 'server' answered from the censor's hop"] },
+    sni: { label: "sni", hits: ["resolve-ok", "connect-ok", "sni"], stopAt: "shake",
+      ev: { resolve: "client: 198.51.100.20 · control: 198.51.100.20",
+            connect: "Ncat: Connected to 198.51.100.20:443.",
+            shake: "SNI=ok.lab.test: CONNECTION ESTABLISHED · SNI=blocked.lab.test: (silence, timeout exit 124)\ntcpdump: the 1580-byte ClientHello is never ACKed" },
+      verdict: ["block", "SNI drop: same IP, only the name changed"] },
+    "sni-rst": { label: "sni-rst", hits: ["resolve-ok", "connect-ok", "sni-rst"], stopAt: "shake",
+      ev: { resolve: "client: 198.51.100.20 · control: 198.51.100.20",
+            connect: "Ncat: Connected to 198.51.100.20:443.",
+            shake: "SNI=ok.lab.test: CONNECTION ESTABLISHED · SNI=blocked.lab.test: write:errno=104\ntcpdump: [R] 0.05 ms after the ClientHello, ttl 64" },
+      verdict: ["block", "SNI filter that answers with a forged reset"] },
+    throttle: { label: "throttle", hits: ["resolve-ok", "connect-ok", "shake-ok", "throttle"], stopAt: "stream",
+      ev: { resolve: "client: 198.51.100.20 · control: 198.51.100.20",
+            connect: "Ncat: Connected to 198.51.100.20:443.",
+            shake: "both names: CONNECTION ESTABLISHED",
+            stream: "blocked /big: 107697 B/s in 3.65 s · ok /big: 606273 B/s in 0.65 s" },
+      verdict: ["block", "throttling: it works, at about 1/6 of the twin's speed"] },
+  };
+  const flowTabs = document.getElementById("flow-tabs");
+  const flow = document.getElementById("flow");
+  const verdictBox = document.getElementById("flow-verdict");
+  const RUNGS = ["resolve", "connect", "shake", "stream"];
+  function showFlow(key) {
+    const data = FLOW[key];
+    flowTabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.key === key)));
+    flow.querySelectorAll(".out-chip").forEach((chip) => chip.classList.toggle("hit", data.hits.includes(chip.dataset.out)));
+    const stopIndex = data.stopAt ? RUNGS.indexOf(data.stopAt) : RUNGS.length;
+    RUNGS.forEach((rung, i) => {
+      const box = flow.querySelector(`[data-rung="${rung}"]`);
+      box.querySelector(".evidence").textContent = data.ev[rung] || "";
+      box.classList.toggle("skipped", i > stopIndex && !data.ev[rung]);
+    });
+    const [cls, text] = data.verdict;
+    verdictBox.innerHTML = `<span class="verdict ${cls}">${cls === "pass" ? "✔" : "✘"} ${text}</span>`;
+  }
+  Object.entries(FLOW).forEach(([key, data]) => {
+    const button = document.createElement("button");
+    button.type = "button"; button.setAttribute("role", "tab"); button.dataset.key = key;
+    button.textContent = data.label;
+    button.addEventListener("click", () => showFlow(key));
+    flowTabs.append(button);
+  });
+  showFlow("dns");
+
+  /* ── ① The probes through the censor (sni-rst on): one story scene, one step per rung, the twin as a case ── */
+  const IP = ["IP", "l3"];
+  const BENCH = { kind: "measured", text: "L42 bench, 2026-11-16" };
+  const FAIL = (value, note) => ({ value, tone: "censor", note });
+  PacketLab.createScene(document.getElementById("probe-scene"), {
+    title: "The L42 bench: a client behind an in-path censor running sni-rst; beyond it a resolver and the web server 198.51.100.20; a control vantage point outside the censor",
+    nodes: [
+      { id: "you", kind: "laptop", label: "Client", sub: "10.42.0.10", x: 60, y: 300, compact: { x: 40, y: 420 } },
+      { id: "fw", kind: "censor", label: "Censor", sub: "sni-rst, in-path", x: 230, y: 300, compact: { x: 160, y: 300 } },
+      { id: "dns", kind: "resolver", label: "Resolver", sub: "198.51.100.53", x: 420, y: 160, compact: { x: 320, y: 140 } },
+      { id: "srv", kind: "server", label: "Server", sub: "198.51.100.20", x: 440, y: 400, compact: { x: 300, y: 480 } },
+      { id: "ctl", kind: "laptop", label: "Control", sub: "outside the censor", x: 620, y: 260, compact: { x: 440, y: 300 } },
+    ],
+    links: [["you", "fw"], ["fw", "dns"], ["fw", "srv"], ["ctl", "dns"], ["ctl", "srv"]],
+    metrics: [
+      { id: "resolve", label: "Resolve" },
+      { id: "connect", label: "Connect" },
+      { id: "shake", label: "Shake" },
+      { id: "stream", label: "Stream" },
+    ],
+    steps: [
+      { title: "0 · The symptom", short: "Symptom", highlight: ["you"], badge: BENCH,
+        text: "<p><code>curl https://blocked.lab.test/</code> → <code>(35) Recv failure: Connection reset by peer</code>. The twin <code>ok.lab.test</code> loads. Now climb the ladder, one probe per rung, changing one variable at a time.</p>",
+        metrics: { resolve: "?", connect: "?", shake: "?", stream: "?" },
+        keyIdea: "A symptom is not a diagnosis. curl's exit 35 says “TLS failed”, not <i>why</i>.",
+        changed: [["+", "blocked.lab.test fails with exit 35; ok.lab.test loads"]] },
+      { title: "1 · Resolve: ask DNS, compare with the control", short: "Resolve", highlight: ["dns", "ctl"], badge: BENCH,
+        text: "<p><code>dig blocked.lab.test</code> from the client, and the same question from the <b>control</b> outside the censor. Both get <code>198.51.100.20</code>. DNS is honest. Next rung.</p>",
+        censor: "the question <code>blocked.lab.test?</code> and the answer, in plain text. Its rule only fires on the SNI, so it lets them pass.",
+        packets: [
+          { from: "you", to: "dns", type: "request", layers: [IP, ["UDP 53", "l4"], ["DNS: blocked.lab.test?", "l7"]] },
+          { from: "ctl", to: "dns", type: "request", label: "control: same question", parallel: true },
+          { from: "dns", to: "you", type: "response", layers: [IP, ["UDP", "l4"], ["198.51.100.20", "l7"]] },
+          { from: "dns", to: "ctl", type: "response", label: "198.51.100.20", parallel: true },
+        ],
+        metrics: { resolve: { value: "honest", note: "client = control: 198.51.100.20" } },
+        keyIdea: "Same answer inside and outside the censor: not DNS injection.",
+        changed: [["~", "Resolve: ? → <b>honest</b> (198.51.100.20 on both sides)"]] },
+      { title: "2 · Connect: TCP only (ncat -z)", short: "Connect", highlight: ["srv"], badge: BENCH,
+        text: "<p><code>ncat -vz -w 3 198.51.100.20 443</code>: SYN, SYN-ACK, ACK, then close. <code>Connected to 198.51.100.20:443</code>. No IP block. Note that <b>no SNI has been sent yet</b>: <code>-z</code> sends no data.</p>",
+        censor: "a TCP handshake to 198.51.100.20:443. Its rule only fires on a name, so it does nothing.",
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, ["TCP SYN :443", "l4"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, ["TCP SYN-ACK", "l4"]] },
+          { from: "you", to: "srv", type: "handshake", layers: [IP, ["TCP ACK", "l4"]] },
+        ],
+        metrics: { connect: { value: "ok", note: "ncat: Connected" } },
+        keyIdea: "TCP works to the real IP, so the block is higher up: in the name or in the data.",
+        changed: [["~", "Connect: ? → <b>ok</b>"]] },
+      { title: "3 · Shake hands with the blocked name", short: "Shake", highlight: ["fw"], badge: BENCH,
+        text: "<p><code>openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test</code>. The ClientHello dies at the censor, and a reset comes back <i>as if</i> from the server: <code>write:errno=104</code> (ECONNRESET).</p><p><b>Evidence</b> (tcpdump): the <code>[R]</code> arrived <b>0.05 ms</b> after the ClientHello, with <b>ttl 64</b>. The server is 80 ms away and its real packets arrive with ttl 63: this reset was born on the censor.</p>",
+        censor: "<b>SNI = blocked.lab.test</b> in plain text: rule match. It drops the packet and forges <code>RST</code> from 198.51.100.20 (with its own TTL, 64).",
+        notes: { fw: "SNI blocked.lab.test → RST" },
+        packets: [
+          { from: "you", to: "srv", type: "handshake", fate: "drop", layers: [IP, ["TCP", "l4"], ["ClientHello · SNI: blocked.lab.test", "censor"]] },
+          { from: "fw", to: "you", fate: "forged", layers: [["IP src .20 · ttl 64", "censor"], ["TCP RST", "censor"]] },
+        ],
+        metrics: { shake: FAIL("RST", "errno=104 · 0.05 ms · ttl 64") },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "A “server” reply in 0.05 ms over an 80 ms path, with the wrong TTL: forged by a box in the middle.",
+        changed: [["~", "Shake: ? → <b>RST</b> (forged)"]] },
+      { title: "4 · Stream: nothing to measure", short: "Stream", highlight: ["you"], badge: BENCH,
+        text: "<p>Rung 4 compares download speed with the twin. For <code>blocked.lab.test</code> it can't even start: no TLS, so no data. The rule “also test the rungs below” still matters with other censors: with <code>lab only throttle</code>, rungs 1–3 all pass and only rung 4 fails (tool tour 6).</p>",
+        metrics: { stream: FAIL("can't run", "no TLS, so no data") },
+        keyIdea: "You fell at rung 3. But a fall on its own proves nothing until the twin climbs the same rung and doesn't fall.",
+        changed: [["~", "Stream: ? → <b>can't run</b>"]] },
+      { kind: "case", title: "Case · The twin: same IP, innocent name", short: "Twin", reset: true,
+        highlight: ["srv"], badge: BENCH,
+        text: "<p>Change <b>one</b> thing: <code>-servername ok.lab.test</code>, same IP <code>198.51.100.20</code>. <code>CONNECTION ESTABLISHED</code>, TLSv1.3, <code>Verification: OK</code>. The twin climbs every rung, and data flows.</p><p>One variable changed, the result changed: <b>the SNI is the cause.</b></p>",
+        censor: "a ClientHello with SNI <code>ok.lab.test</code>. Not on its list.",
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, ["TCP", "l4"], ["ClientHello · SNI: ok.lab.test", "l7"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, ["TCP", "l4"], ["ServerHello", "l7"], ["🔒", "secret"]] },
+          { from: "srv", to: "you", type: "encrypted", label: "🔒 data", parallel: true },
+          { wait: 250 },
+          { from: "srv", to: "you", type: "encrypted", label: "🔒 data" },
+        ],
+        metrics: { resolve: "honest", connect: "ok", shake: { value: "ok", note: "CONNECTION ESTABLISHED" },
+                   stream: { value: "flows", note: "speed not timed with sni-rst on" } },
+        keyLabel: "🔍 The twin rule",
+        keyIdea: "The technique is <b>the rung where you fall and your twin doesn't</b>: here rung 3, Shake.",
+        changed: [["~", "SNI: <code>blocked.lab.test</code> → <code>ok.lab.test</code> (same IP)"], ["~", "Shake: RST → <b>ok</b>"], ["~", "Stream: can't run → <b>flows</b>"]] },
+      { kind: "recap", title: "Verify and document", short: "Recap", reset: true, highlight: ["fw"], badge: BENCH,
+        text: "<p>Re-run the full ladder (and the twin), capture the RST with <code>tcpdump</code> to confirm the TTL, and write the log. Diagnosis: <b>SNI filtering with forged resets.</b></p>",
+        metrics: { resolve: "honest", connect: "ok", shake: FAIL("RST", "twin: ok"), stream: FAIL("can't run", "twin: flows") },
+        keyIdea: "Resolve · Connect · Shake · Stream, with a twin. One variable per rung.",
+        changed: [["+", "Resolve ✓ · Connect ✓ · Shake ✗ (forged RST, ttl 64, 0.05 ms) · Stream –"], ["+", "twin: ✓ on every rung → the SNI is the cause"]] },
+    ],
+  });
+
+  /* ── ③ Check it ── */
+  PacketLab.createQuiz(document.getElementById("diag-quiz"), [
+    { tag: "what",
+      prompt: "In a censorship measurement, what is a <b>control</b>?",
+      options: [
+        { text: "The same test run where nothing is blocked (an unblocked site, or the same site from outside), so you know what \"normal\" looks like.", correct: true,
+          explain: "Right. Without the twin you can't tell \"blocked\" from \"broken\". OONI's Web Connectivity compares every probe result with a control from its test helper." },
+        { text: "The censor's control panel, where its rules are stored.",
+          explain: "No. That's the censor's configuration (in our bench: <code>censor.sh rules</code>). A control is part of <i>your</i> experiment." },
+        { text: "Running the same test many times in a row.",
+          explain: "Repeating is good (one run is a clue, not proof), but repeating the same blocked test gives no baseline to compare with." },
+        { text: "A TCP flag that controls the connection, like SYN or RST.",
+          explain: "Those are TCP flags. A control is a comparison measurement, not a field in a packet." },
+      ] },
+    { tag: "what",
+      prompt: "Which is step 2 of the N10-008 troubleshooting method?",
+      options: [
+        { text: "Test the theory to determine the cause.",
+          explain: "That's step 3. You need a theory before you can test it." },
+        { text: "Establish a theory of probable cause (question the obvious; top-down, bottom-up or divide and conquer).", correct: true,
+          explain: "Right. 1 identify → 2 theory → 3 test → 4 plan → 5 implement/escalate → 6 verify → 7 document." },
+        { text: "Implement the solution or escalate.",
+          explain: "That's step 5, after you have tested the theory and planned the fix." },
+        { text: "Document findings, actions and outcomes.",
+          explain: "That's the last step, 7. It's easy to skip and the most useful next time." },
+      ] },
+    { tag: "why",
+      prompt: "Why does the method insist on changing <b>one variable at a time</b>?",
+      options: [
+        { text: "Because tools like curl can only change one option per run.",
+          explain: "curl accepts many options at once. The rule is about the experiment, not the tool." },
+        { text: "So that when the result changes, you know exactly which change caused it.", correct: true,
+          explain: "Right. In the lab: same IP, only <code>-servername</code> changed, and the handshake went from OK to reset. That single difference proves the SNI is the trigger." },
+        { text: "To be quieter on the network.",
+          explain: "Fewer tests are quieter, but that's a safety rule. One-variable-at-a-time is about knowing the cause." },
+        { text: "Because the censor can only detect one change at a time.",
+          explain: "The censor checks every packet against all its rules. The rule is for <i>your</i> reasoning." },
+      ] },
+    { tag: "why",
+      prompt: "Why did researchers build <b>remote</b> measurement platforms like Censored Planet (2020), instead of only relying on volunteers like OONI?",
+      options: [
+        { text: "Volunteers inside censored countries take risks and are few; remote techniques measure from outside, at scale, without them.", correct: true,
+          explain: "Right. Satellite/Iris (DNS), Augur (IP), Quack and Hyperquack (keywords/SNI) probe from outside. The trade-off: they see the path to servers, not what a user's phone sees." },
+        { text: "Because OONI's data is secret.",
+          explain: "OONI publishes its measurements openly (over a billion of them)." },
+        { text: "Because remote measurement is always more accurate.",
+          explain: "Not always: a different vantage point sees a different path. Researchers combine both." },
+      ] },
+    { tag: "where",
+      prompt: "Where is a TTL-based method used to find <i>where</i> on the path a censorship box sits?",
+      options: [
+        { text: "CenTrace: it sends the triggering request with rising TTLs, like traceroute, and sees at which hop the block starts.", correct: true,
+          explain: "Right (CoNEXT 2022). It found, for example, that some measurements to Kazakhstan were actually blocked upstream in Russia." },
+        { text: "dig: its +trace option finds the censor's hop.",
+          explain: "<code>dig +trace</code> follows DNS delegation from the root servers. It doesn't locate network boxes." },
+        { text: "curl: <code>-w '%{time_total}'</code> shows the hop.",
+          explain: "Total time is a hint about distance, not a hop number." },
+        { text: "It can't be done; censors are invisible.",
+          explain: "They're invisible to the eye, not to TTL tricks. Even in our lab the forged RST's TTL 64 (vs 63) gives away the hop." },
+      ] },
+    { tag: "how",
+      prompt: "<code>ncat -vz 198.51.100.20 443</code> says <code>Connection refused.</code> In tcpdump the RST arrives after 0.047 ms with TTL 64; the server is 80 ms away and its real RSTs arrive with TTL 63. Conclusion?",
+      options: [
+        { text: "The server's port 443 is closed.",
+          explain: "A real refusal from the server would take ~80 ms and have TTL 63 (one router hop lowered it), as the closed-port control showed." },
+        { text: "The reset was forged by a box on the path, before the server: too fast and with the wrong TTL.", correct: true,
+          explain: "Right. Two independent clues (time and TTL) point to the censor's hop. Still repeat it: some censors copy the TTL." },
+        { text: "The SNI was filtered.",
+          explain: "<code>ncat -z</code> sends no data, so no SNI ever left. This happens at rung 2 (Connect), before any TLS." },
+        { text: "DNS was poisoned.",
+          explain: "We connected to the IP directly; DNS played no part in this test." },
+      ] },
+    { tag: "how",
+      prompt: "DNS is honest, TCP to the IP connects, and the handshake works with <code>-servername ok.lab.test</code> but hangs with <code>-servername blocked.lab.test</code> on the <b>same IP</b>. What is it?",
+      options: [
+        { text: "IP blocking.",
+          explain: "The same IP worked with the innocent name, so the IP isn't what's blocked." },
+        { text: "SNI filtering (drop variant): the box reads the name in the ClientHello and drops it silently.", correct: true,
+          explain: "Right. A reset instead of a hang would be the sni-rst variant. tcpdump shows the 1580-byte ClientHello never ACKed and retransmitted with backoff." },
+        { text: "Throttling.",
+          explain: "Throttling slows data but lets the handshake finish. Here the handshake never completes." },
+        { text: "A broken certificate.",
+          explain: "A certificate problem gives a TLS error after the ServerHello, not silence. And it's the same server and certificate for both names." },
+      ] },
+    { tag: "how",
+      prompt: "Every rung passes (DNS, TCP, TLS) and the page loads, but slowly. How do you show it's throttling?",
+      hint: "What would you compare the speed with, and how often?",
+      reveal: "<p>Download the same size from the blocked site and from the <b>twin</b> in the same minute (<code>curl -w '%{speed_download}'</code>), and repeat a few times. In the lab: 107,697 B/s vs 606,273 B/s, about 1/6. A big gap that stays across runs and hours is throttling; a small or changing one is just a busy network.</p>" },
+    { tag: "notfor",
+      prompt: "OONI shows one \"anomaly\" for a site on your ISP today. What is that NOT?",
+      options: [
+        { text: "Proof that the site is censored.", correct: true,
+          explain: "Right. OONI's FAQ: an anomaly \"might be a false positive\"; look \"at results over a timeline, rather than individually\". Only a block page or a known censorship IP counts as confirmed." },
+        { text: "A reason to look more closely.",
+          explain: "It is one: an anomaly is exactly a signal to dig deeper." },
+        { text: "A difference from the control measurement.",
+          explain: "That's the definition of an anomaly. What it doesn't tell you is <i>why</i> it differs." },
+      ] },
+    { tag: "notfor",
+      prompt: "You \"fixed\" a block by switching to DoH, and <code>dig</code> now returns the right IP. Why isn't that step 6 (verify)?",
+      options: [
+        { text: "It is: DNS was the problem and DNS is fixed.",
+          explain: "Only if DNS was the <i>only</i> problem. In the lab, dns + sni together: DNS fixed, the site still dead." },
+        { text: "Verify means re-testing the whole system (the full ladder and the twin), not just the part you changed.", correct: true,
+          explain: "Right. A censor can stack techniques. Re-run curl, the handshake and the speed test, then document." },
+        { text: "Because DoH can't fix DNS injection.",
+          explain: "It can: DoH hides the question and authenticates the answer, so an on-path injector can't spoof it." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran: \"Instagram doesn't load. I changed my DNS, installed a new browser and turned on IPv6, and now it half-works. What was it?\" Best reply?",
+      options: [
+        { text: "\"It was DNS, obviously.\"",
+          explain: "Maybe, but three things changed at once, so nobody can tell which one helped (or whether it's just a different hour)." },
+        { text: "\"Can't tell: three variables changed. Undo them, then change one at a time, with an unblocked site as a twin.\"", correct: true,
+          explain: "Right. That's steps 1–3. Then rung by rung: dig vs control, connect to a real IP, the handshake with the name. And keep it to a few manual tries." },
+        { text: "\"It's throttling, because it half-works.\"",
+          explain: "\"Half-works\" fits many causes (partial IP blocks, QUIC vs TCP, IPv6 vs IPv4 paths). Measure speed against a twin before calling it throttling." },
+        { text: "\"Run a scanner over Instagram's IP ranges to find one that works.\"",
+          explain: "Mass probing from inside Iran stands out and is exactly what the safety rules forbid. Small, manual, one-variable tests." },
+      ] },
+    { tag: "scenario",
+      prompt: "On your real line, <code>dig @1.1.1.1 youtube.com</code> returns <code>10.10.34.36</code> in 57 ms with a 45-byte message, while <code>example.com</code> takes 131 ms with 72 bytes. Write the evidence like a researcher. What's proven, what isn't?",
+      hint: "Three clues. Which ones point at an on-path box? What would make it stronger?",
+      reveal: "<p><b>Clues:</b> a private address for a public name; an answer <i>faster</i> than the honest round trip to 1.1.1.1 (something closer answered); a smaller message (no EDNS OPT record, which 1.1.1.1 includes). Together they point to an <b>on-path DNS injector</b>.</p><p><b>Not proven by one run:</b> that it's always so, on every ISP. Make it stronger by asking an IP with no DNS server (an \"answer\" from nowhere), repeating at other times, and checking OONI's timeline for youtube.com on your network.</p>" },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

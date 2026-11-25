@@ -1,0 +1,1248 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proxy protocols on the wire</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    figure.fig { margin: 12px 0; }
+    .fig svg { width: 100%; height: auto; display: block; max-width: 760px; margin: 0 auto;
+      background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    svg text { font-family: sans-serif; }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .widget button { min-height: 44px; max-width: 100%; }
+    .widget button[aria-pressed=true] { outline: 3px solid var(--warn); }
+    .widget .readout { font-size: 14.5px; margin: 8px 0 0; min-height: 3em; }
+    .cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .cmp th, .cmp td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .cmp th { font-size: 12.5px; color: var(--text-dim); }
+    .cmp td:first-child { font-weight: 700; }
+    .cmp .bad { color: var(--censor); font-weight: 700; } .cmp .ok { color: #3fb950; font-weight: 700; } .cmp .mid { color: var(--warn); font-weight: 700; }
+    @media (max-width: 720px) {
+      .cmp thead { display: none; }
+      .cmp tr, .cmp td { display: block; }
+      .cmp tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .cmp td { border: 0; padding: 2px 4px; }
+      .cmp td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; font-size: 12.5px; }
+    }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 900px) { .side { grid-template-columns: 1fr; } }
+    .side .hex-wrap { grid-template-columns: 1fr; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    /* record-size chart */
+    .rec-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .rec-row h4 { margin: 0 0 4px; font-size: 14px; }
+    .rec-row h4 small { color: var(--text-dim); font-weight: 400; }
+    .rec-bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; flex-wrap: nowrap; overflow: hidden; }
+    .rec-bars .bar { flex: 1 1 0; min-width: 0; border-radius: 3px 3px 0 0; position: relative; }
+    .rec-bars .bar.c { background: #58a6ff; } .rec-bars .bar.s { background: #f0883e; }
+    .rec-bars .bar.hs { outline: 2px dashed #e6edf3; outline-offset: -2px; }
+    .rec-nums { display: flex; gap: 3px; font: 10px/1.2 var(--mono); color: var(--text-dim); }
+    .rec-nums span { flex: 1 1 0; min-width: 0; text-align: center; overflow: hidden; }
+    @media (max-width: 600px) {
+      .rec-bars { height: 90px; }
+      .rec-nums span { writing-mode: vertical-rl; transform: rotate(180deg); height: 40px; text-align: left; font-size: 10px; }
+    }
+    .bytes-line { font: 13px/1.5 var(--mono); overflow-wrap: anywhere; background: var(--bg-sunken); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L53 · Ch 13 · Proxy protocols: VLESS/REALITY, Xray, sing-box · ~75 min (35 reading + 40 hands-on)</span>
+  <h1>Proxy protocols on the wire: Shadowsocks, VMess, Trojan, VLESS, REALITY</h1>
+  <p class="lede">The VPNs of <a href="L52-vpn-protocols.html">L52</a> were built to be fast and safe, and they announce themselves. The protocols in
+    this lesson were built for the opposite job: to make a censor <i>not notice</i>. Over twelve years they tried two disguises: first
+    "look like nothing" (random bytes), then "look like an ordinary website" (TLS). REALITY, the newest, goes furthest: the server
+    <b>borrows a real site's TLS handshake</b>, and anyone without the secret, including a censor's prober, is handed to that real site. You will
+    see every design byte by byte, from captures made on this machine with the real Xray-core 26.11.9 and sing-box 1.14.4 binaries running in a
+    private network namespace, and then check what each one <b>still</b> leaks. The question we keep asking:
+    <b>what does the censor still see?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>draw</b> the family tree from SOCKS and HTTP CONNECT to Shadowsocks, VMess, Trojan, VLESS, XTLS-Vision and REALITY, and say what problem each step fixed</li>
+        <li><b>read</b> the first bytes of a VLESS and a Trojan request (UUID or password hash, command, port, address) and explain why VLESS needs an outer TLS layer</li>
+        <li><b>explain</b> active probing, the fallback trick and how REALITY answers probers with a real site's certificate</li>
+        <li><b>spot</b> the TLS-in-TLS shape in outer record sizes, and say what XTLS-Vision changes</li>
+        <li><b>list</b> what every design still leaks (sizes, timing, client JA4, IP reputation, traffic volume) and why none of them is anonymity</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li>Xray-core 26.11.9 and sing-box 1.14.4 (official GitHub release binaries, unpacked in a scratch folder, no install)</li>
+        <li><code>unshare -rn</code> (a private, offline network namespace) and <code>tcpdump -Z root</code></li>
+        <li><code>tshark</code> 4.6.9 (its built-in <code>tls.handshake.ja4</code> field), <code>openssl s_client</code> 3.5.9, <code>curl</code> 8.15, <code>ncat</code></li>
+        <li>Google Chrome 156 headless (the "real TLS" to compare against)</li>
+        <li>L42's bench <code>labs/bench/censor.sh</code>, used read-only</li>
+      </ul>
+      <h3>📚 Needs</h3>
+      <ul>
+        <li><a href="L52-vpn-protocols.html">L52 VPN protocols</a> (fingerprints, why fast ≠ stealthy) and <a href="06-fingerprints.html">L44 Fingerprints</a> (ClientHello, JA3, JA4)</li>
+        <li><a href="08-tiny-tunnel.html">L51 Tiny tunnel</a> (SOCKS5, the Trojan-style tunnel, <a href="08-tiny-tunnel.html#fallback">fallback</a>, <a href="08-tiny-tunnel.html#traps">TCP-over-TCP</a>)</li>
+        <li><a href="04-evasion-ideas.html">L46 Evasion map</a> (the seven leaks, <a href="04-evasion-ideas.html#reality">a first look at REALITY</a>) and <a href="L42-build-a-censor.html">L42 Build a censor</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li><li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li><li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <div class="callout warn">
+    <strong>What this lesson is (and isn't)</strong>
+    It explains these protocols <b>at the protocol level</b> and shows what a censor can observe. It deliberately contains <b>no server or client
+    configuration files</b>, no hosting or CDN setups, no lists of addresses or names to use, and no tuning advice. Every run was offline, inside a
+    rootless network namespace on this machine. Field names appear only where they explain how the protocol works.
+  </div>
+
+  <!-- ═══════════════════════════ ① SEE ═══════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">two disguises, byte by byte</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Proxy</b>: a server that makes connections <i>for</i> you; you tell it "connect me to X" and it relays the bytes (L51). ·
+    <b>Proxy protocol</b>: the format of that "connect me to X" message between your client and the proxy. ·
+    <b>Inbound / outbound</b>: in Xray and sing-box, an inbound is a door traffic comes in through (e.g. a SOCKS port on your laptop), an outbound
+    is the way it leaves (e.g. "VLESS to my server", or "freedom" = straight to the internet). ·
+    <b>UUID</b>: a 16-byte random ID (written like <code>f8f02c3f-e5d4-…</code>), used by VMess and VLESS as the user's key. ·
+    <b>AEAD</b>: encryption that also detects tampering (AES-GCM, ChaCha20-Poly1305). ·
+    <b>Fully encrypted protocol</b>: one whose very first byte is already ciphertext, so it looks like random noise. ·
+    <b>Active probing</b>: the censor connects to a suspected server itself and watches how it answers. ·
+    <b>Fallback</b>: a proxy hands any connection without the right password to an ordinary web server. ·
+    <b>Target site</b> (REALITY's <code>target</code>, earlier called <code>dest</code>): the real website whose handshake a REALITY server borrows. ·
+    <b>uTLS</b>: a Go library that makes a client send a ClientHello copied from a real browser (Chrome, Firefox…). ·
+    <b>TLS-in-TLS</b>: your browser's TLS connection carried <i>inside</i> the proxy's TLS connection. ·
+    <b>Flow</b> (Xray): an option that changes how bytes are packed; <code>xtls-rprx-vision</code> is "Vision". ·
+    <b>Transport</b>: what carries the proxy protocol: plain TCP, WebSocket, gRPC, XHTTP, QUIC.
+  </div>
+
+  <h3 id="tree">1 · The family tree: from "connect me" to "borrow a real site"</h3>
+  <p>Every protocol below does the same job as L51's tiny tunnel: carry "connect me to <i>target</i>" plus your bytes to a server abroad. What changed
+    over time is the <b>disguise</b>, each time in answer to a new censor trick. Read it left to right:</p>
+  <figure class="fig">
+    <svg viewBox="0 0 760 430" role="img" aria-label="Timeline of proxy protocols. Row 1, plain proxies: SOCKS5 1996 and HTTP CONNECT 2000, readable destination. Row 2, look like nothing: Shadowsocks 2012 and its AEAD version 2017 and 2022 edition, VMess 2015 in V2Ray; their weakness: random bytes stand out and probes. Row 3, look like a website: Trojan 2017, TLS plus password plus fallback; VLESS 2020, no own crypto, relies on outer TLS; Xray fork November 2020; XTLS-Vision December 2022 against TLS-in-TLS; REALITY March 2023, borrows a real site's handshake. Row 4, implementations and transports: V2Ray 2015, Xray-core 2020, sing-box 2022; WebSocket 2011, QUIC 2021, Hysteria 2020 and 2023, SplitHTTP 2024 renamed XHTTP October 2024.">
+      <g font-size="12.5" fill="#e6edf3">
+        <line x1="20" y1="22" x2="740" y2="22" stroke="#30363d"/>
+        <g fill="#9aa7b4" font-size="11">
+          <text x="20" y="16">1996</text><text x="150" y="16">2000</text><text x="300" y="16">2012</text><text x="420" y="16">2017</text><text x="540" y="16">2020</text><text x="640" y="16">2023</text><text x="705" y="16">2025</text>
+        </g>
+        <text x="20" y="50" font-weight="700" fill="#9aa7b4">A · plain proxies: destination readable</text>
+        <rect x="20" y="58" width="120" height="40" rx="6" fill="#1f2a37" stroke="#58a6ff"/><text x="30" y="76" font-weight="700">SOCKS5</text><text x="30" y="91" font-size="11" fill="#9aa7b4">RFC 1928 · 1996</text>
+        <rect x="150" y="58" width="140" height="40" rx="6" fill="#1f2a37" stroke="#58a6ff"/><text x="160" y="76" font-weight="700">HTTP CONNECT</text><text x="160" y="91" font-size="11" fill="#9aa7b4">RFC 2817 · 2000</text>
+        <text x="300" y="82" font-size="11.5" fill="#f85149">censor reads "connect me to X" → block X</text>
+
+        <text x="20" y="130" font-weight="700" fill="#9aa7b4">B · "look like nothing": fully encrypted from byte 1</text>
+        <rect x="300" y="138" width="150" height="44" rx="6" fill="#2a1f3a" stroke="#b083f0"/><text x="310" y="156" font-weight="700">Shadowsocks</text><text x="310" y="172" font-size="11" fill="#9aa7b4">2012 · AEAD 2017 · "2022"</text>
+        <rect x="460" y="138" width="130" height="44" rx="6" fill="#2a1f3a" stroke="#b083f0"/><text x="470" y="156" font-weight="700">VMess</text><text x="470" y="172" font-size="11" fill="#9aa7b4">V2Ray · 2015 →</text>
+        <text x="600" y="152" font-size="11.5" fill="#f85149">random bytes stand out;</text><text x="600" y="168" font-size="11.5" fill="#f85149">replay probes (2019–20)</text>
+
+        <text x="20" y="214" font-weight="700" fill="#9aa7b4">C · "look like a website": TLS outside</text>
+        <rect x="420" y="222" width="110" height="58" rx="6" fill="#2a2110" stroke="#f0883e"/><text x="428" y="240" font-weight="700">Trojan</text><text x="428" y="256" font-size="11" fill="#9aa7b4">2017</text><text x="428" y="271" font-size="11" fill="#9aa7b4">TLS+pw+fallback</text>
+        <rect x="540" y="222" width="96" height="58" rx="6" fill="#2a2110" stroke="#f0883e"/><text x="548" y="240" font-weight="700">VLESS</text><text x="548" y="256" font-size="11" fill="#9aa7b4">2020</text><text x="548" y="271" font-size="11" fill="#9aa7b4">no own crypto</text>
+        <rect x="540" y="290" width="96" height="44" rx="6" fill="#2a2110" stroke="#d29922"/><text x="548" y="308" font-weight="700">Vision</text><text x="548" y="324" font-size="11" fill="#9aa7b4">Dec 2022</text>
+        <rect x="646" y="222" width="100" height="58" rx="6" fill="#3a1414" stroke="#f85149"/><text x="654" y="240" font-weight="700">REALITY</text><text x="654" y="256" font-size="11" fill="#9aa7b4">Mar 2023</text><text x="654" y="271" font-size="11" fill="#9aa7b4">borrowed TLS</text>
+        <text x="646" y="300" font-size="11" fill="#9aa7b4">later: VLESS</text><text x="646" y="314" font-size="11" fill="#9aa7b4">Encryption</text><text x="646" y="328" font-size="11" fill="#9aa7b4">(Xray 25–26)</text>
+        <text x="20" y="250" font-size="11.5" fill="#f85149">answers to: protocol whitelists,</text><text x="20" y="266" font-size="11.5" fill="#f85149">active probing, TLS-in-TLS detection</text>
+
+        <text x="20" y="366" font-weight="700" fill="#9aa7b4">D · implementations · transports</text>
+        <text x="20" y="388" font-size="12">V2Ray 2015 → Xray-core (fork, Nov 2020) · sing-box (2022)</text>
+        <text x="20" y="410" font-size="12">TCP · WebSocket (RFC 6455, 2011) · gRPC · SplitHTTP 2024 → XHTTP (Oct 2024) · QUIC (RFC 9000, 2021) → Hysteria (2020; v2 2023)</text>
+      </g>
+    </svg>
+    <figcaption>Dates verified in ② (sources there). Positions on the line are approximate. "VLESS Encryption" is listed by <code>xray help</code> in 26.11.9; we did not verify its first release date.</figcaption>
+  </figure>
+  <ul class="timeline">
+    <li class="l7">1996 SOCKS5</li><li class="l7">2000 HTTP CONNECT</li><li class="secret">2012 Shadowsocks</li><li class="secret">2015 V2Ray/VMess</li>
+    <li class="l4">2017 Trojan</li><li class="l4">2020 VLESS, Xray</li><li class="censor">2020 GFW replay probes (IMC)</li><li class="censor">2021 GFW blocks fully encrypted</li>
+    <li class="l4">2022 Vision, sing-box</li><li class="l4">2023 REALITY</li><li class="censor">2024 TLS-in-TLS paper</li><li class="l3">2024 XHTTP</li>
+  </ul>
+  <div class="censor-view">row A: the destination in plain text. Row B: no plaintext at all, which is itself unusual (most real traffic starts
+    with readable bytes or a known handshake). Row C: a normal-looking TLS handshake, so the censor has to look at <i>who</i> (IP, name), <i>how</i>
+    (client fingerprint, sizes, timing) and <i>how much</i>.</div>
+
+  <h3 id="first-bytes">2 · First bytes: what each protocol sends before your data</h3>
+  <p>We ran all four protocols in Xray with <b>no TLS at all</b> (Xray allows it, so we could look inside), on loopback, and asked each one to fetch
+    <code>http://target.lab.test:8080/</code>. This is the first data packet the client sent, captured with <code>tcpdump</code> (④ tour 2):</p>
+  <table class="cmp">
+    <thead><tr><th>protocol</th><th>first payload</th><th>first bytes</th><th>readable?</th></tr></thead>
+    <tr><td data-h="protocol">VLESS</td><td data-h="size">122 B</td><td data-h="bytes"><code>00 f8f02c3f…481f 00 01 1f90 02 0f "target.lab.test" "GET / HTTP/1.1…"</code></td><td data-h="readable" class="bad">all of it: UUID, target, request</td></tr>
+    <tr><td data-h="protocol">Trojan</td><td data-h="size">164 B</td><td data-h="bytes"><code>"69ed86a3…aa83d" 0d0a 01 03 0f "target.lab.test" 1f90 0d0a "GET /…"</code></td><td data-h="readable" class="bad">all of it: password hash, target, request</td></tr>
+    <tr><td data-h="protocol">VMess</td><td data-h="size">263 B</td><td data-h="bytes"><code>03 36 12 83 8b d1 55 38 c1 d3 33 2a 95 8f…</code></td><td data-h="readable" class="ok">nothing (own encryption)</td></tr>
+    <tr><td data-h="protocol">Shadowsocks (aes-128-gcm)</td><td data-h="size">187 B</td><td data-h="bytes"><code>6e cd 2b e5 ec ab 06 16 05 18 95 af…</code> (16-byte salt, then encrypted chunks)</td><td data-h="readable" class="ok">nothing (own encryption)</td></tr>
+  </table>
+  <p>This shows the big split in the family. <b>VMess and Shadowsocks encrypt everything themselves</b>, so they can run on bare TCP. <b>Trojan
+    and VLESS don't</b>: their header is plain bytes, and they rely on an <b>outer TLS layer</b> for secrecy. Nobody runs them bare in real life; we
+    did it here only to see the header. Hover the bytes:</p>
+  <div class="side">
+    <div>
+      <p><b>VLESS request</b> (122 bytes)</p>
+      <div class="hex-legend"><span class="chip censor">version</span><span class="chip l3">UUID</span><span class="chip secret">addons</span><span class="chip l4">cmd · port · type</span><span class="chip l7">address · data</span></div>
+      <div class="hex-wrap"><div class="hex" id="vless-hex"></div><div class="hex-info" id="vless-info"><span class="muted">← hover a byte</span></div></div>
+    </div>
+    <div>
+      <p><b>Trojan request</b> (164 bytes)</p>
+      <div class="hex-legend"><span class="chip l3">hex(SHA-224(password))</span><span class="chip secret">CRLF</span><span class="chip l4">cmd · type · port</span><span class="chip l7">address · data</span></div>
+      <div class="hex-wrap"><div class="hex" id="trojan-hex"></div><div class="hex-info" id="trojan-info"><span class="muted">← hover a byte</span></div></div>
+    </div>
+  </div>
+  <p><b>"Looks like nothing" is a fingerprint too.</b> A 2023 study (Wu et al., ②) found that the Great Firewall blocks a TCP flow when its first
+    packet passes <i>none</i> of five "this looks normal" tests: Ex1 average set bits per byte ≤ 3.4 or ≥ 4.6 · Ex2 first 6 bytes printable · Ex3 more
+    than half printable · Ex4 more than 20 printable in a row · Ex5 starts like TLS or HTTP. We applied those five published rules to our captures
+    (a few lines of Python in ④; this is <b>our calculation</b>, not the GFW):</p>
+  <table class="cmp">
+    <thead><tr><th>first packet</th><th>bits set per byte</th><th>printable</th><th>longest printable run</th><th>passes</th><th>verdict under those rules</th></tr></thead>
+    <tr><td data-h="packet">Shadowsocks</td><td data-h="bits">4.11</td><td data-h="printable">32 %</td><td data-h="run">5</td><td data-h="passes">none</td><td data-h="verdict" class="bad">blocked</td></tr>
+    <tr><td data-h="packet">VMess</td><td data-h="bits">4.00</td><td data-h="printable">35 %</td><td data-h="run">4</td><td data-h="passes">none</td><td data-h="verdict" class="bad">blocked</td></tr>
+    <tr><td data-h="packet">VLESS, bare</td><td data-h="bits">3.53</td><td data-h="printable">78 %</td><td data-h="run">29</td><td data-h="passes">Ex3, Ex4</td><td data-h="verdict" class="mid">allowed (but readable!)</td></tr>
+    <tr><td data-h="packet">Trojan, bare</td><td data-h="bits">3.45</td><td data-h="printable">88 %</td><td data-h="run">56</td><td data-h="passes">Ex2, Ex3, Ex4</td><td data-h="verdict" class="mid">allowed (but readable!)</td></tr>
+    <tr><td data-h="packet">Chrome 156 ClientHello</td><td data-h="bits">3.50</td><td data-h="printable">34 %</td><td data-h="run">12</td><td data-h="passes">Ex5 (TLS)</td><td data-h="verdict" class="ok">allowed</td></tr>
+  </table>
+  <div class="censor-view">Shadowsocks and VMess: a first packet of pure noise, about 4 bits set per byte, no readable text, no known header. Under
+    the published rules, that alone is enough. Bare VLESS/Trojan: the UUID, the password hash and the destination, in plain sight. Wrapped in TLS:
+    a normal-looking ClientHello, which is why the family moved to TLS.</div>
+
+  <h3 id="probing">3 · Active probing, fallback, and REALITY's borrowed handshake</h3>
+  <p>Once the protocol hides inside TLS, the censor's next move is to <b>knock on the server's door</b> (L41, L46). A TLS server that only speaks
+    "proxy" gives itself away: in ④ our VLESS+TLS port, sent an ordinary <code>GET /</code>, said nothing and hung up after 17 ms. Trojan's answer
+    was the <a href="08-tiny-tunnel.html#fallback">fallback</a> (L51): wrong password → hand the connection to a normal web server. But the fallback
+    site is <i>yours</i>: your domain, your certificate, your IP. REALITY removes even that. Press <b>Next</b>: first an authorised client, then three <b>cases</b> where the censor
+    knocks on the same door (numbers from the captures in ④):</p>
+  <div id="reality-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: the loopback lab in ④ (Xray 26.11.9, Chrome 156, <code>tshark</code> 4.6.9,
+    <code>openssl s_client</code> 3.5.9, 2026-11-17): the JA4 table in §4, the 1,892-byte flight in §5, the +17 B per record in §6 and the probe
+    outputs in Tool tour 4. One lab on one machine; real sites and real censors differ.</p>
+
+  <h3 id="hello-hex">4 · Side by side: a real Chrome ClientHello vs Xray's REALITY client</h3>
+  <p>To be believable, a REALITY client must also <i>sound</i> like a browser (L44's handwriting). Xray uses uTLS with a "chrome" fingerprint. Below
+    are the first 110 bytes of two ClientHellos captured in ④ to the same name, <code>www.lab.test</code>: left, Google Chrome 156 itself; right,
+    Xray 26.11.9's REALITY client. Both are 2,011-byte records.</p>
+  <div class="side">
+    <div>
+      <p><b>Chrome 156.0.8078.79</b> (frame 16)</p>
+      <div class="hex-legend"><span class="chip l4">record · handshake header</span><span class="chip l3">random</span><span class="chip censor">session id</span><span class="chip l7">cipher suites</span></div>
+      <div class="hex-wrap"><div class="hex" id="chrome-hex"></div><div class="hex-info" id="chrome-info"><span class="muted">← hover a byte</span></div></div>
+    </div>
+    <div>
+      <p><b>Xray REALITY client, fingerprint "chrome"</b> (frame 78)</p>
+      <div class="hex-legend"><span class="chip l4">record · handshake header</span><span class="chip l3">random</span><span class="chip censor">session id = hidden auth</span><span class="chip l7">cipher suites</span></div>
+      <div class="hex-wrap"><div class="hex" id="reality-hex"></div><div class="hex-info" id="reality-info"><span class="muted">← hover a byte</span></div></div>
+    </div>
+  </div>
+  <p>Byte for byte they have the same structure: the same header, a 32-byte random, a 32-byte session id, the same 16 cipher suites (after a random
+    GREASE value, <code>1a1a</code> vs <code>fafa</code>), and 19 extensions with the same lengths, in a different shuffled order (Chrome shuffles on
+    every connection: its own two connections had two different JA3 hashes). The one difference you cannot see: in REALITY's hello, the session id
+    is not random. It is <b>encrypted data</b> (a version, a timestamp and the short ID) that only the server, holding the private key, can open.</p>
+  <table class="cmp">
+    <thead><tr><th>client (captured here)</th><th>record</th><th>JA4</th><th>key share</th></tr></thead>
+    <tr><td data-h="client">Chrome 156 (2 connections)</td><td data-h="record">2,011 / 1,915 B</td><td data-h="JA4"><code>t13d1517h2_8daaf6152771_cb7bf5808d99</code></td><td data-h="key share">X25519MLKEM768 (1,216 B) + X25519</td></tr>
+    <tr><td data-h="client">Xray 26.11.9, uTLS "chrome"</td><td data-h="record">2,011 B</td><td data-h="JA4" class="ok"><code>t13d1517h2_8daaf6152771_cb7bf5808d99</code> (same)</td><td data-h="key share">X25519MLKEM768 + X25519</td></tr>
+    <tr><td data-h="client">sing-box 1.14.4, uTLS "chrome"</td><td data-h="record">591 B</td><td data-h="JA4" class="bad"><code>t13d1516h2_8daaf6152771_d8a2da3f94cd</code> (differs)</td><td data-h="key share">X25519 only (32 B)</td></tr>
+    <tr><td data-h="client">curl 8.15 (OpenSSL)</td><td data-h="record">1,571 B</td><td data-h="JA4"><code>t13d3513h2_bfa337485184_8d7351bd871b</code></td><td data-h="key share">X25519MLKEM768 + X25519</td></tr>
+    <tr><td data-h="client">openssl s_client 3.5.9</td><td data-h="record">1,553 B</td><td data-h="JA4"><code>t13d351200_bfa337485184_a141b6f9fa1c</code></td><td data-h="key share">X25519MLKEM768 + X25519</td></tr>
+  </table>
+  <div class="censor-view">today, on this machine, Xray's "chrome" hello has exactly Chrome 156's JA4. sing-box 1.14.4's "chrome" hello is an
+    older Chrome: no post-quantum key share, 16 extensions instead of 17, a 591-byte hello where Chrome 156 sends about 2 KB. A censor that knows
+    "Chrome 156 always sends ML-KEM" can tell them apart. Fingerprints age: every browser update reopens the gap.</div>
+
+  <h3 id="borrow">5 · Proof of the borrowing: two ServerHellos, one source</h3>
+  <p>In ④ we captured the REALITY server talking to its target <i>during a real user's connection</i>. What we saw:</p>
+  <ol>
+    <li>The client's ClientHello (random <code>22 29 62 32…</code>) arrived at the REALITY port, and the server sent that <b>same hello</b> (same
+      random, same JA3) on to the real site <code>www.lab.test</code>, even though this client was authorised.</li>
+    <li>The real site answered with a 1,892-byte flight: records of <b>1,210 · 1 · 38 · 448 · 96 · 69</b> bytes, random <code>64 2c 4b 09…</code>.</li>
+    <li>The REALITY server sent the client a flight of <b>exactly 1,892 bytes</b>, the <b>same six record sizes</b>, the <b>same random</b>. Comparing
+      the two byte by byte: the first 95 bytes are identical; <b>1,769 of 1,892 differ</b>, starting at offset 95, where the key-share bytes begin.
+      The server kept the real site's shape and put in its own key and its own (encrypted) certificate.</li>
+    <li>Then it closed its connection to the real site and carried on with the client alone.</li>
+  </ol>
+  <div class="censor-view">a ServerHello and encrypted handshake with the real site's sizes. What the censor can't see is the certificate inside
+    (TLS 1.3 encrypts it). What it can still see: this flow went to <i>your server's IP</i>, not the real site's.</div>
+
+  <h3 id="tls-in-tls">6 · TLS-in-TLS: the shape that shows through</h3>
+  <p>Your browser opens its <b>own</b> TLS connection to the website; the proxy carries those bytes inside <b>its</b> TLS connection. Encryption
+    hides the bytes but not the <b>sizes</b>: each inner record becomes one outer record, 17 bytes bigger (TLS 1.3 adds a 16-byte tag and a 1-byte
+    type). So the inner handshake (a big ClientHello, a big server flight, a small Finished) is visible again, right after the outer one.
+    These bars are the TLS record sizes captured in ④ while <code>curl</code> downloaded the same 256 KiB file over HTTPS; <span class="chip l3">blue</span>
+    = client → server, <span class="chip l7">orange</span> = server → client, dashed = a handshake record in the clear.</p>
+  <div class="widget" id="rec-widget">
+    <div class="controls" role="group" aria-label="Bar scale">
+      <button type="button" data-scale="log" aria-pressed="true">Log scale (see the small ones)</button>
+      <button type="button" data-scale="linear" aria-pressed="false">Linear scale</button>
+    </div>
+    <div id="rec-rows"></div>
+    <p class="readout" id="rec-readout">Tap a row to read it.</p>
+  </div>
+  <p>What the rows say, in numbers from the capture:</p>
+  <ul>
+    <li><b>Direct</b>: curl's own TLS. Client hello 1,574; server flight 1,210 + 1 + 38 + 454 + 97 + 69; client Finished 69; the request 108; then
+      full 16,401-byte records (16,384 + 17).</li>
+    <li><b>VLESS + TLS</b>: after the outer handshake, the client sends 1,203 + 448 = 1,651 bytes: two records holding curl's 1,579-byte hello plus
+      the 38-byte VLESS header. The server sends 1,203 + 731. The client sends 97 (= inner 6 + 74 + 17: the inner Finished) and 130 (= the inner
+      113-byte request + 17). Data comes as <b>8,209-byte</b> records (8,192 + 17: Xray's buffer size), which is not what a normal web server sends.</li>
+    <li><b>REALITY, no flow</b>: the same shape as VLESS + TLS (1,203 + 448, 1,203 + 732, 97, 130…). REALITY changes the outer handshake, not this.</li>
+    <li><b>VLESS + Vision</b> and <b>REALITY + Vision</b>: the inner handshake records are <b>padded</b> (1,203 + 687, 1,203 + 854, 1,033, 1,040,
+      1,120…; random, different every run). After that, the wire carries <b>the inner records themselves</b>: 266, 222, 16,401… exactly the numbers
+      of the direct row. Vision stopped encrypting a second time and copies the already-encrypted inner TLS straight through.</li>
+  </ul>
+  <div class="censor-view">without Vision: a second handshake's sizes right after the first, then 8,209-byte records. With Vision: padded
+    records at the start, then what looks like an ordinary HTTPS download. Researchers (USENIX Security 2024, ②) showed that classifiers on these
+    sizes and timings find encapsulated TLS handshakes, and that random padding alone has inherent limits.</div>
+
+  <h3 id="transports">7 · Transports: what carries the proxy protocol</h3>
+  <p>VLESS, VMess or Trojan say <i>what</i> to send; the <b>transport</b> decides <i>how it travels</i>. We ran only raw TCP here; the others are
+    described as concepts.</p>
+  <table class="cmp">
+    <thead><tr><th>transport</th><th>idea</th><th>why it exists</th><th>what a censor still sees</th></tr></thead>
+    <tr><td data-h="transport">TCP (raw)</td><td data-h="idea">one TCP connection, proxy bytes straight in (inside TLS or REALITY)</td><td data-h="why">simplest, fastest; what Vision and REALITY are built for</td><td data-h="sees">the server's IP is the destination; one long flow</td></tr>
+    <tr><td data-h="transport">WebSocket</td><td data-h="idea">an HTTP request with <code>Upgrade: websocket</code> (RFC 6455), then framed bytes both ways</td><td data-h="why">passes through CDNs and HTTP reverse proxies</td><td data-h="sees">inside TLS: nothing; the upgrade is encrypted. Volume and timing; CDNs may ban proxy use of WS</td></tr>
+    <tr><td data-h="transport">gRPC</td><td data-h="idea">HTTP/2 streams carrying the proxy bytes as gRPC messages</td><td data-h="why">HTTP/2 through CDNs that support gRPC; multiplexing</td><td data-h="sees">HTTP/2 (ALPN <code>h2</code>), long-lived streams</td></tr>
+    <tr><td data-h="transport">XHTTP (was SplitHTTP)</td><td data-h="idea">download on one long HTTP response, upload as many separate HTTP requests</td><td data-h="why">works through CDNs and proxies that only do plain HTTP request/response (no WS, no gRPC)</td><td data-h="sees">many requests to one site; asymmetric timing</td></tr>
+    <tr><td data-h="transport">QUIC / Hysteria</td><td data-h="idea">UDP, QUIC (RFC 9000); Hysteria 2 runs its own protocol inside HTTP/3 with an aggressive congestion control ("Brutal")</td><td data-h="why">fast on lossy links, no TCP-over-TCP</td><td data-h="sees">UDP/443 at high rate. Where UDP/443 gets no replies (L48 measured that on a home line in Iran) it simply doesn't work</td></tr>
+  </table>
+  <div class="censor-view">a transport changes the <i>outer</i> wrapping (raw TLS, HTTP upgrade, HTTP/2, HTTP requests, QUIC). The thing inside
+    (your traffic's volume and rhythm) and the endpoint (an IP or a CDN) stay.</div>
+
+  <h3 id="impl">8 · Xray-core vs sing-box: two engines, same protocols</h3>
+  <p>A protocol is a byte format; an <b>implementation</b> is a program that speaks it. Both of these are Go programs with inbounds and outbounds in
+    a JSON config.</p>
+  <table class="cmp">
+    <thead><tr><th></th><th>Xray-core</th><th>sing-box</th></tr></thead>
+    <tr><td data-h="">origin</td><td data-h="Xray">fork of V2Ray (Nov 2020), by the authors of VLESS, XTLS, Vision and REALITY</td><td data-h="sing-box">SagerNet project, first release 2022: "the universal proxy platform"</td></tr>
+    <tr><td data-h="">protocols</td><td data-h="Xray">VLESS (with Vision, REALITY, newer "VLESS Encryption"), VMess, Trojan, Shadowsocks, SOCKS, HTTP, WireGuard…; transports TCP, WS, gRPC, XHTTP…</td><td data-h="sing-box">the same family plus Hysteria 2, TUIC, ShadowTLS, AnyTLS, Naive, WireGuard…</td></tr>
+    <tr><td data-h="">typical role</td><td data-h="Xray">servers and many clients; the reference for VLESS/REALITY</td><td data-h="sing-box">clients on phones and desktops (TUN mode), also servers</td></tr>
+    <tr><td data-h="">measured here</td><td data-h="Xray">26.11.9 (Go 1.27.3); sha256 checked against the release's <code>.dgst</code> file</td><td data-h="sing-box">1.14.4 (Go 1.26.10); no checksum file found at the release URL we tried</td></tr>
+  </table>
+  <p>Two real things we hit. <b>Xray 26.11.9 warns against its own old protocols</b> when you start them:</p>
+  <div class="term">
+    <pre class="out">[Warning] common/errors: The feature VMess (with no Forward Secrecy, etc.) is deprecated, not recommended for using and might be removed. Please migrate to VLESS Encryption as soon as possible.
+[Warning] common/errors: The feature Trojan (with no Flow, etc.) is deprecated, not recommended for using and might be removed. Please migrate to VLESS with Flow &amp; Seed as soon as possible.
+[Warning] common/errors: The feature Shadowsocks (with no Forward Secrecy, etc.) is deprecated, not recommended for using and might be removed. Please migrate to VLESS Encryption as soon as possible.</pre>
+  </div>
+  <p>And <b>interoperability is not guaranteed</b>: sing-box 1.14.4 as a REALITY client against the Xray 26.11.9 server was rejected
+    (<code>REALITY: processed invalid connection … authentication failed or validation criteria not met</code>). We didn't investigate why (version
+    differences are the likely suspect). What happened next is the point of REALITY: the server treated it as a stranger, sent it to the real
+    site, and sing-box complained about the real site's certificate (<code>x509: certificate signed by unknown authority</code>).</p>
+
+  <h3 id="scorecard">9 · The leak scorecard</h3>
+  <p>What each design still shows to a censor that only watches and probes. ✔ = hidden, ✗ = visible, ~ = partly. Rows marked "measured" were run
+    in ④; the others follow from the protocol and the sources in ②.</p>
+  <table class="cmp">
+    <thead><tr><th>design</th><th>destination / content</th><th>first-packet shape</th><th>answers a probe</th><th>TLS-in-TLS sizes</th><th>client JA4</th><th>server IP / name</th><th>volume, timing</th></tr></thead>
+    <tr><td data-h="design">SOCKS5 / CONNECT</td><td data-h="destination" class="bad">✗ readable</td><td data-h="shape" class="bad">✗ <code>05 01 00</code> / <code>CONNECT</code></td><td data-h="probe" class="bad">✗ any client works</td><td data-h="TLS-in-TLS" class="bad">✗</td><td data-h="JA4">–</td><td data-h="IP" class="bad">✗</td><td data-h="volume" class="bad">✗</td></tr>
+    <tr><td data-h="design">Shadowsocks (measured)</td><td data-h="destination" class="ok">✔</td><td data-h="shape" class="bad">✗ pure noise (fails all 5 exemptions)</td><td data-h="probe" class="mid">~ replay probes (2020 paper)</td><td data-h="TLS-in-TLS" class="mid">~ inner TLS sizes show</td><td data-h="JA4">– (no TLS)</td><td data-h="IP" class="bad">✗</td><td data-h="volume" class="bad">✗</td></tr>
+    <tr><td data-h="design">VMess (measured)</td><td data-h="destination" class="ok">✔</td><td data-h="shape" class="bad">✗ pure noise</td><td data-h="probe" class="mid">~</td><td data-h="TLS-in-TLS" class="mid">~</td><td data-h="JA4">– (or TLS outside)</td><td data-h="IP" class="bad">✗</td><td data-h="volume" class="bad">✗</td></tr>
+    <tr><td data-h="design">Trojan (measured)</td><td data-h="destination" class="ok">✔ inside TLS</td><td data-h="shape" class="ok">✔ a TLS hello</td><td data-h="probe" class="mid">~ fallback site, but your own name/cert; our h2 probe broke it</td><td data-h="TLS-in-TLS" class="bad">✗</td><td data-h="JA4" class="mid">~ depends on client</td><td data-h="IP" class="bad">✗</td><td data-h="volume" class="bad">✗</td></tr>
+    <tr><td data-h="design">VLESS + TLS (measured)</td><td data-h="destination" class="ok">✔ inside TLS</td><td data-h="shape" class="ok">✔</td><td data-h="probe" class="bad">✗ hangs up (17 ms) unless a fallback is set</td><td data-h="TLS-in-TLS" class="bad">✗ 1,203+448, 97, 130, 8,209</td><td data-h="JA4" class="mid">~ uTLS</td><td data-h="IP" class="bad">✗ own name + cert</td><td data-h="volume" class="bad">✗</td></tr>
+    <tr><td data-h="design">VLESS + REALITY (measured)</td><td data-h="destination" class="ok">✔</td><td data-h="shape" class="ok">✔ = Chrome's JA4 (Xray)</td><td data-h="probe" class="ok">✔ real site's cert; ~ FIN instead of RST (lab)</td><td data-h="TLS-in-TLS" class="bad">✗ same as VLESS+TLS</td><td data-h="JA4" class="mid">~ only as good as uTLS</td><td data-h="IP" class="bad">✗ SNI of site A on IP of server B</td><td data-h="volume" class="bad">✗</td></tr>
+    <tr><td data-h="design">REALITY + Vision (measured)</td><td data-h="destination" class="ok">✔</td><td data-h="shape" class="ok">✔</td><td data-h="probe" class="ok">✔</td><td data-h="TLS-in-TLS" class="mid">~ padded, then inner records raw</td><td data-h="JA4" class="mid">~</td><td data-h="IP" class="bad">✗</td><td data-h="volume" class="bad">✗</td></tr>
+    <tr><td data-h="design">Hysteria 2 (not run)</td><td data-h="destination" class="ok">✔</td><td data-h="shape" class="mid">~ QUIC/HTTP/3</td><td data-h="probe" class="mid">~ looks like an HTTP/3 site without auth</td><td data-h="TLS-in-TLS" class="mid">~</td><td data-h="JA4" class="mid">~ QUIC hello</td><td data-h="IP" class="bad">✗</td><td data-h="volume" class="bad">✗ UDP at high rate</td></tr>
+  </table>
+  <div class="censor-view">the last three columns are red in every row. No proxy protocol hides <b>where</b> your bytes go (an IP that suddenly
+    carries one user's whole day), <b>how much</b> (gigabytes to one "website") or <b>when</b>. Those are what reports from Iran point at (②).</div>
+
+  <h3 id="hook">🧠 Memory hook: a borrowed passport on your own body</h3>
+  <div class="memory-hook">
+    <strong>REALITY borrows the passport (the handshake and certificate). It can't borrow the body: the address it lives at, the way it walks
+      (sizes, timing), its voice (JA4) or how much it eats (volume).</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 360 300" role="img" aria-label="A border guard looks at a traveller. Earlier travellers: one shouting the destination (SOCKS), one wrapped in a featureless black cloak (Shadowsocks, VMess: noise stands out), one in a costume with a homemade ID that leads to its own small shop (Trojan fallback). The last traveller holds a famous person's real passport (REALITY), but the guard notices four things the passport can't change: the house the traveller walks back to (IP), the walk (packet sizes and timing), the voice (JA4), and the huge shopping bags (traffic volume).">
+        <g font-size="13" fill="#e6edf3">
+          <text x="8" y="34" font-size="26">📣</text><text x="48" y="22" font-weight="700" fill="#58a6ff">SOCKS / CONNECT</text><text x="48" y="40" font-size="12">shouts "take me to X"</text>
+          <text x="8" y="88" font-size="26">🥷</text><text x="48" y="76" font-weight="700" fill="#b083f0">Shadowsocks / VMess</text><text x="48" y="94" font-size="12">a black cloak: hidden, but nobody dresses like that</text>
+          <text x="8" y="142" font-size="26">🎭</text><text x="48" y="130" font-weight="700" fill="#f0883e">Trojan / VLESS+TLS</text><text x="48" y="148" font-size="12">a costume; the fallback shop is its own</text>
+          <text x="8" y="196" font-size="26">🛂</text><text x="48" y="184" font-weight="700" fill="#f85149">REALITY</text><text x="48" y="202" font-size="12">a famous site's real passport, shown to anyone who asks</text>
+          <text x="8" y="252" font-size="22">🏠🚶🗣️🛍️</text><text x="120" y="240" font-weight="700" fill="#d29922">what still gives it away</text><text x="120" y="258" font-size="12">home address · walk · voice · shopping bags</text>
+          <text x="120" y="276" font-size="12">= IP · sizes/timing · JA4 · volume</text>
+        </g>
+      </svg>
+      <ul>
+        <li><b>Shouting</b> = plain proxies: the destination is readable</li>
+        <li><b>Black cloak</b> = fully encrypted: no content, but "noise" is a shape</li>
+        <li><b>Costume + own shop</b> = TLS + fallback: fine until the guard checks the shop</li>
+        <li><b>Borrowed passport</b> = REALITY: the prober meets the real site</li>
+        <li><b>The body</b> = what no protocol borrows: IP reputation, packet sizes and timing (TLS-in-TLS), the client's JA4, traffic volume</li>
+        <li>And a borrowed passport is <b>not anonymity</b>: your server still knows who you are and where you go (Tor is built for that)</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ ② WHY ═══════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">each design answers a censor's move</span></h2>
+
+  <div class="card origin l7" id="why-socks">
+    <h3>📖 SOCKS5 and HTTP CONNECT <span class="year">1996 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Programs inside a company firewall needed a standard way to ask one gateway machine to open connections outside for them.</dd>
+      <dt>🔧 Fix</dt><dd>SOCKS version 5, RFC 1928 (March 1996), with username/password login in RFC 1929. HTTP's <code>CONNECT</code> method, described in
+        RFC 2817 (May 2000) and today in RFC 9110 §9.3.6 (2022): "The CONNECT method requests that the recipient establish a tunnel to the destination
+        origin server". Both are byte-by-byte in <a href="08-tiny-tunnel.html#socks">L51</a>.</dd>
+      <dt>🌍 Used today</dt><dd>Every proxy client in this lesson offers a local SOCKS or HTTP port to your browser; <code>ssh -D</code> is a SOCKS proxy; corporate web proxies use CONNECT for HTTPS.</dd>
+      <dt>🚫 NOT for</dt><dd>Crossing a censor. The request names the destination in clear text, and there is no encryption. Used on the open path they
+        are blocked by the same DNS/SNI/IP lists as the site itself. They stay useful only on the <i>local</i> hop (browser → your own client).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1928">RFC 1928</a> · <a href="https://www.rfc-editor.org/rfc/rfc1929">RFC 1929</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2817">RFC 2817</a> · <a href="https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6">RFC 9110 §9.3.6</a></p>
+  </div>
+
+  <div class="card origin secret" id="why-ss">
+    <h3>📖 Shadowsocks <span class="year">2012 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>By 2012 China's firewall recognised SSH tunnels and VPN handshakes. People needed a tunnel with no recognisable handshake.</dd>
+      <dt>🔧 Fix</dt><dd>clowwindy's Shadowsocks (first commit 20 April 2012): "a secure split proxy loosely based on SOCKS5". The SOCKS-style address and
+        the data are encrypted with a shared password from the first byte. The AEAD version (SIP004, January 2017) starts each stream "with a randomly
+        generated salt… followed by any number of encrypted chunks"; "Shadowsocks 2022" (SIP022, May 2022) adds replay protection and stronger keys.</dd>
+      <dt>🌍 Used today</dt><dd>Many clients and servers (shadowsocks-rust, Outline, Xray, sing-box); often as one option among many.</dd>
+      <dt>🚫 NOT for</dt><dd>Looking normal. Random bytes from byte 1 are unusual. The GFW replayed recorded Shadowsocks connections at servers to see how
+        they react (IMC 2020: 51,837 probes from 12,300 Chinese IPs; "The shortest delay we observed was 0.28 seconds and the longest was 570 hours"),
+        and from November 2021 blocked "fully encrypted" first packets outright by the entropy and printability rules shown in ① (USENIX Security 2023,
+        estimated collateral damage about 0.6 % of normal traffic). Xray 26.11.9 marks it deprecated (④).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/shadowsocks/shadowsocks">shadowsocks/shadowsocks (first commit)</a> · <a href="https://shadowsocks.org/doc/aead.html">AEAD ciphers</a> ·
+      <a href="https://github.com/shadowsocks/shadowsocks-org/issues/30">SIP004</a> · <a href="https://github.com/shadowsocks/shadowsocks-org/issues/196">SIP022</a> ·
+      <a href="https://gfw.report/publications/imc20/en/">How China Detects and Blocks Shadowsocks (IMC 2020)</a> ·
+      <a href="https://www.usenix.org/conference/usenixsecurity23/presentation/wu-mingshi">How the GFW Detects and Blocks Fully Encrypted Traffic (USENIX Security 2023)</a></p>
+  </div>
+
+  <div class="card origin secret" id="why-vmess">
+    <h3>📖 VMess and V2Ray <span class="year">2015 → 2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Shadowsocks was a single protocol. People wanted a platform with users, routing rules and several protocols and transports, so
+        a block of one could be answered by switching another.</dd>
+      <dt>🔧 Fix</dt><dd>Project V / V2Ray (repository created September 2015) with its own protocol, VMess: the user's UUID authenticates, and the header
+        and data are encrypted by VMess itself. Its header format was reworked as "VMessAEAD" in 2020 (v4.24.2: "VMess's new header format experiment
+        begins"); the docs now say "MD5 authentication is deprecated. Please use AEAD authentication."</dd>
+      <dt>🌍 Used today</dt><dd>Older setups and share links (<code>vmess://</code>); V2Ray (v2fly), Xray and sing-box still speak it.</dd>
+      <dt>🚫 NOT for</dt><dd>The same as Shadowsocks: a fully encrypted first packet (ours: 4.00 bits per byte, 35 % printable) is a shape, and its own
+        crypto was a maintenance burden. Xray now says "with no Forward Secrecy… deprecated".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/v2ray/v2ray-core">v2ray/v2ray-core</a> · <a href="https://www.v2fly.org/en_US/developer/protocols/vmess.html">v2fly: VMess protocol</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-trojan">
+    <h3>📖 Trojan <span class="year">2017 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>If "random" is suspicious and "unknown TLS server" is probe-able, the safest disguise is to <i>be</i> an HTTPS server.</dd>
+      <dt>🔧 Fix</dt><dd>trojan-gfw (v0.1.0, 22 October 2017), "An unidentifiable mechanism that helps you bypass GFW": real TLS with a real certificate;
+        inside, <code>hex(SHA224(password))</code> (56 bytes), CRLF, a SOCKS-like request, CRLF, the payload. Anything else is passed to a normal web
+        server ("by default it is 127.0.0.1:80"). L51's lab 06 builds exactly this.</dd>
+      <dt>🌍 Used today</dt><dd>trojan-go and Trojan inbounds in Xray and sing-box.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding the server itself: its domain, certificate and IP are yours, and a prober meets <i>your</i> decoy. The decoy must
+        also behave like the TLS front: in ④ Xray offered HTTP/2, our decoy only spoke HTTP/1.0, and <code>curl</code> failed with
+        <code>expected SETTINGS frame</code> (a mismatch a prober could notice). TLS-in-TLS sizes show. Xray 26.11.9 marks Trojan "(with no Flow)" deprecated.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://trojan-gfw.github.io/trojan/protocol">Trojan protocol</a> · <a href="https://github.com/trojan-gfw/trojan/releases/tag/v0.1.0">trojan v0.1.0</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-vless">
+    <h3>📖 VLESS, XTLS and Xray <span class="year">2020 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Inside TLS, VMess's own encryption is a second, wasted layer. A protocol that trusts the outer TLS can be lighter and faster.</dd>
+      <dt>🔧 Fix</dt><dd>RPRX proposed VLESS in V2Ray in June 2020 (issues #2526, #2583): a "stateless, lightweight transport protocol": version, UUID,
+        addons, command, port, address type, address, data, with <code>encryption</code> "none". XTLS (2020) avoided encrypting already-encrypted inner TLS
+        twice. After a dispute over XTLS in V2Ray (a v2fly pull request "Remove xtls", November 2020), Xray-core was created (repository 9 November
+        2020, v1.0.0 25 November 2020).</dd>
+      <dt>🌍 Used today</dt><dd>VLESS is the base of most Iranian and Chinese setups reported in 2024–2026, almost always with REALITY or TLS outside.</dd>
+      <dt>🚫 NOT for</dt><dd>Running without an outer layer: ① shows the UUID and destination readable. Newer Xray versions add an optional "VLESS
+        Encryption" (<code>xray help</code>: "Generate decryption/encryption json pair (VLESS Encryption)"); we didn't test it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/v2ray/v2ray-core/issues/2526">v2ray-core #2526</a> · <a href="https://github.com/v2ray/v2ray-core/issues/2583">#2583 VLESS ALPHA</a> ·
+      <a href="https://xtls.github.io/en/development/protocols/vless.html">VLESS protocol (Xray docs)</a> · <a href="https://github.com/v2fly/v2ray-core/issues/431">v2fly #431</a> ·
+      <a href="https://github.com/XTLS/Xray-core/releases/tag/v1.0.0">Xray v1.0.0</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-vision">
+    <h3>📖 XTLS-Vision <span class="year">2022 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>TLS-in-TLS: the outer encryption is strong, but censors can use the packet lengths "to identify these 5 packets… the key to
+        TLS in TLS detection" (RPRX's design post, October 2022).</dd>
+      <dt>🔧 Fix</dt><dd>Vision (flow <code>xtls-rprx-vision</code>, Xray v1.7.0, 26 December 2022) pads the short inner-handshake records to random sizes,
+        then, once the inner TLS 1.3 traffic is encrypted, "simply copy" it without a second encryption layer. ① shows both halves in real numbers.</dd>
+      <dt>🌍 Used today</dt><dd>The usual partner of REALITY ("VLESS + Vision + REALITY").</dd>
+      <dt>🚫 NOT for</dt><dd>Inner traffic that isn't TLS 1.3 (then there's nothing to copy straight through). And padding doesn't remove timing or
+        the round-trip rhythm; the 2024 paper calls padding-only defences "inherently limited".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/XTLS/Xray-core/discussions/1295">Vision design post (#1295)</a> · <a href="https://github.com/XTLS/Xray-core/releases/tag/v1.7.0">Xray v1.7.0</a> ·
+      <a href="https://www.usenix.org/conference/usenixsecurity24/presentation/xue-fingerprinting">Xue et al., USENIX Security 2024</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-reality">
+    <h3>📖 REALITY <span class="year">2023 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>TLS proxies need a domain and certificate of their own, and the server's TLS behaviour is its own: a fingerprint and a
+        probe target.</dd>
+      <dt>🔧 Fix</dt><dd>REALITY (Xray v1.8.0, 9 March 2023): "replacing TLS with REALITY can eliminate server-side TLS fingerprint features". The client
+        hides an encrypted authentication in the ClientHello's session id (key from X25519 between the client's key share and the server's key; per
+        the code). Rejected hellos are forwarded: "traffic is redirected to the target site". Accepted clients get a temporary certificate the client can
+        check with the shared key. The README asks for targets that "support TLSv1.3 and H2"; the client uses uTLS. <code>dest</code> was renamed
+        <code>target</code> in v24.10.31. In ④ the bench's <code>ncat</code> web server did <i>not</i> work as a target (Xray logged "handshake did not
+        complete successfully"); a Python/OpenSSL server did.</dd>
+      <dt>🌍 Used today</dt><dd>Widely reported in Iran, China and Russia as the main working protocol in 2023–2026 (community reports; conditions change daily).</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding traffic <b>volume or shape</b>, the server's <b>IP</b>, or the fact that a well-known name is being reached at an
+        address that doesn't belong to it. Reports: MCCI blocking REALITY "in a matter of hours and with low traffic" (#277, 2023); suspected detection
+        by server TLS behaviour (#438, 2024); detection by replaying the handshake (#576, 2026); Iranian VPS IPs restricted after tunnelling (#410, 2024).
+        And it is not anonymity: see Tor below.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/XTLS/REALITY">XTLS/REALITY README</a> · <a href="https://github.com/XTLS/Xray-core/releases/tag/v1.8.0">Xray v1.8.0</a> ·
+      <a href="https://github.com/XTLS/Xray-core/releases/tag/v24.10.31">v24.10.31</a> · reports: <a href="https://github.com/net4people/bbs/issues/277">net4people #277</a> ·
+      <a href="https://github.com/net4people/bbs/issues/410">#410</a> · <a href="https://github.com/net4people/bbs/issues/438">#438</a> · <a href="https://github.com/net4people/bbs/issues/576">#576</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-transports">
+    <h3>📖 Transports and sing-box <span class="year">2011 → 2024</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>When a server's IP is blocked, traffic can hide behind a CDN; but CDNs only forward web traffic (HTTP, WebSocket, sometimes
+        gRPC). And TCP suffers on lossy links.</dd>
+      <dt>🔧 Fix</dt><dd>WebSocket (RFC 6455, December 2011) and gRPC transports; Xray's SplitHTTP (v1.8.16, June 2024: a long-lived download plus many
+        upload requests, for CDNs without WS or gRPC), "officially upgraded" to XHTTP in v24.10.31. Hysteria (v0.0.1 April 2020; Hysteria 2 September
+        2023) runs over QUIC (RFC 9000, May 2021). sing-box (first release 1.0, September 2022) implements most of these in one client.</dd>
+      <dt>🌍 Used today</dt><dd>CDN-fronted setups (L50), mobile clients with sing-box TUN mode, Hysteria 2 where UDP works.</dd>
+      <dt>🚫 NOT for</dt><dd>Changing what's inside: volume and timing travel with every transport, and a CDN can ban proxy use. QUIC needs UDP/443,
+        which on a home line in Iran got no replies in L48.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6455">RFC 6455</a> · <a href="https://www.rfc-editor.org/rfc/rfc9000">RFC 9000</a> ·
+      <a href="https://github.com/XTLS/Xray-core/releases/tag/v1.8.16">Xray v1.8.16</a> · <a href="https://v2.hysteria.network/docs/developers/Protocol/">Hysteria 2 protocol</a> ·
+      <a href="https://sing-box.sagernet.org/">sing-box</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-tor">
+    <h3>📖 Not anonymity: the difference from Tor <span class="year">2004</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>People often assume "the censor can't see my traffic" means "nobody knows what I do". These protocols use <b>one</b> server.</dd>
+      <dt>🔧 Fix</dt><dd>Tor ("a circuit-based low-latency anonymous communication service", USENIX Security 2004) sends traffic through several relays so
+        that no single relay knows both who you are and where you go. A proxy server knows both: your IP and every destination.</dd>
+      <dt>🌍 Used today</dt><dd>Tor for anonymity (with its own bridges and pluggable transports for censorship); proxy protocols for speed and reachability.</dd>
+      <dt>🚫 NOT for</dt><dd>A VLESS/REALITY server is a single, trusted middleman. Whoever runs it (or seizes it) sees your traffic's metadata, and plain-HTTP
+        content. Choose a server operator the way you'd choose a bank.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.usenix.org/conference/13th-usenix-security-symposium/tor-second-generation-onion-router">Tor: The Second-Generation Onion Router (2004)</a></p>
+  </div>
+
+  <!-- ═══════════════════════════ ③ CHECK ═══════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">10 questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═══════════════════════════ ④ DO ═══════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">capture, compare, probe</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here ran <b>offline</b>: inside <code>unshare -rn</code> (a private network namespace whose only interface is loopback) or inside L42's
+    rootless bench, with lab names (<code>*.lab.test</code>), a throwaway lab CA, a throwaway UUID and key pair. No proxy was exposed to any network,
+    and nothing was sent to anyone else's machine. The only internet use was downloading the two release archives from GitHub. This part is
+    <b>observational</b>: we capture and compare what a censor would see; we don't tune anything to slip past one. No sudo was used. Output captured on
+    this machine on 2026-11-17 (Fedora 43, Linux 7.3.3, Xray 26.11.9, sing-box 1.14.4, Chrome 156.0.8078.79, OpenSSL 3.5.9, curl 8.15.0, tshark 4.6.9,
+    Python 3.14.10). The configuration files are not reproduced; where a setting matters, its name is given.
+  </div>
+
+  <h3 id="tool-get">🛠 Tool tour 1 · Get the binaries without installing anything</h3>
+  <p>Neither program is packaged by Fedora (<code>dnf list --available 'sing-box*' 'xray*'</code> said "No matching packages to list"). Both projects
+    publish ready-made Linux binaries on GitHub; GitHub answered from here. Put each archive in its <b>own empty folder</b> and check it before use:</p>
+  <div class="term">
+    <pre class="cmd">curl -sSI https://github.com/XTLS/Xray-core/releases/latest | grep -i location</pre>
+    <pre class="out">location: https://github.com/XTLS/Xray-core/releases/tag/v26.11.9</pre>
+    <pre class="cmd">mkdir -p ~/l53/dl/xray &amp;&amp; cd ~/l53/dl/xray
+curl -sSLO https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+curl -sSLO https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip.dgst
+grep SHA2-256 Xray-linux-64.zip.dgst; sha256sum Xray-linux-64.zip</pre>
+    <pre class="out">SHA2-256= <mark>b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82</mark>
+<mark>b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82</mark>  Xray-linux-64.zip</pre>
+    <pre class="cmd">mkdir -p ~/l53/bin/xray &amp;&amp; cd ~/l53/bin/xray &amp;&amp; unzip -q ~/l53/dl/xray/Xray-linux-64.zip &amp;&amp; ./xray version</pre>
+    <pre class="out">Xray 26.11.9 (Xray, Penetrates Everything.) 676eaf6 (go1.27.3 linux/amd64)
+A unified platform for anti-censorship.</pre>
+    <pre class="cmd">~/l53/bin/sing-box-1.14.4-linux-amd64/sing-box version</pre>
+    <pre class="out">sing-box version 1.14.4
+
+Environment: go1.26.10 linux/amd64
+Tags: with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_naive_outbound,with_usbip,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_purego
+Revision: c005f35300ce76427dc285481ec5695f5b179cd2
+CGO: disabled</pre>
+  </div>
+  <p class="muted">sing-box came from <code>…/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-linux-amd64.tar.gz</code>, unpacked with <code>tar xzf</code>. The
+    <code>.sha256sum</code> URL we tried answered "Not Found", so that archive was <b>not</b> checksum-verified (its sha256 was <code>699a1b51…4968</code>).</p>
+  <table class="parts">
+    <tr><td><code>curl -sSI …/releases/latest</code></td><td>ask for headers only (<code>-I</code>); GitHub redirects "latest" to the newest tag (<code>location:</code>)</td></tr>
+    <tr><td><code>curl -sSLO URL</code></td><td>silent but show errors (<code>-sS</code>), follow redirects (<code>-L</code>), save under the remote file name (<code>-O</code>)</td></tr>
+    <tr><td><code>.dgst</code> + <code>sha256sum</code></td><td>the release's published hashes vs the hash of what you got. Equal = not corrupted or swapped on the way</td></tr>
+    <tr><td><code>xray version</code></td><td>proves the binary runs here (a static Go program: no libraries needed)</td></tr>
+  </table>
+  <p>Two more <code>xray</code> subcommands make lab keys: <code>xray uuid</code> (a random user ID) and <code>xray x25519</code> (a REALITY key pair:
+    the server keeps the private key, the client gets the public one, printed as <code>Password (PublicKey)</code> in 26.x).</p>
+
+  <h3 id="tool-bytes">🛠 Tool tour 2 · Four protocols, no TLS: capture the first bytes</h3>
+  <p>The lab runs in one offline namespace. Inside it: a small web server (<code>python3 -m http.server 8080</code>) standing in for the target, an
+    Xray "server" with four inbounds (protocols <code>vless</code>, <code>vmess</code>, <code>trojan</code>, <code>shadowsocks</code>, no TLS) on ports
+    10001–10004, and an Xray "client" with four SOCKS inbounds (11001–11004), each routed to one of four matching outbounds. The script we ran:</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn ./run-plain.sh       # inside: ip link set lo up; tcpdump; web server; xray server; xray client; 4 × curl</pre>
+    <pre class="cmd"># the parts that matter, as run inside the namespace:
+tcpdump -i lo --immediate-mode -U -Z root -w plain.pcap 'tcp portrange 10001-10004' &amp;
+for p in 11001 11002 11003 11004; do printf '%s: ' $p; curl -s --max-time 5 --socks5-hostname 127.0.0.1:$p http://target.lab.test:8080/; done</pre>
+    <pre class="out">11001: hello from target.lab.test
+11002: hello from target.lab.test
+11003: hello from target.lab.test
+11004: hello from target.lab.test</pre>
+    <pre class="cmd">tshark -r plain.pcap -Y 'tcp.dstport==10001 &amp;&amp; tcp.len&gt;0' -T fields -e frame.number -e tcp.len -e tcp.payload | head -1</pre>
+    <pre class="out">4	122	<mark>00f8f02c3fe5d440feb8f9e644ff5d481f</mark>00011f9002<mark>0f7461726765742e6c61622e74657374</mark>474554202f20485454502f312e310d0a486f73743a…</pre>
+    <pre class="cmd">tshark -r plain.pcap -Y 'tcp.dstport==10003 &amp;&amp; tcp.len&gt;0' -T fields -e tcp.payload | head -1 | head -c 112 | xxd -r -p; echo
+python3 -c "import hashlib; print(hashlib.sha224(b'lab-password-123').hexdigest())"</pre>
+    <pre class="out"><mark>69ed86a36841e9d0a276969cd47a60ae205a2e1784b3647c0e9aa83d</mark>
+<mark>69ed86a36841e9d0a276969cd47a60ae205a2e1784b3647c0e9aa83d</mark></pre>
+  </div>
+  <p class="muted">The VLESS payload line is cut after the start of the HTTP request (it continues with the readable <code>Host:</code>, <code>User-Agent: curl/8.15.0</code>
+    and <code>Accept</code> lines).</p>
+  <table class="parts">
+    <tr><td><code>unshare -rn</code></td><td>a new user namespace mapped to you as root (<code>-r</code>) and a new network namespace (<code>-n</code>) with only a loopback interface: nothing can leave</td></tr>
+    <tr><td><code>tcpdump -i lo … -Z root -w F</code></td><td>record loopback; <code>-Z root</code> because tcpdump can't switch to its own user inside a user namespace (L52)</td></tr>
+    <tr><td><code>--socks5-hostname</code></td><td>curl hands the <i>name</i> to the SOCKS port (the proxy resolves it), so the name travels in the proxy header, as you see</td></tr>
+    <tr><td><code>-Y 'tcp.dstport==… &amp;&amp; tcp.len&gt;0'</code></td><td>packets to that server port that carry data (skip the SYN and pure ACKs)</td></tr>
+    <tr><td><code>-e tcp.payload</code></td><td>print the TCP payload as hex; <code>xxd -r -p</code> turns hex back into bytes</td></tr>
+  </table>
+  <p>The first run failed in an instructive way. Xray 26 <b>refuses by default to connect to private addresses</b> (here 127.0.0.1), to stop a proxy
+    being used to reach the server's own internal network:</p>
+  <div class="term">
+    <pre class="out">[Warning] [3373261644] proxy/freedom: <mark>target blocked by a finalrule</mark>: tcp:127.0.0.1:8080, blackholing connection for 56s</pre>
+  </div>
+  <p>The lab allowed its own loopback range with the <code>freedom</code> outbound's <code>finalRules</code> setting. The same start-up printed the
+    three deprecation warnings shown in ① §8.</p>
+  <p>The five "does it look normal?" rules from ① are a few lines of Python over those hex payloads (our script, run with <code>python3 fe_metrics.py
+    first-*.hex ch-16.hex</code>):</p>
+  <div class="term">
+    <pre class="out">first-10001.hex: 122 B, popcount/byte 3.53, printable 78%, longest printable run 29, exemptions: Ex3,Ex4
+first-10002.hex: 263 B, popcount/byte 4.00, printable 35%, longest printable run 4, exemptions: <mark class="leak">NONE -&gt; would be blocked</mark>
+first-10003.hex: 164 B, popcount/byte 3.45, printable 88%, longest printable run 56, exemptions: Ex2,Ex3,Ex4
+first-10004.hex: 187 B, popcount/byte 4.11, printable 32%, longest printable run 5, exemptions: <mark class="leak">NONE -&gt; would be blocked</mark>
+ch-16.hex: 2016 B, popcount/byte 3.50, printable 34%, longest printable run 12, exemptions: Ex5</pre>
+  </div>
+
+  <h3 id="tool-hello">🛠 Tool tour 3 · Real Chrome vs uTLS: capture four ClientHellos and read their JA4</h3>
+  <p>Same namespace, now with an HTTPS "famous site" <code>www.lab.test</code> on 127.0.0.2:443 (a lab certificate). Four clients connect to it by
+    name: headless Chrome, curl, <code>openssl s_client</code>, and Xray's REALITY client (to the REALITY port, which uses <code>www.lab.test</code>
+    as its target).</p>
+  <div class="term">
+    <pre class="cmd">google-chrome --headless=new --no-sandbox --disable-gpu --user-data-dir=./chrome-prof --no-first-run \
+  --host-resolver-rules="MAP www.lab.test 127.0.0.2" --ignore-certificate-errors --dump-dom https://www.lab.test/</pre>
+    <pre class="out">&lt;html&gt;&lt;head&gt;&lt;/head&gt;&lt;body&gt;&lt;h1&gt;www.lab.test: an ordinary, famous website&lt;/h1&gt;</pre>
+    <pre class="cmd">tshark -r hello.pcap -d tcp.port==20003,tls -Y 'tls.handshake.type==1' -T fields \
+  -e frame.number -e tcp.dstport -e tls.handshake.extensions_server_name -e tls.record.length -e tls.handshake.ja4 -e tls.handshake.ja3</pre>
+    <pre class="out">16	443	www.lab.test	2011	<mark>t13d1517h2_8daaf6152771_cb7bf5808d99</mark>	93cdee4db3894fccd671e20cc94646c8
+23	443	www.lab.test	1915	<mark>t13d1517h2_8daaf6152771_cb7bf5808d99</mark>	d179ed5ceaa8897f722727a150f57d84
+48	443	www.lab.test	1571	t13d3513h2_bfa337485184_8d7351bd871b	42cb4ba4c818da3ce6424cb212377c24
+62	443	www.lab.test	1553	t13d351200_bfa337485184_a141b6f9fa1c	79528b91a7d3b362447f5c890f9fb708
+78	20003	www.lab.test	2011	<mark>t13d1517h2_8daaf6152771_cb7bf5808d99</mark>	fad42deb88b630b6296f81659aa69b4d
+82	443	www.lab.test	2011	t13d1517h2_8daaf6152771_cb7bf5808d99	fad42deb88b630b6296f81659aa69b4d</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--headless=new --no-sandbox</code></td><td>Chrome without a window; the sandbox needs namespaces of its own, which aren't available inside ours</td></tr>
+    <tr><td><code>--host-resolver-rules="MAP …"</code></td><td>tell Chrome where <code>www.lab.test</code> is (there is no DNS in the namespace); the SNI still says <code>www.lab.test</code></td></tr>
+    <tr><td><code>--ignore-certificate-errors</code></td><td>Chrome doesn't know the lab CA. The ClientHello is sent before any certificate check, so it isn't affected</td></tr>
+    <tr><td><code>-d tcp.port==20003,tls</code></td><td>"decode as": treat port 20003 as TLS (tshark only guesses TLS on well-known ports)</td></tr>
+    <tr><td><code>tls.handshake.type==1</code></td><td>ClientHello messages only</td></tr>
+    <tr><td><code>tls.handshake.ja4</code>, <code>.ja3</code></td><td>tshark 4.6 computes both fingerprints itself (L44)</td></tr>
+  </table>
+  <p>Read it: frames 16 and 23 are Chrome's two connections (JA3 differs because Chrome shuffles its extensions; JA4 sorts them first, so it's the
+    same). 48 is curl, 62 openssl. <b>78</b> is the REALITY client: Chrome's JA4 exactly. <b>82</b> is the REALITY server passing that same hello on to
+    the real site (same JA3, and the same random, shown with <code>-e tls.handshake.random</code>):</p>
+  <div class="term">
+    <pre class="out">78	127.0.0.1 → 127.0.0.1:20003	ClientHello  random <mark>222962329536cf2cfcd7621b7ea20fa9cb4eba9edf7a143aa8bda1afe49b2300</mark>
+82	127.0.0.1 → 127.0.0.2:443	ClientHello  random <mark>222962329536cf2cfcd7621b7ea20fa9cb4eba9edf7a143aa8bda1afe49b2300</mark>
+84	127.0.0.2:443 → 127.0.0.1	ServerHello  random <mark class="leak">642c4b09da173be009c0a1fc2a3346e250e61ea56568f786751b74c8e7fc4c97</mark>
+86	127.0.0.1:20003 → 127.0.0.1	ServerHello  random <mark class="leak">642c4b09da173be009c0a1fc2a3346e250e61ea56568f786751b74c8e7fc4c97</mark></pre>
+  </div>
+  <p class="muted">Reformatted from <code>-T fields -e frame.number -e ip.src -e ip.dst -e tcp.srcport -e tcp.dstport -e tls.handshake.type -e tls.handshake.random</code>; the session id column is left out.</p>
+  <p>Comparing the TCP payloads of frames 84 and 86 byte by byte (a few lines of Python) gave: <code>1892 1892</code> bytes; records
+    <code>(22, 1210), (20, 1), (23, 38), (23, 448), (23, 96), (23, 69)</code> in both; <code>differing bytes: 1769 first at [95]</code>. The sing-box run
+    (same capture method) gave frame 516: <code>591 t13d1516h2_8daaf6152771_d8a2da3f94cd</code>, with a key share of <code>0x001d/32</code> (X25519 only).</p>
+
+  <h3 id="tool-probe">🛠 Tool tour 4 · Play the prober</h3>
+  <p>Now act like the censor's prober: connect to each server port with ordinary tools and no secret.</p>
+  <div class="term">
+    <pre class="cmd">openssl s_client -connect 127.0.0.1:20003 -servername www.lab.test -CAfile pki/ca.pem -brief &lt;/dev/null     # REALITY port</pre>
+    <pre class="out">CONNECTION ESTABLISHED
+Protocol version: TLSv1.3
+Ciphersuite: TLS_AES_256_GCM_SHA384
+<mark>Peer certificate: CN=www.lab.test</mark>
+Hash used: SHA256
+Signature type: ecdsa_secp256r1_sha256
+<mark>Verification: OK</mark>
+Negotiated TLS1.3 group: X25519MLKEM768</pre>
+    <pre class="cmd">openssl s_client -connect 127.0.0.2:443 -servername www.lab.test -CAfile pki/ca.pem -brief &lt;/dev/null      # the real site</pre>
+    <pre class="out">CONNECTION ESTABLISHED
+Protocol version: TLSv1.3
+Ciphersuite: TLS_AES_256_GCM_SHA384
+Peer certificate: CN=www.lab.test
+Hash used: SHA256
+Signature type: ecdsa_secp256r1_sha256
+Verification: OK
+Negotiated TLS1.3 group: X25519MLKEM768</pre>
+    <pre class="cmd">curl --cacert pki/ca.pem --resolve www.lab.test:20003:127.0.0.1 https://www.lab.test:20003/</pre>
+    <pre class="out">&lt;h1&gt;www.lab.test: an ordinary, famous website&lt;/h1&gt;</pre>
+    <pre class="cmd">openssl s_client -connect 127.0.0.1:20003 -servername other.lab.test -brief &lt;/dev/null      # a name REALITY isn't set up for</pre>
+    <pre class="out">depth=0 CN=www.lab.test
+verify error:num=20:unable to get local issuer certificate
+…
+CONNECTION ESTABLISHED
+Protocol version: TLSv1.3</pre>
+  </div>
+  <p class="muted">"Connecting to …" and "DONE" lines trimmed; the last block is cut after the protocol line (no <code>-CAfile</code> there, hence the verify errors).</p>
+  <p>The REALITY port and the real site gave identical answers, and even a wrong name was simply passed to the real site. Now the other servers:</p>
+  <div class="term">
+    <pre class="cmd">curl -sS -i --cacert pki/ca.pem --resolve proxy.lab.test:20005:127.0.0.1 https://proxy.lab.test:20005/     # Trojan port, curl's default ALPN</pre>
+    <pre class="out">curl: (16) Remote peer returned unexpected data while we expected SETTINGS frame.  Perhaps, peer does not support HTTP/2 properly.</pre>
+    <pre class="cmd">curl -sv --cacert pki/ca.pem --resolve proxy.lab.test:20005:127.0.0.1 https://proxy.lab.test:20005/ 2&gt;&amp;1 | grep -i alpn</pre>
+    <pre class="out">* ALPN: curl offers h2,http/1.1
+* <mark class="leak">ALPN: server accepted h2</mark></pre>
+    <pre class="cmd">curl -sS -i --http1.1 --cacert pki/ca.pem --resolve proxy.lab.test:20005:127.0.0.1 https://proxy.lab.test:20005/</pre>
+    <pre class="out">HTTP/1.0 200 OK
+Server: SimpleHTTP/0.6 Python/3.14.10
+Date: Tue, 17 Nov 2026 05:50:37 GMT
+Content-type: text/html
+Content-Length: 27
+Last-Modified: Tue, 17 Nov 2026 05:49:10 GMT
+
+<mark>decoy: just a cooking blog</mark></pre>
+    <pre class="cmd"># VLESS+TLS port (no fallback set): finish TLS, send "GET /", time the answer
+printf 'GET / HTTP/1.1\r\nHost: proxy.lab.test\r\n\r\n' | openssl s_client -connect 127.0.0.1:20001 -servername proxy.lab.test -CAfile pki/ca.pem -quiet -ign_eof</pre>
+    <pre class="out"><mark class="leak">closed after 17 ms</mark>          ← no HTTP answer at all (timed with date +%s%N around the command)</pre>
+    <pre class="cmd">printf 'hello, not TLS\r\n\r\n' | ncat 127.0.0.2 443      # real site
+printf 'hello, not TLS\r\n\r\n' | ncat 127.0.0.1 20003    # REALITY port</pre>
+    <pre class="out">Ncat: Connection reset by peer.
+closed after 26 ms
+closed after 26 ms</pre>
+    <pre class="cmd">tshark -r tls.pcap -Y 'tcp.flags.reset==1 || tcp.flags.fin==1' -T fields -e frame.time_relative -e ip.src -e tcp.srcport -e ip.dst -e tcp.dstport -e tcp.flags.str</pre>
+    <pre class="out">4.731208000	127.0.0.2	443	127.0.0.1	53550	·······A·<mark>R</mark>··     ← the real site ends a non-TLS probe with RST
+4.758470000	127.0.0.2	443	127.0.0.1	53556	·······A·R··     ← … the same RST to the REALITY server
+4.758521000	127.0.0.1	20003	127.0.0.1	52208	·······A···<mark class="leak">F</mark>     ← but the REALITY port tells the prober FIN</pre>
+  </div>
+  <p class="muted">The last output is trimmed to the three lines of that probe (the capture holds every run). Timings come from wrapping each command in <code>date +%s%N</code>.</p>
+  <table class="parts">
+    <tr><td><code>s_client -connect A:P -servername N</code></td><td>a TLS handshake to address A, port P, with SNI N, exactly like a prober would</td></tr>
+    <tr><td><code>-CAfile pki/ca.pem</code></td><td>trust the lab CA, so "Verification: OK" means the certificate is genuinely the real site's</td></tr>
+    <tr><td><code>-brief</code> / <code>-quiet -ign_eof</code></td><td>short summary / no summary, keep reading after stdin ends (so we see the server's answer or its hang-up)</td></tr>
+    <tr><td><code>--resolve N:P:A</code></td><td>curl connects to A but uses name N for SNI and Host (no DNS needed)</td></tr>
+    <tr><td><code>--http1.1</code></td><td>offer only HTTP/1.1 in ALPN; without it curl offered h2, Xray's TLS front accepted h2, and our HTTP/1.0 decoy couldn't speak it</td></tr>
+    <tr><td><code>ncat A P</code></td><td>a raw TCP connection: send text that is not TLS at all</td></tr>
+    <tr><td><code>tcp.flags.str</code></td><td>the flags as letters: <code>A</code> ACK, <code>R</code> RST, <code>F</code> FIN</td></tr>
+  </table>
+  <div class="censor-view">REALITY: a perfect copy of the real site's certificate and page. A tiny difference in our lab: the real (Python) site
+    reset a garbage connection, the REALITY port closed it politely. We saw this in one lab setup only; big real sites behave in many ways, so treat
+    it as an example of the <i>kind</i> of detail a prober compares, not a rule. Trojan: a decoy whose ALPN didn't match. VLESS+TLS without a fallback:
+    silence and a hang-up.</div>
+
+  <h3 id="tool-records">🛠 Tool tour 5 · Count the TLS records (the TLS-in-TLS chart)</h3>
+  <p>One more run in the namespace, with five proxied paths to an HTTPS target <code>target.lab.test:8443</code> (a 256 KiB file): VLESS + TLS
+    (20001), the same with flow <code>xtls-rprx-vision</code> (20002), VLESS + REALITY (20003), REALITY + Vision (20004) and Trojan + TLS (20005), plus a
+    direct curl as the baseline. All six downloads returned <code>200_262144</code>.</p>
+  <div class="term">
+    <pre class="cmd">tshark -r tls.pcap -d tcp.port==20001,tls -Y "tcp.stream==7 &amp;&amp; tls.record" -T fields -e tcp.srcport -e tls.record.length | head -12</pre>
+    <pre class="out">33968	1949
+20001	1210,1,36,451,97,53
+33968	1,53
+33968	<mark>1203</mark>
+33968	<mark>448</mark>
+20001	<mark>1203</mark>
+20001	<mark>731</mark>
+33968	<mark>97</mark>
+33968	<mark>130</mark>
+20001	288
+20001	4761
+20001	3465</pre>
+    <pre class="cmd">tshark -r tls.pcap -d tcp.port==20002,tls -Y "tcp.stream==9 &amp;&amp; tls.record" -T fields -e tcp.srcport -e tls.record.length | head -12</pre>
+    <pre class="out">59276	1981
+20002	1210,1,36,451,96,53
+59276	1,53
+59276	1203
+59276	<mark>687</mark>
+20002	1203
+20002	<mark>854</mark>
+59276	<mark>1033</mark>
+59276	<mark>1040</mark>
+20002	<mark>1120</mark>
+20002	<mark class="leak">266</mark>
+20002	<mark class="leak">222,16401,16401</mark></pre>
+    <pre class="cmd">tshark -r tls.pcap -Y "tcp.stream==6 &amp;&amp; tls.record" -T fields -e tcp.srcport -e tls.record.length | head -7     # direct, no proxy</pre>
+    <pre class="out">35538	1574
+8443	1210,1,38,454,97,69
+35538	1,69
+8443	<mark class="leak">266</mark>
+35538	108
+8443	266
+8443	<mark class="leak">222,16401,16401</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tcp.stream==N</code></td><td>one TCP connection (tshark numbers them; <code>-q -z conv,tcp</code> lists them with their ports)</td></tr>
+    <tr><td><code>tls.record</code></td><td>only packets that contain at least one TLS record</td></tr>
+    <tr><td><code>-e tcp.srcport -e tls.record.length</code></td><td>who sent it (client's random port or the server's port) and the length of every record in it (several per packet are joined with commas)</td></tr>
+  </table>
+  <p>The chart in ① §6 is these lists, for every stream, read in order (the record types came from reassembling each stream with
+    <code>tshark -q -z follow,tcp,raw,N</code> and reading the 5-byte record headers).</p>
+
+  <h3 id="build">🏗 Build scenario · REALITY and Shadowsocks in front of L42's censor</h3>
+  <p>Last, the same protocols across L42's censor, using only the techniques the bench already has, as they are. On the bench's server side we
+    started an Xray server on <code>198.51.100.21</code> (the "neighbour" address) with two inbounds: VLESS + Vision + REALITY borrowing
+    <code>ok.lab.test</code>, and Shadowsocks on port 8388. The client side ran an Xray client with two SOCKS ports. Every test asks for
+    <code>https://blocked.lab.test/</code>, the bench's "banned" site.</p>
+  <ol>
+    <li><code>export BENCH_STATE_DIR=~/l53/bench-state; labs/bench/censor.sh up</code></li>
+    <li>The bench's own <code>ncat</code> web server already owns port 443 on every server address, so one <code>nft</code> rule inside the server
+      namespace redirects <code>198.51.100.21:443</code> to Xray's 8443 (<code>censor.sh exec server nft -f dnat.nft</code>). The censor still sees port 443.</li>
+    <li>REALITY's target: first <code>198.51.100.10:443</code> (the bench's ncat site). Xray rejected it: every client connection ended with
+      <code>REALITY: processed invalid connection from 10.42.0.10:57748: handshake did not complete successfully</code>. With a Python HTTPS server
+      on <code>198.51.100.10:9443</code> holding the bench's own <code>ok.lab.test</code> certificate, it worked; that is what the run below used.</li>
+    <li>Start Xray with <code>censor.sh exec server timeout 150 xray run -c …</code> and <code>censor.sh exec client timeout 150 xray run -c …</code>
+      (the <code>timeout</code> makes them stop by themselves), and <code>tcpdump</code> on the censor's <code>lan0</code>.</li>
+    <li>For each technique: <code>censor.sh only TECHNIQUE</code>, three curls (direct, via REALITY, via Shadowsocks), <code>censor.sh rules</code>.</li>
+    <li>From the censor namespace, probe <code>198.51.100.21:443</code>. Then <code>censor.sh down</code> and check <code>/etc/resolv.conf</code>.</li>
+  </ol>
+  <p>The whole round (one line per test, written by our loop; <code>curl -s</code> prints nothing on failure):</p>
+  <div class="term">
+    <pre class="out">===== censor technique: none
+  direct https://blocked.lab.test    200 in 0.343185s
+  via REALITY -&gt; blocked.lab.test    hello from blocked.lab.test (198.51.100.20)
+  via Shadowsocks -&gt; blocked.lab.test hello from blocked.lab.test (198.51.100.20)
+===== censor technique: ip
+  direct https://blocked.lab.test    <mark class="leak">000 in 4.001404s</mark>
+  via REALITY -&gt; blocked.lab.test    hello from blocked.lab.test (198.51.100.20)
+  via Shadowsocks -&gt; blocked.lab.test hello from blocked.lab.test (198.51.100.20)
+===== censor technique: sni
+  direct https://blocked.lab.test    <mark class="leak">000 in 4.002737s</mark>
+  via REALITY -&gt; blocked.lab.test    hello from blocked.lab.test (198.51.100.20)
+  via Shadowsocks -&gt; blocked.lab.test hello from blocked.lab.test (198.51.100.20)
+===== censor technique: whitelist
+  direct https://blocked.lab.test    200 in 0.339828s
+  via REALITY -&gt; blocked.lab.test    hello from blocked.lab.test (198.51.100.20)
+  via Shadowsocks -&gt; blocked.lab.test <mark class="leak">&lt;nothing&gt;</mark>
+===== censor technique: port
+  direct https://blocked.lab.test    200 in 0.342449s
+  via REALITY -&gt; blocked.lab.test    hello from blocked.lab.test (198.51.100.20)
+  via Shadowsocks -&gt; blocked.lab.test hello from blocked.lab.test (198.51.100.20)</pre>
+    <pre class="cmd">censor.sh rules     # under whitelist, trimmed to the counters that moved</pre>
+    <pre class="out">		ct mark 0x00000001 counter packets 42 bytes 17108 accept comment "a flow already proven to be TLS"
+		tcp dport 443 @ih,0,8 0x16 counter packets 3 bytes 5103 ct mark set 0x00000001 accept comment "first bytes are a TLS handshake: allow the flow"
+		tcp dport 443 counter packets 10 bytes 536 accept comment "443 segments with no payload yet (SYN, ACK)"
+		<mark class="leak">counter packets 29 bytes 1616 comment "everything else: dropped by the policy"</mark></pre>
+    <pre class="cmd">censor.sh exec censor openssl s_client -connect 198.51.100.21:443 -servername ok.lab.test -CAfile $(censor.sh ca) -brief &lt;/dev/null</pre>
+    <pre class="out">CONNECTION ESTABLISHED
+Protocol version: TLSv1.3
+Ciphersuite: TLS_AES_256_GCM_SHA384
+<mark>Peer certificate: CN=ok.lab.test</mark>
+Hash used: SHA256
+Signature type: ecdsa_secp256r1_sha256
+<mark>Verification: OK</mark>
+Negotiated TLS1.3 group: X25519MLKEM768</pre>
+    <pre class="cmd">tshark -r bench.pcap -Y 'tls.handshake.type==1' -T fields -e ip.dst -e tcp.dstport -e tls.handshake.extensions_server_name -e tls.handshake.ja4 | sort | uniq -c</pre>
+    <pre class="out">      1 198.51.100.10	443	blocked.lab.test	t13d351200_bfa337485184_a141b6f9fa1c
+      1 198.51.100.10	443	ok.lab.test	t13d351200_bfa337485184_a141b6f9fa1c
+      1 198.51.100.10	443	ok.lab.test	t13d3513h2_bfa337485184_8d7351bd871b
+      1 198.51.100.20	443	blocked.lab.test	t13d351200_bfa337485184_a141b6f9fa1c
+      5 198.51.100.20	443	blocked.lab.test	t13d3513h2_bfa337485184_8d7351bd871b
+      1 198.51.100.20	443	ok.lab.test	t13d351200_bfa337485184_a141b6f9fa1c
+      <mark class="leak">5 198.51.100.21	443	ok.lab.test	t13d1517h2_8daaf6152771_cb7bf5808d99</mark></pre>
+  </div>
+  <p class="muted">Lines starting <code>[censor]</code> (technique on/off messages) are removed from the round. The probe block is trimmed like tour 4. In the hello
+    table, the rows other than the last are the bench's own <code>diagnose</code> and our direct curls.</p>
+  <p>Read it: <b>ip</b> and <b>sni</b> block the direct request and nothing else, because the name <code>blocked.lab.test</code> and its IP only
+    appear <i>inside</i> the tunnels. <b>whitelist</b> lets REALITY through (its first byte is <code>0x16</code>, TLS) and drops Shadowsocks (not on
+    443, not TLS: 29 packets fell to the policy). <b>port</b> only knows 22 and 51820. The probe met the genuine <code>ok.lab.test</code> certificate.
+    But the last line of the hello table is the leak no technique here used: <b>five Chrome-like hellos for <code>ok.lab.test</code> went to
+    198.51.100.21</b>, while the bench's trusted DNS says <code>ok.lab.test</code> is <b>198.51.100.10</b>. A censor that resolves the SNI and compares
+    the address sees a famous name on the wrong IP.</p>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><code>sha256sum</code> of <code>Xray-linux-64.zip</code> = the <code>.dgst</code> value <code>b651f7e1…5f82</code>; <code>xray version</code> = 26.11.9</span></label></li>
+    <li><label><input type="checkbox"> <span>Bare VLESS: 122 bytes starting <code>00</code> + the UUID + <code>00 01 1f90 02 0f</code> + <code>target.lab.test</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Bare Trojan: the first 56 bytes equal <code>sha224("lab-password-123")</code> = <code>69ed86a3…aa83d</code></span></label></li>
+    <li><label><input type="checkbox"> <span>VMess and Shadowsocks first packets: 4.00 and 4.11 bits per byte, no exemption under the published rules</span></label></li>
+    <li><label><input type="checkbox"> <span>JA4 of Chrome 156 = JA4 of Xray's REALITY client = <code>t13d1517h2_8daaf6152771_cb7bf5808d99</code>; sing-box 1.14.4: <code>t13d1516h2_…_d8a2da3f94cd</code></span></label></li>
+    <li><label><input type="checkbox"> <span>REALITY passed the client's hello to the target (same random <code>2229…2300</code>) and sent back a ServerHello flight with the target's random and record sizes (1,892 bytes, 1,769 differ from offset 95)</span></label></li>
+    <li><label><input type="checkbox"> <span>Prober at the REALITY port: <code>Peer certificate: CN=www.lab.test</code>, <code>Verification: OK</code></span></label></li>
+    <li><label><input type="checkbox"> <span>TLS-in-TLS: outer <code>1203, 448 · 1203, 731 · 97, 130</code> then 8,209-byte records; with Vision, padded, then <code>266, 222, 16401…</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Bench: <code>ip</code>/<code>sni</code> stop only the direct request; <code>whitelist</code> stops only Shadowsocks; the censor saw SNI <code>ok.lab.test</code> on 198.51.100.21</span></label></li>
+    <li><label><input type="checkbox"> <span>Bench down; <code>/etc/resolv.conf</code> unchanged (md5 <code>ff910c50ff0e…</code> before and after)</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>target blocked by a finalrule</code></strong>Xray 26 refuses private destinations by default (to protect the server's own network). In a lab,
+      it's the <code>freedom</code> outbound's <code>finalRules</code> that decides.</div>
+    <div class="card"><strong>curl through the proxy prints nothing, the log says "accepted"</strong>The server couldn't reach the target: often it can't resolve the name.
+      There's no DNS in an offline namespace; give the server a hosts mapping (Xray's <code>dns.hosts</code>).</div>
+    <div class="card"><strong><code>open …/bin/xray/pki/…: no such file or directory</code></strong>Xray read relative paths from its own folder, not yours. Use absolute paths.</div>
+    <div class="card"><strong><code>REALITY: processed invalid connection … authentication failed</code></strong>The hello didn't carry a valid hidden auth (wrong public key or short ID,
+      clock too far off, or an incompatible client: sing-box 1.14.4 hit this against Xray 26.11.9 here). The client then talks to the real site and fails on its certificate.</div>
+    <div class="card"><strong><code>REALITY: … handshake did not complete successfully</code></strong>Here: the target (the bench's ncat) didn't satisfy REALITY. A different
+      HTTPS server (Python/OpenSSL) worked. The README asks for targets that do TLS 1.3 and H2.</div>
+    <div class="card"><strong><code>REALITY: Listening on non-443 ports will increase the likelihood…</code></strong>A start-up warning in Xray 26.11.9 when REALITY listens on another port (our labs used 2000x and 8443). Normal in a lab.</div>
+    <div class="card"><strong><code>expected SETTINGS frame</code> from a fallback</strong>ALPN mismatch: the TLS front agreed to HTTP/2, the decoy speaks HTTP/1. A prober can notice that too.</div>
+    <div class="card"><strong>tshark shows "TCP" or "SSL" instead of TLS</strong>A non-standard port. Add <code>-d tcp.port==PORT,tls</code>.</div>
+    <div class="card"><strong>Your JA4 table shows the same hash for Chrome twice but JA3 differs</strong>Expected: Chrome shuffles extensions, JA3 hashes them in order, JA4 sorts them first (L44).</div>
+    <div class="card"><strong>Record lengths in a list like <code>1210,1,36,451,97,53</code></strong>Several TLS records in one TCP packet; tshark joins them with commas.</div>
+    <div class="card"><strong>Chrome won't start inside the namespace</strong>Its sandbox needs user namespaces it can't create inside ours: add <code>--no-sandbox</code> (only for this offline lab page).</div>
+  </div>
+
+  <h4>🧪 Optional: the exact bytes</h4>
+  <p>No numbered Python lab: Xray, tshark and openssl show everything. The three small analysis helpers used above (TLS record counter,
+    ClientHello parser, the five-rule check) are saved in <code>tools/demos_L53/</code>; they only read capture files. The VLESS/Trojan hex views in ①
+    are frames 4 and 28 of <code>plain.pcap</code>; the ClientHellos are frames 16 and 78 of <code>hello.pcap</code>.</p>
+
+  <!-- ═══════════════════════════ FOOTER ═══════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: proxy protocols on the wire</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The family</h3>
+        <ul>
+          <li><b>SOCKS5</b> (RFC 1928, 1996) / <b>CONNECT</b> (RFC 2817, 2000): destination readable</li>
+          <li><b>Shadowsocks</b> (2012) / <b>VMess</b> (2015): own crypto, noise from byte 1 → fails the "looks normal" rules</li>
+          <li><b>Trojan</b> (2017): TLS + <code>hex(SHA224(pw))</code> CRLF request CRLF + fallback to a web server</li>
+          <li><b>VLESS</b> (2020): <code>ver · UUID(16) · addons · cmd · port · type · addr</code>, no own crypto → needs TLS/REALITY</li>
+          <li><b>Vision</b> (Dec 2022): pad the inner handshake, then copy inner TLS 1.3 records raw</li>
+          <li><b>REALITY</b> (Mar 2023): auth hidden in the session id; strangers relayed to the real target; target's ServerHello shape copied</li>
+          <li>Transports: TCP · WebSocket · gRPC · XHTTP · QUIC/Hysteria 2. Engines: Xray-core, sing-box</li>
+        </ul>
+        <h3>Still leaks (every design)</h3>
+        <ul>
+          <li>server IP and its reputation; famous SNI on a foreign IP</li>
+          <li>TLS-in-TLS sizes/timing (outer = inner + 17), buffer-sized records (Xray 8,209)</li>
+          <li>client JA4 (uTLS must keep up with real Chrome)</li>
+          <li>traffic volume and rhythm; probe-answer details</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>unshare -rn ./script.sh</code> · <code>tcpdump -i lo -U -Z root -w F</code></li>
+          <li><code>xray version</code> · <code>xray uuid</code> · <code>xray x25519</code> · <code>sing-box version</code></li>
+          <li><code>tshark -r F -d tcp.port==P,tls -Y 'tls.handshake.type==1' -T fields -e tls.handshake.ja4</code></li>
+          <li><code>tshark -r F -Y 'tcp.stream==N &amp;&amp; tls.record' -T fields -e tcp.srcport -e tls.record.length</code></li>
+          <li><code>openssl s_client -connect A:P -servername N -CAfile CA -brief</code> (play the prober)</li>
+          <li><code>curl --socks5-hostname 127.0.0.1:P URL</code> · <code>curl --http1.1 --resolve N:P:A</code></li>
+          <li><code>censor.sh only ip|sni|whitelist|port</code> · <code>censor.sh rules</code></li>
+        </ul>
+        <h3>Remember</h3>
+        <ul>
+          <li>a borrowed passport, not a borrowed body</li>
+          <li>REALITY doesn't hide volume or shape; it's not anonymity (one server knows all; Tor ≠ proxy)</li>
+          <li>reports change daily: measure your own line (L45)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://github.com/XTLS/REALITY">XTLS/REALITY</a> ·
+    <a href="https://xtls.github.io/en/development/protocols/vless.html">VLESS protocol</a> ·
+    <a href="https://github.com/XTLS/Xray-core/discussions/1295">Vision design post</a> ·
+    <a href="https://trojan-gfw.github.io/trojan/protocol">Trojan protocol</a> ·
+    <a href="https://shadowsocks.org/doc/aead.html">Shadowsocks AEAD</a> ·
+    <a href="https://gfw.report/publications/imc20/en/">How China Detects and Blocks Shadowsocks (IMC 2020)</a> ·
+    <a href="https://www.usenix.org/conference/usenixsecurity23/presentation/wu-mingshi">Fully encrypted traffic (USENIX Security 2023)</a> ·
+    <a href="https://www.usenix.org/conference/usenixsecurity24/presentation/xue-fingerprinting">Encapsulated TLS handshakes (USENIX Security 2024)</a> ·
+    <a href="https://sing-box.sagernet.org/">sing-box docs</a> · <a href="https://github.com/net4people/bbs/issues">net4people BBS</a>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L52-vpn-protocols.html"><small>← previous</small>L52 · VPN protocols</a>
+    <a href="10-capstone.html"><small>next →</small>L54 · Capstone</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+
+/* Narrow screens: 8 bytes per hex row so the whole row fits without scrolling. */
+const HEX_ROW = window.matchMedia("(max-width: 600px)").matches ? 8 : 16;
+
+/* ══════════ ① §2: bare VLESS and Trojan requests (plain.pcap frames 4 and 28) ══════════ */
+(() => {
+  const vless = "00f8f02c3fe5d440feb8f9e644ff5d481f00011f90020f7461726765742e6c61622e74657374474554202f20485454502f312e310d0a486f73743a207461726765742e6c61622e746573743a383038300d0a557365722d4167656e743a206375726c2f382e31352e300d0a4163636570743a202a2f2a0d0a0d0a";
+  PacketLab.createHexView(document.getElementById("vless-hex"), document.getElementById("vless-info"), [
+    { name: "version", start: 0, end: 1, cls: "censor", big: true, meaning: "Protocol version, <code>00</code>. One byte, always the same: in the clear it would be a fixed first byte." },
+    { name: "UUID", start: 1, end: 17, cls: "l3", meaning: "The user's ID <code>f8f02c3f-e5d4-40fe-b8f9-e644ff5d481f</code>, 16 raw bytes. It <b>is</b> the password: anyone who reads it can use the server. Here it is readable because there is no TLS." },
+    { name: "addons length", start: 17, end: 18, cls: "secret", meaning: "<code>00</code>: no addons (a ProtoBuf block used, for example, to carry the flow name)." },
+    { name: "command", start: 18, end: 19, cls: "l4", meaning: "<code>01</code> = TCP (02 = UDP, 03 = mux)." },
+    { name: "port", start: 19, end: 21, cls: "l4", meaning: "<code>1f 90</code> = 8080, big-endian." },
+    { name: "address type", start: 21, end: 22, cls: "l4", meaning: "<code>02</code> = domain name (01 = IPv4, 03 = IPv6). Note: SOCKS5 and Trojan use 03 for a domain." },
+    { name: "address", start: 22, end: 38, cls: "l7", meaning: "Length <code>0f</code> (15), then <code>target.lab.test</code>: the destination, readable." },
+    { name: "your data", start: 38, end: 122, cls: "l7", meaning: "Straight after the header: curl's own <code>GET / HTTP/1.1 … Host: target.lab.test:8080 … User-Agent: curl/8.15.0</code>. VLESS adds nothing: no length, no encryption." },
+  ], vless, HEX_ROW).select(1);
+
+  const trojan = "36396564383661333638343165396430613237363936396364343761363061653230356132653137383462333634376330653961613833640d0a01030f7461726765742e6c61622e746573741f900d0a474554202f20485454502f312e310d0a486f73743a207461726765742e6c61622e746573743a383038300d0a557365722d4167656e743a206375726c2f382e31352e300d0a4163636570743a202a2f2a0d0a0d0a";
+  PacketLab.createHexView(document.getElementById("trojan-hex"), document.getElementById("trojan-info"), [
+    { name: "password hash", start: 0, end: 56, cls: "l3", big: true, meaning: "56 ASCII hex digits: <code>hex(SHA-224(\"lab-password-123\"))</code> = <code>69ed86a3…aa83d</code> (④ recomputes it). Inside TLS nobody sees it; bare, it is readable text." },
+    { name: "CRLF", start: 56, end: 58, cls: "secret", meaning: "<code>0d 0a</code>: carriage return + line feed, like HTTP." },
+    { name: "command", start: 58, end: 59, cls: "l4", meaning: "<code>01</code> = CONNECT (03 = UDP ASSOCIATE), as in SOCKS5." },
+    { name: "address type", start: 59, end: 60, cls: "l4", meaning: "<code>03</code> = domain name (SOCKS5 numbering)." },
+    { name: "address", start: 60, end: 76, cls: "l7", meaning: "Length 15, then <code>target.lab.test</code>." },
+    { name: "port", start: 76, end: 78, cls: "l4", meaning: "<code>1f 90</code> = 8080. Trojan puts the port <i>after</i> the address (VLESS puts it before)." },
+    { name: "CRLF", start: 78, end: 80, cls: "secret", meaning: "End of the Trojan request." },
+    { name: "your data", start: 80, end: 164, cls: "l7", meaning: "curl's HTTP request, unchanged." },
+  ], trojan, HEX_ROW).select(0);
+})();
+
+/* ══════════ ① §4: Chrome vs Xray REALITY ClientHello, first 110 bytes (hello.pcap frames 16, 78) ══════════ */
+(() => {
+  const helloFields = (sidMeaning, grease) => [
+    { name: "record header", start: 0, end: 5, cls: "l4", meaning: "<code>16 03 01 07 db</code>: handshake record, legacy version 3.1, length 2,011. Identical in both." },
+    { name: "handshake header", start: 5, end: 9, cls: "l4", meaning: "<code>01</code> ClientHello, length <code>00 07 d7</code> = 2,007." },
+    { name: "legacy_version", start: 9, end: 11, cls: "l4", meaning: "<code>03 03</code> (TLS 1.2 on paper; TLS 1.3 is offered in an extension)." },
+    { name: "random", start: 11, end: 43, cls: "l3", meaning: "32 random bytes. In REALITY's hello, bytes 0–19 also salt the key for the hidden auth and 20–31 are its nonce (from the REALITY code)." },
+    { name: "session_id length", start: 43, end: 44, cls: "censor", meaning: "<code>20</code> = 32 bytes. Chrome always sends 32 (TLS 1.3 \"compatibility mode\"), which is what gives REALITY room to hide data." },
+    { name: "session_id", start: 44, end: 76, cls: "censor", big: true, meaning: sidMeaning },
+    { name: "cipher suites", start: 76, end: 110, cls: "l7", meaning: `Length <code>00 20</code> (16 suites): GREASE <code>${grease}</code>, then <code>1301 1302 1303</code> (TLS 1.3), <code>c02b c02f c02c c030 cca9 cca8 c013 c014 009c 009d 002f 0035</code>. Same list, same order, in both.` },
+  ];
+  PacketLab.createHexView(document.getElementById("chrome-hex"), document.getElementById("chrome-info"),
+    helloFields("32 random bytes. TLS 1.3 doesn't use it; Chrome fills it so old middleboxes see a familiar TLS 1.2 shape.", "1a1a"),
+    "16030107db010007d703034cd3adf8e6dc8b304286f71b434ae40da5a1cf71462d25276978e1842b1ecc6420b13b64053c026417feafa7157e3a02f1f1bbc3739b51d43a0b1beafda71fb59a00201a1a130113021303c02bc02fc02cc030cca9cca8c013c014009c009d002f0035",
+    HEX_ROW).select(5);
+  PacketLab.createHexView(document.getElementById("reality-hex"), document.getElementById("reality-info"),
+    helloFields("<b>Not random:</b> AES-GCM ciphertext of the client version, a timestamp and the short ID, keyed from X25519(client key share, server key). To anyone without the server's private key it looks exactly like Chrome's random bytes.", "fafa"),
+    "16030107db010007d70303222962329536cf2cfcd7621b7ea20fa9cb4eba9edf7a143aa8bda1afe49b230020b1e9939fdce0c5579697378be6ff74f12dcf0e363beef06a53b7c45611d444ce0020fafa130113021303c02bc02fc02cc030cca9cca8c013c014009c009d002f0035",
+    HEX_ROW).select(5);
+})();
+
+/* ══════════ ① §3: REALITY scene: an authorised client, then three probes ══════════ */
+(() => {
+  const LAB_BADGE = { kind: "measured", text: "loopback lab · tshark 4.6.9 / openssl 3.5.9 · 2026-11-17" };
+  PacketLab.createScene(document.getElementById("reality-scene"), {
+    title: "REALITY: an authorised client gets a Chrome-shaped handshake with the real site's record sizes; a prober without the secret, even with a wrong SNI, is relayed to the real site and gets its genuine certificate",
+    nodes: [
+      { id: "c", kind: "laptop", label: "Your client", x: 0, y: 200, compact: { x: 0, y: 0 } },
+      { id: "x", kind: "censor", label: "Censor", sub: "and prober", x: 170, y: 90, compact: { x: 170, y: 0 } },
+      { id: "r", kind: "server", label: "REALITY server", sub: "your IP", x: 340, y: 200, compact: { x: 170, y: 170 } },
+      { id: "t", kind: "server", label: "Real site", sub: "the target", x: 510, y: 90, compact: { x: 0, y: 170 } },
+    ],
+    links: [["c", "x"], ["x", "r"], ["r", "t"]],
+    metrics: [
+      { id: "ja4", label: "Client JA4" },
+      { id: "flight", label: "Server flight" },
+      { id: "record", label: "Each inner record" },
+      { id: "cert", label: "Prober's certificate" },
+      { id: "close", label: "Garbage probe ends" },
+    ],
+    steps: [
+      { title: "Your client says hello, like Chrome, with a secret inside", short: "Hello", badge: LAB_BADGE,
+        text: "<p>The client sends a ClientHello copied from Chrome (uTLS) with SNI = the real site's name. Its 32-byte <b>session id</b> is not random: it is encrypted data (version, timestamp, short ID) that only your server can decrypt. In ④ this hello had Chrome 156's exact JA4.</p>",
+        censor: "a Chrome ClientHello to a famous name. The only odd thing: the IP it goes to is not that site's.",
+        metrics: { ja4: { value: "= Chrome 156", note: "t13d1517h2_…_cb7bf5808d99" } },
+        packets: [{ from: "c", to: "r", type: "handshake", layers: [["TCP :443", "l4"], ["SNI www.lab.test", "l7"], ["session id = 🔒 auth", "censor"]] }] },
+      { title: "The server passes the hello to the real site", short: "To target", badge: LAB_BADGE,
+        text: "<p>Every time, even for real users, the REALITY server opens a connection to its <b>target</b> and sends it the client's hello unchanged. In ④ the hello reached the target with the <b>same random</b> (<code>2229…2300</code>) and the same JA3.</p>",
+        censor: "(on the server's side, not on your path) a normal connection from your server to the famous site.",
+        highlight: ["r", "t"],
+        packets: [{ from: "r", to: "t", type: "handshake", layers: [["same ClientHello", "l7"]] }] },
+      { title: "The real site answers; the server copies its shape", short: "Same shape", badge: LAB_BADGE,
+        text: "<p>The real site returns its ServerHello and encrypted handshake (1,892 bytes in ④: records 1,210 · 1 · 38 · 448 · 96 · 69). The server checks the hidden auth. It is valid, so it sends <i>you</i> a flight with the <b>same random and the same record sizes</b>, but its own key share and its own temporary certificate (1,769 of the 1,892 bytes differ).</p>",
+        censor: "a ServerHello and handshake with the real site's sizes. TLS 1.3 encrypts the certificate, so the censor can't compare it.",
+        changed: [["+", "server flight: 1,892 B, the real site's 6 record sizes"]],
+        metrics: { flight: { value: "1,892 B · 6 records", note: "same sizes as the real site" } },
+        packets: [
+          { from: "t", to: "r", type: "handshake", layers: [["ServerHello", "l4"], ["🔒 real cert", "secret"]] },
+          { from: "r", to: "c", type: "handshake", layers: [["same sizes", "l4"], ["own key share", "l3"], ["🔒 temp cert", "secret"]] }] },
+      { title: "Your traffic flows (VLESS inside, Vision on top)", short: "Traffic", badge: LAB_BADGE,
+        text: "<p>Now it's an ordinary TLS 1.3 connection between you and your server. Inside: the VLESS header, then your browser's own TLS. Each inner record becomes one outer record, <b>17 bytes bigger</b> (§6), so the inner handshake's sizes show through. With Vision, the inner handshake is padded and then the inner records go out as they are (§6).</p>",
+        censor: "TLS application data to your server's IP, for as long and as much as you use it: volume and timing are not hidden.",
+        changed: [["+", "inner records: +17 B each (TLS-in-TLS)"]],
+        metrics: { record: { value: "+17 B", note: "16-byte tag + 1-byte type" } },
+        packets: [
+          { from: "c", to: "r", type: "encrypted", layers: [["TLS app data", "secret"], ["VLESS + your TLS", "l7"]] },
+          { from: "r", to: "c", type: "encrypted", layers: [["TLS app data", "secret"], ["your page", "l7"]] }] },
+      { kind: "case", reset: true, title: "Case: the active prober knocks", short: "Prober", badge: LAB_BADGE,
+        text: "<p>The censor connects to your IP itself. Its hello has no valid hidden auth, so the server <b>relays the whole connection</b> to the real site. In ④: <code>Peer certificate: CN=www.lab.test</code>, <code>Verification: OK</code>, and the real site's page, identical to connecting to the site directly.</p>",
+        censor: "a genuine, valid certificate for the famous site and its real page. No proxy to be seen.",
+        changed: [["~", "who connects: your client → the censor's prober"], ["-", "the hidden auth"]],
+        highlight: ["x"],
+        metrics: { cert: { value: "real site's ✔", note: "CN=www.lab.test · Verification: OK" } },
+        packets: [
+          { from: "x", to: "r", type: "request", layers: [["probe hello", "censor"], ["no auth", "l7"]] },
+          { from: "r", to: "t", type: "request", layers: [["relayed", "l7"]] },
+          { from: "t", to: "r", type: "response", layers: [["real cert ✔", "l4"]] },
+          { from: "r", to: "x", type: "response", layers: [["real cert ✔", "l4"], ["real page", "l7"]] }] },
+      { kind: "case", reset: true, title: "Case: a probe with a wrong SNI", short: "Wrong SNI", badge: LAB_BADGE,
+        text: "<p>The prober tries a name REALITY isn't set up for: <code>other.lab.test</code>. In ④ it was <b>simply passed to the real site</b> too: <code>depth=0 CN=www.lab.test</code>, <code>CONNECTION ESTABLISHED</code>, <code>Protocol version: TLSv1.3</code>. (That run had no <code>-CAfile</code>, hence a verify error; the certificate was still the real site's.)</p>",
+        censor: "the real site's certificate again, even for the wrong name: the same answer the real site itself gives.",
+        changed: [["~", "SNI: www.lab.test → other.lab.test"]],
+        highlight: ["x"],
+        metrics: { cert: { value: "real site's", note: "CN=www.lab.test, even for other.lab.test" } },
+        packets: [
+          { from: "x", to: "r", type: "request", layers: [["SNI other.lab.test", "censor"], ["no auth", "l7"]] },
+          { from: "r", to: "t", type: "request", layers: [["relayed", "l7"]] },
+          { from: "t", to: "r", type: "response", layers: [["cert CN=www.lab.test", "l4"]] },
+          { from: "r", to: "x", type: "response", layers: [["cert CN=www.lab.test", "l4"]] }] },
+      { kind: "case", reset: true, title: "Case: a garbage probe, and the details that can still differ", short: "Garbage probe", badge: LAB_BADGE,
+        text: "<p>In ④ a non-TLS probe to the real (Python) site ended with a <b>RST</b>; the same probe at the REALITY port ended with a <b>FIN</b>. One lab, one detail; but it shows what probers compare. And every probe still learned one fact: <b>this IP answers as that famous site</b>, while DNS says the site lives elsewhere.</p>",
+        censor: "the famous name on an address that doesn't belong to it, plus any tiny behaviour difference (close style, timing, ALPN).",
+        changed: [["~", "probe: a TLS hello → plain text, not TLS"]],
+        highlight: ["x", "r"],
+        metrics: { close: { value: "FIN (real site: RST)", tone: "censor", note: "one lab setup only" } },
+        packets: [
+          { from: "x", to: "r", type: "request", layers: [["hello, not TLS", "censor"]] },
+          { from: "r", to: "x", type: "forged", layers: [["FIN (real site: RST)", "censor"]], fate: "forged" }] },
+    ],
+  });
+})();
+
+/* ══════════ ① §6: TLS record-size chart (tls.pcap, real record lengths in wire order) ══════════ */
+(() => {
+  // c = client→server, s = server→client, h = handshake record in the clear. Data: streams 6, 7, 11, 9, 14 of tls.pcap.
+  const rows = [
+    { name: "Direct HTTPS", note: "curl's own TLS, no proxy (the baseline)",
+      recs: "ch1574 sh1210 s1 s38 s454 s97 s69 c1 c69 s266 c108 s266 s222 s16401 s16401 s16401",
+      text: "<b>Direct:</b> the handshake itself (dashed: in the clear), then the request (108) and full 16,401-byte records. This is what the inner connection looks like." },
+    { name: "VLESS + TLS", note: "after the outer handshake: TLS-in-TLS",
+      recs: "c1203 c448 s1203 s731 c97 c130 s288 s4761 s3465 s7133 s1093 s8209 s8209 s8209 s8209 s8209",
+      text: "<b>VLESS + TLS:</b> a second handshake shows through: 1,203 + 448 (curl's hello + VLESS header), 1,203 + 731 (the server's flight), 97 (the inner Finished), 130 (the request). Then Xray's 8,209-byte records." },
+    { name: "VLESS + REALITY", note: "no flow",
+      recs: "c1203 c448 s1203 s732 c97 c130 s288 s4761 s3465 s7133 s1093 s8209 s8209 s8209 s8209 s8209",
+      text: "<b>REALITY without Vision:</b> the same TLS-in-TLS shape as plain VLESS + TLS. REALITY disguises the outer handshake, not what travels inside." },
+    { name: "VLESS + TLS + Vision", note: "flow xtls-rprx-vision",
+      recs: "c1203 c687 s1203 s854 c1033 c1040 s1120 s266 s222 s16401 s16401 s16401 s16401 s16401 s16401 s16401",
+      text: "<b>Vision:</b> the inner handshake records are padded to random sizes (687, 854, 1,033, 1,040, 1,120). Then 266, 222, 16,401: the inner records themselves, exactly as in the direct row." },
+    { name: "REALITY + Vision", note: "the usual combination",
+      recs: "c1203 c507 s1203 s857 c1142 c1184 s1005 s266 s222 s16401 s16401 s16401 s16401 s16401 s16401 s16401",
+      text: "<b>REALITY + Vision:</b> different random padding (507, 857, 1,142, 1,184, 1,005), then the same raw inner records. Padding changes every run; the rhythm of who-speaks-when does not." },
+  ];
+  const parse = (s) => s.split(" ").map((r) => ({ dir: r[0], hs: r[1] === "h", n: Number(r.replace(/^[cs]h?/, "")) }));
+  const holder = document.getElementById("rec-rows");
+  const readout = document.getElementById("rec-readout");
+  holder.innerHTML = rows.map((row, i) => {
+    const recs = parse(row.recs);
+    return `<div class="rec-row" data-i="${i}" role="button" tabindex="0" aria-label="${row.name}: ${recs.map((r) => r.n).join(", ")}">
+      <h4>${row.name} <small>· ${row.note}</small></h4>
+      <div class="rec-bars">${recs.map((r) => `<div class="bar ${r.dir}${r.hs ? " hs" : ""}" data-n="${r.n}" title="${r.dir === "c" ? "client → server" : "server → client"}: ${r.n} B"></div>`).join("")}</div>
+      <div class="rec-nums">${recs.map((r) => `<span>${r.n >= 1000 ? (r.n / 1000).toFixed(1) + "k" : r.n}</span>`).join("")}</div>
+    </div>`;
+  }).join("");
+  holder.querySelectorAll(".rec-row").forEach((el) => {
+    const show = () => { readout.innerHTML = rows[Number(el.dataset.i)].text; };
+    el.addEventListener("click", show);
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); show(); } });
+  });
+  const MAX = 16401;
+  function draw(scale) {
+    holder.querySelectorAll(".bar").forEach((bar) => {
+      const n = Number(bar.dataset.n);
+      const share = scale === "log" ? Math.log10(n + 1) / Math.log10(MAX + 1) : n / MAX;
+      bar.style.height = `${Math.max(2, share * 100)}%`;
+    });
+    document.querySelectorAll("#rec-widget [data-scale]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scale === scale)));
+  }
+  document.querySelectorAll("#rec-widget [data-scale]").forEach((b) => b.addEventListener("click", () => draw(b.dataset.scale)));
+  draw("log");
+})();
+
+/* ══════════ ③ Check it ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What is the main difference between VLESS and VMess?",
+    options: [
+      { text: "VLESS has no encryption of its own and relies on an outer layer (TLS or REALITY); VMess encrypts its header and data itself", correct: true,
+        explain: "Right. ① shows bare VLESS with the UUID and <code>target.lab.test</code> readable, while VMess's first packet is noise. VLESS was designed to avoid encrypting twice inside TLS." },
+      { text: "VLESS uses UDP, VMess uses TCP", explain: "Both run over TCP transports (and can carry UDP inside). The difference is who does the encryption." },
+      { text: "VLESS is a transport like WebSocket", explain: "VLESS is a proxy protocol (what to send); WebSocket, gRPC and XHTTP are transports (how it travels). You can combine them." },
+      { text: "VMess is newer and replaced VLESS", explain: "The reverse: VMess dates from V2Ray (2015), VLESS from 2020. Xray 26 even prints a warning that VMess is deprecated." },
+    ] },
+  { tag: "why",
+    prompt: "Why did the protocol family move from \"look like random bytes\" (Shadowsocks, VMess) to \"look like TLS\" (Trojan, VLESS, REALITY)?",
+    options: [
+      { text: "Because TLS is faster than AES", explain: "Speed wasn't the reason; Shadowsocks' AEAD ciphers are fast. The problem was detectability." },
+      { text: "Because random bytes are themselves a shape: censors probed such servers and, from 2021, blocked first packets that pass none of the \"looks normal\" tests", correct: true,
+        explain: "Right. The IMC 2020 paper documented replay probes against Shadowsocks; the USENIX Security 2023 paper documented blocking by bits-per-byte and printability. Our VMess and Shadowsocks captures fail all five rules." },
+      { text: "Because TLS hides the server's IP address", explain: "No protocol hides the IP you connect to; TLS hides content, not the endpoint." },
+      { text: "Because random bytes can't carry a domain name", explain: "They can (encrypted). The issue is how the encrypted flow looks from outside." },
+    ] },
+  { tag: "where",
+    prompt: "Where are Xray-core and sing-box typically used?",
+    options: [
+      { text: "As the programs that implement these protocols: Xray often on servers and as the reference for VLESS/REALITY, sing-box often as a client on phones and desktops", correct: true,
+        explain: "Right. Both are Go programs with inbounds and outbounds; sing-box also adds Hysteria 2, TUIC and others, and a TUN mode for whole-device capture." },
+      { text: "Inside web browsers as extensions", explain: "They are standalone programs; a browser talks to them through a local SOCKS/HTTP port or a TUN device." },
+      { text: "Only on routers", explain: "They run on routers too, but mostly on servers, desktops and phones." },
+      { text: "They are protocols, not programs", explain: "They are programs (implementations). VLESS, Trojan, REALITY are the protocols they speak; in ④ both binaries speak VLESS + REALITY, and still didn't interoperate in our run." },
+    ] },
+  { tag: "how",
+    prompt: "A censor's prober connects to a REALITY server with an ordinary TLS client. What does it get, as measured in ④?",
+    options: [
+      { text: "A connection reset, because it lacks the key", explain: "That would reveal a proxy. REALITY relays unauthenticated connections instead." },
+      { text: "The proxy's own self-signed certificate", explain: "There is no proxy certificate on show; authorised clients get a temporary one that only they can check." },
+      { text: "The real target site's genuine certificate (Verification: OK) and its real page, because the server relays the connection to the target", correct: true,
+        explain: "Right: <code>Peer certificate: CN=www.lab.test</code>, <code>Verification: OK</code>, same as the real site, even with a wrong SNI. What the prober can still note is that this IP isn't the site's." },
+      { text: "A decoy website hosted on the proxy", explain: "That's Trojan's fallback (your own decoy, your own name). REALITY's \"decoy\" is the real site itself." },
+    ] },
+  { tag: "how",
+    prompt: "In the VLESS + TLS capture the client sent outer records of 97 and 130 bytes right after the inner hello. What were they?",
+    hint: "TLS 1.3 adds 17 bytes to every record (16-byte tag + 1-byte type). What does a client send after the server's handshake flight?",
+    reveal: "<p>97 − 17 = 80 = the inner ChangeCipherSpec record (6) + the inner Finished record (74). 130 − 17 = 113 = curl's HTTP request inside its own TLS record (108 + 5). The outer encryption hides the bytes, but each inner record maps to one outer record 17 bytes bigger, so the inner handshake is readable from sizes alone: TLS-in-TLS.</p>" },
+  { tag: "notfor",
+    prompt: "What does REALITY <b>not</b> hide?",
+    options: [
+      { text: "The destination you visit inside the tunnel", explain: "That is hidden: in the bench round, <code>ip</code> and <code>sni</code> rules for <code>blocked.lab.test</code> never saw it." },
+      { text: "That the client's hello is Chrome-like", explain: "That's what it shows on purpose (same JA4 as Chrome 156 here)." },
+      { text: "Traffic volume and shape, and the server's IP: a famous name answered from an address that isn't the site's", correct: true,
+        explain: "Right. The censor's capture in the bench showed five <code>ok.lab.test</code> hellos to 198.51.100.21 while DNS says 198.51.100.10. Gigabytes to one \"website\" and the TLS-in-TLS rhythm are also visible." },
+      { text: "The certificate the prober sees", explain: "The prober sees the real site's genuine certificate; that part is hidden well." },
+    ] },
+  { tag: "notfor",
+    prompt: "A friend says: \"With VLESS + REALITY I'm anonymous now, like Tor.\" What's wrong with that?",
+    options: [
+      { text: "Nothing, REALITY encrypts everything", explain: "Encryption against the censor isn't anonymity: someone still sees both ends." },
+      { text: "The proxy server sees your IP and every destination; Tor splits that knowledge across several relays so no single one knows both", correct: true,
+        explain: "Right. A proxy is one trusted middleman. Its operator (or whoever takes the server) sees metadata and any unencrypted content. Choose operators carefully; use Tor when anonymity is the goal." },
+      { text: "REALITY sends your traffic to the target site in clear", explain: "Only strangers are relayed to the target. Your traffic goes to your server, encrypted." },
+      { text: "Tor and REALITY are the same thing", explain: "Tor is a multi-relay anonymity network (2004 paper); REALITY is a TLS disguise for one proxy server." },
+    ] },
+  { tag: "scenario",
+    prompt: "In the bench round, the censor turned on <code>whitelist</code> (only DNS, HTTP and TLS-on-443). REALITY kept working, Shadowsocks stopped. Why?",
+    options: [
+      { text: "Shadowsocks was on port 8388 and its first byte isn't a TLS handshake (<code>0x16</code>); REALITY was on 443 and starts with a real-looking ClientHello", correct: true,
+        explain: "Right. The counters showed 29 packets dropped by the policy. The whitelist checks the first payload byte on 443; REALITY's first byte is <code>16</code>." },
+      { text: "Shadowsocks has weaker encryption", explain: "The whitelist doesn't decrypt anything; it looks at port and first byte." },
+      { text: "REALITY was faster", explain: "Speed doesn't matter to an allow-list. Shape does." },
+      { text: "The censor knows Shadowsocks' password", explain: "No password is involved; the rule is purely about what the first bytes look like." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your tshark output shows the REALITY client's JA4 as <code>t13d1516h2_8daaf6152771_d8a2da3f94cd</code> while Chrome 156 on the same machine gives <code>t13d1517h2_8daaf6152771_cb7bf5808d99</code>. What does it tell you?",
+    options: [
+      { text: "Nothing: JA4 changes on every connection", explain: "JA3 changes with Chrome's shuffling; JA4 sorts the extensions first, so Chrome's two connections had the same JA4." },
+      { text: "The client's \"chrome\" imitation is older than the real Chrome (one extension fewer, a different extension/algorithm hash); a censor comparing against current Chrome could tell them apart", correct: true,
+        explain: "Right. That's what sing-box 1.14.4 sent here: no ML-KEM key share, 16 extensions, 591 bytes. Xray 26.11.9's matched Chrome 156 exactly. Fingerprints age with every browser release." },
+      { text: "The server is misconfigured", explain: "JA4 describes the client's hello; the server can't change it." },
+      { text: "The connection uses TLS 1.2", explain: "<code>t13</code> at the start means TLS 1.3 was offered in both." },
+    ] },
+  { tag: "how",
+    prompt: "What does XTLS-Vision do to the TLS-in-TLS shape, according to our capture?",
+    options: [
+      { text: "It encrypts everything a third time", explain: "The opposite: after the handshake it stops the second encryption." },
+      { text: "It pads the inner handshake records to random sizes, then sends the already-encrypted inner TLS records straight through (266, 222, 16,401…, the same as a direct download)", correct: true,
+        explain: "Right. Compare the Vision row with the direct row in §6. The goal is to blur the five tell-tale handshake packets; timing and volume remain." },
+      { text: "It compresses the traffic to hide its size", explain: "There is no compression; the 16,401-byte records are the inner TLS records as they are." },
+      { text: "It splits the traffic over UDP", explain: "Vision works on TCP; QUIC transports are a different family." },
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

@@ -1,0 +1,1699 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How a router decides</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    /* On phones the wide diagrams keep a readable size and scroll sideways inside their own box. */
+    .fig .scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .fig .scroll svg { min-width: 660px; } }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    /* the four routing tables under the walk animation */
+    .rt-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 10px 0; }
+    .rt { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0;
+      transition: border-color .25s, box-shadow .25s; }
+    .rt.active { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+    .rt h4 { margin: 0 0 4px; font: 700 13px var(--mono); color: var(--text-dim); }
+    .rt.active h4 { color: var(--accent); }
+    .rt ol { list-style: none; margin: 0; padding: 0; font: 12.5px/1.5 var(--mono); }
+    .rt li { padding: 2px 6px; border-radius: 4px; overflow-wrap: anywhere; border: 1px solid transparent; transition: background .25s; }
+    .rt li.match { background: color-mix(in srgb, var(--warn) 18%, transparent); border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+    .rt li.win { background: color-mix(in srgb, var(--ok) 28%, transparent); border-color: var(--ok); font-weight: 700; }
+    .rt li.win::after { content: "  ← wins"; color: var(--ok); }
+    .rt li .pl { color: var(--l3); }
+    /* the header readout: what changed on this link */
+    .hdr { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font: 13px var(--mono);
+      background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+    .hdr dt { color: var(--text-dim); font-family: var(--sans); font-size: 12.5px; }
+    .hdr dd { margin: 0; overflow-wrap: anywhere; }
+    .hdr dd.l2v { color: var(--l2); } .hdr dd.l3v { color: var(--l3); }
+    .hdr dd.changed { color: var(--warn); font-weight: 700; }
+    .hdr dd.changed::after { content: "  (changed)"; font-weight: 400; font-size: 11.5px; color: var(--text-dim); }
+    /* "which route wins?" */
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .widget input[type=text] { max-width: 220px; font-family: var(--mono); }
+    .widget .controls label { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; max-width: 100%; min-width: 0; }
+    .widget select { width: auto; max-width: 100%; min-width: 0; }
+    .rw-table { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin: 10px 0; }
+    .rw-table th, .rw-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .rw-table th { font-family: var(--sans); }
+    .rw-table td { overflow-wrap: anywhere; }
+    .rw-table tr.match td { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+    .rw-table tr.win td { background: color-mix(in srgb, var(--ok) 24%, transparent); font-weight: 700; }
+    .rw-table td.verdict { font-family: var(--sans); font-size: 12.5px; }
+    @media (max-width: 600px) {
+      .rw-table thead { display: none; }
+      .rw-table tr { display: block; border-bottom: 1px solid var(--line); padding: 4px 0; }
+      .rw-table td { display: block; border: 0; padding: 2px 6px; }
+      .rw-table td:first-child { display: none; }
+      .rw-table td.meta { display: inline-block; font-size: 12px; color: var(--text-dim); }
+      .rw-table td.meta::before { content: attr(data-label) " "; }
+    }
+    .rw-bits { font: 12.5px/1.6 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px;
+      padding: 8px 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .rw-bits .same { color: var(--ok); font-weight: 700; } .rw-bits .rest { color: var(--text-dim); }
+    .rw-result { font-weight: 600; margin-top: 6px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .presets button { font: 12.5px var(--mono); padding: 4px 10px; min-height: 36px; }
+    .flow { counter-reset: flow; list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; }
+    .flow li { counter-increment: flow; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 8px; align-items: start;
+      background: var(--bg-raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+    .flow li::before { content: counter(flow); font: 700 15px var(--mono); color: var(--accent); text-align: center;
+      border: 1px solid var(--line); border-radius: 50%; width: 28px; height: 28px; line-height: 26px; }
+    .flow li.fail { border-left: 4px solid var(--censor); }
+    .flow li.l2s { border-left: 4px solid var(--l2); } .flow li.l3s { border-left: 4px solid var(--l3); }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .order3 { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 10px 0; }
+    .order3 .card { margin: 0; }
+    .order3 .card b.n { font: 700 22px var(--mono); color: var(--warn); margin-right: 6px; }
+    .ad-table td:nth-child(2), .ad-table td:nth-child(3) { font-family: var(--mono); }
+    @media (prefers-reduced-motion: reduce) { .rt, .rt li { transition: none; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L15 · Ch 4 · How a router decides · ~110 min (40 reading + 70 hands-on)</span>
+  <h1>How a router decides</h1>
+  <p class="lede">No router knows the whole path to YouTube. Each one looks at one thing, the <b>destination IP</b>, finds the most
+    specific line in its own <b>routing table</b>, and hands the packet to the next router. That one decision, repeated hop by hop,
+    is all routing is. We watch a packet cross three routers (the IP stays, the MAC changes at every hop, the TTL counts down),
+    learn why the <b>longest prefix</b> always wins, then build the same chain in namespaces and break it on purpose: a routing loop
+    that TTL kills, a missing route, a missing <i>return</i> route, an asymmetric path, and a Linux router that silently drops it.
+    The question we keep asking: <b>which line of which table matched, and where did that send the packet?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>walk</b> a packet through the IP routing process step by step: lookup, longest-prefix match, next hop, ARP for the next hop, new frame, TTL − 1, new checksum</li>
+        <li><b>read</b> a Linux routing table (<code>ip route</code>) and a Cisco one (<code>show ip route</code>): connected, static, dynamic and default routes</li>
+        <li><b>predict</b> which route wins using prefix length first, then administrative distance, then metric</li>
+        <li><b>diagnose</b> routing loops, missing routes, missing return routes and asymmetric routing with <code>ip route get</code>, <code>traceroute</code> and <code>tcpdump</code></li>
+        <li><b>explain</b> Linux policy routing (<code>ip rule</code>), how VPN clients rewrite routes (full and split tunnel), and what <code>rp_filter</code> drops</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip route</code>, <code>ip route get</code>, <code>ip rule</code>, <code>ip neigh</code> (iproute2 6.14), <code>sysctl</code>, <code>nstat</code></li>
+        <li><code>ping</code>, <code>traceroute</code> 2.1, <code>tcpdump</code> and <code>tshark</code> (read-only on files)</li>
+        <li>a new rootless bench, <code>labs/bench/chain.sh</code>: 3 routers + 2 LANs, static routes, no sudo</li>
+        <li>optional: 🔷 Cisco Packet Tracer (the same chain in IOS) and, later in this chapter, containerlab</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L11-subnetting.html">L11 Subnetting &amp; CIDR</a>: prefixes, masks, "same subnet?"</li>
+        <li><a href="L07-arp.html">L07 ARP</a>: how an IP becomes a MAC on one link · <a href="L06-ethernet-mac.html">L06 Ethernet</a>: frames</li>
+        <li>L14 NAT &amp; PAT (being written; useful, not required here) · <a href="L00-lab-bench.html">L00 Lab bench</a>: the holder pattern</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">one table lookup per hop, repeated</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Router</b>: a device that forwards IP packets between networks. On Linux, any machine with <code>net.ipv4.ip_forward = 1</code>.
+    <b>Host</b>: a machine that only sends and receives its own packets (forwarding off).
+    <b>Hop</b>: one router-to-router (or host-to-router) step on the path.
+    <b>Routing table</b>: the list of <b>routes</b> a machine knows. Each route says "for destinations in <i>this prefix</i>, send to <i>this next hop</i> out of <i>this interface</i>".
+    <b>Prefix</b>: a block of addresses written <code>10.2.0.0/24</code> (L11). The number after the slash is the <b>prefix length</b>.
+    <b>Next hop / gateway</b>: the neighbour router the packet is handed to (<code>via 10.0.12.2</code>). It must be on a directly connected subnet.
+    <b>Connected route</b>: added by itself when you give an interface an address (<code>proto kernel</code>); no next hop needed.
+    <b>Static route</b>: typed in by a person (<code>ip route add</code>). <b>Dynamic route</b>: learned from a routing protocol (OSPF, BGP: L17, L18).
+    <b>Default route</b>: <code>0.0.0.0/0</code>, prefix length zero, matches every address; Cisco calls it the <b>gateway of last resort</b>.
+    <b>Longest-prefix match</b>: when several routes contain the destination, the one with the longest prefix (most specific) wins.
+    <b>TTL</b> (Time To Live): an 8-bit counter in the IP header; every router subtracts 1 and throws the packet away at 0.
+    <b>Header checksum</b>: a 16-bit sum over the IP header; it must be recomputed whenever the TTL changes.
+    <b>Metric</b>: a cost number used to choose between routes to the <i>same</i> prefix (lower wins).
+    <b>Administrative distance (AD)</b>: Cisco's (and FRR's) trust rank for <i>who</i> taught a route: connected 0, static 1, OSPF 110…
+    <b>Asymmetric routing</b>: the reply takes a different path than the request.
+    <b>Reverse-path filtering (RPF, <code>rp_filter</code>)</b>: drop a packet if the way back to its source isn't the interface it came in on.
+    <b>Policy routing</b>: choosing a table by something other than the destination (source address, a mark): Linux <code>ip rule</code>.
+  </div>
+
+  <h3 id="topology">1 · The chain we'll use all lesson</h3>
+  <p>Two LANs, three routers in a row. This is exactly what <code>labs/bench/chain.sh</code> builds in ④, with the same names,
+    addresses and even the same MAC addresses (fixed so captures are easy to read). The dashed shortcut only exists after
+    <code>chain.sh asym</code>.</p>
+  <figure class="fig">
+    <div class="scroll"><svg viewBox="0 0 900 250" role="img" aria-label="LAN A 10.1.0.0/24 with h1 at .10, router r1 at .1. r1 links to r2 over 10.0.12.0/24, r2 links to r3 over 10.0.23.0/24, r3 serves LAN B 10.2.0.0/24 where h2 is .10. A dashed shortcut 10.0.13.0/24 joins r1 and r3.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <rect x="10" y="70" width="120" height="70" rx="10" fill="#1c2128" stroke="#3fb950"/>
+        <text x="70" y="98" text-anchor="middle" font-weight="700">💻 h1</text>
+        <text x="70" y="118" text-anchor="middle" font-family="monospace" font-size="12">10.1.0.10</text>
+        <text x="70" y="160" text-anchor="middle" fill="#3fb950" font-size="12">LAN A 10.1.0.0/24</text>
+        <line x1="130" y1="105" x2="200" y2="105" stroke="#3fb950" stroke-width="3"/>
+        <rect x="200" y="75" width="110" height="60" rx="30" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+        <text x="255" y="111" text-anchor="middle" font-weight="700">🔀 r1</text>
+        <text x="190" y="96" text-anchor="end" font-family="monospace" font-size="11" fill="#9aa7b4">.1</text>
+        <line x1="310" y1="105" x2="395" y2="105" stroke="#58a6ff" stroke-width="3"/>
+        <text x="352" y="96" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">10.0.12.0/24</text>
+        <text x="318" y="122" font-family="monospace" font-size="11" fill="#9aa7b4">.1</text>
+        <text x="372" y="122" font-family="monospace" font-size="11" fill="#9aa7b4">.2</text>
+        <rect x="395" y="75" width="110" height="60" rx="30" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+        <text x="450" y="111" text-anchor="middle" font-weight="700">🔀 r2</text>
+        <line x1="505" y1="105" x2="590" y2="105" stroke="#58a6ff" stroke-width="3"/>
+        <text x="547" y="96" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">10.0.23.0/24</text>
+        <text x="512" y="122" font-family="monospace" font-size="11" fill="#9aa7b4">.2</text>
+        <text x="566" y="122" font-family="monospace" font-size="11" fill="#9aa7b4">.3</text>
+        <rect x="590" y="75" width="110" height="60" rx="30" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+        <text x="645" y="111" text-anchor="middle" font-weight="700">🔀 r3</text>
+        <line x1="700" y1="105" x2="770" y2="105" stroke="#3fb950" stroke-width="3"/>
+        <text x="712" y="96" font-family="monospace" font-size="11" fill="#9aa7b4">.1</text>
+        <rect x="770" y="70" width="120" height="70" rx="10" fill="#1c2128" stroke="#3fb950"/>
+        <text x="830" y="98" text-anchor="middle" font-weight="700">💻 h2</text>
+        <text x="830" y="118" text-anchor="middle" font-family="monospace" font-size="12">10.2.0.10</text>
+        <text x="830" y="160" text-anchor="middle" fill="#3fb950" font-size="12">LAN B 10.2.0.0/24</text>
+        <path d="M255 135 Q450 235 645 135" fill="none" stroke="#d29922" stroke-width="2.5" stroke-dasharray="7 6"/>
+        <text x="450" y="205" text-anchor="middle" fill="#d29922" font-size="12">shortcut 10.0.13.0/24 (only after "asym"): r1 .1 ↔ r3 .3</text>
+        <text x="450" y="30" text-anchor="middle" fill="#9aa7b4" font-size="12">r1: default via r2 · r2: 10.0.0.0/8 via r1 + 10.2.0.0/24 via r3 · r3: default via r2</text>
+      </g>
+    </svg></div>
+    <figcaption>Every router has <code>ip_forward = 1</code>. The two hosts have it off: they only send to their <b>default gateway</b>.</figcaption>
+  </figure>
+
+  <h3 id="process">2 · The IP routing process, step by step</h3>
+  <p>This is what every router (and your laptop, for its own packets) does for <b>each</b> packet. Purple steps are Layer 2
+    (the frame), blue are Layer 3 (the packet), red are the ways it can die.</p>
+  <ol class="flow">
+    <li class="l2s"><div><b>Receive the frame.</b> Is the destination MAC mine (or broadcast)? If not, ignore it. The router was chosen
+      by the previous hop's ARP, so it is. Check the frame's FCS (L06), then strip the Ethernet header.</div></li>
+    <li class="l3s"><div><b>Check the IP header.</b> Version 4, sane length, <b>header checksum</b> correct. A bad one is dropped silently.</div></li>
+    <li class="l3s"><div><b>Is it for me?</b> Compare the destination IP with my own addresses (Linux keeps them in the <code>local</code> table).
+      If yes, hand it up to TCP/UDP/ICMP: we're done. If not and I'm a host (<code>ip_forward = 0</code>), drop it.</div></li>
+    <li class="l3s"><div><b>Look up the destination</b> in the routing table: collect <i>every</i> route whose prefix contains the address,
+      keep the <b>longest prefix</b>. Ties on the same prefix: lowest AD, then lowest metric.</div></li>
+    <li class="fail"><div><b>No route at all</b> (not even a default)? Drop it and send <b>ICMP Destination Net Unreachable</b> to the source.
+      If the router itself is the sender, the program gets <code>Network is unreachable</code>.</div></li>
+    <li class="fail"><div><b>TTL check.</b> If the TTL is 1 or less it can't survive another hop: drop it, send <b>ICMP Time Exceeded</b>
+      to the source. (Linux does the lookup first, then this check; RFC 1812 only requires that it happens.)</div></li>
+    <li class="l3s"><div><b>Pick the next hop.</b> A route with <code>via</code> → the next hop is that gateway. A connected route (no
+      <code>via</code>) → the next hop is the destination itself: we're on its LAN.</div></li>
+    <li class="l2s"><div><b>ARP for the next hop</b>, not for the final destination: "who has 10.0.12.2?" (cached in <code>ip neigh</code> after the first time).</div></li>
+    <li class="l3s"><div><b>TTL − 1</b> and <b>recompute the header checksum</b> (the TTL is inside the checksummed header). Source and
+      destination IP stay the same (unless NAT rewrites them, L14).</div></li>
+    <li class="l2s"><div><b>Build a new frame</b>: source MAC = my outgoing interface, destination MAC = the next hop's, and send it out.</div></li>
+  </ol>
+
+  <h3 id="walk">3 · Watch it: one ping across three routers</h3>
+  <p>Press <b>Next ▶</b>. The strip on top tracks the packet: its <b>TTL</b>, the <b>hop</b> deciding, the <b>longest-prefix match</b>
+    that won and the IP header <b>checksum</b>. Under the scene, the routing table of the machine deciding lights up:
+    <span style="color:var(--warn)">orange</span> lines contain the destination, the <span style="color:var(--ok)">green</span> one is the
+    longest prefix and wins. The box under the tables is the frame on that link. Every value in the walk comes from a real capture on this
+    machine (④ step 4). Two <b>cases</b> at the end break the chain the way ④ does: a missing route, then a routing loop.</p>
+  <div id="walk-scene"></div>
+  <div id="walk-tables" class="rt-grid" aria-live="polite"></div>
+  <dl id="walk-header" class="hdr" aria-label="The frame on this link"></dl>
+
+  <h3 id="wins">4 · Try it: which route wins?</h3>
+  <p>Pick a table, type any destination, and see every matching line and the winner. The rule is always the same: <b>longest prefix
+    first</b>; only routes to the <i>same</i> prefix are then compared by AD and metric. The bit view shows why: the winner agrees with
+    the destination in the most leading bits.</p>
+  <div class="widget" id="route-wins">
+    <div class="controls">
+      <label>Table <select id="rw-table-select" aria-label="Routing table">
+        <option value="r2">r2 in our lab</option>
+        <option value="nested">nested prefixes playground</option>
+        <option value="vpn">full-tunnel VPN laptop (def1)</option>
+        <option value="split">split tunnel (domestic direct)</option>
+      </select></label>
+      <label>Destination <input type="text" id="rw-dest" value="10.2.0.10" aria-label="Destination IP address" spellcheck="false" autocomplete="off"></label>
+    </div>
+    <div class="presets" id="rw-presets" aria-label="Example destinations"></div>
+    <table class="rw-table" id="rw-routes">
+      <thead><tr><th>#</th><th>route</th><th>prefix len</th><th>metric</th><th>contains the destination?</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="rw-result" id="rw-result" aria-live="polite"></div>
+    <div class="rw-bits" id="rw-bits"></div>
+    <div class="controls" style="margin-top:10px">
+      <label>Add a route <input type="text" id="rw-add" placeholder="10.2.0.0/16 via r1" aria-label="Add a route: prefix then a label" spellcheck="false" autocomplete="off"></label>
+      <button type="button" id="rw-add-btn">➕ Add</button>
+      <button type="button" id="rw-reset">↺ Reset table</button>
+    </div>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">Format: <code>PREFIX/LEN [via WHO] [metric N]</code>. Nothing is saved.</p>
+  </div>
+
+  <h3 id="sources">5 · Where routes come from, and how a tie is broken</h3>
+  <div class="grid">
+    <div class="card"><strong>🔌 Connected</strong><br>Give <code>to-r2</code> the address <code>10.0.12.1/24</code> and the kernel adds
+      <code>10.0.12.0/24 dev to-r2 proto kernel scope link</code> by itself. Remove the address or pull the cable and it's gone.
+      Cisco marks them <code>C</code> (and the router's own /32 as <code>L</code>, local).</div>
+    <div class="card"><strong>✍ Static</strong><br>A person typed it: <code>ip route add 10.2.0.0/24 via 10.0.23.3</code>. It never
+      notices that the far side died. Simple, predictable, zero protocol traffic. Cisco: <code>S</code>; a static default is <code>S*</code>.</div>
+    <div class="card"><strong>📡 Dynamic</strong><br>Learned from neighbours by a routing protocol (RIP, OSPF, IS-IS, BGP). It adapts when
+      links fail, at the cost of protocol traffic and complexity. On Linux, FRR installs them with <code>proto ospf</code>, <code>proto bgp</code> (L17, L18).</div>
+    <div class="card"><strong>🧭 Default</strong><br><code>0.0.0.0/0</code>: zero bits must match, so it contains every address and always
+      loses to anything more specific. From DHCP on your laptop (<code>proto dhcp</code>), typed by hand, or learned (OSPF can announce one).</div>
+  </div>
+  <p>When two routes have the <b>same</b> prefix, the router still has to choose one. The order is fixed:</p>
+  <div class="order3">
+    <div class="card"><b class="n">1</b><b>Longest prefix</b><br>Always first. A <code>/24</code> learned by the least trusted protocol
+      still beats a <code>/16</code> typed by hand. AD and metric never compare different prefixes.</div>
+    <div class="card"><b class="n">2</b><b>Administrative distance</b><br>Same prefix from two <i>sources</i>? Trust the lower AD: static (1)
+      beats OSPF (110) beats RIP (120). Plain Linux has no AD; FRR's zebra adds it with Cisco's numbers.</div>
+    <div class="card"><b class="n">3</b><b>Metric</b><br>Same prefix, same source? Lower metric wins (Linux: <code>metric 200</code>). Equal
+      metrics may share the traffic (ECMP, L19). A "floating static" is a backup with a worse AD or metric.</div>
+  </div>
+  <table class="ad-table">
+    <thead><tr><th>Route source</th><th>Cisco default AD</th><th>FRR default distance</th></tr></thead>
+    <tbody>
+      <tr><td>Connected</td><td>0</td><td>0</td></tr>
+      <tr><td>Static</td><td>1</td><td>1</td></tr>
+      <tr><td>EIGRP summary</td><td>5</td><td>–</td></tr>
+      <tr><td>eBGP (from another AS)</td><td>20</td><td>20</td></tr>
+      <tr><td>EIGRP internal</td><td>90</td><td>90</td></tr>
+      <tr><td>OSPF</td><td>110</td><td>110</td></tr>
+      <tr><td>IS-IS</td><td>115</td><td>115</td></tr>
+      <tr><td>RIP</td><td>120</td><td>120</td></tr>
+      <tr><td>EIGRP external</td><td>170</td><td>–</td></tr>
+      <tr><td>iBGP (same AS)</td><td>200</td><td>200</td></tr>
+      <tr><td>Unknown / unusable</td><td>255 (never installed)</td><td>255</td></tr>
+    </tbody>
+  </table>
+  <p class="muted" style="font-size:13.5px">Sources: Cisco, <a href="https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/15986-admin-distance.html">What Is Administrative Distance?</a>
+    (also lists IGRP 100, EGP 140, ODR 160) · FRR source <a href="https://github.com/FRRouting/frr/blob/master/lib/frrdistance.h"><code>lib/frrdistance.h</code></a>.</p>
+
+  <h3 id="wrong">6 · Four ways routing goes wrong</h3>
+  <p>The first two are the cases at the end of the <a href="#walk">walk scene</a>. In the loop, r2's route to LAN B was mistyped to point
+    back at r1, and r1's default points at r2. The packet bounces, losing 1 TTL per hop, until a router receives it with TTL 1 and kills
+    it. In ④ we capture exactly this: 63 copies of one ping on one cable.</p>
+  <p class="btn-row"><button type="button" id="loop-play">▶ Play the loop (in the walk scene)</button>
+    <button type="button" id="missing-play">▶ Play the missing route</button></p>
+  <div class="grid">
+    <div class="card"><strong>🔁 Routing loop</strong><br>Two routers each think the other is the way. The packet ping-pongs; TTL is the
+      only thing that ends it. Symptoms: <code>Time to live exceeded</code>, and a traceroute that repeats the same two addresses.</div>
+    <div class="card"><strong>🕳 Missing route</strong><br>A router has no line containing the destination, not even a default. It drops
+      the packet and says so: <code>Destination Net Unreachable</code> (traceroute shows <code>!N</code>).</div>
+    <div class="card"><strong>↩ Missing return route</strong><br>The request arrives, the reply can't get home. The sender sees only a
+      <b>silent timeout</b>: the ICMP error goes to the <i>replier</i>, not to you. The most confusing one, and the most common.</div>
+    <div class="card"><strong>↗↙ Asymmetric routing</strong><br>Request and reply take different paths. Often fine (the internet's
+      core is full of it), but it breaks stateful firewalls, NAT and strict <code>rp_filter</code>, which each see only half a conversation.</div>
+  </div>
+
+  <h3 id="beyond">7 · Beyond the book: more than one table</h3>
+  <p>Linux doesn't have one routing table; it has up to 2<sup>32</sup>, and a <b>rule list</b> (<code>ip rule</code>) that picks which
+    table to search for each packet. Rules are tried in priority order; the first table that has a matching route wins.</p>
+  <figure class="fig">
+    <div class="scroll"><svg viewBox="0 0 900 260" role="img" aria-label="A packet goes through the rule list: priority 0 lookup local, 32764 lookup main suppress_prefixlength 0, 32765 not fwmark 0xca6c lookup 51820, 32766 lookup main, 32767 lookup default. Table local holds my own addresses, table main the normal routes, table 51820 a single default route into the VPN.">
+      <g font-family="monospace" font-size="12.5" fill="#e6edf3">
+        <text x="20" y="28" font-family="sans-serif" font-size="13" fill="#9aa7b4">ip rule (top to bottom, first match that finds a route wins)</text>
+        <rect x="20" y="40" width="430" height="34" rx="6" fill="#1c2128" stroke="#30363d"/><text x="32" y="62">0:     from all lookup local</text>
+        <rect x="20" y="80" width="430" height="34" rx="6" fill="#1c2128" stroke="#d29922"/><text x="32" y="102">32764: lookup main suppress_prefixlength 0</text>
+        <rect x="20" y="120" width="430" height="34" rx="6" fill="#1c2128" stroke="#d29922"/><text x="32" y="142">32765: not fwmark 0xca6c lookup 51820</text>
+        <rect x="20" y="160" width="430" height="34" rx="6" fill="#1c2128" stroke="#30363d"/><text x="32" y="182">32766: from all lookup main</text>
+        <rect x="20" y="200" width="430" height="34" rx="6" fill="#1c2128" stroke="#30363d"/><text x="32" y="222">32767: from all lookup default</text>
+        <rect x="520" y="40" width="360" height="40" rx="6" fill="#161b22" stroke="#58a6ff"/><text x="532" y="58">table local</text><text x="532" y="74" fill="#9aa7b4" font-size="11.5">my own addresses, broadcasts</text>
+        <rect x="520" y="96" width="360" height="56" rx="6" fill="#161b22" stroke="#58a6ff"/><text x="532" y="114">table main  (what "ip route" shows)</text><text x="532" y="130" fill="#9aa7b4" font-size="11.5">LAN routes + default via the real router</text><text x="532" y="145" fill="#d29922" font-size="11.5">rule 32764 ignores its /0 → falls through</text>
+        <rect x="520" y="168" width="360" height="48" rx="6" fill="#161b22" stroke="#d29922"/><text x="532" y="187">table 51820 (wg-quick)</text><text x="532" y="204" fill="#9aa7b4" font-size="11.5">default dev wg0: everything else → tunnel</text>
+        <line x1="450" y1="57" x2="520" y2="60" stroke="#58a6ff"/><line x1="450" y1="97" x2="520" y2="122" stroke="#d29922"/>
+        <line x1="450" y1="137" x2="520" y2="190" stroke="#d29922"/><line x1="450" y1="177" x2="520" y2="130" stroke="#30363d"/>
+        <text x="20" y="254" font-family="sans-serif" font-size="12" fill="#9aa7b4">The tunnel's own encrypted packets carry mark 0xca6c (51820), so rule 32765 skips them: they leave by the real default.</text>
+      </g>
+    </svg></div>
+    <figcaption>This is the exact rule set <code>wg-quick</code> installs for <code>AllowedIPs = 0.0.0.0/0</code> (read from
+      <code>/usr/bin/wg-quick</code> on this machine), rebuilt in a namespace in ④ step 13.</figcaption>
+  </figure>
+  <div class="grid">
+    <div class="card"><strong>🧩 Policy routing</strong><br>"Traffic <i>from</i> 10.1.0.20 uses table 100." Used for two ISPs (answer
+      through the link a request came in on), per-user VPNs, and Android's per-app VPN rules. Cisco calls it PBR (route-maps).</div>
+    <div class="card"><strong>🛡 Full-tunnel VPN</strong><br>Must send everything into the tunnel <i>except</i> the tunnel's own packets
+      to the server. wg-quick: a mark + a second table. OpenVPN's <code>def1</code>: two half-defaults <code>0.0.0.0/1</code> +
+      <code>128.0.0.0/1</code> (longer than /0, so they win) plus a <code>/32</code> to the server via the real gateway.</div>
+    <div class="card"><strong>✂ Split tunnel</strong><br>Only some prefixes go into the tunnel (WireGuard <code>AllowedIPs = 10.2.0.0/24</code>
+      becomes one route <code>10.2.0.0/24 dev wg0</code>), or the reverse: everything via the VPN except domestic ranges. Longest prefix decides.</div>
+    <div class="card"><strong>🚧 rp_filter</strong><br>Linux's built-in RPF check. <code>1</code> strict: the reply route to the source
+      must use the arrival interface. <code>2</code> loose: any route back is enough. <code>0</code> off. Fedora ships <code>2</code>.</div>
+  </div>
+  <div class="callout censor">
+    <strong>👁 What the censor sees</strong>
+    Every router on the path, including the censor's filtering boxes, sees the same thing: the IP header (source, destination, TTL) and
+    whatever isn't encrypted above it. Routing doesn't hide anything. In Iran, international traffic is reported to leave through a few
+    gateways run by TIC (Telecommunication Infrastructure Company, more in L18); that is where filtering boxes sit, because a box that
+    sees only one direction of an asymmetric path can't follow a conversation. A split-tunnel VPN still shows the censor which domestic
+    sites you reach directly, and DNS may leak around the tunnel (L13, L34).
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: the sorting office</h3>
+  <div class="memory-hook">
+    <strong>Most specific sign · new sticker · punch the ticket</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 200" role="img" aria-label="A parcel addressed to 10.2.0.10 in a sorting office. Signs on the wall: 'everything else → r2' (/0), '10.x.x.x → r1' (/8), '10.2.0.x → r3' (/24, highlighted). A worker sticks a new local delivery sticker on the parcel and punches one hole in its ticket.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="10" y="10" width="200" height="28" rx="5" fill="#1c2128" stroke="#30363d"/><text x="20" y="29">/0  anything else → r2</text>
+          <rect x="10" y="44" width="200" height="28" rx="5" fill="#1c2128" stroke="#d29922"/><text x="20" y="63">/8  10.x.x.x → r1</text>
+          <rect x="10" y="78" width="200" height="28" rx="5" fill="#1c2128" stroke="#3fb950" stroke-width="2.5"/><text x="20" y="97" fill="#3fb950" font-weight="700">/24 10.2.0.x → r3 ✔</text>
+          <rect x="250" y="40" width="170" height="110" rx="8" fill="#2d2a1f" stroke="#d29922"/>
+          <text x="335" y="66" text-anchor="middle" font-weight="700">📦 to 10.2.0.10</text>
+          <text x="335" y="84" text-anchor="middle" fill="#58a6ff" font-size="11">(written once, never changes)</text>
+          <rect x="262" y="94" width="96" height="22" rx="4" fill="#b083f0" opacity=".85"/><text x="310" y="109" text-anchor="middle" fill="#0d1117" font-size="11">sticker: r3's MAC</text>
+          <text x="392" y="109" text-anchor="middle" font-size="11">🎫 61</text>
+          <text x="335" y="138" text-anchor="middle" fill="#9aa7b4" font-size="11">new sticker each office · ticket −1</text>
+          <text x="215" y="140" fill="#9aa7b4" font-size="11">←</text>
+          <text x="10" y="135" fill="#9aa7b4" font-size="11.5">no sign matches → "return to sender"</text>
+          <text x="10" y="155" fill="#9aa7b4" font-size="11.5">ticket fully punched → shredded, note sent</text>
+          <text x="10" y="185" fill="#d29922" font-size="12" font-weight="700">Read the address · pick the most specific sign · re-sticker · punch</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Most specific sign</b>: each sorting office (router) has a wall of signs (routes). Of all signs that fit the address, follow the most specific one (longest prefix).</li>
+        <li><b>New sticker</b>: the address on the parcel (IP) is never rewritten, but each office slaps on a new local sticker saying which van takes it next (the MAC).</li>
+        <li><b>Punch the ticket</b>: every office punches one hole (TTL − 1). Fully punched: shredded, and a note goes back to the sender (ICMP Time Exceeded). That's what stops a parcel circling forever.</li>
+        <li><b>No sign at all</b>: "return to sender" (ICMP Net Unreachable). The sign for "anything else" is the default route.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">nobody sees the whole map</span></h2>
+  <ul class="timeline">
+    <li class="l3">1981 IP with a TTL (RFC 791)</li>
+    <li class="l3">1987 gateway requirements (RFC 1009)</li>
+    <li class="l3">1989 "policy routing" (RFC 1102)</li>
+    <li class="l3">1993 CIDR, longest match (RFC 1519)</li>
+    <li class="l3">1994 incremental checksum (RFC 1624)</li>
+    <li class="l3">1995 router requirements (RFC 1812)</li>
+    <li class="l3">1999 Linux 2.2: rules + many tables</li>
+    <li class="censor">2000 BCP 38 ingress filtering (RFC 2827)</li>
+    <li class="censor">2004 BCP 84 strict/loose RPF (RFC 3704)</li>
+  </ul>
+
+  <div class="card origin l3" id="why-hop">
+    <h3>🔀 Hop-by-hop forwarding <span class="year">1981 → 1995</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Connect networks that are run by different people, built from different hardware, and change all the time.
+        No single machine can know (or keep up to date) the full path between any two hosts.</dd>
+      <dt>🔧 Fix</dt><dd>IP (RFC 791, September 1981) puts only the final destination in each packet; each "gateway" decides just the next
+        step. RFC 1009 (June 1987) wrote down what a gateway must do; RFC 1812 (June 1995, "Requirements for IP Version 4 Routers") is
+        still the rulebook: header checks, lookup, TTL, ICMP errors.</dd>
+      <dt>🌍 Used today</dt><dd>Every router on earth, your home router, every Linux server with <code>ip_forward = 1</code> (Docker hosts,
+        VPN servers, Kubernetes nodes).</dd>
+      <dt>🚫 NOT for</dt><dd>Guaranteeing a path: a router doesn't know if the next one can deliver. Routers don't check who sent the
+        packet either: the source address is believed, which is what spoofing (and later RPF) is about.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1009">RFC 1009</a> · <a href="https://www.rfc-editor.org/rfc/rfc1812">RFC 1812</a> §5.2–5.3</p>
+  </div>
+
+  <div class="card origin l3" id="why-ttl">
+    <h3>⏳ TTL and the header checksum <span class="year">1981 · 1994</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Mistakes in routing tables make loops. Without a limit, a looping packet would circle forever and, with enough
+        of them, fill every link.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 791: the TTL "can be thought of as a self destruct time limit". RFC 1812 §5.3.1 makes it a hop count: "When a
+        router forwards a packet, it MUST reduce the TTL by at least one", and at zero it "MUST send an ICMP Time Exceeded". Because the
+        TTL is inside the header checksum, every router recomputes it; RFC 1624 (May 1994) gives the quick "incremental" update
+        (that's why our captured checksum grows by exactly <code>0x0100</code> per hop).</dd>
+      <dt>🌍 Used today</dt><dd>Loop protection on every packet; <code>traceroute</code> (L16) sends TTL 1, 2, 3… on purpose; OS guessing
+        (Linux starts at 64, Windows at 128).</dd>
+      <dt>🚫 NOT for</dt><dd>Time: despite the name it's a hop counter. Not a fix for loops either (the loop stays; TTL just limits the
+        damage). Censors and evaders both use it: a fake packet with a TTL just big enough to reach the filter but not the server is a
+        known evasion trick (<a href="04-evasion-ideas.html">lesson "Evasion ideas"</a>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> §3.1 (Time to Live) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1812">RFC 1812</a> §5.3.1 · <a href="https://www.rfc-editor.org/rfc/rfc1624">RFC 1624</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-lpm">
+    <h3>🎯 Longest-prefix match and the default route <span class="year">September 1993 → 1995</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>With classes (L10), a route's size was implied by the address. CIDR let any length exist, so one destination
+        can now sit inside several routes at once: <code>10.0.0.0/8</code>, <code>10.2.0.0/16</code>, <code>10.2.0.0/24</code>. Which one?</dd>
+      <dt>🔧 Fix</dt><dd>CIDR (RFC 1519, September 1993) says routing is "done on a longest-match basis". RFC 1812 §5.2.4.3 makes it the
+        rule: "Routers must use the most specific matching route (the longest matching network prefix)" and defines the default route as
+        "the route whose prefix length is zero".</dd>
+      <dt>🌍 Used today</dt><dd>ISP aggregation (one /16 out, many /24s inside), VPN clients (<code>def1</code>'s two /1s beat the /0), BGP
+        hijacks (announce a more specific prefix and the world follows it: L18), blackhole routes for DDoS.</dd>
+      <dt>🚫 NOT for</dt><dd>The default route isn't "the internet". It's "anything I have no better line for". On a corporate router it
+        may point at a firewall; inside a VPN client, at the tunnel. And a more specific route always wins, even a wrong one.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1519">RFC 1519</a> · <a href="https://www.rfc-editor.org/rfc/rfc4632">RFC 4632</a> (CIDR, 2006) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1812">RFC 1812</a> §2.2.5.2, §5.2.4.3</p>
+  </div>
+
+  <div class="card origin l3" id="why-static">
+    <h3>✍ Static vs dynamic routing, AD and metrics <span class="year">1980s →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Typing every route by hand works for three routers; it fails for three hundred, and a static route can't notice
+        that its link died. Once several protocols run at once, a router can hear the same prefix twice.</dd>
+      <dt>🔧 Fix</dt><dd>Routing protocols (RIP, OSPF, BGP: L17, L18) share routes automatically. Within one protocol a <b>metric</b> picks the
+        best path; between protocols Cisco ranks sources by <b>administrative distance</b> ("a value used to rank the trustworthiness of
+        routing information sources"). FRR uses the same numbers.</dd>
+      <dt>🌍 Used today</dt><dd>Static: small sites, a default to the ISP, floating backups (Cisco <code>ip route … 200</code>, Linux
+        <code>metric 200</code>). Dynamic: every ISP and big company.</dd>
+      <dt>🚫 NOT for</dt><dd>AD and metric never compare different prefixes; longest match comes first. AD is local: it is never sent to
+        neighbours. Plain Linux has no AD at all, just metrics.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/15986-admin-distance.html">Cisco: What Is Administrative Distance?</a> (vendor doc) ·
+      <a href="https://github.com/FRRouting/frr/blob/master/lib/frrdistance.h">FRR <code>frrdistance.h</code></a></p>
+  </div>
+
+  <div class="card origin l2" id="why-policy">
+    <h3>🧩 Policy routing and multiple tables <span class="year">1989 → 1999</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Destination-only routing can't say "university traffic takes the research network, everyone else the commercial
+        one", or "answer through the ISP the request came from".</dd>
+      <dt>🔧 Fix</dt><dd>David Clark's RFC 1102 (May 1989, "Policy Routing in Internet Protocols") framed the idea. Linux 2.2 (1999) shipped a
+        "completely redesigned network subsystem" with a routing policy database: rules (<code>ip rule</code>) that choose among many
+        tables by source, mark, interface, user ID…</dd>
+      <dt>🌍 Used today</dt><dd>wg-quick full tunnels (mark + table 51820), multi-ISP servers, Android per-app VPNs, Kubernetes CNIs,
+        Cisco PBR (route-maps).</dd>
+      <dt>🚫 NOT for</dt><dd>Security: a rule is a routing choice, not a firewall, and a mistake leaks traffic outside the tunnel. Rules are
+        also invisible to plain <code>ip route</code>: always check <code>ip rule</code> when routing makes no sense.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1102">RFC 1102</a> ·
+      <a href="https://lartc.org/howto/lartc.iproute2.html">LARTC HOWTO ch. 3</a> (2.2 redesign) · <code>man ip-rule</code></p>
+  </div>
+
+  <div class="card origin censor" id="why-rpf">
+    <h3>🚧 Reverse-path filtering <span class="year">May 2000 → March 2004</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Routers believe the source address, so attackers forge it for denial-of-service floods and reflection attacks.</dd>
+      <dt>🔧 Fix</dt><dd>BCP 38 (RFC 2827, May 2000) asks networks to drop packets whose source couldn't have come from that side. BCP 84
+        (RFC 3704, March 2004) automates it with the routing table: <b>strict RPF</b> (the route back must use the arrival interface),
+        <b>loose RPF</b> (any route back), feasible-path RPF. Linux implements strict and loose as <code>rp_filter = 1</code> / <code>2</code>.</dd>
+      <dt>🌍 Used today</dt><dd>Edge routers and ISPs (Cisco <code>ip verify unicast source reachable-via</code>), Linux hosts and VPN servers
+        (Fedora defaults to loose), anti-spoofing in clouds.</dd>
+      <dt>🚫 NOT for</dt><dd>Asymmetric paths: RFC 3704 itself warns strict RPF "is only applicable in places where routing is symmetrical".
+        Turn it on in the middle of a network and legitimate replies vanish without an error (④ step 10). Not a firewall either.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2827">RFC 2827</a> · <a href="https://www.rfc-editor.org/rfc/rfc3704">RFC 3704</a> §2.2–2.4 ·
+      <a href="https://docs.kernel.org/networking/ip-sysctl.html">kernel ip-sysctl: rp_filter</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-split">
+    <h3>✂ VPN route changes and split tunnelling <span class="year">2000s →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A VPN client must steer traffic into the tunnel without also steering the tunnel's own encrypted packets into
+        itself (a loop), and sometimes should send only <i>some</i> traffic through it.</dd>
+      <dt>🔧 Fix</dt><dd>Only routing tricks: OpenVPN <code>redirect-gateway def1</code> adds <code>0.0.0.0/1</code> + <code>128.0.0.0/1</code>
+        ("overriding but not wiping out the original default gateway", <code>man openvpn</code>); <code>wg-quick</code> adds
+        <code>not fwmark 51820 table 51820</code> and <code>table main suppress_prefixlength 0</code>. A split tunnel just adds fewer routes.</dd>
+      <dt>🌍 Used today</dt><dd>Company VPNs (only office prefixes in the tunnel). In Iran it's common practice (reported) to send domestic
+        sites direct (banks and government sites often refuse foreign IPs) and everything else through the VPN, e.g. Xray/v2ray
+        <code>geoip:ir → direct</code> rules.</dd>
+      <dt>🚫 NOT for</dt><dd>Privacy of the direct part: it's unprotected and visible. Routes only cover what they cover: IPv6 (L13) and DNS
+        can leak around an IPv4-only tunnel.</dd>
+    </dl>
+    <p class="source">Sources: <code>man openvpn</code> (<code>--redirect-gateway def1</code>) · <code>/usr/bin/wg-quick</code> <code>add_default()</code>, wireguard-tools 1.0.20260223 on this machine · <code>man wg-quick</code></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">eleven questions, every answer explained</span></h2>
+  <p>Click an answer: every option then shows why it's right or wrong. Nothing is scored or saved.</p>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">read your own table, then build the chain and break it five ways</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything after tool tour 1 runs in rootless namespaces with no internet: it can't touch your real network or anyone else's.
+    Only tool tour 1 reads your real routing table (read-only). Nothing here needs <code>sudo</code>. All output below was captured on
+    this machine (Fedora 43, kernel 7.3, iproute2 6.14) on 2026-11-16; long outputs are trimmed where marked.
+  </div>
+
+  <h3 id="tool-route">🛠 Tool tour 1 · <code>ip route</code>, <code>ip rule</code>: your machine's own tables</h3>
+  <div class="term">
+    <pre class="cmd">ip route</pre>
+    <pre class="out">default via 192.168.1.1 dev eno1 proto dhcp src 192.168.1.153 metric 100
+192.168.1.0/24 dev eno1 proto kernel scope link src 192.168.1.153 metric 100</pre>
+    <pre class="cmd">ip rule</pre>
+    <pre class="out">0:	from all lookup local
+32766:	from all lookup main
+32767:	from all lookup default</pre>
+    <pre class="cmd">sysctl net.ipv4.ip_forward</pre>
+    <pre class="out">net.ipv4.ip_forward = 0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>default</code></td><td>= <code>0.0.0.0/0</code>, the route for everything else</td></tr>
+    <tr><td><code>via 192.168.1.1</code></td><td>the next hop (your home router). No <code>via</code> = directly connected</td></tr>
+    <tr><td><code>dev eno1</code></td><td>the interface the packet leaves by</td></tr>
+    <tr><td><code>proto dhcp</code> / <code>proto kernel</code></td><td>who added it: the DHCP client / the kernel when the address was set (connected). Also <code>static</code>, <code>boot</code> (plain <code>ip route add</code>), <code>ospf</code>, <code>bgp</code></td></tr>
+    <tr><td><code>scope link</code></td><td>the destination is on this link (no gateway needed)</td></tr>
+    <tr><td><code>src 192.168.1.153</code></td><td>the source address this machine will use for its own packets on this route</td></tr>
+    <tr><td><code>metric 100</code></td><td>the tie-breaker for routes to the same prefix; NetworkManager gives wired 100, Wi-Fi 600</td></tr>
+    <tr><td><code>ip rule</code></td><td>the rule list: search <code>local</code>, then <code>main</code> (what <code>ip route</code> shows), then <code>default</code> (usually empty)</td></tr>
+    <tr><td><code>ip_forward = 0</code></td><td>your laptop is a host, not a router: it drops packets that aren't for it</td></tr>
+  </table>
+  <p>You are on the left end of a chain like ours: one LAN route and a default to the home router. If a VPN is running, you'd see
+    its routes here too (or its rules in <code>ip rule</code>). <code>ip route show table local</code> lists the hidden table with your own
+    addresses (shown in step 3 below).</p>
+
+  <h3 id="tool-get">🛠 Tool tour 2 · <code>ip route get</code>: ask the kernel what it would do</h3>
+  <p>The single most useful routing command: it runs the real lookup (rules, tables, longest match) for one address and prints the
+    result. Shown here from r2 in the bench (build it in step 1 first; <code>chain.sh</code> is short for <code>labs/bench/chain.sh</code>):</p>
+  <div class="term">
+    <pre class="cmd">chain.sh exec r2 ip route get 10.2.0.10</pre>
+    <pre class="out">10.2.0.10 via 10.0.23.3 dev to-r3 src 10.0.23.2 uid 0
+    cache</pre>
+    <pre class="cmd">chain.sh exec r2 ip route get fibmatch 10.2.0.10</pre>
+    <pre class="out"><mark>10.2.0.0/24</mark> via 10.0.23.3 dev to-r3 proto static</pre>
+    <pre class="cmd">chain.sh exec r2 ip route get fibmatch 10.1.0.10</pre>
+    <pre class="out"><mark>10.0.0.0/8</mark> via 10.0.12.1 dev to-r1 proto static</pre>
+    <pre class="cmd">chain.sh exec r2 ip route get 8.8.8.8</pre>
+    <pre class="out">RTNETLINK answers: Network is unreachable</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip route get ADDR</code></td><td>"where would a packet <i>I send</i> to ADDR go?": next hop, interface, source address</td></tr>
+    <tr><td><code>fibmatch</code></td><td>print the routing-table line that matched (the winner of the longest-prefix match), not the resolved result</td></tr>
+    <tr><td><code>from SRC iif DEV</code></td><td>pretend the packet <i>arrived</i> on DEV from SRC: tests forwarding, policy rules and <code>rp_filter</code> (step 10)</td></tr>
+    <tr><td><code>mark N</code></td><td>pretend the packet carries firewall mark N (VPN rules, step 13)</td></tr>
+    <tr><td><code>uid 0</code>, <code>cache</code></td><td>the user the lookup ran as (root inside the namespace) and a note that the result can be cached</td></tr>
+    <tr><td><code>Network is unreachable</code></td><td>no route contains the address: r2 has no default, so 8.8.8.8 matches nothing</td></tr>
+  </table>
+  <p><code>ip -s route</code> is listed in many guides as "route statistics"; on modern kernels (the route cache was removed in
+    Linux 3.6) it prints the same as <code>ip route</code> here. Use interface counters (<code>ip -s link</code>) and <code>nstat</code> instead.</p>
+
+  <h3 id="tool-trace">🛠 Tool tour 3 · <code>traceroute</code>: list the routers on the path</h3>
+  <div class="term">
+    <pre class="cmd">chain.sh exec h1 traceroute -n 10.2.0.10</pre>
+    <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.181 ms  0.148 ms  0.141 ms
+ 2  10.0.12.2  0.135 ms  0.119 ms  0.113 ms
+ 3  10.0.23.3  0.106 ms  0.092 ms  0.085 ms
+ 4  10.2.0.10  0.079 ms  0.066 ms  0.059 ms</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>traceroute 10.2.0.10</code></td><td>sends probes with TTL 1, 2, 3…; router number N answers the TTL-N probe with Time Exceeded, revealing itself</td></tr>
+    <tr><td><code>-n</code></td><td>print numbers, don't look up names (faster, no DNS)</td></tr>
+    <tr><td><code>-q 1</code> (used below)</td><td>one probe per hop instead of three</td></tr>
+    <tr><td><code>-s ADDR</code> (step 12)</td><td>send from this source address</td></tr>
+    <tr><td><code>-m N</code></td><td>stop after N hops (max TTL)</td></tr>
+  </table>
+  <p>Each line is the address the router used to <i>answer</i>, chosen by its route back to you. That detail matters in step 9. All of
+    traceroute's tricks (UDP/ICMP/TCP probes, <code>*</code>, <code>!H</code>) are in L16.</p>
+
+  <h3 id="build">🏗 Build scenario · three routers, two LANs, five ways to break it</h3>
+  <ol>
+    <li><b>Build it.</b> From the <code>packet-lab</code> folder:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh up</pre>
+        <pre class="out">[chain] starting holder: unshare -rnm (user + network + mount namespaces)
+[chain] holder ready (pid 204172)
+[chain] namespace h1: ip netns add h1
+…   (namespaces, cables, addresses: trimmed)
+[chain] r1: sysctl net.ipv4.ip_forward=1
+…
+[chain] h1: ip route replace default via 10.1.0.1 proto static
+[chain] h2: ip route replace default via 10.2.0.1 proto static
+[chain] r1: ip route replace default via 10.0.12.2 proto static
+[chain] r2: ip route replace 10.0.0.0/8 via 10.0.12.1 proto static
+[chain] r2: ip route replace 10.2.0.0/24 via 10.0.23.3 proto static
+[chain] r3: ip route replace default via 10.0.23.2 proto static
+[chain] chain is up: h1 10.1.0.10 -&gt; r1 -&gt; r2 -&gt; r3 -&gt; h2 10.2.0.10</pre>
+      </div>
+      <p>The script only runs ordinary commands; each <code>[chain]</code> line is one of them. The key ones you'd type yourself:
+        <code>sysctl -w net.ipv4.ip_forward=1</code> (turn a namespace into a router) and <code>ip route add PREFIX via NEXTHOP</code>.
+        Then look at the tables:</p>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh status</pre>
+        <pre class="out">== r1: ip -br -4 addr ; ip route
+to-h1@if2        UP             10.1.0.1/24
+to-r2@if2        UP             10.0.12.1/24
+default via 10.0.12.2 dev to-r2 proto static
+10.0.12.0/24 dev to-r2 proto kernel scope link src 10.0.12.1
+10.1.0.0/24 dev to-h1 proto kernel scope link src 10.1.0.1
+== r2: ip -br -4 addr ; ip route
+to-r1@if3        UP             10.0.12.2/24
+to-r3@if2        UP             10.0.23.2/24
+10.0.0.0/8 via 10.0.12.1 dev to-r1 proto static
+10.0.12.0/24 dev to-r1 proto kernel scope link src 10.0.12.2
+10.0.23.0/24 dev to-r3 proto kernel scope link src 10.0.23.2
+10.2.0.0/24 via 10.0.23.3 dev to-r3 proto static
+== r3: ip -br -4 addr ; ip route
+to-r2@if3        UP             10.0.23.3/24
+to-h2@if2        UP             10.2.0.1/24
+default via 10.0.23.2 dev to-r2 proto static
+10.0.23.0/24 dev to-r2 proto kernel scope link src 10.0.23.3
+10.2.0.0/24 dev to-h2 proto kernel scope link src 10.2.0.1
+…   (h1 and h2: one LAN route + default each; trimmed)</pre>
+      </div>
+      <p>Each router has <b>connected</b> routes (<code>proto kernel</code>) for its own
+        links plus one or two <b>static</b> ones. r1 and r3 are "edge" routers with a default; r2 has no default at all.</p>
+    </li>
+    <li><b>Ping across and trace the path.</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec h1 ping -c 2 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+64 bytes from 10.2.0.10: icmp_seq=1 ttl=<mark>61</mark> time=0.060 ms
+64 bytes from 10.2.0.10: icmp_seq=2 ttl=<mark>61</mark> time=0.062 ms
+
+--- 10.2.0.10 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1023ms</pre>
+      </div>
+      <p><code>ttl=61</code>: h2 sent its reply with TTL 64 and three routers took one each. The traceroute is tool tour 3.</p>
+    </li>
+    <li><b>Longest prefix in a real table.</b> r2 has two routes that both contain <code>10.2.0.10</code>: <code>10.0.0.0/8</code> (via r1)
+      and <code>10.2.0.0/24</code> (via r3). Tool tour 2 already showed <code>fibmatch</code> picking the /24. Try more in the
+      <a href="#wins">widget</a> with the "r2 in our lab" table, then peek at the hidden <code>local</code> table and the rules:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip route show table local</pre>
+        <pre class="out">local 10.0.12.1 dev to-r2 proto kernel scope host src 10.0.12.1
+broadcast 10.0.12.255 dev to-r2 proto kernel scope link src 10.0.12.1
+local 10.1.0.1 dev to-h1 proto kernel scope host src 10.1.0.1
+broadcast 10.1.0.255 dev to-h1 proto kernel scope link src 10.1.0.1
+local 127.0.0.0/8 dev lo proto kernel scope host src 127.0.0.1
+local 127.0.0.1 dev lo proto kernel scope host src 127.0.0.1
+broadcast 127.255.255.255 dev lo proto kernel scope link src 127.0.0.1</pre>
+      </div>
+      <p>This is step 3 of the routing process ("is it for me?"): rule 0 searches <code>local</code> first, so a packet to
+        <code>10.1.0.1</code> is delivered to r1 itself and never forwarded.</p>
+    </li>
+    <li><b>Watch the MAC change while the IP stays.</b> Capture the same ping on all four links at once (one tcpdump per link, each
+      inside its router), then print the interesting fields from the four files:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec r1 timeout 6 tcpdump -Z root -U -i to-h1 -w link1.pcap icmp &amp;   # same for r1/to-r2, r2/to-r3, r3/to-h2
+labs/bench/chain.sh exec h1 ping -c 1 10.2.0.10
+tshark -r link1.pcap -T fields -e eth.src -e eth.dst -e ip.src -e ip.dst -e ip.ttl -e ip.checksum -e icmp.type</pre>
+        <pre class="out">== link1   h1 → r1   (eth.src  eth.dst  ip.src  ip.dst  ttl  checksum  icmp-type)
+02:15:00:01:00:0a 02:15:00:01:00:01 10.1.0.10 10.2.0.10 <mark>64</mark> <mark>0x7fa9</mark> 8
+02:15:00:01:00:01 02:15:00:01:00:0a 10.2.0.10 10.1.0.10 61 0x0f95 0
+== link2   r1 → r2
+02:15:00:12:00:01 02:15:00:12:00:02 10.1.0.10 10.2.0.10 <mark>63</mark> <mark>0x80a9</mark> 8
+02:15:00:12:00:02 02:15:00:12:00:01 10.2.0.10 10.1.0.10 62 0x0e95 0
+== link3   r2 → r3
+02:15:00:23:00:02 02:15:00:23:00:03 10.1.0.10 10.2.0.10 <mark>62</mark> <mark>0x81a9</mark> 8
+02:15:00:23:00:03 02:15:00:23:00:02 10.2.0.10 10.1.0.10 63 0x0d95 0
+== link4   r3 → h2
+02:15:00:02:00:01 02:15:00:02:00:0a 10.1.0.10 10.2.0.10 <mark>61</mark> <mark>0x82a9</mark> 8
+02:15:00:02:00:0a 02:15:00:02:00:01 10.2.0.10 10.1.0.10 64 0x0c95 0</pre>
+      </div>
+      <p class="muted" style="font-size:13.5px">The "== linkN" header lines are added by the loop that printed the four files; the
+        rows are tshark's own output. Type 8 = echo request, 0 = echo reply.</p>
+      <table class="parts">
+        <tr><td><code>-Z root</code></td><td>tcpdump normally drops to the <code>tcpdump</code> user after opening the device; inside a user namespace that user doesn't exist (<code>Couldn't change to 'tcpdump' uid=72</code>), so stay "root" (only inside the namespace)</td></tr>
+        <tr><td><code>-U</code></td><td>write each packet to the file at once (so <code>timeout</code> doesn't lose buffered packets)</td></tr>
+        <tr><td><code>-w link1.pcap</code></td><td>save raw packets; read them later with tshark or Wireshark, no rights needed</td></tr>
+        <tr><td><code>timeout 6</code></td><td>stop the capture by itself after 6 s (we never use <code>pkill</code>)</td></tr>
+        <tr><td><code>-T fields -e …</code></td><td>tshark: print only these fields, one packet per line</td></tr>
+      </table>
+      <p>Read it column by column: the <b>IPs never change</b>; the <b>MACs are different on every link</b> (each pair is the two ends of
+        that one cable); the <b>TTL drops by one</b> per router; the <b>checksum rises by exactly 0x0100</b> each time, because the TTL is
+        the high byte of a 16-bit word in the header (RFC 1624's incremental update).</p>
+    </li>
+    <li><b>ARP is for the next hop.</b> Flush the neighbour caches and capture ARP on the r1–r2 cable:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip neigh flush all     # also on r2; then capture 'arp or icmp' on r1/to-r2 and ping again
+tcpdump -n -e -r arp2.pcap</pre>
+        <pre class="out">13:08:14.137378 02:15:00:12:00:01 &gt; Broadcast, ethertype ARP (0x0806), length 42: Request <mark>who-has 10.0.12.2</mark> tell 10.0.12.1, length 28
+13:08:14.137395 02:15:00:12:00:02 &gt; 02:15:00:12:00:01, ethertype ARP (0x0806), length 42: Reply 10.0.12.2 is-at 02:15:00:12:00:02, length 28
+13:08:14.137398 02:15:00:12:00:01 &gt; 02:15:00:12:00:02, ethertype IPv4 (0x0800), length 98: 10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 12269, seq 1, length 64
+13:08:14.137419 02:15:00:12:00:02 &gt; 02:15:00:12:00:01, ethertype IPv4 (0x0800), length 98: 10.2.0.10 &gt; 10.1.0.10: ICMP echo reply, id 12269, seq 1, length 64</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip neigh show dev to-r2</pre>
+        <pre class="out">10.0.12.2 lladdr 02:15:00:12:00:02 REACHABLE</pre>
+      </div>
+      <p>r1 asks for <code>10.0.12.2</code> (r2, the next hop), never for <code>10.2.0.10</code>, which is two networks away. <code>-e</code> prints
+        the Ethernet header (MACs, ethertype).</p>
+    </li>
+    <li><b>Make a routing loop and watch TTL kill it.</b> Point r2's LAN-B route back at r1:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh break-loop</pre>
+        <pre class="out">[chain] ✗ r2: ip route replace 10.2.0.0/24 via 10.0.12.1   (points back at r1, whose default points at r2)
+[chain] start over with: chain.sh down &amp;&amp; chain.sh up</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ping -c 1 -W 2 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+<mark class="leak">From 10.0.12.2 icmp_seq=1 Time to live exceeded</mark>
+
+--- 10.2.0.10 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms</pre>
+      </div>
+      <p>The capture on r1/to-r2 during that one ping (<code>tcpdump -n -v -r loop.pcap</code>, trimmed in the middle):</p>
+      <div class="term">
+        <pre class="out">13:08:18.228473 IP (tos 0x0, <mark>ttl 63</mark>, id 59030, offset 0, flags [DF], proto ICMP (1), length 84)
+    10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 12782, seq 1, length 64
+13:08:18.228486 IP (tos 0x0, <mark>ttl 62</mark>, id 59030, offset 0, flags [DF], proto ICMP (1), length 84)
+    10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 12782, seq 1, length 64
+13:08:18.228489 IP (tos 0x0, <mark>ttl 61</mark>, id 59030, offset 0, flags [DF], proto ICMP (1), length 84)
+    10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 12782, seq 1, length 64
+…   (57 more copies, ttl 60 down to 4)
+13:08:18.228574 IP (tos 0x0, ttl 2, id 59030, offset 0, flags [DF], proto ICMP (1), length 84)
+    10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 12782, seq 1, length 64
+13:08:18.228576 IP (tos 0x0, <mark>ttl 1</mark>, id 59030, offset 0, flags [DF], proto ICMP (1), length 84)
+    10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 12782, seq 1, length 64
+13:08:18.228604 IP (tos 0xc0, ttl 64, id 24675, offset 0, flags [none], proto ICMP (1), length 112)
+    <mark class="leak">10.0.12.2 &gt; 10.1.0.10: ICMP time exceeded in-transit</mark>, length 92
+	IP (tos 0x0, ttl 1, id 59030, offset 0, flags [DF], proto ICMP (1), length 84)
+    10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 12782, seq 1, length 64</pre>
+      </div>
+      <p><b>64 packets</b> on one cable for one ping: 63 copies of the same request (same <code>id 59030</code>, TTL 63 → 1, both directions of
+        the bounce) plus r2's Time Exceeded, which quotes the dead packet's header (TTL 1) so the sender knows which one died. The whole
+        loop took about 0.1 ms. And traceroute shows the classic loop signature:</p>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec h1 traceroute -n -m 8 -q 1 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 8 hops max, 60 byte packets
+ 1  10.1.0.1  0.030 ms
+ 2  10.0.12.2  0.013 ms
+ 3  <mark>10.1.0.1</mark>  0.005 ms
+ 4  <mark>10.0.12.2</mark>  0.005 ms
+ 5  10.1.0.1  0.009 ms
+ 6  10.0.12.2  0.007 ms
+ 7  10.1.0.1  0.006 ms
+ 8  10.0.12.2  0.007 ms</pre>
+      </div>
+      <p>Start over: <code>labs/bench/chain.sh down &amp;&amp; labs/bench/chain.sh up</code>.</p>
+    </li>
+    <li><b>Remove a route: "Network is unreachable".</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh break-missing</pre>
+        <pre class="out">[chain] ✗ r1: ip route del default   (r1 no longer knows any way to 10.2.0.0/24)
+[chain] put it back with: chain.sh up</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip route get 10.2.0.10</pre>
+        <pre class="out">RTNETLINK answers: Network is unreachable</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ping -c 1 10.2.0.10</pre>
+        <pre class="out"><mark class="leak">ping: connect: Network is unreachable</mark></pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ping -c 1 -W 1 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+<mark class="leak">From 10.1.0.1 icmp_seq=1 Destination Net Unreachable</mark>
+
+--- 10.2.0.10 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 traceroute -n -q 1 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.149 ms <mark>!N</mark></pre>
+      </div>
+      <p>Same missing route, two messages. On r1 itself the kernel refuses before any packet exists (<code>connect: Network is
+        unreachable</code>). For h1's packet, r1 sends ICMP type 3 code 0 back (on the wire: <code>ICMP net 10.2.0.10 unreachable</code>);
+        traceroute marks it <code>!N</code>. h1 can still reach <code>10.0.12.2</code> (r1 has a connected route to it, and r2's /8 brings the
+        reply back): a missing route breaks only what it covers. Put it back: <code>labs/bench/chain.sh up</code>.</p>
+    </li>
+    <li><b>Remove a <i>return</i> route: the silent one.</b> Delete r2's summary route back to LAN A:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec r2 ip route del 10.0.0.0/8
+labs/bench/chain.sh exec h1 ping -c 1 -W 1 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+
+--- 10.2.0.10 ping statistics ---
+1 packets transmitted, 0 received, 100% packet loss, time 0ms</pre>
+      </div>
+      <p>No error at all. Capture on r2 (<code>tcpdump -Z root -l -n -i any icmp</code> inside r2) to see why:</p>
+      <div class="term">
+        <pre class="out">13:10:17.008890 to-r1 In  IP 10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 32623, seq 1, length 64</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r2 nstat TcpExtIPReversePathFilter</pre>
+        <pre class="out">#kernel
+TcpExtIPReversePathFilter       <mark>1</mark>                  0.0</pre>
+      </div>
+      <p>Surprise: the request didn't even get through r2. The namespace inherited Fedora's <code>rp_filter = 2</code> (loose), and with no route
+        back to <code>10.1.0.10</code> at all, even loose RPF drops it (counted in <code>IPReversePathFilter</code>). Turn RPF off on r2 to
+        see the "textbook" version:</p>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh rpf off r2
+labs/bench/chain.sh exec h1 ping -c 1 -W 1 10.2.0.10      # still 100% loss, still no error; r2's capture now shows:</pre>
+        <pre class="out">13:10:20.093780 to-r1 In  IP 10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 32904, seq 1, length 64
+13:10:20.093803 to-r3 Out IP 10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 32904, seq 1, length 64
+13:10:20.093818 to-r3 In  IP 10.2.0.10 &gt; 10.1.0.10: ICMP echo reply, id 32904, seq 1, length 64
+13:10:20.093829 to-r3 Out IP <mark class="leak">10.0.23.2 &gt; 10.2.0.10: ICMP net 10.1.0.10 unreachable</mark>, length 92</pre>
+      </div>
+      <p>The request reached h2, h2 replied, and r2 had no way back: its "net unreachable" goes to <b>h2</b>, the sender of the reply.
+        h1 only sees silence. Lesson: when ping times out with no message, check the route <i>back</i> on every hop, and check
+        <code>rp_filter</code>. Start over: <code>chain.sh down &amp;&amp; chain.sh up</code>.</p>
+    </li>
+    <li><b>Make the path asymmetric.</b> Add the r1–r3 shortcut and give r3 a /24 back to LAN A through it (it beats r3's default):
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh asym</pre>
+        <pre class="out">[chain] cable: ip link add to-r3 netns r1 type veth peer name to-r1 netns r3
+[chain] r1/to-r3: ip addr add 10.0.13.1/24
+[chain] r3/to-r1: ip addr add 10.0.13.3/24
+[chain] r3: ip route replace 10.1.0.0/24 via 10.0.13.1   (the /24 beats r3's default, so replies take the shortcut)
+[chain] r1 still sends 10.2.0.0/24 by its default via r2: the two directions now take different paths</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 traceroute -n -q 1 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.536 ms
+ 2  10.0.12.2  0.461 ms
+ 3  <mark>10.0.13.3</mark>  0.407 ms
+ 4  10.2.0.10  0.351 ms</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h2 traceroute -n -q 1 10.1.0.10</pre>
+        <pre class="out">traceroute to 10.1.0.10 (10.1.0.10), 30 hops max, 60 byte packets
+ 1  10.2.0.1  0.031 ms
+ 2  <mark>10.0.12.1</mark>  0.025 ms
+ 3  10.1.0.10  0.017 ms</pre>
+      </div>
+      <p>Four hops one way, three the other. Look closely at hop 3 of the first trace: r3 is reached over the r2 link, but it answers
+        from <code>10.0.13.3</code>, its shortcut address, because that's the interface its route <i>back to h1</i> uses. Traceroute shows the
+        reply's source, so asymmetric paths make traces lie a little. On r1, one ping looks like this (<code>tcpdump -i any</code> inside r1):</p>
+      <div class="term">
+        <pre class="out">13:09:36.364116 to-h1 In  IP 10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 23553, seq 1, length 64
+13:09:36.364127 <mark>to-r2 Out</mark> IP 10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 23553, seq 1, length 64
+13:09:36.364163 <mark>to-r3 In</mark>  IP 10.2.0.10 &gt; 10.1.0.10: ICMP echo reply, id 23553, seq 1, length 64
+13:09:36.364167 to-h1 Out IP 10.2.0.10 &gt; 10.1.0.10: ICMP echo reply, id 23553, seq 1, length 64</pre>
+      </div>
+      <p>Request out of <code>to-r2</code>, reply in on <code>to-r3</code>. It works (<code>ping</code> gets <code>ttl=62</code> replies), because
+        r1's RPF is loose. r2 never sees the reply: a firewall on r2 would see half a conversation.</p>
+    </li>
+    <li><b>Turn on strict <code>rp_filter</code> and watch it drop the replies.</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh rpf strict</pre>
+        <pre class="out">[chain] r1: rp_filter=1 (strict) on all and on every interface</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ping -c 3 -W 1 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+
+--- 10.2.0.10 ping statistics ---
+3 packets transmitted, 0 received, 100% packet loss, time 2069ms</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 nstat -az TcpExtIPReversePathFilter</pre>
+        <pre class="out">#kernel
+TcpExtIPReversePathFilter       <mark>3</mark>                  0.0</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip route get 10.1.0.10 from 10.2.0.10 iif to-r3</pre>
+        <pre class="out"><mark class="leak">RTNETLINK answers: Invalid argument</mark></pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip route get 10.1.0.10 from 10.2.0.10 iif to-r2</pre>
+        <pre class="out">10.1.0.10 from 10.2.0.10 dev to-h1
+    cache iif to-r2</pre>
+      </div>
+      <p>r1's capture now stops at <code>to-r3 In … echo reply</code>: the reply arrives and is dropped, with no ICMP and no log, only the
+        counter (3 pings, 3 drops). The reason: r1's route to <code>10.2.0.10</code> (the reply's source) goes out <code>to-r2</code>, but the
+        reply came in on <code>to-r3</code>. <code>ip route get … iif to-r3</code> reproduces the drop ("Invalid argument" = failed source
+        check); the same packet arriving on <code>to-r2</code> would pass. Fix it either way:</p>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh rpf loose
+labs/bench/chain.sh exec h1 ping -c 2 -W 1 10.2.0.10</pre>
+        <pre class="out">64 bytes from 10.2.0.10: icmp_seq=1 ttl=62 time=0.054 ms
+64 bytes from 10.2.0.10: icmp_seq=2 ttl=62 time=0.045 ms   (header and summary lines trimmed)</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>net.ipv4.conf.all.rp_filter</code> / <code>conf.DEV.rp_filter</code></td><td>the kernel uses the <b>higher</b> of the two for DEV (that's why the script sets both)</td></tr>
+        <tr><td><code>0</code> / <code>1</code> / <code>2</code></td><td>off / strict (RFC 3704 strict RPF) / loose (any route back, through any interface)</td></tr>
+        <tr><td><code>nstat -az NAME</code></td><td>kernel counter by name: <code>-a</code> absolute values, <code>-z</code> show zeros too</td></tr>
+        <tr><td><code>sysctl -w net.ipv4.conf.all.log_martians=1</code></td><td>log dropped "martian" packets to the kernel log (<code>dmesg</code>, needs root on the host to read)</td></tr>
+      </table>
+      <p>A real-world twin: a Linux VPN server or a two-ISP box with strict RPF, where replies arrive on the "other" interface and vanish.</p>
+    </li>
+    <li><b>A floating static route as backup.</b> With the shortcut still in place, give r1 a second default through r3 with a worse
+      metric, then pull r1's cable to r2:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip route add default via 10.0.13.3 metric 200
+labs/bench/chain.sh exec r1 ip route</pre>
+        <pre class="out">default via 10.0.12.2 dev to-r2 proto static
+default via 10.0.13.3 dev to-r3 <mark>metric 200</mark>
+10.0.12.0/24 dev to-r2 proto kernel scope link src 10.0.12.1
+10.0.13.0/24 dev to-r3 proto kernel scope link src 10.0.13.1
+10.1.0.0/24 dev to-h1 proto kernel scope link src 10.1.0.1</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip link set to-r2 down
+labs/bench/chain.sh exec r1 ip route get 10.2.0.10</pre>
+        <pre class="out">10.2.0.10 via <mark>10.0.13.3 dev to-r3</mark> src 10.0.13.1 uid 0
+    cache</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip link set to-r2 up
+labs/bench/chain.sh exec r1 ip route</pre>
+        <pre class="out">default via 10.0.13.3 dev to-r3 metric 200
+10.0.12.0/24 dev to-r2 proto kernel scope link src 10.0.12.1
+10.0.13.0/24 dev to-r3 proto kernel scope link src 10.0.13.1
+10.1.0.0/24 dev to-h1 proto kernel scope link src 10.1.0.1</pre>
+      </div>
+      <p>Both defaults have the same prefix (/0), so the metric decides: 0 (shown as nothing) beats 200. When the link went down the kernel
+        <b>deleted</b> every route through it and the backup took over (h1's ping got <code>ttl=62</code> replies). But when the link came back,
+        the primary default <b>did not return</b>: plain Linux forgets static routes on a dead link. Cisco keeps <code>ip route</code> lines in
+        its config and reinstalls them; on Linux, NetworkManager, systemd-networkd or FRR's <code>staticd</code> do that job. Adding the same
+        route twice is refused: <code>RTNETLINK answers: File exists</code>.</p>
+    </li>
+    <li><b>Policy routing with <code>ip rule</code>.</b> Give h1 a second address and send only traffic <i>from</i> it through the shortcut:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip addr add 10.1.0.20/24 dev eth0
+labs/bench/chain.sh exec r1 ip route add default via 10.0.13.3 table 100
+labs/bench/chain.sh exec r1 ip rule add from 10.1.0.20 lookup 100
+labs/bench/chain.sh exec r1 ip rule</pre>
+        <pre class="out">0:	from all lookup local
+<mark>32765:	from 10.1.0.20 lookup 100</mark>
+32766:	from all lookup main
+32767:	from all lookup default</pre>
+        <pre class="cmd">labs/bench/chain.sh exec r1 ip route get 10.2.0.10 from 10.1.0.20 iif to-h1</pre>
+        <pre class="out">10.2.0.10 from 10.1.0.20 via 10.0.13.3 dev to-r3 <mark>table 100</mark>
+    cache iif to-h1</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 traceroute -n -q 1 -s 10.1.0.20 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.046 ms
+ 2  10.0.13.3  0.010 ms
+ 3  10.2.0.10  0.010 ms</pre>
+      </div>
+      <p>Same destination, two paths, chosen by the <b>source</b>: from <code>10.1.0.10</code> it's still r1 → r2 → r3 (4 hops), from
+        <code>10.1.0.20</code> it's r1 → r3 (3 hops). <code>ip rule add</code> without a priority takes the next free number below 32766.
+        (This ran on a fresh <code>up</code> + <code>asym</code>.)</p>
+      <table class="parts">
+        <tr><td><code>ip route add … table 100</code></td><td>put the route in table 100 instead of <code>main</code> (names can be given in <code>/etc/iproute2/rt_tables</code>)</td></tr>
+        <tr><td><code>ip rule add from 10.1.0.20 lookup 100</code></td><td>selector <code>from</code> (also <code>to</code>, <code>iif</code>, <code>fwmark</code>, <code>uidrange</code>, <code>ipproto</code>, <code>dport</code>…) and the action: search table 100</td></tr>
+        <tr><td><code>ip route show table 100</code></td><td>list one table; <code>ip route show table all</code> lists every table</td></tr>
+      </table>
+    </li>
+    <li><b>How a VPN client rewrites routes.</b> A <code>dummy</code> interface in h1 plays the tunnel <code>vpn0</code> (it accepts packets and
+      discards them, enough for <code>ip route get</code>). First the exact rules wg-quick uses for <code>AllowedIPs = 0.0.0.0/0</code>:
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip link add vpn0 type dummy     # + ip addr add 10.99.0.2/32 dev vpn0 ; ip link set vpn0 up
+labs/bench/chain.sh exec h1 ip route add default dev vpn0 table 51820
+labs/bench/chain.sh exec h1 ip rule add not fwmark 51820 table 51820
+labs/bench/chain.sh exec h1 ip rule add table main suppress_prefixlength 0
+labs/bench/chain.sh exec h1 ip rule</pre>
+        <pre class="out">0:	from all lookup local
+32764:	from all lookup main suppress_prefixlength 0
+32765:	not from all fwmark 0xca6c lookup 51820
+32766:	from all lookup main
+32767:	from all lookup default</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route get 198.51.100.7</pre>
+        <pre class="out">198.51.100.7 <mark>dev vpn0 table 51820</mark> src 10.99.0.2 uid 0
+    cache</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route get 198.51.100.7 mark 51820</pre>
+        <pre class="out">198.51.100.7 <mark>via 10.1.0.1 dev eth0</mark> src 10.1.0.10 mark 0xca6c uid 0
+    cache</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route get 10.1.0.1</pre>
+        <pre class="out">10.1.0.1 dev eth0 src 10.1.0.10 uid 0
+    cache</pre>
+      </div>
+      <p>Normal traffic → <code>vpn0</code>. The tunnel's own packets (WireGuard marks them 51820 = <code>0xca6c</code>) → the real gateway, so the
+        tunnel never routes into itself. The LAN still works: rule 32764 searches <code>main</code> but ignores routes with prefix length 0
+        ("suppress_prefixlength 0"), so <code>10.1.0.0/24</code> is used and the real default is skipped. Now a <b>split tunnel</b>
+        (<code>AllowedIPs = 10.2.0.0/24</code>; the rules above removed first):</p>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route add 10.2.0.0/24 dev vpn0
+labs/bench/chain.sh exec h1 ip route</pre>
+        <pre class="out">default via 10.1.0.1 dev eth0 proto static
+10.1.0.0/24 dev eth0 proto kernel scope link src 10.1.0.10
+<mark>10.2.0.0/24 dev vpn0 scope link</mark></pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route get 10.2.0.10</pre>
+        <pre class="out">10.2.0.10 dev vpn0 src 10.99.0.2 uid 0
+    cache</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route get 198.51.100.7</pre>
+        <pre class="out">198.51.100.7 via 10.1.0.1 dev eth0 src 10.1.0.10 uid 0
+    cache</pre>
+      </div>
+      <p>And OpenVPN's <code>def1</code> trick (split route removed first; <code>192.0.2.50</code> plays the VPN server):</p>
+      <div class="term">
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route add 192.0.2.50/32 via 10.1.0.1
+labs/bench/chain.sh exec h1 ip route add 0.0.0.0/1 dev vpn0
+labs/bench/chain.sh exec h1 ip route add 128.0.0.0/1 dev vpn0
+labs/bench/chain.sh exec h1 ip route</pre>
+        <pre class="out"><mark>0.0.0.0/1 dev vpn0 scope link</mark>
+default via 10.1.0.1 dev eth0 proto static
+10.1.0.0/24 dev eth0 proto kernel scope link src 10.1.0.10
+<mark>128.0.0.0/1 dev vpn0 scope link</mark>
+192.0.2.50 via 10.1.0.1 dev eth0</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route get fibmatch 8.8.8.8</pre>
+        <pre class="out">0.0.0.0/1 dev vpn0 scope link</pre>
+        <pre class="cmd">labs/bench/chain.sh exec h1 ip route get 192.0.2.50</pre>
+        <pre class="out">192.0.2.50 via 10.1.0.1 dev eth0 src 10.1.0.10 uid 0
+    cache</pre>
+      </div>
+      <p>The original default is untouched; the two /1s are longer, so they win for every address; the /32 to the server is longer still.
+        Try both tables in the <a href="#wins">widget</a>. <code>198.51.100.0/24</code> and <code>192.0.2.0/24</code> are documentation ranges
+        (RFC 5737): nothing real was contacted.</p>
+    </li>
+    <li><b>Optional: null routes.</b> <code>ip route add blackhole 10.2.0.128/25</code> on r2 drops silently (ping from h1: plain 100% loss;
+      <code>ip route get</code> on r2 says <code>RTNETLINK answers: Invalid argument</code>). <code>ip route add unreachable 10.2.0.64/26</code>
+      drops and tells the sender: <code>From 10.0.12.2 icmp_seq=1 Destination Host Unreachable</code>. Cisco's equivalent is a route to
+      <code>Null0</code>. Used to stop loops for summarized space and to sink DDoS traffic.</li>
+    <li><b>Clean up:</b> <code>labs/bench/chain.sh down</code> (the kernel frees every namespace and cable).</li>
+  </ol>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Your own default route: <code>ip route</code> → <code>default via 192.168.1.1 dev eno1 proto dhcp … metric 100</code>; <code>ip_forward = 0</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Ping h1 → h2 across three routers: <code>ttl=61</code>; traceroute hops <code>10.1.0.1 · 10.0.12.2 · 10.0.23.3 · 10.2.0.10</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Longest match on r2: <code>ip route get fibmatch 10.2.0.10</code> → <code>10.2.0.0/24</code>; for <code>10.1.0.10</code> → <code>10.0.0.0/8</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Four links, one ping: IPs constant, MACs different per link, TTL 64 → 61, checksum <code>0x7fa9 → 0x80a9 → 0x81a9 → 0x82a9</code></span></label></li>
+    <li><label><input type="checkbox"> <span>ARP on r1–r2 asks <code>who-has 10.0.12.2</code> (the next hop), never 10.2.0.10</span></label></li>
+    <li><label><input type="checkbox"> <span>Loop: <code>Time to live exceeded</code> from 10.0.12.2; 64 packets on r1/to-r2 for one ping; traceroute alternates 10.1.0.1 / 10.0.12.2</span></label></li>
+    <li><label><input type="checkbox"> <span>Missing route: r1 <code>connect: Network is unreachable</code>; h1 <code>Destination Net Unreachable</code> from 10.1.0.1; traceroute <code>!N</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Missing return route: silent timeout; with r2's rp_filter off, r2 sends <code>net 10.1.0.10 unreachable</code> to h2</span></label></li>
+    <li><label><input type="checkbox"> <span>Asymmetric: 4 hops h1 → h2, 3 hops h2 → h1; r1 sees the request leave <code>to-r2</code> and the reply arrive on <code>to-r3</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Strict rp_filter on r1: 3 pings lost, <code>TcpExtIPReversePathFilter 3</code>; loose (2) fixes it</span></label></li>
+    <li><label><input type="checkbox"> <span>Policy rule: <code>from 10.1.0.20 lookup 100</code> → traceroute from .20 is 3 hops via 10.0.13.3</span></label></li>
+    <li><label><input type="checkbox"> <span>VPN routes: wg-quick rules send 198.51.100.7 to <code>vpn0 table 51820</code> but <code>mark 51820</code> to <code>eth0</code>; def1 /1s win via <code>fibmatch</code></span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>Time to live exceeded</code> / a traceroute that repeats two addresses</strong>A routing loop between those
+      two routers. Run <code>ip route get DEST</code> on both: each points at the other. Fix the more specific (wrong) route; TTL only limits the damage.</div>
+    <div class="card"><strong><code>connect: Network is unreachable</code> on the machine itself</strong>Its own table has no route (not even a default)
+      for that address. <code>ip route</code>: is the default missing? On a laptop it usually means no DHCP lease or a VPN that removed it.</div>
+    <div class="card"><strong><code>From X Destination Net Unreachable</code> / traceroute <code>!N</code></strong>Router X has no route. The problem is
+      on X, not on your machine. <code>!H</code> / <code>Host Unreachable</code> = an <code>unreachable</code> route, or the last router's ARP got no answer.</div>
+    <div class="card"><strong>Ping just times out, no message</strong>Most often a missing <b>return</b> route (the error goes to the other side), a
+      firewall, <code>rp_filter</code> (<code>nstat -az TcpExtIPReversePathFilter</code> rises), a <code>blackhole</code> route, or a router with
+      <code>ip_forward = 0</code> (traceroute: <code>*</code> after the last good hop). Capture on each hop to find where it stops.</div>
+    <div class="card"><strong>Traceroute shows a router address you didn't expect</strong>The router answers from the interface of its route <i>back to
+      you</i>: on an asymmetric path that's not the interface the probe came in on (step 9: <code>10.0.13.3</code>).</div>
+    <div class="card"><strong><code>RTNETLINK answers: Invalid argument</code> from <code>ip route get … from … iif …</code></strong>The source check
+      failed: with strict <code>rp_filter</code> the route back to that source uses a different interface. Use loose mode (2) or make the routes symmetric.</div>
+    <div class="card"><strong><code>RTNETLINK answers: File exists</code></strong>A route with the same prefix, metric and table already exists. Use
+      <code>ip route replace</code>, or a different <code>metric</code> for a backup.</div>
+    <div class="card"><strong><code>Error: Nexthop has invalid gateway.</code></strong>The <code>via</code> address isn't on any directly connected subnet
+      (L11). A next hop must be a neighbour; there's no "routing to the next hop" for static routes on Linux without <code>onlink</code>.</div>
+    <div class="card"><strong>A route disappeared after <code>ip link set … down</code>/up</strong>Normal on Linux: routes through a dead link are deleted and
+      not restored. Re-add them, or let NetworkManager/systemd-networkd/FRR manage them.</div>
+    <div class="card"><strong><code>ip route</code> looks right but traffic goes elsewhere</strong>Policy rules: run <code>ip rule</code> and
+      <code>ip route show table all</code>. A VPN (wg-quick, Tailscale, some Xray/sing-box TUN modes) may have its own table. <code>ip route get</code> tells the truth.</div>
+    <div class="card"><strong><code>Couldn't change to 'tcpdump' uid=72</code></strong>tcpdump in a user namespace: add <code>-Z root</code>. On <code>-i any</code>
+      you also get a harmless "doesn't support promiscuous mode" warning.</div>
+  </div>
+
+  <!-- ═════════════════════════════ CISCO VIEW ═════════════════════════════ -->
+  <h3 id="cisco">🔷 Cisco view (optional) · the same chain in Packet Tracer</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer is Cisco's free simulator. It needs a
+      <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is <b>unconfirmed</b> (Cisco lists Iran as an
+      embargoed destination), so it may not work for you and that's fine: nothing in this course depends on it. On Fedora it runs via
+      Distrobox (the official script is tested only up to Fedora 37); see <a href="L00-lab-bench.html#install-emulators">L00's install
+      notes</a>. The outputs below are <b>typical output in the format of Cisco's documentation</b>, not captured on this machine.</p>
+    <p><b>Topology:</b> three 2911 routers in a row (R1 G0/0 → PC1's switch, R1 G0/1 ↔ R2 G0/0, R2 G0/1 ↔ R3 G0/0, R3 G0/1 → PC2), plus
+      R1 G0/2 ↔ R3 G0/2 for the shortcut. Same addresses as the bench.</p>
+  </div>
+  <div class="term">
+    <pre class="out">R1&gt; enable
+R1# configure terminal
+R1(config)# interface g0/0
+R1(config-if)# ip address 10.1.0.1 255.255.255.0
+R1(config-if)# no shutdown
+R1(config-if)# interface g0/1
+R1(config-if)# ip address 10.0.12.1 255.255.255.0
+R1(config-if)# no shutdown
+R1(config-if)# exit
+R1(config)# ip route 0.0.0.0 0.0.0.0 10.0.12.2
+
+R2(config)# ip route 10.0.0.0 255.0.0.0 10.0.12.1
+R2(config)# ip route 10.2.0.0 255.255.255.0 10.0.23.3
+
+R3(config)# ip route 0.0.0.0 0.0.0.0 10.0.23.2</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip address 10.1.0.1 255.255.255.0</code></td><td>IOS wants the mask dotted, not <code>/24</code>. Creates the connected (<code>C</code>) and local (<code>L</code>, the /32) routes</td></tr>
+    <tr><td><code>no shutdown</code></td><td>router interfaces start administratively down (Linux: <code>ip link set DEV up</code>)</td></tr>
+    <tr><td><code>ip route PREFIX MASK NEXTHOP</code></td><td>a static route (= <code>ip route add PREFIX/LEN via NEXTHOP</code>). An exit interface may replace or join the next hop</td></tr>
+    <tr><td><code>ip route 0.0.0.0 0.0.0.0 …</code></td><td>the static default; IOS then prints "Gateway of last resort is …"</td></tr>
+    <tr><td><code>ip route … 200</code></td><td>a trailing number = this route's AD: a <b>floating static</b> that hides until a better route disappears</td></tr>
+    <tr><td><code>ip routing</code></td><td>forwarding on (= <code>ip_forward = 1</code>); on by default on routers, off on most switches</td></tr>
+  </table>
+  <p>Checking it (typical output, not captured here):</p>
+  <div class="side">
+    <div class="term">
+      <pre class="out">R2# show ip route
+Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2
+       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2
+       ia - IS-IS inter area, * - candidate default, U - per-user static route
+       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP
+       + - replicated route, % - next hop override
+
+Gateway of last resort is not set
+
+      10.0.0.0/8 is variably subnetted, 6 subnets, 3 masks
+S        10.0.0.0/8 [1/0] via 10.0.12.1
+C        10.0.12.0/24 is directly connected, GigabitEthernet0/0
+L        10.0.12.2/32 is directly connected, GigabitEthernet0/0
+C        10.0.23.0/24 is directly connected, GigabitEthernet0/1
+L        10.0.23.2/32 is directly connected, GigabitEthernet0/1
+S        10.2.0.0/24 [1/0] via 10.0.23.3</pre>
+    </div>
+    <div class="term">
+      <pre class="out">R1# show ip route static
+…   (codes trimmed)
+Gateway of last resort is 10.0.12.2 to network 0.0.0.0
+
+S*    0.0.0.0/0 [1/0] via 10.0.12.2
+
+R2# show ip route 10.2.0.10
+Routing entry for 10.2.0.0/24
+  Known via "static", distance 1, metric 0
+  Routing Descriptor Blocks:
+  * 10.0.23.3
+      Route metric is 0, traffic share count is 1
+
+PC1&gt; tracert 10.2.0.10
+  1   0 ms   0 ms   0 ms   10.1.0.1
+  2   0 ms   0 ms   0 ms   10.0.12.2
+  3   0 ms   0 ms   0 ms   10.0.23.3
+  4   0 ms   0 ms   0 ms   10.2.0.10</pre>
+    </div>
+  </div>
+  <table class="parts">
+    <tr><td><code>[1/0]</code></td><td><b>[AD/metric]</b>: AD 1 (static), metric 0. An OSPF route would read <code>[110/2]</code></td></tr>
+    <tr><td><code>S*</code></td><td>static and <b>candidate default</b>; "Gateway of last resort" names it</td></tr>
+    <tr><td><code>L</code> 10.0.12.2/32</td><td>the router's own address (= Linux's <code>local</code> table)</td></tr>
+    <tr><td>"variably subnetted, 6 subnets, 3 masks"</td><td>inside 10.0.0.0/8 the table holds prefixes of 3 lengths (/8, /24, /32)</td></tr>
+    <tr><td><code>show ip route 10.2.0.10</code></td><td>the longest-match entry for one address (= <code>ip route get fibmatch</code>)</td></tr>
+  </table>
+  <p>The break-and-fix steps in IOS:</p>
+  <div class="term">
+    <pre class="out">! loop (step 6): R2's LAN-B route points back at R1
+R2(config)# no ip route 10.2.0.0 255.255.255.0 10.0.23.3
+R2(config)# ip route 10.2.0.0 255.255.255.0 10.0.12.1
+
+! missing route (step 7)
+R1(config)# no ip route 0.0.0.0 0.0.0.0 10.0.12.2
+
+! floating static backup over the shortcut (step 11)
+R1(config)# ip route 0.0.0.0 0.0.0.0 10.0.13.3 200
+
+! strict / loose uRPF on R1's shortcut interface (step 10), needs CEF ("ip cef")
+R1(config)# interface g0/2
+R1(config-if)# ip verify unicast source reachable-via rx
+R1(config-if)# ip verify unicast source reachable-via any
+
+! policy-based routing (step 12): from 10.1.0.20, next hop R3
+R1(config)# access-list 10 permit host 10.1.0.20
+R1(config)# route-map VIA-R3 permit 10
+R1(config-route-map)# match ip address 10
+R1(config-route-map)# set ip next-hop 10.0.13.3
+R1(config-route-map)# interface g0/0
+R1(config-if)# ip policy route-map VIA-R3</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>no ip route …</code></td><td>delete that exact static route (<code>no</code> undoes any IOS command)</td></tr>
+    <tr><td><code>ip verify unicast source reachable-via rx</code> / <code>any</code></td><td>Cisco uRPF strict / loose (= <code>rp_filter</code> 1 / 2). Packet Tracer may not support every uRPF/PBR option; if it's refused, that's the simulator, not you</td></tr>
+    <tr><td><code>route-map … match … set ip next-hop</code></td><td>PBR: a rule "if it matches ACL 10, use this next hop" applied to packets arriving on g0/0 (= <code>ip rule</code> + table 100)</td></tr>
+  </table>
+  <table>
+    <thead><tr><th>Job</th><th>Linux (this lesson)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td>turn on forwarding</td><td><code>sysctl -w net.ipv4.ip_forward=1</code></td><td><code>ip routing</code> (default on routers)</td></tr>
+      <tr><td>see the table</td><td><code>ip route</code></td><td><code>show ip route</code></td></tr>
+      <tr><td>add a static route</td><td><code>ip route add 10.2.0.0/24 via 10.0.23.3</code></td><td><code>ip route 10.2.0.0 255.255.255.0 10.0.23.3</code></td></tr>
+      <tr><td>default route</td><td><code>ip route add default via 10.0.12.2</code></td><td><code>ip route 0.0.0.0 0.0.0.0 10.0.12.2</code></td></tr>
+      <tr><td>backup route</td><td><code>… metric 200</code></td><td><code>… 200</code> (AD)</td></tr>
+      <tr><td>which route for X?</td><td><code>ip route get fibmatch X</code></td><td><code>show ip route X</code> / <code>show ip cef X</code></td></tr>
+      <tr><td>null route</td><td><code>ip route add blackhole P</code></td><td><code>ip route P M Null0</code></td></tr>
+      <tr><td>reverse-path check</td><td><code>rp_filter = 1 / 2</code></td><td><code>ip verify unicast source reachable-via rx / any</code></td></tr>
+      <tr><td>policy routing</td><td><code>ip rule</code> + <code>table N</code></td><td><code>route-map</code> + <code>ip policy route-map</code></td></tr>
+      <tr><td>trace the path</td><td><code>traceroute -n</code></td><td><code>traceroute</code> (router), <code>tracert</code> (PC)</td></tr>
+    </tbody>
+  </table>
+  <p><b>What to watch in Simulation Mode:</b> set the Event List filter to ICMP and ARP, send one ping from PC1 to PC2 and step with
+    <i>Capture/Forward</i>. Click the envelope at each router: the "OSI Model" tab says which route matched, and "Inbound / Outbound PDU
+    Details" show the Ethernet addresses changing while the IP header (only the TTL) stays. The first time, you'll see the ARP envelopes
+    at each hop. With the loop configured, the envelope bounces between R1 and R2 until R2 sends the "time exceeded" back.</p>
+  <div class="callout real">
+    <strong>🐳 Coming next in this chapter: containerlab</strong>
+    For the multi-vendor labs in L17 (OSPF areas) and L18 (eBGP between "ISPs"), we'll use <b>containerlab</b>: real router software (FRR,
+    VyOS, Nokia SR Linux) in containers, wired by a short YAML file. It needs Docker (often installed but not running on a Fedora desktop),
+    and containerlab itself isn't installed yet: see <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. It stays
+    optional: every lab also runs in plain namespaces with FRR. FRR uses the same AD numbers as the table in ① (connected 0, static 1,
+    eBGP 20, OSPF 110, IS-IS 115, RIP 120, iBGP 200).
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: how a router decides</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Per packet, per hop</h3>
+        <ul>
+          <li>frame for my MAC? → header OK? → for my IP? (<code>local</code> table)</li>
+          <li>lookup: all routes containing dst → <b>longest prefix</b> → AD → metric</li>
+          <li>no route → ICMP Net Unreachable · TTL ≤ 1 → ICMP Time Exceeded</li>
+          <li><code>via</code> → next hop = gateway · connected → next hop = dst</li>
+          <li>ARP for the <b>next hop</b> · TTL − 1 · new checksum · new frame</li>
+          <li>IPs stay, MACs change (NAT aside)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Routes &amp; tie-breaks</h3>
+        <ul>
+          <li>connected (<code>proto kernel</code>, Cisco C/L) · static (<code>S</code>) · dynamic (O, B, R, D…)</li>
+          <li>default <code>0.0.0.0/0</code> = "anything else" = gateway of last resort (<code>S*</code>)</li>
+          <li>AD: C 0 · S 1 · eBGP 20 · EIGRP 90 · OSPF 110 · IS-IS 115 · RIP 120 · iBGP 200 · 255 never</li>
+          <li>AD/metric only compare the <b>same</b> prefix · <code>[1/0]</code> = [AD/metric]</li>
+          <li>floating static: Linux <code>metric 200</code> · IOS <code>ip route … 200</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ip route</code> · <code>ip route get [fibmatch] X [from S iif D] [mark M]</code></li>
+          <li><code>ip route add|replace|del P via G [metric N] [table T]</code> · <code>blackhole</code> · <code>unreachable</code></li>
+          <li><code>ip rule</code> · <code>ip rule add from S lookup T</code> · <code>ip route show table all</code></li>
+          <li><code>sysctl net.ipv4.ip_forward</code> · <code>net.ipv4.conf.{all,DEV}.rp_filter</code> 0/1/2 (max wins)</li>
+          <li><code>traceroute -n</code> · <code>tcpdump -e -n</code> · <code>nstat -az TcpExtIPReversePathFilter</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Symptoms</h3>
+        <ul>
+          <li>Time exceeded / trace repeats 2 hops → <b>loop</b></li>
+          <li><code>Network is unreachable</code>, <code>!N</code> → <b>missing route</b> (on that router)</li>
+          <li>silent timeout → <b>return route</b>, rp_filter, firewall, forwarding off</li>
+          <li>different hops each way → <b>asymmetric</b>; breaks strict RPF, stateful firewalls, NAT</li>
+          <li>VPN: wg-quick = mark 0xca6c + table 51820 · OpenVPN def1 = 0/1 + 128/1 · split = only some prefixes</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc1812">RFC 1812</a> (router requirements: §5.2.4 lookup, §5.3.1 TTL) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4632">RFC 4632</a> (CIDR) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc3704">RFC 3704</a> (strict/loose RPF) ·
+    <a href="https://docs.kernel.org/networking/ip-sysctl.html">kernel ip-sysctl</a> (<code>ip_forward</code>, <code>rp_filter</code>) ·
+    <a href="https://lartc.org/howto/">LARTC HOWTO</a> (policy routing) ·
+    <a href="https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/15986-admin-distance.html">Cisco: administrative distance</a> ·
+    <code>man ip-route</code>, <code>man ip-rule</code>, <code>man wg-quick</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L11-subnetting.html"><small>← previous</small>L11 · Subnetting &amp; CIDR</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ IPv4 helpers (unsigned 32-bit numbers) ══════════ */
+const Ip = {
+  parse(text) {
+    const match = String(text).trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!match) return null;
+    const octets = match.slice(1).map(Number);
+    if (octets.some((octet) => octet > 255)) return null;
+    return ((octets[0] * 16777216) + (octets[1] << 16) + (octets[2] << 8) + octets[3]) >>> 0;
+  },
+  mask(prefix) { return prefix === 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) >>> 0; },
+  contains(network, prefix, address) { return ((address & Ip.mask(prefix)) >>> 0) === ((network & Ip.mask(prefix)) >>> 0); },
+  bits(value) { return value.toString(2).padStart(32, "0"); },
+  dotted(bits) { return bits.match(/.{8}/g).join("."); },
+  /* "10.2.0.0/24 via r3 metric 5" -> { network, prefix, label, metric } */
+  parseRoute(text) {
+    const match = String(text).trim().match(/^(default|[\d.]+\/\d{1,2}|[\d.]+)\s*(.*)$/i);
+    if (!match) return null;
+    let cidr = match[1].toLowerCase() === "default" ? "0.0.0.0/0" : match[1];
+    if (!cidr.includes("/")) cidr += "/32";
+    const [addressText, prefixText] = cidr.split("/");
+    const network = Ip.parse(addressText);
+    const prefix = Number(prefixText);
+    if (network === null || prefix > 32) return null;
+    let rest = match[2].trim();
+    let metric = 0;
+    const metricMatch = rest.match(/\bmetric\s+(\d+)/i);
+    if (metricMatch) { metric = Number(metricMatch[1]); rest = rest.replace(metricMatch[0], "").trim(); }
+    return { network: (network & Ip.mask(prefix)) >>> 0, prefix, label: rest, metric, text: cidr };
+  },
+};
+function esc(text) { return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+/* ══════════ ① The walk: one scene + four tables + header box ══════════ */
+const WALK_TABLES = {
+  h1: ["default via 10.1.0.1 dev eth0", "10.1.0.0/24 dev eth0 (connected)"],
+  r1: ["default via 10.0.12.2 dev to-r2", "10.0.12.0/24 dev to-r2 (connected)", "10.1.0.0/24 dev to-h1 (connected)"],
+  r2: ["10.0.0.0/8 via 10.0.12.1 dev to-r1", "10.0.12.0/24 dev to-r1 (connected)", "10.0.23.0/24 dev to-r3 (connected)", "10.2.0.0/24 via 10.0.23.3 dev to-r3"],
+  r3: ["default via 10.0.23.2 dev to-r2", "10.0.23.0/24 dev to-r2 (connected)", "10.2.0.0/24 dev to-h2 (connected)"],
+};
+/* Real values from the four captures (④ step 4). */
+const WALK_LINKS = [
+  { from: "h1", to: "r1", src: "02:15:00:01:00:0a", dst: "02:15:00:01:00:01", ttl: 64, sum: "0x7fa9" },
+  { from: "r1", to: "r2", src: "02:15:00:12:00:01", dst: "02:15:00:12:00:02", ttl: 63, sum: "0x80a9" },
+  { from: "r2", to: "r3", src: "02:15:00:23:00:02", dst: "02:15:00:23:00:03", ttl: 62, sum: "0x81a9" },
+  { from: "r3", to: "h2", src: "02:15:00:02:00:01", dst: "02:15:00:02:00:0a", ttl: 61, sum: "0x82a9" },
+];
+const WALK_STEPS = [
+  { title: "1 · h1: is 10.2.0.10 on my LAN?", who: "h1", match: [0], win: 0, link: 0,
+    html: "<p>h1's only routes: its LAN <code>10.1.0.0/24</code> and the default. <code>10.2.0.10</code> isn't in <code>10.1.0.0/24</code>, so only the default (/0) matches: send to the gateway <code>10.1.0.1</code>. h1 ARPs for <b>10.1.0.1</b> (L07) and builds a frame to r1's MAC, with TTL 64 (Linux's start value).</p>",
+    censor: "A tap on LAN A sees src 10.1.0.10 → dst 10.2.0.10 in the IP header, and MACs that are only meaningful on this one cable." },
+  { title: "2 · r1: lookup, only the default matches", who: "r1", match: [0], win: 0, link: 1,
+    html: "<p>The frame is for r1's MAC; the IP isn't one of r1's (not in its <code>local</code> table), and <code>ip_forward = 1</code>, so r1 routes it. Of its three lines only <code>default</code> contains 10.2.0.10 → next hop <code>10.0.12.2</code>. ARP for 10.0.12.2, TTL 64 → <b>63</b>, checksum 0x7fa9 → <b>0x80a9</b>, new frame with r1's <code>to-r2</code> MAC as source.</p>",
+    censor: "Same two IPs. The TTL (63) tells any observer this packet is one router away from where it was sent." },
+  { title: "3 · r2: two lines match, the /24 wins", who: "r2", match: [0, 3], win: 3, link: 2,
+    html: "<p>Both <code>10.0.0.0/8</code> (via r1) and <code>10.2.0.0/24</code> (via r3) contain 10.2.0.10. Longest prefix wins: 24 matching bits beat 8, so next hop <code>10.0.23.3</code>. If r2 had followed the /8 it would send the packet back to r1: the loop in ① section 6. TTL → <b>62</b>, checksum → <b>0x81a9</b>.</p>",
+    censor: "A filtering box in the middle of the path is just another hop: it sees the same IP header plus anything unencrypted above it." },
+  { title: "4 · r3: connected route, deliver to the host", who: "r3", match: [0, 2], win: 2, link: 3,
+    html: "<p>The default (/0) and the connected <code>10.2.0.0/24</code> both match; the /24 wins. It's <b>connected</b> (no <code>via</code>), so the next hop is the destination itself: r3 ARPs for <b>10.2.0.10</b>. TTL → <b>61</b>, checksum → <b>0x82a9</b>, frame to h2's MAC.</p>",
+    censor: "Even on the last cable, the source IP is still h1's. Without NAT (L14), the far end always sees who really sent it." },
+  { title: "5 · h2: it's for me, reply", who: "h2", match: [], win: -1, link: 3,
+    html: "<p>Destination 10.2.0.10 is h2's own address: hand it to ICMP. h2 sends an echo reply with a fresh TTL 64. The reply makes its <b>own</b> decisions at each hop (r3's default, r2's /8, r1's connected LAN). It arrives at h1 with TTL <b>61</b>: <code>64 bytes from 10.2.0.10: icmp_seq=1 ttl=61</code>.</p>",
+    censor: "The reply is a separate packet with its own route lookups. On an asymmetric path a censor's box could see only one of the two directions." },
+];
+
+const walkTables = document.getElementById("walk-tables");
+const walkHeader = document.getElementById("walk-header");
+
+function prefixLengthOf(line) {
+  if (line.startsWith("default")) return 0;
+  const match = line.match(/\/(\d+)/);
+  return match ? Number(match[1]) : 32;
+}
+
+/* Draw the four tables; `decision` = { who, match, win, tables? } (tables overrides WALK_TABLES for a broken case). */
+function renderWalkTables(decision) {
+  const tables = { ...WALK_TABLES, ...(decision.tables || {}) };
+  walkTables.innerHTML = Object.entries(tables).map(([name, lines]) => {
+    const active = decision.who === name;
+    const rows = lines.map((line, index) => {
+      const classes = [];
+      if (active && decision.match.includes(index)) classes.push("match");
+      if (active && decision.win === index) classes.push("win");
+      const html = esc(line).replace(/(default|\/\d+)/, '<span class="pl">$1</span>');
+      return `<li class="${classes.join(" ")}">${html} <span class="muted">/${prefixLengthOf(line)}</span></li>`;
+    }).join("");
+    return `<div class="rt${active ? " active" : ""}"><h4>${name} · ip route</h4><ol>${rows}</ol></div>`;
+  }).join("");
+}
+
+/* Draw the frame on one link; fields that differ from `before` (the previous link) are marked "changed". */
+function renderWalkHeader(link, before) {
+  const changed = (key) => (before && before[key] !== link[key] ? " changed" : "");
+  walkHeader.innerHTML = `
+    <dt>on the cable</dt><dd>${link.from} → ${link.to}</dd>
+    <dt>source MAC</dt><dd class="l2v${changed("src")}">${link.src}</dd>
+    <dt>destination MAC</dt><dd class="l2v${changed("dst")}">${link.dst}</dd>
+    <dt>source IP</dt><dd class="l3v">10.1.0.10</dd>
+    <dt>destination IP</dt><dd class="l3v">10.2.0.10</dd>
+    <dt>TTL</dt><dd class="${changed("ttl").trim()}">${link.ttl}</dd>
+    <dt>header checksum</dt><dd class="${changed("sum").trim()}">${link.sum}</dd>`;
+}
+
+function shortMac(mac) { return "…" + mac.slice(-5); }
+const frameLayers = (link) => [[`${shortMac(link.src)}→${shortMac(link.dst)}`, "l2"], ["10.1.0.10→10.2.0.10", "l3"], [`TTL ${link.ttl}`, "l4"]];
+const MEASURED_WALK = { kind: "measured", text: "tcpdump on 4 links, chain.sh, 2026-11-16" };
+
+/* The five walk steps: one per decision, each packet carries the real rewrite of that hop. */
+const WALK_METRICS = [
+  { ttl: 64, hop: "h1 (sender)", lpm: "/0 default", sum: "0x7fa9" },
+  { ttl: 63, hop: "r1 (1 of 3)", lpm: "/0 default", sum: "0x80a9" },
+  { ttl: 62, hop: "r2 (2 of 3)", lpm: "/24 beats /8", sum: "0x81a9" },
+  { ttl: 61, hop: "r3 (3 of 3)", lpm: "/24 connected", sum: "0x82a9" },
+  { ttl: { value: 61, note: "reply: sent with 64" }, hop: "h2 (it's mine)", lpm: "local table", sum: { value: "0x0c95", note: "reply, leaving h2" } },
+];
+function walkChanges(index) {
+  if (index === 0) return [["+", "frame on LAN A: <code>…00:0a → …00:01</code>"], ["+", "TTL 64, checksum 0x7fa9"]];
+  if (index === 4) return [["+", "a new packet: echo reply, TTL 64"], ["~", "it arrives at h1 with TTL <b>61</b> (checksum 0x0c95 → 0x0f95)"]];
+  const [before, link] = [WALK_LINKS[index - 1], WALK_LINKS[index]];
+  return [["~", `TTL ${before.ttl} → <b>${link.ttl}</b>`],
+          ["~", `MACs → <code>${link.src}</code> → <code>${link.dst}</code>`],
+          ["~", `checksum ${before.sum} → <b>${link.sum}</b> (+0x0100)`]];
+}
+const walkSceneSteps = WALK_STEPS.map((step, index) => ({
+  title: step.title.replace(/^\d+ · /, ""), short: step.who, highlight: [step.who], badge: MEASURED_WALK,
+  text: step.html, censor: step.censor, metrics: WALK_METRICS[index], changed: walkChanges(index),
+  packets: index < 4
+    ? [{ from: WALK_LINKS[step.link].from, to: WALK_LINKS[step.link].to, type: "request", layers: frameLayers(WALK_LINKS[step.link]) }]
+    : [{ from: "h2", to: "h1", type: "response", duration: 1800, layers: [["echo reply", "l7"], ["10.2.0.10→10.1.0.10", "l3"], ["TTL 64→61", "l4"]] }],
+  walk: { who: step.who, match: step.match, win: step.win, link: WALK_LINKS[step.link],
+          before: index > 0 && index < 4 ? WALK_LINKS[WALK_STEPS[index - 1].link] : null },
+}));
+walkSceneSteps[0].keyIdea = "Each hop only decides the <b>next</b> hop. Nobody plans the whole path.";
+walkSceneSteps[2].keyIdea = "<b>Longest prefix wins</b>: the route that agrees with the destination in the most leading bits.";
+walkSceneSteps[4].keyIdea = "Per link, a router rewrites only the MACs, the TTL and the checksum. The IPs travel end to end.";
+
+/* Two broken cases, both measured in ④ (chain.sh break-missing / break-loop). */
+const R1_NO_DEFAULT = WALK_TABLES.r1.slice(1);
+const R2_LOOP = [...WALK_TABLES.r2.slice(0, 3), "10.2.0.0/24 via 10.0.12.1 dev to-r1  ✗ mistyped"];
+const bounce = (from, to, ttl) => ({ from, to, type: "request", duration: 700, layers: [["→10.2.0.10", "l3"], [`TTL ${ttl}`, "l4"]] });
+const LOOP_LINK = (ttl) => ({ ...WALK_LINKS[1], ttl, sum: "not printed in this capture" });
+const missingRouteCase = {
+  kind: "case", reset: true, title: "Case 1 · r1 has no route: drop, and say so", short: "Case: no route",
+  highlight: ["r1"], camera: { fit: ["h1", "r1", "r2"] },
+  badge: { kind: "measured", text: "chain.sh break-missing, ping + traceroute, 2026-11-16" },
+  text: "<p>Delete r1's default (<code>ip route del default</code>). Now none of r1's lines contains <code>10.2.0.10</code>. r1 can't pick a next hop, so it <b>drops</b> the packet and sends <b>ICMP Destination Net Unreachable</b> (type 3, code 0) back to the source.</p><p>h1's ping prints <code>From 10.1.0.1 icmp_seq=1 Destination Net Unreachable</code>; traceroute stops at hop 1 with <code>!N</code>. On r1 itself the kernel refuses before any packet exists: <code>connect: Network is unreachable</code>.</p>",
+  censor: "the drop is loud: an ICMP error from 10.1.0.1 tells the sender exactly which router gave up.",
+  notes: { r1: "no line contains 10.2.0.10" },
+  packets: [
+    { from: "h1", to: "r1", type: "request", fate: "drop", layers: frameLayers(WALK_LINKS[0]) },
+    { from: "r1", to: "h1", type: "response", duration: 1200, layers: [["ICMP Net Unreachable", "censor"], ["10.1.0.1→10.1.0.10", "l3"]] },
+  ],
+  metrics: { ttl: 64, hop: "r1", lpm: { value: "no match", tone: "censor", note: "not even a default" }, sum: "–" },
+  keyLabel: "🔍 How you can tell",
+  keyIdea: "<code>Destination Net Unreachable</code> / <code>!N</code> <b>from X</b>: the missing route is on router X, not on your machine.",
+  changed: [["-", "r1's <code>default via 10.0.12.2</code>"], ["-", "the packet, at r1"], ["+", "ICMP Net Unreachable from 10.1.0.1"]],
+  walk: { who: "r1", match: [], win: -1, tables: { r1: R1_NO_DEFAULT }, link: { ...WALK_LINKS[0], sum: "0x7fa9" }, before: null },
+};
+const loopStartCase = {
+  kind: "case", reset: true, title: "Case 2 · a routing loop: r1 and r2 point at each other", short: "Case: loop",
+  highlight: ["r1", "r2"], camera: { fit: ["h1", "r1", "r2", "r3"] },
+  badge: { kind: "measured", text: "chain.sh break-loop + tcpdump, 2026-11-16" },
+  text: "<p>Now r2's route to LAN B is mistyped: <code>10.2.0.0/24 via 10.0.12.1</code>, back at r1. r1's default points at r2. Each one's longest-prefix match is correct by its own table, and the packet ping-pongs, losing 1 TTL per hop.</p>",
+  censor: "a capture on the r1–r2 cable sees the <b>same</b> packet (same IP <code>id 59030</code>) over and over, one TTL lower each time.",
+  notes: { r3: "never reached" },
+  packets: [
+    { from: "h1", to: "r1", type: "request", duration: 700, layers: [["→10.2.0.10", "l3"], ["TTL 64", "l4"]] },
+    bounce("r1", "r2", 63), bounce("r2", "r1", 62), bounce("r1", "r2", 61), bounce("r2", "r1", 60),
+  ],
+  metrics: { ttl: 60, hop: "r1 ↔ r2", lpm: { value: "/24 → back to r1 ✗", tone: "censor" }, sum: "–" },
+  changed: [["~", "r2: <code>10.2.0.0/24 via 10.0.23.3</code> → <code>via 10.0.12.1</code>"], ["~", "TTL 64 → 60 after four bounces"]],
+  walk: { who: "r2", match: [0, 3], win: 3, tables: { r2: R2_LOOP }, link: LOOP_LINK(63), before: null },
+};
+const loopEndCase = {
+  kind: "case", title: "…until the TTL runs out", short: "TTL 1",
+  highlight: ["r2"], camera: { fit: ["h1", "r1", "r2", "r3"] },
+  badge: { kind: "measured", text: "chain.sh break-loop + tcpdump, 2026-11-16" },
+  text: "<p>57 more bounces (TTL 59 … 3). r1 forwards it one last time with TTL 1; r2 receives TTL 1, can't forward it, <b>drops</b> it and sends <b>ICMP Time Exceeded</b> to the sender, quoting the dead packet's header.</p><p>h1 prints <code>From 10.0.12.2 icmp_seq=1 Time to live exceeded</code>. The capture holds <b>64 packets</b> for one ping: 63 copies of the request plus the error. The whole loop took about 0.1 ms.</p>",
+  censor: "<code>10.0.12.2 &gt; 10.1.0.10: ICMP time exceeded in-transit</code>, carrying the copy with TTL 1.",
+  packets: [
+    { wait: 600 },
+    bounce("r2", "r1", 2),
+    { from: "r1", to: "r2", type: "request", fate: "drop", duration: 700, layers: [["→10.2.0.10", "l3"], ["TTL 1", "l4"]] },
+    { from: "r2", to: "h1", type: "response", duration: 1200, layers: [["ICMP Time Exceeded", "censor"], ["10.0.12.2→10.1.0.10", "l3"]] },
+  ],
+  metrics: { ttl: { value: 1, tone: "censor", note: "63 copies on one cable" }, hop: "r2", lpm: { value: "/24 → back to r1 ✗", tone: "censor" } },
+  keyLabel: "🔍 How you can tell",
+  keyIdea: "<code>Time to live exceeded</code>, and a traceroute that alternates the same two addresses (10.1.0.1 / 10.0.12.2): a loop between those two routers.",
+  changed: [["~", "TTL 60 → <b>1</b>"], ["-", "the packet, at r2"], ["+", "ICMP Time Exceeded from 10.0.12.2"]],
+  walk: { who: "r2", match: [0, 3], win: 3, tables: { r2: R2_LOOP }, link: LOOP_LINK(1), before: LOOP_LINK(63) },
+};
+
+const walkScene = PacketLab.createScene(document.getElementById("walk-scene"), {
+  title: "h1 on LAN A, routers r1, r2 and r3 in a row, h2 on LAN B: one ping walking the chain, then a missing route and a routing loop",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "10.1.0.10", x: 40, y: 300, compact: { x: 40, y: 120 } },
+    { id: "r1", kind: "router", label: "r1", sub: "10.1.0.1", x: 190, y: 220, compact: { x: 170, y: 60 } },
+    { id: "r2", kind: "router", label: "r2", sub: "10.0.12.2", x: 340, y: 300, compact: { x: 300, y: 130 } },
+    { id: "r3", kind: "router", label: "r3", sub: "10.0.23.3", x: 490, y: 220, compact: { x: 220, y: 260 } },
+    { id: "h2", kind: "laptop", label: "h2", sub: "10.2.0.10", x: 640, y: 300, compact: { x: 80, y: 320 } },
+  ],
+  links: [["h1", "r1"], ["r1", "r2"], ["r2", "r3"], ["r3", "h2"]],
+  metrics: [
+    { id: "ttl", label: "TTL" },
+    { id: "hop", label: "Hop deciding" },
+    { id: "lpm", label: "Longest-prefix match" },
+    { id: "sum", label: "IP checksum" },
+  ],
+  steps: [...walkSceneSteps, missingRouteCase, loopStartCase, loopEndCase],
+  onStep(step) {
+    renderWalkTables(step.walk);
+    renderWalkHeader(step.walk.link, step.walk.before);
+  },
+});
+
+/* Section 6 buttons jump to the matching case of the walk scene. */
+function showWalkCase(caseStep) {
+  document.getElementById("walk").scrollIntoView({ behavior: "smooth", block: "start" });
+  walkScene.show(walkScene.steps.indexOf(caseStep));
+}
+document.getElementById("loop-play").addEventListener("click", () => showWalkCase(loopStartCase));
+document.getElementById("missing-play").addEventListener("click", () => showWalkCase(missingRouteCase));
+
+/* ══════════ ① Which route wins? ══════════ */
+const RW_TABLES = {
+  r2: { routes: ["10.0.0.0/8 via r1 (10.0.12.1)", "10.0.12.0/24 dev to-r1 (connected)", "10.0.23.0/24 dev to-r3 (connected)", "10.2.0.0/24 via r3 (10.0.23.3)"],
+        presets: ["10.2.0.10", "10.1.0.10", "10.0.12.1", "10.2.1.5", "8.8.8.8"] },
+  nested: { routes: ["default via ISP", "10.0.0.0/8 via core", "10.20.0.0/16 via site-B", "10.20.30.0/24 via lab-router", "10.20.30.40/32 via one-server", "172.16.0.0/12 via vpn", "192.168.0.0/16 via home", "default via backup-ISP metric 200"],
+        presets: ["10.20.30.40", "10.20.30.41", "10.20.99.1", "10.99.0.1", "172.31.255.1", "172.32.0.1", "1.1.1.1"] },
+  vpn: { routes: ["0.0.0.0/1 dev tun0", "128.0.0.0/1 dev tun0", "default via 192.168.1.1 dev eno1 metric 100", "default via 192.168.1.1 dev wlan0 metric 600", "192.168.1.0/24 dev eno1 (connected) metric 100", "192.0.2.50/32 via 192.168.1.1 (the VPN server)", "10.8.0.0/24 dev tun0 (connected)"],
+        presets: ["8.8.8.8", "142.250.0.1", "192.0.2.50", "192.168.1.20", "10.8.0.1"] },
+  split: { routes: ["0.0.0.0/1 dev tun0", "128.0.0.0/1 dev tun0", "default via 192.168.1.1 dev eth0", "192.168.1.0/24 dev eth0 (connected)", "203.0.113.0/24 via 192.168.1.1 (domestic, example)", "198.51.100.0/24 via 192.168.1.1 (domestic, example)"],
+        presets: ["203.0.113.80", "198.51.100.7", "8.8.8.8", "192.168.1.1", "198.51.101.7"] },
+};
+const rwSelect = document.getElementById("rw-table-select");
+const rwDest = document.getElementById("rw-dest");
+const rwBody = document.querySelector("#rw-routes tbody");
+const rwResult = document.getElementById("rw-result");
+const rwBits = document.getElementById("rw-bits");
+const rwPresets = document.getElementById("rw-presets");
+const rwAdd = document.getElementById("rw-add");
+let rwRoutes = [];
+
+function loadRwTable() {
+  const table = RW_TABLES[rwSelect.value];
+  rwRoutes = table.routes.map((text) => Ip.parseRoute(text)).filter(Boolean);
+  rwPresets.innerHTML = table.presets.map((address) => `<button type="button" data-dest="${address}">${address}</button>`).join("");
+  rwDest.value = table.presets[0];
+  renderRw();
+}
+
+/* Longest prefix first; among equal prefixes the lowest metric (the AD step is the same idea, shown in the text). */
+function chooseRoute(address) {
+  const matches = rwRoutes.map((route, index) => ({ route, index })).filter(({ route }) => Ip.contains(route.network, route.prefix, address));
+  if (!matches.length) return { matches, winner: null };
+  const longest = Math.max(...matches.map(({ route }) => route.prefix));
+  const candidates = matches.filter(({ route }) => route.prefix === longest);
+  const winner = candidates.reduce((best, item) => (item.route.metric < best.route.metric ? item : best));
+  return { matches, winner, tie: candidates.length > 1 };
+}
+
+function renderRw() {
+  const address = Ip.parse(rwDest.value);
+  if (address === null) {
+    rwBody.innerHTML = rwRoutes.map((route, index) => rowHtml(route, index, "", "–")).join("");
+    rwResult.textContent = "Type an IPv4 address like 10.2.0.10.";
+    rwBits.textContent = "";
+    return;
+  }
+  const { matches, winner, tie } = chooseRoute(address);
+  const matchSet = new Set(matches.map(({ index }) => index));
+  rwBody.innerHTML = rwRoutes.map((route, index) => {
+    const isWin = winner && winner.index === index;
+    const cls = isWin ? "win" : matchSet.has(index) ? "match" : "";
+    const verdict = isWin ? `✔ yes: <b>winner</b> (longest${tie ? ", then lowest metric" : ""})` : matchSet.has(index) ? `✔ yes, but /${route.prefix} is shorter${winner && winner.route.prefix === route.prefix ? " (same prefix: higher metric)" : ""}` : `✗ no: the first ${route.prefix} bits differ`;
+    return rowHtml(route, index, cls, verdict);
+  }).join("");
+  const destBits = Ip.bits(address);
+  if (!winner) {
+    rwResult.innerHTML = `<span style="color:var(--censor)">No route contains ${esc(rwDest.value)}: "Network is unreachable" (a router would send ICMP Net Unreachable).</span>`;
+    rwBits.innerHTML = `destination  ${Ip.dotted(destBits)}`;
+    return;
+  }
+  const route = winner.route;
+  rwResult.innerHTML = `${esc(rwDest.value)} → <code>${esc(route.text)}</code> ${esc(route.label)} &nbsp;(${matches.length} line${matches.length === 1 ? "" : "s"} matched)`;
+  const routeBits = Ip.bits(route.network);
+  const paint = (bits) => {
+    let html = "";
+    for (let i = 0; i < 32; i += 1) {
+      if (i && i % 8 === 0) html += ".";
+      html += `<span class="${i < route.prefix ? "same" : "rest"}">${bits[i]}</span>`;
+    }
+    return html;
+  };
+  rwBits.innerHTML = `destination  ${paint(destBits)}\nwinner /${route.prefix}  ${paint(routeBits)}\n<span class="rest">the first ${route.prefix} bits are equal (green); the rest don't matter for this route</span>`;
+}
+
+function rowHtml(route, index, cls, verdict) {
+  return `<tr class="${cls}"><td>${index + 1}</td><td>${esc(route.text)} ${esc(route.label)}</td><td class="meta" data-label="prefix">/${route.prefix}</td><td class="meta" data-label="metric">${route.metric}</td><td class="verdict">${verdict}</td></tr>`;
+}
+
+rwSelect.addEventListener("change", loadRwTable);
+rwDest.addEventListener("input", renderRw);
+rwPresets.addEventListener("click", (event) => {
+  const address = event.target.dataset && event.target.dataset.dest;
+  if (address) { rwDest.value = address; renderRw(); }
+});
+document.getElementById("rw-add-btn").addEventListener("click", () => {
+  const route = Ip.parseRoute(rwAdd.value);
+  if (!route) { rwResult.textContent = "Couldn't read that route. Try: 10.2.0.0/16 via r1"; return; }
+  rwRoutes.push(route);
+  rwAdd.value = "";
+  renderRw();
+});
+rwAdd.addEventListener("keydown", (event) => { if (event.key === "Enter") document.getElementById("rw-add-btn").click(); });
+document.getElementById("rw-reset").addEventListener("click", loadRwTable);
+loadRwTable();
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "how",
+    prompt: "r2's table has <code>10.0.0.0/8 via r1</code> (listed first) and <code>10.2.0.0/24 via r3</code>. A packet for <code>10.2.0.77</code> arrives. Where does it go?",
+    options: [
+      { text: "To r1, because that line comes first.", explain: "Order in the table doesn't matter. Linux and Cisco both search for the longest matching prefix, wherever it is listed." },
+      { text: "To r3, because /24 is a longer (more specific) match than /8.", correct: true, explain: "Right. Both lines contain 10.2.0.77, and 24 matching bits beat 8. That's the longest-prefix rule from RFC 1812 §5.2.4.3." },
+      { text: "Half to r1, half to r3 (load sharing).", explain: "Load sharing (ECMP) only happens between routes to the <i>same</i> prefix with equal cost. These are different prefixes." },
+      { text: "It is dropped, because two routes conflict.", explain: "Overlapping routes are normal and intended (that's how summaries and exceptions work). The more specific one simply wins." },
+    ] },
+  { tag: "what",
+    prompt: "What is the default route (<code>0.0.0.0/0</code>) really?",
+    options: [
+      { text: "The route to the internet.", explain: "A common shortcut, but wrong in general: on a VPN client it points into the tunnel, in a company at a firewall, on r1 in our lab at r2. It is whatever the admin chose for \"everything else\"." },
+      { text: "The route with the lowest metric.", explain: "Metric only breaks ties between routes to the same prefix. The default can have any metric (your laptop's is 100)." },
+      { text: "The route to the machine's own LAN.", explain: "That's the connected route (e.g. <code>192.168.1.0/24 dev eno1 proto kernel</code>). The default is for everything off the LAN." },
+      { text: "The route used for anything no more specific route covers; it has prefix length 0, so it always loses to longer prefixes.", correct: true, explain: "Right. Zero bits must match, so it contains every address and is the last resort. Cisco literally calls it the \"gateway of last resort\"." },
+    ] },
+  { tag: "how",
+    prompt: "One ping crosses r1, r2 and r3. Which fields are different on the last cable compared with the first?",
+    options: [
+      { text: "Source and destination IP.", explain: "The IPs stay the same end to end (unless NAT rewrites them, L14). Our capture shows 10.1.0.10 → 10.2.0.10 on all four links." },
+      { text: "Nothing: routers forward packets unchanged.", explain: "Routers must change the TTL (RFC 1812 §5.3.1), so the checksum changes too, and every link needs a new Ethernet frame." },
+      { text: "Source and destination MAC, the TTL (64 → 61) and the header checksum.", correct: true, explain: "Right. A new frame per link (new MACs), TTL − 1 per router, and the checksum recomputed because the TTL is inside the header: 0x7fa9 → 0x82a9 in our capture." },
+      { text: "Only the TTL.", explain: "The TTL changes, but so do the checksum and both MAC addresses: a MAC only means something on one link." },
+    ] },
+  { tag: "why",
+    prompt: "Why does the IP header have a TTL at all?",
+    options: [
+      { text: "So a packet caught in a routing loop dies after a limited number of hops instead of circling forever.", correct: true, explain: "Right. RFC 791 calls it a \"self destruct time limit\"; in practice it's a hop counter. Our loop killed the ping after 63 bounces." },
+      { text: "To measure how long the packet took, in seconds.", explain: "RFC 791 defined the unit as seconds, but RFC 1812 notes it is \"effectively a hop count\": every router subtracts at least 1, usually in microseconds. RTT comes from timestamps in ping." },
+      { text: "To keep the packet encrypted for a limited time.", explain: "TTL has nothing to do with encryption; the IP header is never encrypted by IP itself." },
+      { text: "So the receiver can tell how many routers are left to the destination.", explain: "It counts down from what the sender chose; nobody knows how many hops are left. (You can guess how many were <i>used</i>: 64 − 61 = 3.)" },
+    ] },
+  { tag: "how",
+    prompt: "r1 is forwarding a packet for <code>10.2.0.10</code>; its route says <code>default via 10.0.12.2</code>. What does r1's ARP request ask?",
+    options: [
+      { text: "Who has 10.0.12.2? (the next hop)", correct: true, explain: "Right. Our capture: <code>Request who-has 10.0.12.2 tell 10.0.12.1</code>. The frame goes to the next hop's MAC; the IP header still says 10.2.0.10." },
+      { text: "Who has 10.2.0.10?", explain: "10.2.0.10 is two networks away; nobody on r1's cable has it, so this ARP would never be answered. ARP only works within one link (L07)." },
+      { text: "Who has 10.0.12.1?", explain: "That's r1's own address on that link. A router never ARPs for itself (except gratuitous ARP announcements)." },
+      { text: "Nothing: routers don't use ARP.", explain: "Routers use ARP on every Ethernet link, exactly like hosts. Cisco shows the cache with <code>show ip arp</code>, Linux with <code>ip neigh</code>." },
+    ] },
+  { tag: "what",
+    prompt: "A Cisco router learns <code>10.2.0.0/24</code> from OSPF and also has a static <code>10.2.0.0/24</code>. Which one is installed, and what decides?",
+    options: [
+      { text: "OSPF, because dynamic routes are always newer.", explain: "Age isn't the rule. Between sources, the lower administrative distance wins: OSPF is 110, static is 1." },
+      { text: "Whichever has the lower metric.", explain: "Metrics from different protocols aren't comparable (OSPF cost vs a static's 0). Metric only breaks ties within one source." },
+      { text: "The static one, because its administrative distance (1) is lower than OSPF's (110).", correct: true, explain: "Right. Same prefix, different sources → AD decides. That's why a floating static gets a high AD like 200: to lose to OSPF until OSPF's route disappears." },
+      { text: "Both, sharing the traffic.", explain: "Cisco installs only the best source for a prefix. ECMP needs equal routes from the same source." },
+    ] },
+  { tag: "notfor",
+    prompt: "Where should you NOT turn on strict reverse-path filtering (<code>rp_filter = 1</code>)?",
+    options: [
+      { text: "On a single-homed edge router facing customers.", explain: "That's exactly where RFC 3704 recommends it: routing is symmetric there, and it blocks spoofed sources." },
+      { text: "On any Linux machine, because rp_filter only works on Cisco.", explain: "Linux has it built in (<code>net.ipv4.conf.*.rp_filter</code>); Fedora even sets loose mode by default." },
+      { text: "Nowhere: strict RPF is a full firewall and is always safe.", explain: "It's a source-address sanity check, not a firewall: it doesn't look at ports or connections, and it breaks asymmetric networks." },
+      { text: "On a router where replies can come back on a different interface (asymmetric paths, two ISPs).", correct: true, explain: "Right. Strict RPF requires the route back to the source to use the arrival interface. In ④ step 10 it silently dropped all three replies. Use loose (2) there." },
+    ] },
+  { tag: "where",
+    prompt: "Where is Linux policy routing (<code>ip rule</code> + extra tables) used in real life?",
+    options: [
+      { text: "By wg-quick for a full tunnel: a firewall mark plus table 51820 keep the tunnel's own packets out of the tunnel.", correct: true, explain: "Right. We rebuilt its exact rules in step 13. Also: servers with two ISPs (reply through the link the request came in on) and Android per-app VPNs." },
+      { text: "Only in Cisco routers.", explain: "Cisco has its own PBR (route-maps), but <code>ip rule</code> is Linux's; it's been in the kernel since the 2.2 network redesign." },
+      { text: "To make the routing table faster.", explain: "Rules add lookups; they're for choosing tables by source, mark, user…, not for speed." },
+      { text: "To encrypt traffic.", explain: "Routing never encrypts. Rules only choose where packets go; the VPN software does the encryption." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran runs a full-tunnel VPN. Iranian banking sites now refuse them (they block foreign IPs), and domestic sites are slow. What routing change fits best?",
+    options: [
+      { text: "Delete the default route.", explain: "Then nothing outside the LAN works, VPN included (the tunnel's server needs a route too)." },
+      { text: "Lower the TTL so packets reach the bank faster.", explain: "TTL doesn't affect speed; a low TTL only makes packets die early." },
+      { text: "Split tunnel: route domestic prefixes directly via the home gateway (longer prefixes than the VPN's /1s), everything else through the VPN; e.g. Xray's <code>geoip:ir → direct</code>.", correct: true, explain: "Right: longest prefix beats the VPN's half-defaults. Caveats: the direct traffic is visible to the censor, and DNS for those sites should also go direct to avoid mismatched answers. (Common practice in Iran, reported.)" },
+      { text: "Turn on strict rp_filter.", explain: "RPF only drops packets with unexpected sources; it doesn't choose paths, and with a VPN it can drop legitimate replies." },
+    ] },
+  { tag: "scenario",
+    prompt: "<code>traceroute -n 10.2.0.10</code> prints: <code>1 10.1.0.1 · 2 10.0.12.2 · 3 10.1.0.1 · 4 10.0.12.2 · 5 10.1.0.1 …</code>. What's wrong?",
+    options: [
+      { text: "The destination host is down.", explain: "A down host would show the path up to the last router and then <code>*</code> or <code>!H</code>, not the same two routers repeating." },
+      { text: "A routing loop: 10.0.12.2's router sends the packet back to 10.1.0.1's router, which sends it back again.", correct: true, explain: "Right: the loop signature from ④ step 6. Run <code>ip route get 10.2.0.10</code> on both routers: each points at the other. Fix the wrong (more specific) route." },
+      { text: "A firewall is blocking traceroute.", explain: "Blocked probes show <code>* * *</code>. Here every hop answers; they just keep being the same two routers." },
+      { text: "The path is asymmetric.", explain: "Asymmetry changes which addresses appear, but doesn't make the trace alternate between two hops forever." },
+    ] },
+  { tag: "how",
+    prompt: "h1's ping to h2 just times out: no error message at all. A capture on h2 shows the request arriving and h2 sending a reply. Where would you look, and why is there no error?",
+    hint: "Who would receive an ICMP error about the reply?",
+    reveal: "<p>The <b>return path</b>. Some router between h2 and h1 has no route back to 10.1.0.10 (or drops it: strict/loose <code>rp_filter</code>, a firewall, a <code>blackhole</code> route). Its ICMP Net Unreachable goes to the <b>sender of the reply</b>, h2, not to h1, so h1 sees only silence. In ④ step 8 r2 sent <code>net 10.1.0.10 unreachable</code> to h2. Check <code>ip route get 10.1.0.10</code> on every hop from h2's side, and <code>nstat -az TcpExtIPReversePathFilter</code>.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

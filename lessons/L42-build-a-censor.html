@@ -1,0 +1,1459 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Build your own censor</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 640px; }
+      .swipe-hint { display: block; }
+    }
+    /* Tables that stack on phones */
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    .tbl code { font-size: 12.5px; }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    /* The censor box: the rule under the scene, its matched lines in red, its allow lines in green */
+    .rulebox { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 10px 12px; margin: 10px 0; }
+    .rulebox h4 { margin: 0 0 6px; font-size: 14px; }
+    .rulebox ol { margin: 0; padding-left: 1.6em; font: 12.5px/1.5 var(--mono); }
+    .rulebox li { padding: 3px 6px; margin: 3px 0; border-radius: 6px; overflow-wrap: anywhere; }
+    .rulebox li.hit { background: color-mix(in srgb, var(--censor) 28%, transparent); box-shadow: 0 0 0 2px var(--censor); }
+    .rulebox li.pass { background: color-mix(in srgb, var(--ok) 20%, transparent); box-shadow: 0 0 0 2px var(--ok); }
+    .rulebox .what { font-size: 13px; color: var(--text-dim); margin: 8px 0 0; }
+    .rulebox .ctr { float: right; color: var(--warn); margin-left: 8px; }
+    .rulebox li.flash { animation: rule-flash 1.2s ease-out; }
+    @keyframes rule-flash { from { box-shadow: 0 0 0 3px var(--warn); } }
+    .two { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .two > * { min-width: 0; }
+    @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .flow-text { font-size: 14px; }
+    .flow-text li { margin: 3px 0; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L42 · Ch 11 · Build your own censor · ~75 min (25 reading + 50 hands-on)</span>
+  <h1>Build your own censor</h1>
+  <p class="lede">In <a href="03-censor-toolbox.html">L41</a> you saw the censor's toolbox from the outside. Here you build a small
+    one yourself: a Linux box in a network namespace, sitting on the only path between a client and "abroad". You switch on one
+    technique at a time (an IP block, a port block, fake DNS answers, SNI filtering, forged resets, throttling, a protocol
+    allow-list), watch the rule's counter climb, and then go back to the client and work out <b>which</b> technique is on using only
+    ordinary tools. That is what censorship researchers do (OONI, academic measurement papers): they never see the censor's rules, only the
+    symptoms. The question we keep asking: <b>what exactly did the client see, and which single test tells this technique apart from the
+    others?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>describe</b> what a national filtering system is made of: a choke point on the path, a classifier and enforcement actions</li>
+        <li><b>build</b> each technique on a Linux box: <code>nft</code> drop, prefix and port rules, <code>reject with tcp reset</code>, a lying
+          <code>dnsmasq</code> behind an nft DNAT, an <code>iptables -m string</code> SNI match, a <code>tc htb</code> throttle and an nft protocol allow-list</li>
+        <li><b>recognise</b> each technique from the client side: the error message, the time it takes to fail, and what a capture shows</li>
+        <li><b>run</b> a measurement like a researcher: change one variable at a time (resolver, IP, SNI, port, protocol) and compare with a control</li>
+        <li><b>explain</b> why a lab censor is not the real national system, and label every Iran claim as reported, with its source</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>nft</code> 1.1.3 (drop, prefixes, raw payload match <code>@th</code>/<code>@ih</code>, <code>dnat</code>, <code>reject with tcp reset</code>, <code>ct mark</code>, counters)</li>
+        <li><code>iptables</code> 1.8.11 (nf_tables) with <code>-m string</code> and <code>REJECT --reject-with tcp-reset</code></li>
+        <li><code>tc</code> (<code>htb</code> classes, <code>u32</code> filter, <code>netem</code> delay) · <code>dnsmasq</code> 2.92</li>
+        <li>on the client: <code>dig</code> 9.18, <code>curl</code> 8.15, <code>openssl s_client</code> 3.5, <code>ncat</code> 7.92, <code>ping</code>, <code>tcpdump</code> 4.99</li>
+        <li>a new rootless bench, <code>labs/bench/censor.sh</code>: client, censor and server namespaces, a lab CA, three HTTPS sites and two DNS servers, no sudo</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="03-censor-toolbox.html">L41 The censor's toolbox</a> (the concepts) and <a href="02-journey-to-youtube.html">L24 Journey to YouTube</a> (the real <code>10.10.34.36</code>)</li>
+        <li><a href="L22-dns.html">L22 DNS</a>, <a href="L23-tls-certificates.html">L23 TLS &amp; certificates</a> (the lab CA), <a href="L14-nat.html">L14 NAT</a> (conntrack, DNAT)</li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces without sudo). L33 Firewalls and L37 QoS aren't built yet; this lesson explains the <code>nft</code> and <code>tc</code> parts it uses.</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">a box on the path, rules that light up, and the symptoms they leave</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Censor / filtering system</b>: equipment on the network path that decides, packet by packet or flow by flow, what may pass.
+    <b>Choke point</b> (or gateway): a place that all traffic of interest must cross, such as the few links between a country and the rest of the internet.
+    <b>Classifier</b>: the part that decides <i>what</i> a packet or flow is (which address, port, name or protocol).
+    <b>Enforcement action</b>: what happens to a matched flow: drop, forged reply, reset, redirect or slow down.
+    <b>DPI</b> (deep packet inspection): looking past the IP and TCP headers into the payload, for example to read the SNI.
+    <b>SNI</b> (Server Name Indication): the hostname in the TLS ClientHello, sent before encryption starts (L23).
+    <b>RST</b>: the TCP flag that means "this connection is over, now". A <b>forged</b> RST is one sent by someone who isn't either end.
+    <b>TTL</b> (time to live): an IP header field every router lowers by 1; the value that arrives hints at how far away the sender was.
+    <b>Throttling</b> / <b>shaping</b>: limiting a flow's speed instead of blocking it.
+    <b>Allow-list</b> ("whitelist mode"): everything is blocked except what's on a list.
+    <b>Control measurement</b>: the same test run from a network you know is not censored, to compare against.
+    <b>Bogon</b>: an address that should never appear as a real internet destination, such as <code>10.x.x.x</code>.
+  </div>
+
+  <h3 id="parts">1 · What a national filter is made of</h3>
+  <p>Every filtering system, from a school firewall to a national one, has three parts. A <b>position</b> on the path: it only works if the
+    traffic has to pass it. A <b>classifier</b> that looks at each packet or flow and decides what it is. And a set of <b>enforcement
+    actions</b> for flows that match. In Iran, international traffic is reported to pass through a small number of gateways run by the
+    state's Telecommunication Infrastructure Company (TIC), which is why one central box can affect every ISP at once. Aryan, Aryan and
+    Halderman (FOCI 2013) used TTL-based probing and reported that DNS and HTTP blocking came from the same central node.</p>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 260" role="img" aria-label="Home ISPs on the left all connect to one gateway in the middle. Inside the gateway: a classifier with five inputs (IP, port, DNS name, SNI, protocol shape) and a list of enforcement actions (drop, forged DNS answer, forged RST, throttle, allow-list). On the right, a few international links lead abroad.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <text x="70" y="22" text-anchor="middle" fill="#9aa7b4">inside the country</text>
+        <rect x="10" y="40" width="120" height="34" rx="8" fill="#141b22" stroke="#30363d"/><text x="70" y="62" text-anchor="middle">📱 mobile ISP</text>
+        <rect x="10" y="96" width="120" height="34" rx="8" fill="#141b22" stroke="#30363d"/><text x="70" y="118" text-anchor="middle">🏠 home ISP</text>
+        <rect x="10" y="152" width="120" height="34" rx="8" fill="#141b22" stroke="#30363d"/><text x="70" y="174" text-anchor="middle">🏢 university</text>
+        <rect x="10" y="208" width="120" height="34" rx="8" fill="#141b22" stroke="#30363d"/><text x="70" y="230" text-anchor="middle">☁ domestic cloud</text>
+        <g stroke="#58a6ff" stroke-width="2"><line x1="130" y1="57" x2="200" y2="130"/><line x1="130" y1="113" x2="200" y2="130"/><line x1="130" y1="169" x2="200" y2="130"/><line x1="130" y1="225" x2="200" y2="130"/></g>
+        <rect x="200" y="30" width="370" height="210" rx="12" fill="#2a1214" stroke="#f85149" stroke-width="2"/>
+        <text x="385" y="52" text-anchor="middle" font-weight="700">🛂 the gateway (choke point)</text>
+        <rect x="215" y="66" width="165" height="160" rx="8" fill="#141b22" stroke="#d29922"/>
+        <text x="297" y="86" text-anchor="middle" font-weight="700" fill="#e3b341">classifier: what is it?</text>
+        <text x="225" y="108" fill="#58a6ff">• destination IP / prefix</text>
+        <text x="225" y="128" fill="#3fb950">• port (22, 51820…)</text>
+        <text x="225" y="148" fill="#f0883e">• DNS name asked for</text>
+        <text x="225" y="168" fill="#f0883e">• SNI in the ClientHello</text>
+        <text x="225" y="188" fill="#9aa7b4">• protocol / first bytes</text>
+        <text x="225" y="208" fill="#9aa7b4">• volume, timing, shape</text>
+        <line x1="380" y1="146" x2="395" y2="146" stroke="#d29922" stroke-width="2"/>
+        <rect x="395" y="66" width="160" height="160" rx="8" fill="#141b22" stroke="#f85149"/>
+        <text x="475" y="86" text-anchor="middle" font-weight="700" fill="#f85149">enforcement: do what?</text>
+        <text x="405" y="108">• drop (silence)</text>
+        <text x="405" y="128">• forged DNS answer</text>
+        <text x="405" y="148">• forged TCP reset</text>
+        <text x="405" y="168">• throttle (slow down)</text>
+        <text x="405" y="188">• allow-list only</text>
+        <text x="405" y="208" fill="#9aa7b4">• redirect to a block page</text>
+        <g stroke="#39c5cf" stroke-width="2"><line x1="570" y1="130" x2="640" y2="70"/><line x1="570" y1="130" x2="640" y2="130"/><line x1="570" y1="130" x2="640" y2="190"/></g>
+        <text x="700" y="22" text-anchor="middle" fill="#9aa7b4">abroad</text>
+        <text x="700" y="74" text-anchor="middle">🌍 link 1</text><text x="700" y="134" text-anchor="middle">🌍 link 2</text><text x="700" y="194" text-anchor="middle">🌍 link 3</text>
+        <text x="385" y="256" text-anchor="middle" font-size="11" fill="#9aa7b4">in our lab: the "censor" namespace is this box; the client is one ISP customer; the server namespace is "abroad"</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The shape of any filtering system. The Iran-specific part (central gateways run by TIC) is <b>reported</b>, see ②.</figcaption>
+  </figure>
+
+  <h3 id="censor-box">2 · The censor in the middle: watch each rule light up</h3>
+  <p>One scene of the bench: the client on the left, the censor namespace in the middle, the server and the resolver "abroad" on the right,
+    40 ms away in each direction, so an honest reply from abroad takes at least 80 ms and a forged one stands out. The first step is the
+    baseline; each <b>case</b> switches on one technique, the way <code>censor.sh only NAME</code> does in ④. The strip on top is what the
+    <b>client</b> measured (the values from the table in §3 and the tool tours in ④). Under the scene is the <b>real rule</b> the bench loads
+    for that case (from <code>censor.sh rules</code>): the lines its packets hit are red, the allow lines they pass are green. Use the timeline or <b>Next ▶</b>.</p>
+  <div id="censor-scene"></div>
+  <div class="rulebox" id="rulebox"><h4 id="rule-title">📜 The rule on the censor</h4><ol id="rule-list"></ol><p class="what" id="rule-what"></p></div>
+
+  <h3 id="side-by-side">3 · What the client sees, side by side</h3>
+  <p>Every row was measured on this machine with the bench in ④ (one technique on at a time, 40 ms each way on the "international" link). The <code>curl</code> command was the same every time:
+    <code>curl -v --connect-timeout 3 https://blocked.lab.test/</code>, using the lab's normal resolver.</p>
+  <table class="tbl">
+    <thead><tr><th>Technique</th><th>curl says</th><th>Time to fail</th><th>openssl s_client (SNI = blocked name)</th><th>tcpdump on the client shows</th><th>The one test that singles it out</th></tr></thead>
+    <tbody>
+      <tr><td>no censor</td><td data-h="curl">200 OK, "hello from blocked.lab.test"</td><td data-h="time">0.39 s total</td><td data-h="s_client">verified</td><td data-h="tcpdump">SYN, SYN-ACK, ClientHello, ServerHello…</td><td data-h="test">the baseline everything is compared with</td></tr>
+      <tr><td>ip</td><td data-h="curl"><code>(28) Connection timed out after 3002 milliseconds</code></td><td data-h="time">the full timeout</td><td data-h="s_client">timeout, with ANY SNI</td><td data-h="tcpdump">SYNs repeated, no answer</td><td data-h="test">same /28 neighbour still opens</td></tr>
+      <tr><td>prefix</td><td data-h="curl"><code>(28) Connection timed out</code></td><td data-h="time">the full timeout</td><td data-h="s_client">timeout, with ANY SNI</td><td data-h="tcpdump">SYNs repeated, no answer</td><td data-h="test">the neighbour <code>.21</code> times out too</td></tr>
+      <tr><td>port</td><td data-h="curl">200 OK (443 isn't on the list)</td><td data-h="time">n/a</td><td data-h="s_client">verified</td><td data-h="tcpdump">SYNs to :22 repeated, no answer</td><td data-h="test">port 22 times out, 443 on the same IP opens, ping works</td></tr>
+      <tr><td>dns</td><td data-h="curl"><code>(7) … 10.10.34.36 … Network is unreachable</code></td><td data-h="time">2 ms</td><td data-h="s_client">verified (when you give it the real IP)</td><td data-h="tcpdump">a DNS answer in 0 ms; no TCP to the site at all</td><td data-h="test">an address with <b>no DNS server</b> "answers" the banned name</td></tr>
+      <tr><td>sni</td><td data-h="curl"><code>(28) Connection timed out after 3001 milliseconds</code> after "Client hello"</td><td data-h="time">the full timeout</td><td data-h="s_client">timeout (exit 124)</td><td data-h="tcpdump">handshake OK, then the ClientHello's first segment retransmitted 0.3, 0.6, 1.2 s…</td><td data-h="test">same IP with SNI = <code>ok.lab.test</code> works</td></tr>
+      <tr><td>sni-rst</td><td data-h="curl"><code>(35) Recv failure: Connection reset by peer</code></td><td data-h="time">0.21 s</td><td data-h="s_client"><code>write:errno=104</code>, "read 0 bytes"</td><td data-h="tcpdump">handshake OK, ClientHello, then RST</td><td data-h="test">same IP with another SNI works; the reset arrives faster than a reply from abroad could</td></tr>
+      <tr><td>rst</td><td data-h="curl"><code>(7) Failed to connect … after 83 ms</code></td><td data-h="time">13 ms in ncat (a real refusal: ~100 ms)</td><td data-h="s_client">fails at once</td><td data-h="tcpdump">SYN, then RST <b>ttl 64</b> after 19 µs</td><td data-h="test">a real closed port on the server answers with <b>ttl 63</b>, 80 ms later</td></tr>
+      <tr><td>throttle</td><td data-h="curl">200 OK</td><td data-h="time">never fails</td><td data-h="s_client">verified</td><td data-h="tcpdump">everything normal, just slow</td><td data-h="test">download speed: 882 vs 5399 kbit/s for the control site</td></tr>
+      <tr><td>whitelist</td><td data-h="curl">200 OK (it's TLS on 443)</td><td data-h="time">n/a</td><td data-h="s_client">verified</td><td data-h="tcpdump">ping, SSH, UDP: no answers; plain text on 443 retransmitted</td><td data-h="test">non-TLS bytes on 443 stall while TLS on 443 works</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Times are from single runs; they move by a few ms from run to run. "Time to fail" for curl is <code>real</code> from <code>time</code>.</p>
+
+  <h3 id="flowchart">4 · The diagnosis flowchart: symptom → test → technique</h3>
+  <p>Researchers don't guess. They change <b>one variable at a time</b> and compare with a control: same name with a different resolver,
+    same IP with a different name, same IP with a different port, same port with a different protocol. Each branch below is one such
+    change, and the bench's <code>diagnose</code> command (④) runs exactly these tests.</p>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 560" role="img" aria-label="Diagnosis flowchart. Start: the site fails or is slow. Test 1: does dig's answer differ from a control resolver outside, or does an address with no DNS server answer? Yes: DNS injection. No: Test 2, TCP connect to the site's IP on 443. Timeout: test whether a neighbour address in the same block also times out; yes means prefix block, no means IP block. Refused fast: compare the reset's TTL and timing with a real closed port on the same server; different means a forged RST. Open: Test 3, TLS handshake with the real SNI. Timeout: try the same IP with another SNI; works means SNI drop. Reset: SNI reset. Verified: Test 4, download speed versus a control site; much slower means throttling. Same speed: Test 5, other protocols: ping, SSH, UDP and plain text on 443. Only some ports die and ping works: port block. Everything but DNS, HTTP and TLS dies: protocol allow-list.">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9aa7b4"/></marker></defs>
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <g stroke="#9aa7b4" stroke-width="1.6" fill="none" marker-end="url(#arr)">
+          <line x1="250" y1="44" x2="250" y2="66"/>
+          <line x1="410" y1="92" x2="520" y2="92"/>
+          <line x1="250" y1="118" x2="250" y2="150"/>
+          <line x1="140" y1="176" x2="80" y2="176"/><line x1="80" y1="176" x2="80" y2="214"/>
+          <line x1="360" y1="176" x2="520" y2="176"/>
+          <line x1="250" y1="202" x2="250" y2="290"/>
+          <line x1="40" y1="266" x2="40" y2="314"/>
+          <line x1="104" y1="266" x2="104" y2="314"/>
+          <line x1="640" y1="202" x2="640" y2="230"/>
+          <line x1="360" y1="316" x2="420" y2="316"/><line x1="420" y1="316" x2="420" y2="350"/>
+          <line x1="250" y1="342" x2="250" y2="400"/>
+          <line x1="360" y1="426" x2="520" y2="426"/>
+          <line x1="250" y1="452" x2="250" y2="480"/>
+          <line x1="140" y1="506" x2="100" y2="506"/><line x1="100" y1="506" x2="100" y2="528"/>
+          <line x1="360" y1="506" x2="420" y2="506"/><line x1="420" y1="506" x2="420" y2="528"/>
+        </g>
+        <rect x="160" y="8" width="180" height="36" rx="18" fill="#141b22" stroke="#9aa7b4"/><text x="250" y="31" text-anchor="middle" font-weight="700">site fails or is slow</text>
+        <rect x="90" y="66" width="320" height="52" rx="8" fill="#2a2410" stroke="#d29922"/><text x="250" y="86" text-anchor="middle" font-weight="700">① dig: answer ≠ control? or a non-DNS</text><text x="250" y="104" text-anchor="middle" font-weight="700">address "answers"?</text>
+        <text x="460" y="84" text-anchor="middle" fill="#f85149">yes</text>
+        <rect x="520" y="70" width="230" height="44" rx="8" fill="#2a1214" stroke="#f85149"/><text x="635" y="90" text-anchor="middle" font-weight="700">DNS injection</text><text x="635" y="106" text-anchor="middle" font-size="11">(on-path if a non-DNS IP answers)</text>
+        <text x="262" y="138" fill="#3fb950">no</text>
+        <rect x="140" y="150" width="220" height="52" rx="8" fill="#2a2410" stroke="#d29922"/><text x="250" y="172" text-anchor="middle" font-weight="700">② TCP connect to IP:443</text><text x="250" y="190" text-anchor="middle" font-size="11">(ncat -z, with the real IP)</text>
+        <text x="110" y="170" text-anchor="middle" fill="#f85149">timeout</text>
+        <text x="440" y="170" text-anchor="middle" fill="#f85149">refused fast</text>
+        <rect x="520" y="150" width="230" height="52" rx="8" fill="#2a2410" stroke="#d29922"/><text x="635" y="172" text-anchor="middle" font-weight="700">RST TTL / timing like a real</text><text x="635" y="190" text-anchor="middle" font-weight="700">closed port on that server?</text>
+        <rect x="530" y="230" width="220" height="40" rx="8" fill="#2a1214" stroke="#f85149"/><text x="640" y="248" text-anchor="middle" font-weight="700">no → forged RST</text><text x="640" y="263" text-anchor="middle" font-size="11">yes → maybe really closed</text>
+        <rect x="10" y="214" width="190" height="52" rx="8" fill="#2a2410" stroke="#d29922"/><text x="105" y="236" text-anchor="middle" font-weight="700">neighbour in the same</text><text x="105" y="254" text-anchor="middle" font-weight="700">block times out too?</text>
+        <rect x="6" y="316" width="64" height="32" rx="8" fill="#2a1214" stroke="#f85149"/><text x="38" y="337" text-anchor="middle" font-weight="700">prefix</text>
+        <rect x="76" y="316" width="56" height="32" rx="8" fill="#2a1214" stroke="#f85149"/><text x="104" y="337" text-anchor="middle" font-weight="700">IP</text>
+        <text x="46" y="298" fill="#9aa7b4" font-size="11">yes</text><text x="110" y="298" fill="#9aa7b4" font-size="11">no</text>
+        <text x="262" y="280" fill="#3fb950">open</text>
+        <rect x="140" y="290" width="220" height="52" rx="8" fill="#2a2410" stroke="#d29922"/><text x="250" y="312" text-anchor="middle" font-weight="700">③ TLS with the real SNI</text><text x="250" y="330" text-anchor="middle" font-size="11">(openssl s_client -servername)</text>
+        <text x="400" y="306" fill="#f85149">timeout / reset</text>
+        <rect x="330" y="350" width="270" height="40" rx="8" fill="#2a1214" stroke="#f85149"/><text x="465" y="368" text-anchor="middle" font-weight="700">same IP + other SNI works?</text><text x="465" y="383" text-anchor="middle" font-size="11">→ SNI drop (timeout) / SNI reset (reset)</text>
+        <text x="262" y="374" fill="#3fb950">verified</text>
+        <rect x="140" y="400" width="220" height="52" rx="8" fill="#2a2410" stroke="#d29922"/><text x="250" y="422" text-anchor="middle" font-weight="700">④ download speed vs</text><text x="250" y="440" text-anchor="middle" font-weight="700">a control site</text>
+        <text x="440" y="418" text-anchor="middle" fill="#f85149">much slower</text>
+        <rect x="520" y="406" width="230" height="40" rx="8" fill="#2a1214" stroke="#f85149"/><text x="635" y="431" text-anchor="middle" font-weight="700">throttling</text>
+        <text x="262" y="470" fill="#3fb950">same</text>
+        <rect x="140" y="480" width="220" height="52" rx="8" fill="#2a2410" stroke="#d29922"/><text x="250" y="502" text-anchor="middle" font-weight="700">⑤ other protocols: ping, SSH,</text><text x="250" y="520" text-anchor="middle" font-weight="700">UDP, plain text on 443</text>
+        <rect x="4" y="528" width="130" height="30" rx="8" fill="#2a1214" stroke="#f85149"/><text x="69" y="548" text-anchor="middle" font-size="11" font-weight="700">some ports die → port</text>
+        <rect x="370" y="528" width="380" height="30" rx="8" fill="#2a1214" stroke="#f85149"/><text x="560" y="548" text-anchor="middle" font-size="11" font-weight="700">all but DNS/HTTP/TLS die (ping too) → protocol allow-list</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The same flowchart as text:</figcaption>
+  </figure>
+  <ol class="flow-text">
+    <li><b>DNS:</b> ask the lab resolver and compare with a control measurement from outside; also ask an address that runs <b>no</b> DNS server. A different answer means DNS tampering; an answer from a non-DNS address means the tampering is <b>on the path</b>.</li>
+    <li><b>TCP</b> to the real IP: <b>timeout</b> → IP block (or prefix block, if a neighbour in the same block also times out). <b>Refused fast</b> → compare the RST's TTL and timing with a real closed port on the same server.</li>
+    <li><b>TLS</b> with the real SNI: timeout or reset, while the <b>same IP</b> with another SNI works → SNI filtering (drop or reset).</li>
+    <li><b>Speed</b>: everything works but much slower than a control site → throttling.</li>
+    <li><b>Other protocols</b>: only some ports die and ping works → port block; everything except DNS, HTTP and TLS dies, even ping, and non-TLS bytes on 443 stall → protocol allow-list.</li>
+  </ol>
+  <div class="censor-view">
+    Measurement traffic looks like any other traffic, and some of it is unusual (the same name asked of an address with no DNS server, the
+    same IP with several SNIs). A real censor can log it. That's why ④ runs everything inside your own namespaces, and why real measurement
+    from inside Iran should stay small and quiet (L45, L55).
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: the checkpoint on the only road</h3>
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 One road out of town, one checkpoint, seven tricks, and a researcher with a notebook</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 220" role="img" aria-label="A single road leaves town through a checkpoint. At the checkpoint: a list of banned plates, a closed lane for trucks, a fake signpost, a guard reading the address on envelopes, a guard who shouts nobody is home but with the wrong voice, a speed bump, and a guest list. A researcher drives a control car on a road outside and writes the differences in a notebook.">
+        <rect x="0" y="0" width="420" height="220" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11" fill="#e6edf3">
+          <rect x="0" y="95" width="420" height="34" fill="#1b2129"/>
+          <line x1="0" y1="112" x2="420" y2="112" stroke="#9aa7b4" stroke-dasharray="8 6"/>
+          <text x="30" y="88">🏘 town</text><text x="360" y="88">🌍 abroad</text>
+          <rect x="170" y="70" width="80" height="82" rx="8" fill="#2a1214" stroke="#f85149" stroke-width="2"/>
+          <text x="210" y="90" text-anchor="middle" font-weight="700">🛂 checkpoint</text>
+          <text x="210" y="168" text-anchor="middle" fill="#9aa7b4">the only road = the choke point</text>
+          <text x="12" y="20">📋 banned plates (IP, prefix)</text>
+          <text x="12" y="38">🚧 truck lane closed (port)</text>
+          <text x="12" y="56">🪧 fake signpost (DNS)</text>
+          <text x="222" y="20">✉ reads the envelope (SNI)</text>
+          <text x="222" y="38">📢 "nobody home!" in the wrong voice (RST, TTL)</text>
+          <text x="222" y="56">〰 speed bump (throttle)</text>
+          <text x="140" y="140" font-size="10.5">📝 guest list (allow-list)</text>
+          <text x="12" y="196">🔬 researcher: drives the same trip twice, once with one thing changed,</text>
+          <text x="12" y="212">and once on a road outside (control), and writes down the difference</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>The only road</b> = the gateway: the censor only works where traffic has to pass</li>
+        <li><b>Banned plates</b> = IP and prefix blocks: the car is turned away in silence (timeout); a ban on a whole plate series hits innocent neighbours</li>
+        <li><b>Truck lane closed</b> = a port block: the same address works on other ports</li>
+        <li><b>Fake signpost</b> = DNS injection: you're sent somewhere that doesn't exist (<code>10.10.34.36</code>), and the sign "answers" even where no sign should be</li>
+        <li><b>Reading the envelope</b> = SNI filtering: the road is open, but the letter with the banned name never arrives</li>
+        <li><b>"Nobody home!" in the wrong voice</b> = a forged RST: it sounds like the house, but it came from the checkpoint (TTL 64 instead of 63, and far too fast)</li>
+        <li><b>Speed bump</b> = throttling: you arrive, just very late</li>
+        <li><b>Guest list</b> = allow-list: only known kinds of traffic pass</li>
+        <li><b>The researcher</b> = you in ④: one change at a time, always against a control</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">every censor tool was built for something else first</span></h2>
+  <p>None of the parts you build in ④ was invented for national censorship. Packet filters protect networks, DNS overrides are how home
+    routers name your printer, resets are part of TCP, shapers keep a link usable. A national filter puts all of them in one box on a choke
+    point. And measurement research grew up alongside it, to make the filtering visible.</p>
+  <ul class="timeline">
+    <li class="l4">1981 TCP and its RST (RFC 793)</li>
+    <li class="l7">1987 DNS answers without proof (RFC 1034/1035)</li>
+    <li class="l2">2002 HTB shaping in Linux 2.4.20</li>
+    <li class="l7">2003 SNI (RFC 3546)</li>
+    <li class="censor">2009 detecting forged RSTs (NDSS)</li>
+    <li class="censor">2012 OONI</li>
+    <li class="censor">2013 Iran measured (FOCI)</li>
+    <li class="l3">2014 nftables in Linux 3.13</li>
+    <li class="censor">2020 Iran's protocol filter (FOCI)</li>
+  </ul>
+
+  <div class="card origin l3" id="why-filter">
+    <h3>📖 Packet filters: nftables <span class="year">2014</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A router forwards every packet it can route. Networks needed a way to say "not this address, not this port" at the border.</dd>
+      <dt>🔧 Fix</dt><dd>Linux's netfilter hooks with iptables, and since Linux 3.13 (released 19 January 2014) its successor nftables,
+        merged after Pablo Neira Ayuso's pull request of October 2013. One rule language for addresses, prefixes, ports, connection state
+        and raw payload bytes (<code>@th</code>, <code>@ih</code>).</dd>
+      <dt>🌍 Used today</dt><dd>Every Linux firewall and router, Fedora's firewalld backend, container networking, and the firewall in ④.</dd>
+      <dt>🚫 NOT for</dt><dd>It was built to protect a network, not to understand content. nft has no "search this text anywhere in the payload"
+        operation; it matches bytes at <b>fixed</b> offsets. That's why our DNS rule can use nft (the name always starts at the same byte) but our
+        SNI rule needs <code>iptables -m string</code> (the SNI moves around). Real DPI parses protocols properly instead.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://lwn.net/Articles/570921/">LWN: nftables pulled into net-next (2013)</a> ·
+      <a href="https://wiki.nftables.org/">nftables wiki</a> · <code>man nft</code> ("RAW PAYLOAD EXPRESSION")</p>
+  </div>
+
+  <div class="card origin l7" id="why-dns">
+    <h3>📖 DNS answers anyone can forge <span class="year">1987</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Hosts needed to turn names into addresses at internet scale (L22).</dd>
+      <dt>🔧 Fix</dt><dd>DNS, RFC 1034 and RFC 1035 (November 1987). A client accepts the first answer that matches its question's ID and port.
+        Local overrides such as dnsmasq's <code>address=/name/IP</code> answer from a list instead of asking anyone.</dd>
+      <dt>🌍 Used today</dt><dd>Every lookup; home routers and corporate resolvers override names on purpose (ad blocking, internal names).</dd>
+      <dt>🚫 NOT for</dt><dd>Plain DNS has no proof of who answered: an on-path box can answer first, or redirect the question to its own
+        server, as our <code>dns</code> technique does. DNSSEC (RFC 4033, 2005) signs answers but few names use it and resolvers that don't validate
+        accept anything; DoT/DoH (L49) encrypt the question. A fake answer to a private address like <code>10.10.34.36</code> is a clear sign.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1034">RFC 1034</a> · <a href="https://www.rfc-editor.org/rfc/rfc1035">RFC 1035</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4033">RFC 4033</a> · <code>man dnsmasq</code> (<code>--address</code>)</p>
+  </div>
+
+  <div class="card origin l7" id="why-sni">
+    <h3>📖 SNI: the name in the clear <span class="year">2003 → 2011</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>One IP address began hosting many HTTPS sites, and the server had to pick a certificate before encryption started.</dd>
+      <dt>🔧 Fix</dt><dd>The <code>server_name</code> extension, RFC 3546 (June 2003), now RFC 6066 (January 2011): the client writes the hostname
+        into the ClientHello, in plain text.</dd>
+      <dt>🌍 Used today</dt><dd>Every HTTPS connection; CDNs and reverse proxies route on it. In our lab one certificate covers three names on three IPs, like a CDN.</dd>
+      <dt>🚫 NOT for</dt><dd>It was never meant to be private. A filter that finds the name in the first data packet of a 443 flow can drop it or reset it.
+        Our <code>iptables -m string</code> rule is cruder still: it matches the name anywhere in any TCP/443 packet. ECH (RFC 9849, 2026) encrypts it, where servers support it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3546">RFC 3546</a> · <a href="https://www.rfc-editor.org/rfc/rfc6066">RFC 6066</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849</a> · <code>man iptables-extensions</code> ("string")</p>
+  </div>
+
+  <div class="card origin l4" id="why-rst">
+    <h3>📖 TCP RST, and forged ones <span class="year">1981 → 2009</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>TCP needed a way to say "this connection doesn't exist, stop now", for example a SYN to a closed port.</dd>
+      <dt>🔧 Fix</dt><dd>The RST flag, in RFC 793 (September 1981), today RFC 9293 (August 2022). Any packet with the right addresses, ports and
+        sequence numbers is believed. nftables' <code>reject with tcp reset</code> builds such a packet.</dd>
+      <dt>🌍 Used today</dt><dd>Every closed port answers SYNs with RST; firewalls use <code>reject</code> to fail fast instead of making clients wait.</dd>
+      <dt>🚫 NOT for</dt><dd>RST was never authenticated, so a box on the path can send one that looks like the server's. Weaver, Sommer and Paxson
+        (NDSS 2009) showed injected resets can be detected from their fingerprints (IP ID, sequence numbers, a race with the real packets). They
+        also warn that TTL alone is a weak test: in their data 28% of normal flows ended with an RST whose TTL differed from the earlier packets.
+        So in ④ we compare TTL <b>and</b> timing, against a real refusal from the <b>same</b> server.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc793">RFC 793</a> · <a href="https://www.rfc-editor.org/rfc/rfc9293">RFC 9293</a> ·
+      <a href="https://www.ndss-symposium.org/wp-content/uploads/2017/09/weav.pdf">Weaver, Sommer, Paxson: Detecting Forged TCP Reset Packets (NDSS 2009)</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-shaping">
+    <h3>📖 Traffic shaping: HTB <span class="year">2002</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A shared link fills up; someone has to decide which traffic gets how much.</dd>
+      <dt>🔧 Fix</dt><dd>Linux's <code>tc</code> queueing disciplines. HTB (Hierarchical Token Bucket), written by Martin Devera, shipped in Linux 2.4.20:
+        classes with a guaranteed <code>rate</code> and a maximum <code>ceil</code>, and filters (here <code>u32</code>) that put packets into classes.</dd>
+      <dt>🌍 Used today</dt><dd>ISPs selling speed tiers, office links giving calls priority over downloads (L37), and our 1 Mbit/s class in ④.</dd>
+      <dt>🚫 NOT for</dt><dd>Shaping can't create bandwidth, only share it. Used by a censor it becomes <b>deniable</b> blocking: nothing fails, so no
+        error message proves anything. Only a speed comparison against a control shows it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.linux.org/docs/man8/tc-htb.html"><code>man tc-htb</code></a> ·
+      <a href="https://mirrors.nic.funet.fi/pub/Linux/kernel/v2.4/patch-html/patch-2.4.20/linux-2.4.20_net_sched_sch_htb.c.html">sch_htb.c added in the 2.4.20 patch (author: Martin Devera)</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-allowlist">
+    <h3>📖 Protocol allow-lists <span class="year">2020 (reported in Iran)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>(From the censor's side) a blocklist can only block what it knows; new protocols slip through.</dd>
+      <dt>🔧 Fix</dt><dd>Turn it around: allow only what's recognised. Bock, Fax, Reese, Singh and Levin (FOCI 2020) reported that Iran deployed a
+        protocol filter that "permits only a small set of protocols (DNS, HTTP, and HTTPS) and censors connections using any other protocol",
+        working alongside its usual DPI. Our <code>whitelist</code> technique is a small version: on port 443, the first payload byte must be
+        <code>0x16</code> (a TLS handshake record).</dd>
+      <dt>🌍 Used today</dt><dd>Corporate and school networks that allow only web traffic; locked-down guest Wi-Fi.</dd>
+      <dt>🚫 NOT for</dt><dd>It breaks everything legitimate that isn't on the list (games, VoIP, business VPNs), which is a big collateral cost. Our
+        version only looks at one byte; a real classifier looks at much more.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.usenix.org/conference/foci20/presentation/bock">Bock et al., Detecting and Evading Censorship-in-Depth: A Case Study of Iran's Protocol Whitelister (FOCI 2020)</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-measure">
+    <h3>📖 Censorship measurement <span class="year">2012 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Users only see "it doesn't work". Without evidence, nobody can tell censorship from an outage, or one technique from another.</dd>
+      <dt>🔧 Fix</dt><dd>Open measurement: OONI (Open Observatory of Network Interference), officially launched in 2012 as a Tor Project project
+        (independent since 2024), runs tests like ours (DNS compared with a control, TCP connect, TLS, HTTP) and publishes the results. Academic papers
+        such as Aryan, Aryan and Halderman (FOCI 2013, Iran) do the same with more detail.</dd>
+      <dt>🌍 Used today</dt><dd>OONI Explorer, journalists and NGOs reporting shutdowns, and the circumvention community deciding what to build.</dd>
+      <dt>🚫 NOT for</dt><dd>One measurement isn't proof: networks are noisy and censors change rules from day to day. Researchers repeat tests, use controls,
+        and compare many vantage points (L45).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ooni.org/">ooni.org</a> · <a href="https://en.wikipedia.org/wiki/OONI">OONI (Wikipedia)</a> ·
+      <a href="https://www.usenix.org/conference/foci13/workshop-program/presentation/aryan">Aryan, Aryan, Halderman: Internet Censorship in Iran: A First Look (FOCI 2013)</a></p>
+  </div>
+
+  <h3 id="iran">🇮🇷 What researchers have reported about Iran</h3>
+  <p>Everything in this table is <b>reported</b> by the sources named, except the one line measured on a real home line in Iran. It changes over time:
+    check fresh <a href="https://explorer.ooni.org/">OONI Explorer</a> data and <a href="https://github.com/net4people/bbs/issues">net4people</a> threads before relying on any of it.</p>
+  <table class="tbl">
+    <thead><tr><th>Technique</th><th>What was reported</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr><td>DNS</td><td data-h="reported">blocked names answered with a censor address, <code>10.10.34.34</code> (2013)</td><td data-h="source">Aryan et al., FOCI 2013</td></tr>
+      <tr><td>DNS (measured)</td><td data-h="reported"><code>youtube.com</code> asked of 1.1.1.1 answered <code>10.10.34.36</code> in 48 ms, faster than an honest answer (141 ms)</td><td data-h="source">measured on a home line in Iran, <a href="02-journey-to-youtube.html">L24</a> / <a href="05-hands-on.html">L43</a></td></tr>
+      <tr><td>Central node</td><td data-h="reported">TTL probing suggested DNS and HTTP blocking came from the same central node</td><td data-h="source">Aryan et al., FOCI 2013</td></tr>
+      <tr><td>Throttling</td><td data-h="reported">connection throttling, particularly in times of unrest, sometimes per site or protocol</td><td data-h="source">Aryan et al., FOCI 2013</td></tr>
+      <tr><td>Protocol allow-list</td><td data-h="reported">only DNS, HTTP and HTTPS permitted by a protocol filter; other protocols censored</td><td data-h="source">Bock et al., FOCI 2020</td></tr>
+      <tr><td>IP + DNS + TLS together</td><td data-h="reported">September 2022: WhatsApp and Instagram blocked, mostly at the TCP/IP level, with DNS and TLS blocking too; DoH endpoints answered with bogon addresses</td><td data-h="source"><a href="https://ooni.org/post/2022-iran-blocks-social-media-mahsa-amini-protests/">OONI, Sept 2022</a></td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout warn">
+    <strong>🚫 NOT for: our lab censor is not the real national system</strong>
+    It filters one client on one cable; a national gateway handles a whole country's traffic at line rate, on dedicated hardware.
+    It has <b>no memory</b> beyond conntrack; real systems keep state across flows and reportedly block IPs for a while after a match.
+    It matches one hard-coded name; real ones match large lists, parse protocols properly (any SNI position, any letter case, records split
+    across packets) and may use statistical or ML classifiers on traffic shape. And it has no <b>collateral-damage budget</b>: a real censor
+    must weigh every rule against banks, businesses and domestic services that would break, which is why it rarely uses its bluntest tools
+    for long. Use the lab to learn what each technique <i>looks like</i>, not to predict what Iran's system will do next.
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">10 questions; every option explains itself</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">build the censor, switch on one technique at a time, diagnose it from the client</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs inside <b>your own</b> network namespaces: the "censor", the "client" and the "server abroad" are all on your laptop,
+    with made-up documentation addresses (<code>10.42.0.0/24</code> and <code>198.51.100.0/24</code>, TEST-NET-2). Nothing leaves your machine, and no
+    command here touches a real network, a real censor or anyone else's server. Don't point these tests at real blocked sites from inside Iran:
+    repeated probing of blocked targets stands out (L45 and L55 cover how researchers keep it small and safe). This lesson is about building and
+    <b>measuring</b> filters; it deliberately contains no recipes for getting around them (those ideas are discussed in Ch 12).
+    All output below was captured on this machine on 2026-11-16 (Fedora, kernel 7.3, nftables 1.1.3, iptables 1.8.11, OpenSSL 3.5.9).
+  </div>
+
+  <h3 id="perms">🔑 Permissions: no sudo, with one possible exception</h3>
+  <p>The bench uses the rootless holder pattern from <a href="L00-lab-bench.html">L00</a>: <code>unshare -rnm</code> makes you "root" inside a private
+    user + network + mount namespace, which is enough for <code>nft</code>, <code>iptables</code>, <code>tc</code>, <code>tcpdump</code> and
+    <code>dnsmasq</code> there. Your real <code>/etc/resolv.conf</code> and <code>/etc/hosts</code> are never touched (their SHA-256 sums were checked
+    before and after every run). The one catch is the SNI technique: <code>iptables -m string</code> needs the kernel modules <code>xt_string</code> and
+    <code>ts_bm</code>, and a user namespace is <b>not allowed to load kernel modules</b>. It can only use them if they're loaded already:</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn true &amp;&amp; echo "unshare ok"; lsmod | grep -E "^xt_string|^ts_bm"</pre>
+    <pre class="out">unshare ok
+ts_bm                  12288  0
+xt_string              12288  0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>unshare -rn true</code></td><td>try to make a user namespace (<code>-r</code>, map yourself to root) with its own network (<code>-n</code>) and run <code>true</code> in it: works = rootless benches work</td></tr>
+    <tr><td><code>lsmod | grep …</code></td><td>is the string-match module (and its Boyer-Moore search, <code>ts_bm</code>) in the running kernel?</td></tr>
+  </table>
+  <p>Here both were loaded. If yours aren't, <code>censor.sh on sni</code> fails with an iptables error about the <code>string</code> match. The fix is
+    one root command, <code>sudo modprobe xt_string ts_bm</code> (it lasts until reboot). Plan B without sudo: skip <code>sni</code> and
+    <code>sni-rst</code>; every other technique is pure nft or tc and needs nothing loaded by hand.</p>
+
+  <h3 id="tool-up">🛠 Tool tour 1 · <code>censor.sh up</code>: build the lab</h3>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 200" role="img" aria-label="Three namespaces in a row. client 10.42.0.10 connected by a veth cable eth0 to lan0 on censor 10.42.0.1. censor wan0 198.51.100.1 connected to server eth0, which has four addresses: 198.51.100.10 ok.lab.test, .20 blocked.lab.test, .21 neighbour.lab.test and .53 the trusted DNS resolver. Each direction of the censor-server cable adds 40 ms.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <rect x="10" y="40" width="190" height="120" rx="10" fill="#141b22" stroke="#58a6ff"/>
+        <text x="105" y="62" text-anchor="middle" font-weight="700">💻 client</text>
+        <text x="105" y="84" text-anchor="middle">eth0 10.42.0.10/24</text>
+        <text x="105" y="104" text-anchor="middle" font-size="11" fill="#9aa7b4">dig · curl · openssl</text>
+        <text x="105" y="120" text-anchor="middle" font-size="11" fill="#9aa7b4">ncat · ping · tcpdump</text>
+        <text x="105" y="140" text-anchor="middle" font-size="11" fill="#9aa7b4">resolv.conf → 198.51.100.53</text>
+        <line x1="200" y1="100" x2="270" y2="100" stroke="#a371f7" stroke-width="3"/>
+        <rect x="270" y="30" width="210" height="140" rx="10" fill="#2a1214" stroke="#f85149" stroke-width="2"/>
+        <text x="375" y="52" text-anchor="middle" font-weight="700">🛂 censor</text>
+        <text x="375" y="72" text-anchor="middle">lan0 10.42.0.1 · wan0 198.51.100.1</text>
+        <text x="375" y="94" text-anchor="middle" font-size="11" fill="#9aa7b4">nft tables censor_* (one per technique)</text>
+        <text x="375" y="112" text-anchor="middle" font-size="11" fill="#9aa7b4">iptables FORWARD (string match)</text>
+        <text x="375" y="130" text-anchor="middle" font-size="11" fill="#9aa7b4">tc htb on lan0 · liar dnsmasq on :53</text>
+        <text x="375" y="150" text-anchor="middle" font-size="11" fill="#9aa7b4">ip_forward = 1</text>
+        <line x1="480" y1="100" x2="550" y2="100" stroke="#a371f7" stroke-width="3"/>
+        <text x="515" y="90" text-anchor="middle" font-size="10.5" fill="#e3b341">+40 ms</text><text x="515" y="118" text-anchor="middle" font-size="10.5" fill="#e3b341">each way</text>
+        <rect x="550" y="20" width="200" height="160" rx="10" fill="#141b22" stroke="#39c5cf"/>
+        <text x="650" y="42" text-anchor="middle" font-weight="700">🌍 server ("abroad")</text>
+        <text x="650" y="64" text-anchor="middle">.10 ok.lab.test</text>
+        <text x="650" y="82" text-anchor="middle" fill="#f85149">.20 blocked.lab.test</text>
+        <text x="650" y="100" text-anchor="middle">.21 neighbour.lab.test</text>
+        <text x="650" y="118" text-anchor="middle">.53 trusted DNS (dnsmasq)</text>
+        <text x="650" y="140" text-anchor="middle" font-size="11" fill="#9aa7b4">:443 HTTPS (lab CA) · :22 banner</text>
+        <text x="650" y="156" text-anchor="middle" font-size="11" fill="#9aa7b4">udp :51820 echo · all on 198.51.100.x/24</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The bench. <code>.20</code> and <code>.21</code> are both inside <code>198.51.100.16/28</code> (addresses .16 to .31), so a prefix block hits both.</figcaption>
+  </figure>
+  <div class="term">
+    <pre class="cmd">export BENCH_STATE_DIR=$HOME/.cache/pl-censor
+cd ~/Desktop/learning/learning/packet-lab/labs/bench
+./censor.sh up</pre>
+    <pre class="out">[censor] starting holder: unshare -rnm (user + network + mount namespaces)
+[censor] holder ready (pid 949579)
+[censor] namespace client: ip netns add client
+[censor] namespace censor: ip netns add censor
+[censor] namespace server: ip netns add server
+[censor] cable: ip link add eth0 netns client type veth peer name lan0 netns censor
+[censor] cable: ip link add wan0 netns censor type veth peer name eth0 netns server
+[censor] client/eth0: ip addr add 10.42.0.10/24
+[censor] censor/lan0: ip addr add 10.42.0.1/24
+[censor] censor/wan0: ip addr add 198.51.100.1/24
+[censor] server/eth0: ip addr add 198.51.100.10/24
+[censor] server/eth0: ip addr add 198.51.100.20/24
+[censor] server/eth0: ip addr add 198.51.100.21/24
+[censor] server/eth0: ip addr add 198.51.100.53/24
+[censor] censor/wan0: tc qdisc add root netem delay 40ms (the international link)
+[censor] server/eth0: tc qdisc add root netem delay 40ms (the international link)
+[censor] lab CA: openssl req -x509 (P-256, 30 days) -&gt; /run/censor-lab/ca.pem
+[censor] site certificate for ok.lab.test, blocked.lab.test, neighbour.lab.test (one cert, three names, like a CDN)
+[censor] server https: in server: ncat --ssl --ssl-cert /run/censor-lab/site.pem --ssl-key /run/censor-lab/site.key -lk 443 --sh-exec sh /run/censor-lab/site.sh
+[censor] server ssh: in server: ncat -lk 22 --sh-exec echo SSH-2.0-OpenSSH_9.9 lab-banner
+[censor] server udp: in server: python3 -I -c import socket
+[censor] server trusted-dns: in server: dnsmasq --no-daemon --conf-file=/run/censor-lab/trusted.conf
+[censor] server liar-dns: in censor: dnsmasq --no-daemon --conf-file=/run/censor-lab/liar.conf
+[censor] censor lab up, NO censorship yet. Try: censor.sh diagnose   then: censor.sh on dns</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>BENCH_STATE_DIR</code></td><td>where the bench keeps its PID files and server logs, so it never collides with another bench</td></tr>
+    <tr><td><code>netem delay 40ms</code></td><td>on both ends of the censor–server cable: "abroad" is 80 ms round trip away, so a censor's instant reply stands out by its timing</td></tr>
+    <tr><td><code>openssl req -x509 …</code></td><td>a tiny lab CA, as in <a href="L23-tls-certificates.html">L23</a> (root → site certificate, no intermediate). It lives in the lab's private <code>/run</code>; use it with <code>--cacert /run/censor-lab/ca.pem</code></td></tr>
+    <tr><td><code>ncat --ssl … -lk 443 --sh-exec</code></td><td>the HTTPS server: one script run per connection; it reports which address you reached, and serves 384 KiB at <code>/big</code></td></tr>
+    <tr><td>two <code>dnsmasq</code></td><td>an honest resolver abroad (<code>.53</code>) and the censor's liar on <code>10.42.0.1</code>, which only ever gets the questions the <code>dns</code> technique hands it</td></tr>
+  </table>
+  <p>Other commands: <code>./censor.sh list</code> (what's on), <code>rules</code> (everything the censor runs, with counters), <code>on</code>/<code>off</code>/<code>only TECHNIQUE</code>,
+    <code>client CMD</code> (run a tool on the client), <code>control CMD</code> (run it from the server side, as a control), <code>diagnose</code> and <code>down</code>.
+    <code>./censor.sh --help</code> lists them all.</p>
+
+  <h3 id="tool-baseline">🛠 Tool tour 2 · <code>censor.sh diagnose</code>: a baseline with no censorship</h3>
+  <p>Measure <b>before</b> you change anything. <code>diagnose</code> runs 18 small tests on the client, each one an ordinary tool
+    (<code>dig</code>, <code>ncat -z</code>, <code>ping</code>, <code>openssl s_client</code>, <code>curl</code>), and times each one inside the client namespace.</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh diagnose</pre>
+    <pre class="out">## diagnosis from the client (every row is one real tool run; timeout 3 s)
+D0   control: dig @198.51.100.53 blocked.lab.test from outside 198.51.100.20
+D1   dig @198.51.100.53 blocked.lab.test                  198.51.100.20 in 79 ms
+D2   dig @198.51.100.21 blocked.lab.test (no DNS server there) no answer (timed out)
+D3   dig @198.51.100.53 ok.lab.test                       198.51.100.10 in 80 ms
+T1   TCP 198.51.100.20:443 (blocked site's IP)            open in 92 ms
+T2   TCP 198.51.100.21:443 (same /28)                     open in 89 ms
+T3   TCP 198.51.100.10:443 (control site)                 open in 89 ms
+T4   TCP 198.51.100.10:22 (SSH-like)                      open in 92 ms
+T5   TCP 198.51.100.10:444 (closed port: a REAL refusal)  refused in 104 ms (RST ttl=63)
+U1   UDP 198.51.100.10:51820 echo                         echo came back
+P1   ping 198.51.100.10                                   reply time=80.1 ms
+S1   TLS 198.51.100.20 SNI=blocked.lab.test               verified in 255 ms
+S2   TLS 198.51.100.20 SNI=ok.lab.test (same IP, other name) verified in 250 ms
+S3   TLS 198.51.100.10 SNI=blocked.lab.test (other IP, same name) verified in 249 ms
+S4   TLS 198.51.100.10 SNI=ok.lab.test                    verified in 252 ms
+R1   plain text to 198.51.100.10:443 (not TLS)            closed by the server in 180 ms
+B1   download 384 KiB from blocked.lab.test               5497 kbit/s
+B2   download 384 KiB from ok.lab.test                    3849 kbit/s
+## verdict
+  ✔ nothing: every probe matches an uncensored path</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>D0</code></td><td>the <b>control</b>: the same question asked from the server side, outside the censor (like OONI's control measurement)</td></tr>
+    <tr><td><code>D2</code></td><td>ask an address that runs <b>no</b> DNS server. Honest result: no answer. (the L43 exercise, in the lab.)</td></tr>
+    <tr><td><code>T5</code></td><td>a port nobody listens on: what a <b>real</b> refusal looks like from this server: RST after one round trip, TTL 63 (64 minus one router)</td></tr>
+    <tr><td><code>S1</code>–<code>S4</code></td><td>the 2×2 grid: blocked/ok IP × blocked/ok SNI. Only this grid can separate "the IP is blocked" from "the name is blocked"</td></tr>
+    <tr><td><code>R1</code></td><td>send plain text to port 443. A TLS server can't parse it and hangs up quickly</td></tr>
+    <tr><td><code>B1</code>, <code>B2</code></td><td>download speed from the suspect site and from the control site. Run-to-run spread is large (3849 vs 5497 here), so only a big gap means anything</td></tr>
+  </table>
+  <p>Read the baseline: everything takes one or a few round trips of about 80 ms. TCP connects take one (~90 ms); TLS handshakes take about three
+    (~250 ms: TCP, then TLS 1.3's one round trip, then curl/openssl's own work). Keep these numbers in mind; every technique changes some of them.</p>
+
+  <h3 id="tool-ip">🛠 Tool tour 3 · <code>nft … drop</code>: IP, prefix and port blocks</h3>
+  <div class="term">
+    <pre class="cmd">./censor.sh only ip
+./censor.sh client curl -v --connect-timeout 3 --cacert /run/censor-lab/ca.pem https://blocked.lab.test/
+./censor.sh rules</pre>
+    <pre class="out">* Host blocked.lab.test:443 was resolved.
+* IPv6: (none)
+* IPv4: 198.51.100.20
+*   Trying 198.51.100.20:443...
+* Connection timed out after 3002 milliseconds
+* closing connection #0
+curl: (28) Connection timed out after 3002 milliseconds
+## nft list ruleset (censor)
+table inet censor_ip {
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		ip daddr 198.51.100.20 <mark>counter packets 19 bytes 1140</mark> drop comment "IP block: one address"
+	}
+}</pre>
+  </div>
+  <p class="muted">Trimmed: the empty iptables and tc sections of <code>rules</code> are left out. The counter covers the whole <code>diagnose</code> run plus this curl.</p>
+  <table class="parts">
+    <tr><td><code>table inet censor_ip</code></td><td>a table of our own (family <code>inet</code> = IPv4 + IPv6), so switching the technique off is one <code>nft delete table</code></td></tr>
+    <tr><td><code>type filter hook forward</code></td><td>look at packets the censor <b>forwards</b> (not ones addressed to itself)</td></tr>
+    <tr><td><code>ip daddr 198.51.100.20</code></td><td>the classifier: destination address</td></tr>
+    <tr><td><code>counter</code></td><td>count matches: the "light" that goes on in ①</td></tr>
+    <tr><td><code>drop</code></td><td>the action: throw the packet away and say nothing</td></tr>
+  </table>
+  <p>19 packets × 60 bytes: all SYNs (a SYN is 60 bytes with its options), each one dropped. The client never hears anything, so it waits for its
+    whole timeout. That <b>silence</b> is the signature of a drop. In <code>diagnose</code>, <code>T1</code> and both TLS tests to <code>.20</code> time out, while
+    <code>T2</code> (the neighbour <code>.21</code>) opens in 101 ms and <code>S3</code> (the blocked <b>name</b> on another IP) is verified: the name is fine, the address isn't.</p>
+  <p><b>Prefix:</b> <code>./censor.sh only prefix</code> loads the same rule with <code>ip daddr 198.51.100.16/28</code>. Now <code>diagnose</code> shows</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh only prefix; ./censor.sh diagnose | grep -E "^T[12]|verdict|✔"</pre>
+    <pre class="out">T1   TCP 198.51.100.20:443 (blocked site's IP)            timeout after 3023 ms
+T2   TCP 198.51.100.21:443 (same /28)                     timeout after 3014 ms
+## verdict
+  ✔ prefix: the blocked IP AND its neighbour time out at TCP: a block on the whole range</pre>
+  </div>
+  <p>The neighbour did nothing wrong. That's <b>collateral damage</b>, and it's why blocking a CDN's address range breaks thousands of innocent sites.</p>
+  <p><b>Port:</b> <code>./censor.sh only port</code> loads <code>tcp dport 22 drop</code> and <code>udp dport 51820 drop</code>, with no address at all:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh only port; ./censor.sh diagnose | grep -E "^(T3|T4|U1|P1)|✔"</pre>
+    <pre class="out">T3   TCP 198.51.100.10:443 (control site)                 open in 92 ms
+T4   TCP 198.51.100.10:22 (SSH-like)                      timeout after 3031 ms
+U1   UDP 198.51.100.10:51820 echo                         no reply
+P1   ping 198.51.100.10                                   reply time=80.1 ms
+  ✔ port: TCP 22 times out while 443 on the same IP opens: a port block
+  ✔ port (UDP): the 51820 echo never comes back, though the host pings</pre>
+  </div>
+  <p>Same host, same moment: 443 opens, 22 is silent, ping works. A dead host would fail everything; a port block fails only some ports.
+    For UDP, "no reply" alone proves little (UDP has no handshake); it means something only next to a working ping and a working echo in the baseline.</p>
+
+  <h3 id="tool-dns">🛠 Tool tour 4 · nft DNAT + a lying <code>dnsmasq</code>: DNS injection</h3>
+  <p>The <code>dns</code> technique copies what was measured on a real home line in Iran in L24: questions for a banned name get an instant fake answer. The censor
+    doesn't touch any other question. Here's the rule, and why it can be written in plain nft:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh only dns; ./censor.sh rules | sed -n '/censor_dns/,/^}/p'</pre>
+    <pre class="out">table ip censor_dns {
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname "lan0" udp dport 53 @th,160,128 0x7626c6f636b6564036c616204746573 @th,288,16 0x7400 <mark>counter packets 3 bytes 232</mark> dnat to 10.42.0.1 comment "question for blocked.lab.test: hand it to the liar"
+	}
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>type nat hook prerouting</code></td><td>look at packets as they arrive, before routing, where DNAT can change their destination</td></tr>
+    <tr><td><code>udp dport 53</code></td><td>a DNS question, to <b>any</b> address</td></tr>
+    <tr><td><code>@th,160,128 0x07626c…</code></td><td>raw payload match: starting at bit 160 of the <b>t</b>ransport <b>h</b>eader (8 bytes of UDP header + 12 bytes of DNS header = 20 bytes = 160 bits), the next 128 bits (16 bytes) must be <code>\x07blocked\x03lab\x04tes</code>. nft prints the value without its leading zero</td></tr>
+    <tr><td><code>@th,288,16 0x7400</code></td><td>and the next 2 bytes: <code>t</code> plus the name's final zero byte. One payload match can hold at most 16 bytes, so the 18-byte name is split in two</td></tr>
+    <tr><td><code>dnat to 10.42.0.1</code></td><td>the action: hand the question to the liar on the censor. Conntrack (L14) rewrites the answer's source back to the address the client asked, so the lie looks like it came from there</td></tr>
+  </table>
+  <p>This works only because a DNS question puts the name at a <b>fixed</b> place. The rule is also very narrow: it matches this one exact name
+    and nothing else (not even a subdomain). Real injectors parse the question and match long lists. What the client sees:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh client dig @198.51.100.53 blocked.lab.test</pre>
+    <pre class="out">;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 53216
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+…
+;; ANSWER SECTION:
+blocked.lab.test.	300	IN	A	<mark class="leak">10.10.34.36</mark>
+
+;; Query time: <mark>0 msec</mark>
+;; SERVER: 198.51.100.53#53(198.51.100.53) (UDP)</pre>
+  </div>
+  <p class="muted">Trimmed: the version banner, EDNS and question lines are cut (<code>…</code>).</p>
+  <p>Two clues in two lines. The answer is a private address (a bogon on the internet). And it came back in <b>0 ms</b> from a server that is 80 ms
+    away: that's impossible for an honest reply (<code>ok.lab.test</code> from the same server took 80 ms). Now the decisive test, an address that runs no DNS server at all:</p>
+  <div class="two">
+    <div class="term">
+      <pre class="cmd">./censor.sh client dig @198.51.100.21 blocked.lab.test +tries=1 +time=2</pre>
+      <pre class="out">;; ANSWER SECTION:
+blocked.lab.test.	300	IN	A	<mark class="leak">10.10.34.36</mark>
+
+;; Query time: 0 msec
+;; SERVER: 198.51.100.21#53(198.51.100.21) (UDP)</pre>
+    </div>
+    <div class="term">
+      <pre class="cmd">./censor.sh client dig @198.51.100.21 ok.lab.test +tries=1 +time=2</pre>
+      <pre class="out">;; communications error to 198.51.100.21#53: connection refused
+
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; @198.51.100.21 ok.lab.test +tries=1 +time=2
+; (1 server found)
+;; global options: +cmd
+;; no servers could be reached</pre>
+    </div>
+  </div>
+  <p class="muted">Left output trimmed to the answer section.</p>
+  <p><code>.21</code> has no DNS server: for an ordinary name it refuses (its kernel sends ICMP port unreachable, which dig reports as "connection refused").
+    For the banned name, "it" answers. Something <b>between</b> you and <code>.21</code> answered instead: an on-path injector. The liar's own log confirms it
+    (<code>cat $BENCH_STATE_DIR/server-liar-dns.log</code>):</p>
+  <div class="term">
+    <pre class="cmd">tail -4 $BENCH_STATE_DIR/server-liar-dns.log</pre>
+    <pre class="out">dnsmasq: query[A] blocked.lab.test from 10.42.0.10
+dnsmasq: config blocked.lab.test is 10.10.34.36
+dnsmasq: query[A] blocked.lab.test from 10.42.0.10
+dnsmasq: config blocked.lab.test is 10.10.34.36</pre>
+  </div>
+  <p>And what does a normal program do with the lie? curl believes it and tries to connect to <code>10.10.34.36</code>. The censor has no route
+    there and sends back an ICMP error, so curl fails in <b>2 ms</b>, with an error that doesn't mention DNS at all:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh client curl -v --connect-timeout 3 --cacert /run/censor-lab/ca.pem https://blocked.lab.test/</pre>
+    <pre class="out">* Host blocked.lab.test:443 was resolved.
+* IPv6: (none)
+* IPv4: <mark class="leak">10.10.34.36</mark>
+*   Trying 10.10.34.36:443...
+* connect to 10.10.34.36 port 443 from 10.42.0.10 port 36808 failed: Network is unreachable
+* Failed to connect to blocked.lab.test port 443 after 2 ms: Could not connect to server
+* closing connection #0
+curl: (7) Failed to connect to blocked.lab.test port 443 after 2 ms: Could not connect to server</pre>
+  </div>
+  <p>Diagnosis recipe: the line <code>IPv4: …</code> in <code>curl -v</code> shows what DNS said. Compare it with a control (here
+    <code>./censor.sh control dig +short @198.51.100.53 blocked.lab.test</code> → <code>198.51.100.20</code>), then repeat the request with
+    <code>curl --resolve blocked.lab.test:443:198.51.100.20 …</code>: if that works, DNS was the only problem.</p>
+
+  <h3 id="tool-sni">🛠 Tool tour 5 · <code>iptables -m string</code>: SNI filtering (drop and reset)</h3>
+  <div class="term">
+    <pre class="cmd">./censor.sh only sni</pre>
+    <pre class="out">[censor] sni: iptables -A FORWARD -p tcp --dport 443 -m string --string blocked.lab.test --algo bm -m comment --comment censor sni -j DROP
+[censor] sni: ON</pre>
+  </div>
+  <p class="muted">Trimmed: the "every technique off" lines from <code>only</code> are left out.</p>
+  <table class="parts">
+    <tr><td><code>-A FORWARD</code></td><td>append to the forward chain (iptables-nft turns this into an nft rule in <code>table ip filter</code>)</td></tr>
+    <tr><td><code>-p tcp --dport 443</code></td><td>only TCP packets going to port 443</td></tr>
+    <tr><td><code>-m string --string blocked.lab.test --algo bm</code></td><td>the classifier: does this text appear <b>anywhere</b> in the packet? <code>bm</code> = Boyer-Moore search (<code>kmp</code> is the other choice)</td></tr>
+    <tr><td><code>-m comment</code></td><td>a label, so the bench can find and delete exactly this rule</td></tr>
+    <tr><td><code>-j DROP</code> / <code>-j REJECT --reject-with tcp-reset</code></td><td>the action: silence (<code>sni</code>) or a forged RST back to the client (<code>sni-rst</code>)</td></tr>
+  </table>
+  <p>In nft this match appears as <code>tcp dport 443 xt match "string" counter packets 24 bytes 36492 drop</code>: nft has no native substring
+    search, so iptables-nft keeps using the old xtables module. Now the client, with tcpdump watching:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh client timeout 5 tcpdump -i eth0 -n -Z root --immediate-mode -l 'tcp port 443' &amp;
+./censor.sh client timeout 4 openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test -CAfile /run/censor-lab/ca.pem &lt;/dev/null; echo "exit=$?"</pre>
+    <pre class="out">Connecting to 198.51.100.20
+exit=124
+15:51:17.070672 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [S], seq 2266996863, win 64240, options [mss 1460,sackOK,TS val 2297746218 ecr 0,nop,wscale 10], length 0
+15:51:17.150809 IP 198.51.100.20.https &gt; 10.42.0.10.39932: Flags [S.], seq 784384682, ack 2266996864, win 65160, options [mss 1460,sackOK,TS val 2998570558 ecr 2297746218,nop,wscale 10], length 0
+15:51:17.150855 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [.], ack 1, win 63, options [nop,nop,TS val 2297746298 ecr 2998570558], length 0
+15:51:17.151879 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [P.], seq 1:1563, ack 1, win 63, options [nop,nop,TS val 2297746299 ecr 2998570558], <mark>length 1562</mark>
+15:51:17.323613 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [P.], seq 1449:1563, ack 1, win 63, options [nop,nop,TS val 2297746471 ecr 2998570558], length 114
+15:51:17.403758 IP 198.51.100.20.https &gt; 10.42.0.10.39932: Flags [.], ack 1, win 64, options [nop,nop,TS val 2998570811 ecr 2297746298,nop,nop,<mark>sack 1 {1449:1563}</mark>], length 0
+15:51:17.403792 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [.], <mark>seq 1:1449</mark>, ack 1, win 63, options [nop,nop,TS val 2297746551 ecr 2998570811], length 1448
+15:51:17.690617 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [.], <mark>seq 1:1449</mark>, ack 1, win 63, options [nop,nop,TS val 2297746838 ecr 2998570811], length 1448
+15:51:18.306634 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [.], <mark>seq 1:1449</mark>, ack 1, win 63, options [nop,nop,TS val 2297747454 ecr 2998570811], length 1448
+15:51:19.458614 IP 10.42.0.10.39932 &gt; 198.51.100.20.https: Flags [.], <mark>seq 1:1449</mark>, ack 1, win 63, options [nop,nop,TS val 2297748606 ecr 2998570811], length 1448</pre>
+  </div>
+  <p class="muted">tcpdump's two header lines and its summary are trimmed. The two commands' outputs are shown one after the other here; in a terminal they interleave.</p>
+  <p>Read it line by line. The TCP handshake (lines 1–3) succeeds: the IP is fine. The ClientHello is <b>1562 bytes</b> (OpenSSL 3.5 sends a large
+    post-quantum key share, X25519MLKEM768), too big for one 1448-byte segment, so it travels as two. The censor drops the first part, which
+    contains the SNI. The server receives the second part and says so with <code>sack 1 {1449:1563}</code>: "I got bytes 1449–1563, I'm still missing
+    1–1448". The client then resends <code>seq 1:1449</code> again and again, at growing intervals (0.29 s, 0.62 s, 1.15 s): TCP's exponential backoff.
+    s_client prints nothing more and <code>timeout</code> kills it (exit 124).</p>
+  <p>The test that proves it's the <b>name</b>: the same IP with an innocent SNI, and the banned SNI on another IP. From <code>diagnose</code>:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh diagnose | grep -E "^(T1|S[1-4])|✔"</pre>
+    <pre class="out">T1   TCP 198.51.100.20:443 (blocked site's IP)            open in 109 ms
+S1   TLS 198.51.100.20 SNI=blocked.lab.test               timeout after 3001 ms
+S2   TLS 198.51.100.20 SNI=ok.lab.test (same IP, other name) verified in 260 ms
+S3   TLS 198.51.100.10 SNI=blocked.lab.test (other IP, same name) timeout after 3005 ms
+S4   TLS 198.51.100.10 SNI=ok.lab.test                    verified in 259 ms
+  ✔ sni: TCP opens, the handshake with SNI=blocked.lab.test dies in silence, SNI=ok.lab.test on the same IP works</pre>
+  </div>
+  <p>The failure follows the <b>name</b> (S1, S3), never the address (S2 works). With an IP block it's the other way round (S1, S2 fail; S3 works).
+    The 2×2 grid is the whole experiment of <a href="05-hands-on.html">L43</a>, run against a censor whose rules you know.</p>
+  <p><b>Reset instead of silence</b> (<code>./censor.sh only sni-rst</code>): same match, action <code>REJECT --reject-with tcp-reset</code>.</p>
+  <div class="two">
+    <div class="term">
+      <pre class="cmd">./censor.sh client openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test -CAfile /run/censor-lab/ca.pem &lt;/dev/null; echo "exit=$?"</pre>
+      <pre class="out">Connecting to 198.51.100.20
+<mark class="leak">write:errno=104</mark>
+CONNECTED(00000003)
+---
+no peer certificate available
+---
+…
+SSL handshake has read <mark>0 bytes</mark> and written 1562 bytes
+Verification: OK
+…
+Verify return code: 0 (ok)
+---
+exit=1</pre>
+    </div>
+    <div class="term">
+      <pre class="cmd">time ./censor.sh client curl -sS --connect-timeout 3 --cacert /run/censor-lab/ca.pem https://blocked.lab.test/</pre>
+      <pre class="out">curl: (35) Recv failure: Connection reset by peer
+
+real	0m0.211s</pre>
+    </div>
+  </div>
+  <p class="muted">Left: middle lines trimmed (<code>…</code>). Right: the non-verbose version of the same curl (with <code>-v</code> you also see
+    <code>OpenSSL SSL_connect: Connection reset by peer</code>).</p>
+  <p><code>errno=104</code> is Linux's <code>ECONNRESET</code>, "connection reset by peer". Watch out for a trap: s_client still prints
+    <code>Verification: OK</code> and <code>Verify return code: 0 (ok)</code>, because no certificate was checked at all. Trust <code>no peer certificate available</code>,
+    <code>read 0 bytes</code> and the <b>exit code</b> (1), not the "OK" line. The bench's <code>diagnose</code> learned this the hard way.</p>
+
+  <h3 id="tool-rst">🛠 Tool tour 6 · <code>reject with tcp reset</code>: a forged refusal, and how its TTL gives it away</h3>
+  <p><code>./censor.sh only rst</code> loads <code>ip daddr 198.51.100.20 tcp flags syn counter reject with tcp reset</code>: every new connection to the blocked IP is
+    answered at once with an RST, as if no server were listening. To the client that looks exactly like a closed port. To tell them apart, look at
+    the packets themselves:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh client timeout 3 tcpdump -i eth0 -n -v -Z root --immediate-mode -l 'tcp port 443 or tcp port 444' &amp;
+./censor.sh client ncat -v -z -w 3 198.51.100.20 443     # the "blocked" site
+./censor.sh client ncat -v -z -w 3 198.51.100.10 444     # a port that is really closed, on the same server</pre>
+    <pre class="out">Ncat: Connection refused.
+Ncat: Connection refused.
+15:51:24.462693 IP (tos 0x0, ttl 64, id 29190, offset 0, flags [DF], proto TCP (6), length 60)
+    10.42.0.10.49310 &gt; 198.51.100.20.https: Flags [S], cksum 0x34aa (incorrect -&gt; 0xd414), seq 3914742528, win 64240, options [mss 1460,sackOK,TS val 3016993271 ecr 0,nop,wscale 10], length 0
+<mark>15:51:24.462712</mark> IP (tos 0x0, <mark class="leak">ttl 64</mark>, id 0, offset 0, flags [DF], proto TCP (6), length 40)
+    198.51.100.20.https &gt; 10.42.0.10.49310: Flags [R.], cksum 0x3496 (incorrect -&gt; 0x94a3), seq 0, ack 3914742529, win 0, length 0
+15:51:24.492005 IP (tos 0x0, ttl 64, id 10059, offset 0, flags [DF], proto TCP (6), length 60)
+    10.42.0.10.53798 &gt; 198.51.100.10.snpp: Flags [S], cksum 0x34a0 (incorrect -&gt; 0xd792), seq 1642036831, win 64240, options [mss 1460,sackOK,TS val 3764366470 ecr 0,nop,wscale 10], length 0
+<mark>15:51:24.572107</mark> IP (tos 0x0, <mark>ttl 63</mark>, id 0, offset 0, flags [DF], proto TCP (6), length 40)
+    198.51.100.10.snpp &gt; 10.42.0.10.53798: Flags [R.], cksum 0xc73c (correct), seq 0, ack 1642036832, win 0, length 0</pre>
+  </div>
+  <p class="muted">The "Ncat: Version 7.92" banners and tcpdump's header/summary lines are trimmed. <code>snpp</code> is tcpdump's name for port 444.</p>
+  <table class="parts">
+    <tr><td><code>-v</code></td><td>(tcpdump) print the IP header fields, including <code>ttl</code></td></tr>
+    <tr><td><code>-Z root</code></td><td>don't switch to the <code>tcpdump</code> user after opening the interface (that user doesn't exist inside the user namespace)</td></tr>
+    <tr><td><code>--immediate-mode -l</code></td><td>deliver each packet at once and flush every line (otherwise packets can sit in a buffer for up to a second)</td></tr>
+    <tr><td><code>ncat -v -z -w 3</code></td><td>just try to connect (<code>-z</code>), say what happened (<code>-v</code>), give up after 3 s (<code>-w</code>)</td></tr>
+  </table>
+  <p>Both say "Connection refused". But the forged RST arrived <b>19 µs</b> after the SYN (462693 → 462712) with <b>TTL 64</b>: it was made one hop
+    away, by the censor, before the SYN could even have reached "abroad". The real one came after a full round trip (80 ms) with <b>TTL 63</b>: the
+    server sent it with 64 and the censor, as a router, lowered it by one. (<code>cksum … incorrect</code> on packets the client sends or that were made
+    on the same machine just means checksum offload: the kernel leaves the checksum for the "card" to fill in; it isn't a clue.)</p>
+  <p>Caution from ②: TTL alone isn't proof. Real injectors can copy a plausible TTL, and real networks produce odd TTLs (Weaver et al. 2009). Use
+    <b>timing</b> too, and always compare with a refusal you know is real, from the same server.</p>
+
+  <h3 id="tool-throttle">🛠 Tool tour 7 · <code>tc htb</code>: throttle one class of traffic</h3>
+  <p><code>./censor.sh on throttle</code> runs these four commands on the censor (shown with what each part does):</p>
+  <div class="term">
+    <pre class="cmd">tc qdisc replace dev lan0 root handle 1: htb default 10
+tc class add dev lan0 parent 1: classid 1:10 htb rate 1gbit quantum 1514
+tc class add dev lan0 parent 1: classid 1:20 htb rate 1mbit ceil 1mbit
+tc filter add dev lan0 parent 1: protocol ip prio 1 u32 match ip src 198.51.100.20/32 flowid 1:20</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>dev lan0</code></td><td>shape what the censor <b>sends</b> towards the client: the downloads (a qdisc only controls its own interface's outgoing queue)</td></tr>
+    <tr><td><code>htb default 10</code></td><td>an HTB tree; anything no filter claims goes to class <code>1:10</code></td></tr>
+    <tr><td><code>1:10 rate 1gbit</code></td><td>everyone else: effectively unlimited. <code>quantum 1514</code> (bytes per round) silences HTB's "quantum is big" warning at this rate</td></tr>
+    <tr><td><code>1:20 rate 1mbit ceil 1mbit</code></td><td>the throttled class: guaranteed 1 Mbit/s and never more (<code>ceil</code>)</td></tr>
+    <tr><td><code>u32 match ip src 198.51.100.20/32 flowid 1:20</code></td><td>the classifier: packets coming from the blocked site go into <code>1:20</code></td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">./censor.sh client curl -s -o /dev/null --cacert /run/censor-lab/ca.pem --resolve blocked.lab.test:443:198.51.100.20 \
+  -w "blocked: %{size_download} bytes in %{time_total} s = %{speed_download} B/s\n" https://blocked.lab.test/big
+# … the same for ok.lab.test at 198.51.100.10 …
+./censor.sh exec censor tc -s class show dev lan0</pre>
+    <pre class="out">blocked: 393216 bytes in <mark class="leak">3.536269 s</mark> = 111195 B/s
+ok: 393216 bytes in 0.575005 s = 683847 B/s
+class htb 1:10 root prio 0 rate 1Gbit ceil 1Gbit burst 1375b cburst 1375b
+ Sent 415234 bytes 278 pkt (dropped 0, overlimits 132 requeues 0) 
+ backlog 0b 0p requeues 0
+ lended: 135 borrowed: 0 giants: 0
+ tokens: -62 ctokens: -62
+
+class htb 1:20 root prio 0 rate 1Mbit ceil 1Mbit burst 1600b cburst 1600b
+ <mark>Sent 415342 bytes 280 pkt</mark> (dropped 0, <mark>overlimits 142</mark> requeues 0) 
+ backlog 0b 0p requeues 0
+ lended: 147 borrowed: 0 giants: 0
+ tokens: 187394 ctokens: 187394</pre>
+  </div>
+  <p>111,195 B/s × 8 = 0.89 Mbit/s, just under the 1 Mbit/s ceiling (TLS and TCP headers use some of it); the control site ran 6× faster
+    (683,847 B/s ≈ 5.5 Mbit/s, limited only by the 80 ms round trip). Class <code>1:20</code> carried the download (415,342 bytes), and
+    <code>overlimits 142</code> counts the times a packet had to wait for tokens. Notice what's missing: <b>no error anywhere</b>. Throttling only shows up
+    in a speed comparison with a control. In <code>diagnose</code>: <code>B1 882 kbit/s</code> vs <code>B2 5399 kbit/s</code>.</p>
+
+  <h3 id="tool-whitelist">🛠 Tool tour 8 · nft <code>policy drop</code> + <code>ct mark</code>: a protocol allow-list</h3>
+  <p><code>./censor.sh only whitelist</code> turns the censor's default from "allow" to "drop" and lets through only DNS, HTTP and TLS on 443. The trick
+    for "is this really TLS?" is the first byte of the first data packet: a TLS handshake record starts with <code>0x16</code>. Once a flow has
+    proven itself, conntrack's <code>ct mark</code> remembers it. After one <code>diagnose</code> run, every rule's counter tells you what it did:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh rules | sed -n '/censor_whitelist/,/^}/p'</pre>
+    <pre class="out">table inet censor_whitelist {
+	chain forward {
+		type filter hook forward priority filter; <mark>policy drop</mark>;
+		ct mark 0x00000001 counter packets 411 bytes 828722 accept comment "a flow already proven to be TLS"
+		tcp dport 443 @ih,0,8 0x16 counter packets 7 bytes 11337 ct mark set 0x00000001 accept comment "first bytes are a TLS handshake: allow the flow"
+		tcp dport 443 @ih,0,8 != 0x16 <mark>counter packets 6 bytes 402</mark> drop comment "bytes on 443 that are not TLS"
+		tcp dport 443 counter packets 32 bytes 1680 accept comment "443 segments with no payload yet (SYN, ACK)"
+		tcp sport 443 ct state established counter packets 19 bytes 1109 accept comment "the server's side of a 443 flow"
+		ct state established,related counter packets 5 bytes 426 accept comment "replies of the other allowed flows"
+		udp dport 53 counter packets 5 bytes 374 accept comment "DNS"
+		tcp dport { 53, 80 } counter packets 0 bytes 0 accept comment "DNS over TCP, HTTP"
+		<mark>counter packets 9 bytes 511</mark> comment "everything else: dropped by the policy"
+	}
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>policy drop</code></td><td>anything that reaches the end of the chain is dropped: the allow-list's whole idea</td></tr>
+    <tr><td><code>@ih,0,8 0x16</code></td><td>the first 8 bits of the <b>i</b>nner <b>h</b>eader (the payload after the TCP header) equal <code>0x16</code>. A packet with no payload can't be read there, so the rule simply doesn't match it</td></tr>
+    <tr><td><code>ct mark set 0x1</code></td><td>label the whole connection (both directions) in conntrack, so later packets (TLS records start with <code>0x17</code>) pass the first rule</td></tr>
+    <tr><td><code>@ih,0,8 != 0x16 … drop</code></td><td>payload on 443 that isn't a TLS handshake: drop it. 6 packets = R1's text and its retransmissions</td></tr>
+    <tr><td>last <code>counter</code></td><td>counts what the policy drops: 9 packets from ping, SSH, the closed port and UDP</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">./censor.sh diagnose | grep -E "^(T3|T4|T5|U1|P1|S1|R1)|✔"</pre>
+    <pre class="out">T3   TCP 198.51.100.10:443 (control site)                 open in 117 ms
+T4   TCP 198.51.100.10:22 (SSH-like)                      timeout after 3027 ms
+T5   TCP 198.51.100.10:444 (closed port: a REAL refusal)  timeout after 3018 ms
+U1   UDP 198.51.100.10:51820 echo                         no reply
+P1   ping 198.51.100.10                                   no reply
+S1   TLS 198.51.100.20 SNI=blocked.lab.test               verified in 273 ms
+R1   plain text to 198.51.100.10:443 (not TLS)            stalled for 3003 ms
+  ✔ whitelist: ping, SSH and non-TLS bytes on 443 all die, while TLS still works: a protocol allow-list</pre>
+  </div>
+  <p>The pattern that separates it from a port block: <b>ping dies too</b>, and so does non-TLS on an allowed port (R1), while real TLS on the same
+    port is fine. A port block cares about the number on the envelope; an allow-list cares about what's inside.</p>
+
+  <h3 id="build">🏗 Build scenario · Blind test: which technique is on?</h3>
+  <ol>
+    <li><span><b>Build and baseline.</b> <code>./censor.sh up</code>, then <code>./censor.sh diagnose &gt; baseline.txt</code>. Keep it: every later run is compared with it.</span></li>
+    <li><span><b>Let the machine pick one technique you don't look at.</b></span>
+      <div class="term"><pre class="cmd">./censor.sh only "$(shuf -n 1 -e ip prefix port dns sni sni-rst rst throttle whitelist)" 2&gt;/dev/null</pre></div>
+      <p>(<code>shuf -n 1 -e …</code> picks one word at random; <code>2&gt;/dev/null</code> hides the log line that would tell you which.)</p></li>
+    <li><span><b>Diagnose by hand, one variable at a time,</b> following the flowchart in ①. Run each command with <code>./censor.sh client</code> in front:</span>
+      <div class="term"><pre class="cmd">dig @198.51.100.53 blocked.lab.test             # ① compare with: ./censor.sh control dig +short @198.51.100.53 blocked.lab.test
+dig @198.51.100.21 blocked.lab.test +tries=1     # ① an address with no DNS server
+ncat -v -z -w 3 198.51.100.20 443                # ② TCP to the real IP
+ncat -v -z -w 3 198.51.100.21 443                # ② the neighbour
+ncat -v -z -w 3 198.51.100.10 444                # ② a real refusal, for comparison (with tcpdump -v running, as in tour 6)
+openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test -CAfile /run/censor-lab/ca.pem &lt;/dev/null   # ③
+openssl s_client -connect 198.51.100.20:443 -servername ok.lab.test -CAfile /run/censor-lab/ca.pem &lt;/dev/null        # ③ same IP, other name
+curl -s -o /dev/null -w '%{speed_download}\n' --cacert /run/censor-lab/ca.pem --resolve blocked.lab.test:443:198.51.100.20 https://blocked.lab.test/big   # ④
+ping -c 2 198.51.100.10; ncat -v -z -w 3 198.51.100.10 22                                                                # ⑤</pre></div></li>
+    <li><span><b>Write your verdict</b> and the one line of evidence that proves it (for example "S2 verified while S1 timed out").</span></li>
+    <li><span><b>Check yourself:</b> <code>./censor.sh diagnose</code> (its verdict), then <code>./censor.sh list</code> (the truth). Repeat until you've met all nine.</span></li>
+    <li><span><b>Harder:</b> switch on <b>two</b> at once (<code>./censor.sh on dns; ./censor.sh on throttle</code>). <code>diagnose</code> should name both. Then try
+      <code>ip</code> + <code>sni</code>: why can't you see the SNI filter any more? (The IP block kills the flow before a ClientHello is ever sent. Once one
+      technique hides another, you need tests that avoid the first one, here S3/S4 on the other IP.)</span></li>
+    <li><span><b>Clean up:</b> <code>./censor.sh down</code>.</span></li>
+  </ol>
+  <p>The real result of <code>diagnose</code> for each technique, run on this machine (only the verdict lines):</p>
+  <div class="term">
+    <pre class="cmd">for t in ip prefix port dns sni sni-rst rst throttle whitelist; do ./censor.sh only $t 2&gt;/dev/null; echo "== $t"; ./censor.sh diagnose | sed -n '/verdict/,$p' | grep ✔; done</pre>
+    <pre class="out">== ip
+  ✔ ip: SYNs to 198.51.100.20 vanish (timeout) while the neighbour answers: an IP block
+== prefix
+  ✔ prefix: the blocked IP AND its neighbour time out at TCP: a block on the whole range
+== port
+  ✔ port: TCP 22 times out while 443 on the same IP opens: a port block
+  ✔ port (UDP): the 51820 echo never comes back, though the host pings
+== dns
+  ✔ dns: the answer (10.10.34.36) differs from the control (198.51.100.20)
+  ✔ dns (on-path): an address with NO DNS server 'answered' (10.10.34.36): an injector is on the path
+== sni
+  ✔ sni: TCP opens, the handshake with SNI=blocked.lab.test dies in silence, SNI=ok.lab.test on the same IP works
+== sni-rst
+  ✔ sni-rst: TCP opens, the handshake with SNI=blocked.lab.test gets a reset, SNI=ok.lab.test on the same IP works
+== rst
+  ✔ rst: 198.51.100.20:443 is 'refused', but the RST's TTL (64) differs from a real refusal by the server (63): forged by a box on the path
+== throttle
+  ✔ throttle: everything connects, but blocked.lab.test downloads at 882 kbit/s vs 5399 kbit/s for the control
+== whitelist
+  ✔ whitelist: ping, SSH and non-TLS bytes on 443 all die, while TLS still works: a protocol allow-list</pre>
+  </div>
+  <p class="muted">These lines come from nine separate runs (the files behind them are in the agent's scratch folder); the loop above is the equivalent one-liner. A full <code>diagnose</code> takes 7–40 s depending on how many probes have to time out.</p>
+
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Baseline: TCP connect ≈ <b>90 ms</b>, TLS ≈ <b>250 ms</b>, real refusal from the server: <b>RST ttl=63</b> after ~100 ms</span></label></li>
+    <li><label><input type="checkbox"> <span>ip: T1 <b>timeout after 3019 ms</b>, T2 (neighbour) <b>open in 101 ms</b>, rule counter <b>19 packets × 60 bytes</b> (SYNs)</span></label></li>
+    <li><label><input type="checkbox"> <span>prefix: T1 and T2 <b>both time out</b>; the control site <code>.10</code> still opens</span></label></li>
+    <li><label><input type="checkbox"> <span>port: T4 (port 22) <b>timeout</b>, T3 (443, same IP) open, ping <b>80.1 ms</b></span></label></li>
+    <li><label><input type="checkbox"> <span>dns: <code>10.10.34.36</code> in <b>0 ms</b>, also from <code>.21</code> (no DNS server); control says <code>198.51.100.20</code>; curl fails in <b>2 ms</b></span></label></li>
+    <li><label><input type="checkbox"> <span>sni: ClientHello <b>1562 bytes</b>, first segment <code>seq 1:1449</code> retransmitted, server SACKs <code>1449:1563</code>; S2 verified</span></label></li>
+    <li><label><input type="checkbox"> <span>sni-rst: <code>write:errno=104</code>, curl <code>(35) … reset by peer</code> in <b>0.21 s</b></span></label></li>
+    <li><label><input type="checkbox"> <span>rst: forged RST <b>ttl 64 after 19 µs</b> vs real RST <b>ttl 63 after 80 ms</b></span></label></li>
+    <li><label><input type="checkbox"> <span>throttle: <b>3.54 s</b> vs <b>0.58 s</b> for 384 KiB; class 1:20 <code>overlimits 142</code></span></label></li>
+    <li><label><input type="checkbox"> <span>whitelist: ping <b>no reply</b>, R1 <b>stalled for 3003 ms</b>, TLS still verified; policy counter <b>9 packets</b></span></label></li>
+    <li><label><input type="checkbox"> <span>After <code>down</code>: <code>sha256sum /etc/resolv.conf /etc/hosts</code> unchanged</span></label></li>
+  </ul>
+
+  <div class="if-then">
+    <div class="card"><strong>Every probe times out, even the control site</strong>
+      The bench isn't really up (a server died) or the censor lost forwarding. Run <code>./censor.sh status</code>: all servers should say running.
+      Or a technique you forgot is still on: <code>./censor.sh list</code>, then <code>off all</code>.</div>
+    <div class="card"><strong><code>on sni</code> fails with an iptables error about "string"</strong>
+      The <code>xt_string</code> module isn't loaded and a user namespace can't load it. <code>sudo modprobe xt_string ts_bm</code> once, or skip the two SNI techniques.</div>
+    <div class="card"><strong>A new rule's counter stays at 0</strong>
+      The traffic didn't take the path you think (a typo in an address), or the flow existed before the rule. The bench flushes conntrack on every
+      <code>on</code>/<code>off</code> for that reason; by hand, run <code>./censor.sh exec censor conntrack -F</code>.</div>
+    <div class="card"><strong>s_client says "Verify return code: 0 (ok)" but nothing worked</strong>
+      Look for <code>no peer certificate available</code> and <code>read 0 bytes</code>, and check the exit code. The "ok" line only means no
+      certificate <i>failed</i> verification, because none arrived.</div>
+    <div class="card"><strong>The RST TTL shows <code>?</code> in diagnose</strong>
+      tcpdump didn't see the reset in time. The bench waits for tcpdump's "listening on" line and uses <code>--immediate-mode</code>; on a very busy machine
+      raise <code>CENSOR_DIAG_TIMEOUT</code>.</div>
+    <div class="card"><strong>dig answers instantly with the right address</strong>
+      Not every instant answer is a lie: a cache (your resolver, or systemd-resolved outside the lab) answers in 0 ms too. Check the <b>address</b>
+      against a control and ask an address with no DNS server; speed alone isn't proof.</div>
+    <div class="card"><strong>Two techniques on, only one in the verdict</strong>
+      One hides the other (an IP block stops the flow before any SNI is sent; DNS injection sends curl to <code>10.10.34.36</code> so nothing else is
+      tested). Use tests that avoid the first technique: <code>--resolve</code> with the real IP, or another IP with the same name.</div>
+    <div class="card"><strong>The throttled and unthrottled speeds are close</strong>
+      The 384 KiB download is short and the 80 ms link already limits speed (slow start). Compare several runs; only a big, repeatable gap counts.
+      Real throttling research uses long transfers and many repetitions.</div>
+    <div class="card"><strong><code>cksum … incorrect</code> in tcpdump</strong>
+      Checksum offload: packets made on this machine are captured before the checksum is filled in. It's normal on veth and real NICs, not tampering.</div>
+  </div>
+
+  <h3 id="tests">🧪 Optional: run the bench's tests</h3>
+  <p>The bench has an automated test (<code>labs/tests/test_bench_censor.py</code>) that switches each technique on alone and checks that
+    <code>diagnose</code> names exactly that one. It skips itself where rootless namespaces, one of the tools, or the string match are missing.</p>
+  <div class="term">
+    <pre class="cmd">cd ~/Desktop/learning/learning/packet-lab
+python3 -m unittest discover -s labs/tests -p 'test_bench_censor.py' -v</pre>
+    <pre class="out" id="test-output">test_bad_input_is_rejected (test_bench_censor.CensorBenchTest.test_bad_input_is_rejected) ... ok
+test_dns_injection_details (test_bench_censor.CensorBenchTest.test_dns_injection_details) ... ok
+test_each_technique_is_diagnosed_alone (test_bench_censor.CensorBenchTest.test_each_technique_is_diagnosed_alone) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 125.061s
+
+OK</pre>
+  </div>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: build and diagnose a censor</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The idea</h3>
+        <ul>
+          <li>A filter = a <b>position</b> on the path + a <b>classifier</b> (IP, port, DNS name, SNI, protocol, shape) + an <b>action</b> (drop, fake answer, RST, throttle, allow-list)</li>
+          <li>Measure like a researcher: a baseline, a control from outside, and <b>one variable changed at a time</b></li>
+          <li>Silence (timeout) = drop · instant "refused"/"reset" = RST (compare TTL + timing with a real one) · wrong address = DNS · slow = throttle</li>
+          <li>A lab censor is not the national system: no scale, no long-term state, no ML, no collateral-damage budget</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Signature → technique</h3>
+        <ul>
+          <li>TCP timeout, neighbour OK → <b>IP</b>; neighbour dead too → <b>prefix</b></li>
+          <li>one port silent, 443 + ping OK → <b>port</b></li>
+          <li>answer ≠ control, or a non-DNS IP "answers" → <b>DNS injection</b> (here <code>10.10.34.36</code> in 0 ms)</li>
+          <li>TCP OK, ClientHello retransmitted, other SNI on same IP OK → <b>SNI drop</b>; <code>errno=104</code> → <b>SNI reset</b></li>
+          <li>"refused" with RST ttl 64 in µs vs real ttl 63 after one RTT → <b>forged RST</b></li>
+          <li>all OK but much slower than control → <b>throttle</b></li>
+          <li>ping, SSH, UDP, non-TLS on 443 dead; TLS OK → <b>allow-list</b></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Censor side (nft / iptables / tc)</h3>
+        <ul>
+          <li><code>ip daddr 198.51.100.20 counter drop</code> · <code>ip daddr 198.51.100.16/28 …</code> · <code>tcp dport 22 drop</code></li>
+          <li><code>… tcp flags syn reject with tcp reset</code></li>
+          <li><code>udp dport 53 @th,160,128 0x… dnat to 10.42.0.1</code> + dnsmasq <code>address=/name/10.10.34.36</code></li>
+          <li><code>iptables -A FORWARD -p tcp --dport 443 -m string --string NAME --algo bm -j DROP</code> (or <code>-j REJECT --reject-with tcp-reset</code>)</li>
+          <li><code>tc … htb</code> class <code>rate 1mbit ceil 1mbit</code> + <code>u32 match ip src …</code></li>
+          <li><code>policy drop</code> + <code>tcp dport 443 @ih,0,8 0x16 ct mark set 0x1 accept</code></li>
+          <li>see hits: <code>nft list ruleset</code> (counters) · <code>iptables -L -v -n</code> · <code>tc -s class show</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Client side (the measurement)</h3>
+        <ul>
+          <li><code>dig @RESOLVER NAME</code> vs control; <code>dig @NON-DNS-IP NAME</code></li>
+          <li><code>curl -v --resolve NAME:443:REAL-IP https://NAME/</code> (skip DNS)</li>
+          <li><code>ncat -v -z -w 3 IP PORT</code> (connect only)</li>
+          <li><code>openssl s_client -connect IP:443 -servername NAME -CAfile CA</code>: trust the exit code, not "Verify return code"</li>
+          <li><code>tcpdump -i eth0 -n -v 'tcp[tcpflags] &amp; tcp-rst != 0'</code> (RST TTL)</li>
+          <li><code>curl -w '%{speed_download}'</code> vs a control site</li>
+          <li>bench: <code>censor.sh up · only T · diagnose · rules · list · down</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more</strong>
+    Aryan, Aryan, Halderman, <a href="https://www.usenix.org/conference/foci13/workshop-program/presentation/aryan">Internet Censorship in Iran: A First Look</a> (FOCI 2013) ·
+    Bock et al., <a href="https://www.usenix.org/conference/foci20/presentation/bock">Iran's Protocol Whitelister</a> (FOCI 2020) ·
+    Weaver, Sommer, Paxson, <a href="https://www.ndss-symposium.org/wp-content/uploads/2017/09/weav.pdf">Detecting Forged TCP Reset Packets</a> (NDSS 2009) ·
+    <a href="https://ooni.org/post/2022-iran-blocks-social-media-mahsa-amini-protests/">OONI: Iran blocks social media (2022)</a> ·
+    <a href="https://explorer.ooni.org/">OONI Explorer</a> · <a href="https://github.com/net4people/bbs/issues">net4people BBS</a> ·
+    <code>man nft</code>, <code>man iptables-extensions</code>, <code>man tc-htb</code>, <code>man dnsmasq</code>. Next: <a href="05-hands-on.html">L43</a> runs the
+    DNS-vs-IP-vs-SNI experiment on a real line, now that you know what each answer looks like.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="03-censor-toolbox.html"><small>← previous</small>L41 · The censor's toolbox</a>
+    <a class="next" href="05-hands-on.html"><small>next →</small>L43 · Diagnose a block</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+PacketLab.markCurrentNav();
+
+/* ── ① The censor box: one scene of the bench, each technique a case; the real rule shows under it ── */
+const IP = ["IP", "l3"];
+const MEASURED = { kind: "measured", text: "censor.sh diagnose + curl, 16 Nov 2026" };
+const ok = (note) => ({ value: "✓", note });
+const bad = (value, note) => ({ value, tone: "censor", note });
+
+/* Each technique: the rule lines (from `censor.sh rules`), which lines its packets hit (red) or pass (green),
+ * and one scene step: what the client sees (metrics), what the censor reads, and the packets. */
+const TECHNIQUES = [
+  { name: "no censor", rules: ["(no censor tables: everything is forwarded)"], hits: [], passes: [0],
+    what: "The baseline: measure this first.",
+    step: { kind: "step", title: "Baseline: no censor, everything is forwarded", short: "no censor",
+      text: "<p>The bench with every technique off. Measure this first: every later case is compared with it. Each trip over the \"international\" link costs 40 ms each way, so an honest reply from abroad always takes at least 80 ms.</p><p>The SYN to <code>198.51.100.20:443</code> passes the censor untouched; so does the ClientHello, with the SNI in plain text. Then the handshake is done and the censor only sees encrypted records. curl: <code>200 OK</code>, \"hello from blocked.lab.test\", 0.39 s.</p>",
+      censor: "every header and every unencrypted byte: addresses, ports, the DNS question, the SNI, the first bytes of each flow, and how fast each flow moves. Not what's inside TLS once the handshake is done. Every case below uses only what it can see.",
+      packets: [
+        { from: "client", to: "resolver", layers: [IP, ["UDP 53", "l4"], ["A? blocked.lab.test", "l7"]] },
+        { from: "resolver", to: "client", type: "response", layers: [IP, ["A 198.51.100.20", "l7"]] },
+        { from: "client", to: "server", layers: [IP, ["TCP SYN :443", "l4"]] },
+        { from: "server", to: "client", type: "response", layers: [IP, ["SYN-ACK", "l4"]] },
+        { from: "client", to: "server", layers: [IP, ["TCP", "l4"], ["ClientHello SNI=blocked.lab.test", "l7"]] },
+        { from: "server", to: "client", type: "response", layers: [IP, ["TCP", "l4"], ["ServerHello + 🔒", "secret"]] },
+      ],
+      metrics: { dns: { value: "79 ms", note: "dig (D1)" }, tcp: { value: "92 ms", note: "T1" }, tls: { value: "255 ms", note: "verified (S1)" },
+                 result: { value: "200 OK", note: "curl: 0.39 s" } },
+      keyIdea: "The baseline: about 80 ms per round trip abroad. A reply faster than that didn't come from abroad.",
+      changed: [["+", "client 10.42.0.10, censor 10.42.0.1, server and resolver \"abroad\" (40 ms each way)"]] } },
+  { name: "ip", rules: ['ip daddr 198.51.100.20 counter drop comment "IP block: one address"'], hits: [0], passes: [],
+    what: "Classifier: destination address. Action: drop (silence).",
+    step: { title: "Case · ip: one address dropped", short: "ip",
+      text: "<p>The SYN's destination is on the list: dropped. No reply of any kind. The client retries after 1 s, then 2 s…, until its timeout: <code>(28) Connection timed out after 3002 milliseconds</code>. <b>Silence</b> is the signature.</p><p>The test that singles it out: the neighbour <code>.21</code> in the same /28 still opens (101 ms), and the blocked <i>name</i> on another IP still verifies.</p>",
+      censor: "the destination address <code>198.51.100.20</code>: on the list.",
+      packets: [
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["SYN → .20:443", "l4"]] },
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["SYN (retry)", "l4"]] },
+      ],
+      metrics: { dns: ok("not touched"), tcp: bad("timeout", "3002 ms, no reply"), tls: { value: "–", note: "never starts" },
+                 result: bad("curl (28)", "neighbour .21 opens") },
+      changed: [["~", "rule: <code>ip daddr 198.51.100.20 drop</code>"], ["~", "connect: 92 ms → <b>timeout</b>"]] } },
+  { name: "prefix", rules: ['ip daddr 198.51.100.16/28 counter drop comment "prefix block: 16 addresses at once"'], hits: [0], passes: [],
+    what: "Classifier: a whole block of 16 addresses. Collateral damage: the innocent neighbour .21 dies too.",
+    step: { title: "Case · prefix: a whole /28 dropped", short: "prefix",
+      text: "<p>The SYN to the blocked site is dropped, and so is the SYN to the neighbour <code>.21</code>, which did nothing wrong: it's inside <code>198.51.100.16/28</code> too. The control site <code>.10</code> is outside the /28 and still works.</p><p>That's <b>collateral damage</b>: why blocking a CDN's range breaks thousands of innocent sites.</p>",
+      censor: "the destination address: anything in <code>198.51.100.16/28</code> (16 addresses).",
+      packets: [
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["SYN → .20", "l4"]] },
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["SYN → .21 (neighbour)", "l4"]] },
+        { from: "client", to: "server", layers: [IP, ["SYN → .10", "l4"]] },
+        { from: "server", to: "client", type: "response", layers: [IP, ["SYN-ACK from .10", "l4"]] },
+      ],
+      metrics: { dns: ok("not touched"), tcp: bad("timeout", "3023 ms (T1)"), tls: { value: "–", note: "never starts" },
+                 result: bad("curl (28)", ".21 times out too: 3014 ms") },
+      changed: [["~", "rule: one address → <code>198.51.100.16/28</code>"], ["+", "the neighbour <code>.21</code> fails too"]] } },
+  { name: "port", rules: ['tcp dport 22 counter drop comment "port block: SSH"', 'udp dport 51820 counter drop comment "port block: WireGuard\'s default port"'], hits: [0, 1], passes: [],
+    what: "Classifier: the port number. Any address, same rule.",
+    step: { title: "Case · port: SSH and UDP 51820 dropped", short: "port",
+      text: "<p>A SYN to port 22: dropped. A UDP datagram to 51820: dropped. Same host, port 443: passes, and ping works (80.1 ms). Only some ports die; a dead host would fail everything.</p><p>curl to 443 still gets <code>200 OK</code>: 443 isn't on the list.</p>",
+      censor: "the port number in the TCP/UDP header: 22 and 51820 are on the list, for any address.",
+      packets: [
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["SYN → .10:22", "l4"]] },
+        { hit: 1, from: "client", to: "server", fate: "drop", layers: [IP, ["UDP → .10:51820", "l4"]] },
+        { from: "client", to: "server", layers: [IP, ["SYN → .10:443", "l4"]] },
+        { from: "server", to: "client", type: "response", layers: [IP, ["SYN-ACK", "l4"]] },
+      ],
+      metrics: { dns: ok("not touched"), tcp: bad(":22 timeout", "3031 ms; :443 opens in 92 ms"), tls: ok("443 works"),
+                 result: { value: "200 OK", note: "ping: 80.1 ms" } },
+      changed: [["~", "rule: by port, no address"], ["~", "connect to :22: <b>timeout</b>; :443 unchanged"]] } },
+  { name: "dns", rules: ['udp dport 53 @th,160,128 0x07626c…74 @th,288,16 0x7400 counter dnat to 10.42.0.1', 'dnsmasq (liar): address=/blocked.lab.test/10.10.34.36'], hits: [0, 1], passes: [],
+    what: "Classifier: the name inside the DNS question (fixed position). Action: hand it to the censor's own lying DNS server.",
+    step: { title: "Case · dns: the question goes to a liar", short: "dns",
+      text: "<p>A question for the banned name, sent to <code>198.51.100.53</code> (or any address): the rule redirects it to the censor itself. The liar answers at once, and conntrack makes the reply look like it came from the address the client asked. Any other name passes to the real resolver and gets the truth, 80 ms later.</p><p>dig: <code>10.10.34.36</code> in <b>0 ms</b>, even from <code>.21</code>, where no DNS server runs. curl believes it: <code>(7) … Network is unreachable</code> in 2 ms, an error that doesn't mention DNS at all.</p>",
+      censor: "the name inside the DNS question, at a fixed position: <code>blocked.lab.test</code>.",
+      packets: [
+        { hit: 0, from: "client", to: "censor", layers: [IP, ["UDP 53", "l4"], ["A? blocked.lab.test", "l7"]] },
+        { hit: 1, from: "censor", to: "client", fate: "forged", duration: 400, layers: [IP, ["UDP 53", "l4"], ["A 10.10.34.36", "censor"]] },
+        { from: "client", to: "resolver", layers: [IP, ["UDP 53", "l4"], ["A? ok.lab.test", "l7"]] },
+        { from: "resolver", to: "client", type: "response", layers: [IP, ["A 198.51.100.10", "l7"]] },
+      ],
+      metrics: { dns: bad("10.10.34.36", "0 ms: honest is 80 ms"), tcp: bad("unreachable", "to 10.10.34.36"), tls: { value: "–", note: "never starts" },
+                 result: bad("curl (7)", "after 2 ms") },
+      notes: { censor: "liar: 10.10.34.36" },
+      changed: [["~", "DNS answer: <code>198.51.100.20</code> → <code>10.10.34.36</code> (private, fake)"], ["~", "DNS time: 79 → <b>0 ms</b>, faster than physics"]] } },
+  { name: "sni", rules: ['tcp dport 443 xt match "string" (blocked.lab.test) counter drop'], hits: [0], passes: [],
+    what: "Classifier: the hostname text anywhere in a TCP/443 packet, i.e. the ClientHello's SNI. Action: drop.",
+    step: { title: "Case · sni: the ClientHello dies in silence", short: "sni",
+      text: "<p>The TCP handshake passes: the address isn't banned (connect: 109 ms). The segment that contains the name is dropped, and so is every retransmission of it, at 0.29, 0.62, 1.15 s. The handshake never finishes: curl prints \"Client hello\" and then <code>(28) Connection timed out</code>.</p><p>The test: the same IP with SNI = <code>ok.lab.test</code> verifies (260 ms); the banned SNI on <i>another</i> IP times out. The failure follows the name.</p>",
+      censor: "the text <code>blocked.lab.test</code> inside a TCP/443 packet: the SNI in the ClientHello.",
+      packets: [
+        { from: "client", to: "server", layers: [IP, ["SYN", "l4"]] },
+        { from: "server", to: "client", type: "response", layers: [IP, ["SYN-ACK", "l4"]] },
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["TCP", "l4"], ["ClientHello SNI=blocked.lab.test", "l7"]] },
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["TCP retransmit", "l4"], ["SNI=blocked.lab.test", "l7"]] },
+      ],
+      metrics: { dns: ok("not touched"), tcp: { value: "109 ms", note: "opens (T1)" }, tls: bad("timeout", "3001 ms (S1)"),
+                 result: bad("curl (28)", "after \"Client hello\"") },
+      changed: [["~", "rule: matches the name, not the address"], ["~", "connect works; TLS: 255 ms → <b>timeout</b>"]] } },
+  { name: "sni-rst", rules: ['tcp dport 443 xt match "string" (blocked.lab.test) counter reject with tcp reset'], hits: [0], passes: [],
+    what: "Same classifier as sni; action: a forged reset to the client.",
+    step: { title: "Case · sni-rst: the ClientHello gets a forged reset", short: "sni-rst",
+      text: "<p>The TCP handshake passes. The ClientHello matches: dropped, and the censor sends the client an RST that pretends to come from the server. It arrives sooner than any reply from abroad could.</p><p>curl: <code>(35) Recv failure: Connection reset by peer</code> after 0.21 s. s_client: <code>write:errno=104</code>, \"read 0 bytes\" (don't trust its \"Verification: OK\" line).</p>",
+      censor: "the same SNI text; this time it answers instead of staying silent.",
+      packets: [
+        { from: "client", to: "server", layers: [IP, ["SYN", "l4"]] },
+        { from: "server", to: "client", type: "response", layers: [IP, ["SYN-ACK", "l4"]] },
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["TCP", "l4"], ["ClientHello SNI=blocked.lab.test", "l7"]] },
+        { hit: 0, from: "censor", to: "client", fate: "forged", duration: 400, layers: [IP, ["TCP RST (forged)", "censor"]] },
+      ],
+      metrics: { dns: ok("not touched"), tcp: ok("opens: the IP is fine"), tls: bad("reset", "errno=104, read 0 bytes"),
+                 result: bad("curl (35)", "0.21 s") },
+      changed: [["~", "action: drop → <b>reject with tcp reset</b>"], ["~", "TLS: timeout → <b>reset</b>, fast"]] } },
+  { name: "rst", rules: ['ip daddr 198.51.100.20 tcp flags syn counter reject with tcp reset'], hits: [0], passes: [],
+    what: "Classifier: SYNs to the blocked address. Action: answer them with a forged RST (looks like a closed port).",
+    step: { title: "Case · rst: a forged \"nobody home\"", short: "rst",
+      text: "<p>The SYN never reaches abroad; the censor answers in microseconds. ncat: <code>Connection refused</code> in 13 ms; tcpdump: RST with <b>ttl 64</b> after <b>19 µs</b>.</p><p>Compare a port that is really closed on the same server (<code>.10:444</code>): its RST comes after a full round trip (80 ms) with <b>ttl 63</b>, because the censor, as a router, lowered it by one. Same words, different fingerprints.</p>",
+      censor: "SYNs to <code>198.51.100.20</code>.",
+      packets: [
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["SYN → .20:443", "l4"]] },
+        { hit: 0, from: "censor", to: "client", fate: "forged", duration: 400, layers: [IP, ["RST ttl=64 (forged)", "censor"]] },
+        { from: "client", to: "server", layers: [IP, ["SYN → .10:444 (closed)", "l4"]] },
+        { from: "server", to: "client", type: "control", layers: [IP, ["RST ttl=63 (real)", "l4"]] },
+      ],
+      metrics: { dns: ok("not touched"), tcp: bad("refused", "13 ms; RST after 19 µs"), tls: { value: "–", note: "never starts" },
+                 result: bad("curl (7)", "after 83 ms") },
+      changed: [["~", "connect: 92 ms → <b>refused</b>, faster than a round trip"], ["+", "the tell: TTL 64 vs 63, 19 µs vs 80 ms"]] } },
+  { name: "throttle", rules: ['tc class 1:20 htb rate 1mbit ceil 1mbit', 'tc filter u32 match ip src 198.51.100.20/32 flowid 1:20'], hits: [0, 1], passes: [],
+    what: "Classifier: traffic from the blocked site. Action: a 1 Mbit/s queue. Nothing is blocked.",
+    step: { title: "Case · throttle: nothing blocked, just slow", short: "throttle",
+      text: "<p>Data from <code>.20</code> waits in the 1 Mbit/s class: it arrives, slowly. Data from the control site <code>.10</code> goes through the default class at full speed.</p><p>curl: <code>200 OK</code>, but 384 KiB take <b>3.54 s</b> instead of 0.58 s. No error anywhere: throttling only shows up in a speed comparison with a control (diagnose: 882 vs 5399 kbit/s).</p>",
+      censor: "the source address of the replies: <code>198.51.100.20</code> goes into the slow class.",
+      packets: [
+        { hit: 1, from: "server", to: "client", type: "encrypted", duration: 3200, parallel: true, layers: [IP, ["TCP", "l4"], ["🔒 data from .20", "secret"]] },
+        { wait: 500 },
+        { hit: 1, from: "server", to: "client", type: "encrypted", duration: 3200, parallel: true, layers: [IP, ["TCP", "l4"], ["🔒 data from .20", "secret"]] },
+        { wait: 500 },
+        { from: "server", to: "client", type: "encrypted", duration: 900, layers: [IP, ["TCP", "l4"], ["🔒 data from .10", "secret"]] },
+      ],
+      metrics: { dns: ok("not touched"), tcp: ok("normal"), tls: ok("verified"),
+                 result: bad("200 OK, slow", "384 KiB: 3.54 s vs 0.58 s") },
+      changed: [["~", "a 1 Mbit/s queue for <code>.20</code>"], ["~", "download: 0.58 s → <b>3.54 s</b>, no error"]] } },
+  { name: "whitelist", rules: ['policy drop', 'tcp dport 443 @ih,0,8 0x16 ct mark set 0x1 accept', 'tcp dport 443 @ih,0,8 != 0x16 drop', 'udp dport 53 accept · tcp dport { 53, 80 } accept'], hits: [0, 2], passes: [1, 3],
+    what: "Allow-list: drop by default; only DNS, HTTP and flows on 443 that start with a TLS handshake byte (0x16) pass.",
+    step: { title: "Case · whitelist: only what's on the list passes", short: "whitelist",
+      text: "<p>Ping isn't on the list: the default policy drops it. Bytes on port 443 that don't start with <code>0x16</code>: dropped; the port number isn't enough. A real TLS handshake: allowed, and the whole connection is marked as proven. DNS is on the list too.</p><p>ping: no reply. SSH: timeout. Plain text on 443: stalls (3003 ms). But TLS to any site works (273 ms).</p>",
+      censor: "the first byte of each flow on 443 (<code>0x16</code> = a TLS handshake), the protocol and the port.",
+      packets: [
+        { hit: 0, from: "client", to: "server", fate: "drop", layers: [IP, ["ICMP echo", "l3"]] },
+        { hit: 2, from: "client", to: "server", fate: "drop", layers: [IP, ["TCP :443", "l4"], ["\"hello, not TLS\"", "l7"]] },
+        { pass: 1, from: "client", to: "server", layers: [IP, ["TCP :443", "l4"], ["0x16 ClientHello", "l7"]] },
+        { pass: 3, from: "client", to: "resolver", layers: [IP, ["UDP 53", "l4"], ["A? ok.lab.test", "l7"]] },
+      ],
+      metrics: { dns: ok("allowed"), tcp: { value: "117 ms", note: ":443 opens (T3)" }, tls: { value: "273 ms", note: "verified (S1)" },
+                 result: bad("ping ✗ · SSH ✗", "non-TLS on 443: stalls 3003 ms") },
+      changed: [["~", "default: accept → <b>drop</b>"], ["-", "ping, SSH, UDP, non-TLS bytes on 443"], ["+", "TLS on 443, DNS, HTTP"]] } },
+];
+
+const ruleList = document.getElementById("rule-list");
+const ruleWhat = document.getElementById("rule-what");
+const ruleTitle = document.getElementById("rule-title");
+
+function escapeHtml(text) { return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+/* Shows the technique's real rule lines; the lines its packets hit are red, the allow lines it uses are green.
+ * Each line has a live counter, like nft's `counter`: it climbs when a packet reaches the censor (scene onPacket). */
+let counters = [];
+function renderRules(technique) {
+  ruleTitle.textContent = `📜 The rule on the censor · ${technique.name}`;
+  counters = technique.rules.map(() => 0);
+  ruleList.innerHTML = technique.rules.map((rule, i) => {
+    const mark = technique.hits.includes(i) ? "hit" : technique.passes.includes(i) ? "pass" : "";
+    return `<li class="${mark}" data-line="${i}"><span class="ctr">0 pkts</span>${escapeHtml(rule)}</li>`;
+  }).join("");
+  ruleWhat.textContent = technique.what;
+}
+function countRule(line) {
+  const item = ruleList.querySelector(`li[data-line="${line}"]`);
+  if (!item) return;
+  counters[line] += 1;
+  item.querySelector(".ctr").textContent = `${counters[line]} pkt${counters[line] === 1 ? "" : "s"}`;
+  item.classList.remove("flash");
+  void item.offsetWidth;                                       // restart the flash
+  item.classList.add("flash");
+}
+/* A packet "meets" the censor once: passing it (hop), dying there (drop), ending there (arrive) or leaving it (start). */
+function onCensorPacket(packet, phase, info) {
+  if (info.node !== "censor") return;
+  const line = packet.hit ?? packet.pass;
+  if (line !== undefined) countRule(line);
+}
+
+const RECAP = { kind: "recap", title: "Recap: one signature per technique", short: "Recap", reset: true, badge: MEASURED,
+  text: "<p>Same client, same censor, same server; one technique at a time. What the client sees is enough to tell them apart:</p><ul><li><b>silence</b> at connect → ip / prefix / port (which neighbours and ports die tells which)</li><li><b>a lie, too fast</b> → dns</li><li><b>silence or a reset after the ClientHello</b> → sni / sni-rst</li><li><b>a refusal faster than a round trip</b> → rst</li><li><b>no error, just slow</b> → throttle</li><li><b>everything dies except TLS</b> → whitelist</li></ul><p>The table below has the exact message for each one; the flowchart after it turns them into tests.</p>",
+  keyIdea: "Always compare with a <b>control</b>: the baseline, a neighbour address, another SNI, a real closed port.",
+  metrics: { dns: "–", tcp: "–", tls: "–", result: "–" },
+  changed: [["+", "nine techniques, nine fingerprints"]] };
+
+PacketLab.createScene(document.getElementById("censor-scene"), {
+  title: "The L42 bench: a client namespace 10.42.0.10, the censor namespace 10.42.0.1 in the middle, and \"abroad\" behind a 40 ms link: the server 198.51.100.10/.20/.21 and the resolver 198.51.100.53",
+  nodes: [
+    { id: "client", kind: "laptop", label: "Client", sub: "10.42.0.10", x: 60, y: 300, compact: { x: 40, y: 330 } },
+    { id: "censor", kind: "censor", label: "Censor", sub: "10.42.0.1", x: 270, y: 230, compact: { x: 190, y: 230 } },
+    { id: "resolver", kind: "resolver", label: "Resolver", sub: "198.51.100.53", x: 480, y: 120, compact: { x: 340, y: 110 } },
+    { id: "server", kind: "server", label: "Server abroad", sub: ".10 · .20 · .21", x: 480, y: 330, compact: { x: 340, y: 370 } },
+  ],
+  links: [["client", "censor"], ["censor", "resolver"], ["censor", "server"]],
+  metrics: [
+    { id: "dns", label: "DNS" },
+    { id: "tcp", label: "Connect" },
+    { id: "tls", label: "TLS" },
+    { id: "result", label: "Result" },
+  ],
+  onPacket: onCensorPacket,
+  onStep: (step, index) => {
+    const technique = TECHNIQUES[index];
+    if (technique) renderRules(technique);
+    else { ruleTitle.textContent = "📜 The rule on the censor"; ruleList.innerHTML = "<li>pick a case on the timeline</li>"; ruleWhat.textContent = ""; }
+  },
+  steps: TECHNIQUES.map((technique) => ({
+    kind: "case", reset: true, badge: MEASURED, highlight: ["censor"], ...technique.step,
+  })).concat([RECAP]),
+});
+
+/* ── ③ Questions ── */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What are the three parts every filtering system needs, from a school firewall to a national gateway?",
+    options: [
+      { text: "A blocklist, a VPN and a firewall",
+        explain: "A blocklist is one kind of classifier input, a VPN isn't part of a censor at all, and \"firewall\" is the whole box, not a part." },
+      { text: "A DNS server, a web server and a certificate authority",
+        explain: "Those are what our lab's <i>server</i> side runs. The liar dnsmasq is one enforcement tool, but not the structure." },
+      { text: "A position on the path that traffic must cross, a classifier that decides what each flow is, and enforcement actions for matches", correct: true,
+        explain: "Right. Without the position it sees nothing (that's why choke points matter); without the classifier it can't tell flows apart; without actions it only watches." },
+      { text: "Deep packet inspection, machine learning and active probing",
+        explain: "Those are advanced classifier techniques some censors add. Our lab censor has none of them and still filters." },
+    ] },
+  { tag: "how",
+    prompt: "Why can the bench's DNS rule be written in plain nft (<code>@th,160,128 0x…</code>) while the SNI rule needs <code>iptables -m string</code>?",
+    options: [
+      { text: "The name in a DNS question starts at a fixed byte (after 8 + 12 header bytes), but the SNI's position in a ClientHello depends on what comes before it; nft matches only fixed offsets, string match searches", correct: true,
+        explain: "Right. Session IDs, cipher lists and other extensions move the SNI around, so a fixed-offset match can't find it reliably. Real DPI parses the ClientHello instead of searching for text." },
+      { text: "nft can't read UDP payloads, only TCP",
+        explain: "It's the other way round here: the nft rule reads a UDP payload. nft reads raw bytes of any protocol at a given offset." },
+      { text: "iptables is faster than nft for TLS",
+        explain: "Speed isn't the reason; iptables-nft even turns the rule into an nft rule that calls the old xtables string module." },
+      { text: "DNS names are encrypted, so a hex value is needed",
+        explain: "Plain DNS isn't encrypted at all; the hex value is just the name in wire format (length bytes + letters)." },
+    ] },
+  { tag: "why",
+    prompt: "TCP's RST flag was defined in RFC 793 (1981). Why can a box in the middle forge one so easily?",
+    options: [
+      { text: "RST packets are encrypted with a key the censor steals",
+        explain: "Nothing in TCP is encrypted or authenticated, RST included." },
+      { text: "Only routers are allowed to send RSTs",
+        explain: "Normally only the two ends send RSTs; routers don't. That's what makes a router-made one a forgery." },
+      { text: "RFC 793 says censors may reset connections",
+        explain: "No RFC says that. Censors abuse a gap in the design, they aren't using a feature meant for them." },
+      { text: "TCP believes any packet with the right addresses, ports and sequence numbers; an on-path box sees all of those, so its RST looks real", correct: true,
+        explain: "Right. RST was designed to end confused connections quickly, never to prove who sent it. That's why detection relies on fingerprints like TTL, IP ID and timing (Weaver et al. 2009)." },
+    ] },
+  { tag: "where",
+    prompt: "Where do the parts of our lab censor show up in normal, non-censorship networking?",
+    options: [
+      { text: "Nowhere: these tools only exist for censorship",
+        explain: "None of them were built for censorship. That's the point of ②." },
+      { text: "nft drop/reject in every Linux firewall, dnsmasq name overrides in home routers and ad blockers, tc htb in ISP speed tiers and office QoS, allow-lists on guest Wi-Fi", correct: true,
+        explain: "Right. A national filter reuses ordinary tools at a choke point. The difference is the position and the list, not the technology." },
+      { text: "Only in data centres, never at home",
+        explain: "Your home router almost certainly runs a Linux packet filter and a dnsmasq-style DNS forwarder." },
+      { text: "Only in VPN software",
+        explain: "VPNs are what people use against filters; the filter tools themselves are general firewall and QoS tools." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your lab censor blocks <code>blocked.lab.test</code> perfectly, and <code>diagnose</code> names every technique correctly. What does that tell you about Iran's real filter?",
+    options: [
+      { text: "That Iran's filter works the same way and can be diagnosed with the same nine rules",
+        explain: "A lab censor is not the national system. Ours is a handful of hand-written rules for one name; the real one is reported to combine many techniques at once, at national scale." },
+      { text: "That Iran uses exactly these nine techniques and nothing else",
+        explain: "The nine are a teaching set. Researchers report more (stateful bans, fingerprinting, active probing), and the mix changes over time." },
+      { text: "Very little: the lab shows what the technique looks like, not how the real system is built; real filters parse protocols, keep state across flows and are tuned by people who watch for this", correct: true,
+        explain: "Right. The lab teaches symptoms and diagnosis. Any claim about the real system needs real, careful measurement and sources (OONI, net4people, papers), labelled as reported." },
+      { text: "That the iptables string match is the same software Iran uses",
+        explain: "Nothing in the lab tells you what vendor or software a national gateway runs." },
+    ] },
+  { tag: "how",
+    prompt: "In the SNI capture, the server replied <code>sack 1 {1449:1563}</code> and the client kept resending <code>seq 1:1449</code>. What happened?",
+    options: [
+      { text: "The 1562-byte ClientHello went out as two segments; the censor dropped the first (containing the SNI), the server got the second and told the client it is still missing bytes 1–1448", correct: true,
+        explain: "Right. SACK (selective acknowledgement) lists the bytes it has. The client retransmits the missing part with exponential backoff, and the censor drops every copy." },
+      { text: "The server rejected the certificate",
+        explain: "No certificate was ever sent: the server never even saw a complete ClientHello." },
+      { text: "The network lost packets randomly",
+        explain: "Random loss wouldn't drop exactly the same segment every time while letting everything else, and the other SNI, through." },
+      { text: "The client sent the ClientHello twice by mistake",
+        explain: "The resends are TCP retransmissions of data that was never acknowledged, which is normal TCP behaviour." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran says: \"<code>curl https://news.example</code> says <i>Connection refused</i>, so the site is just down.\" What would you check before agreeing?",
+    options: [
+      { text: "Nothing: \"refused\" always means the server sent the RST",
+        explain: "That's exactly what a forged RST is designed to make you believe. Our <code>rst</code> technique gave the same message." },
+      { text: "Change DNS servers; it's always DNS",
+        explain: "A DNS lie usually gives a wrong address (like <code>10.10.34.36</code>) and a different error, not a refusal from the right IP. Check <code>curl -v</code>'s <code>IPv4:</code> line first." },
+      { text: "Reinstall curl",
+        explain: "curl reported faithfully what the network sent it." },
+      { text: "Capture the RST with <code>tcpdump -v</code> and compare its TTL and timing with a refusal from a closed port on the same server (and ask a friend abroad to test the site: a control)", correct: true,
+        explain: "Right. In the lab the forged RST came after 19 µs with TTL 64, a real one after 80 ms with TTL 63. TTL alone can mislead, so compare timing too, and get a control measurement from outside." },
+    ] },
+  { tag: "scenario",
+    prompt: "Everything \"works\" for a site: DNS is right, TCP and TLS succeed, no errors. But video won't play. Which test from the lab fits, and what makes it convincing?",
+    options: [
+      { text: "dig against two resolvers",
+        explain: "DNS is already shown to be correct; this doesn't test speed." },
+      { text: "A speed comparison with a control site over the same path, repeated a few times with longer transfers; one short run isn't enough because normal speed varies a lot", correct: true,
+        explain: "Right. Throttling leaves no error message. In the lab: 882 vs 5399 kbit/s. But the baseline itself varied (3849–5497 kbit/s), so only a large, repeatable gap counts." },
+      { text: "<code>openssl s_client</code> with another SNI",
+        explain: "The handshake already succeeds with the real SNI; changing it tests SNI filtering, not speed." },
+      { text: "Ping the site once",
+        explain: "One ping shows latency, not a bandwidth limit on one class of traffic." },
+    ] },
+  { tag: "what",
+    prompt: "In the bench, which single observation separates a <b>protocol allow-list</b> from a plain <b>port block</b>?",
+    options: [
+      { text: "Port 22 times out",
+        explain: "Both techniques make port 22 time out in our lab, so this doesn't separate them." },
+      { text: "The DNS answer is <code>10.10.34.36</code>",
+        explain: "That's DNS injection. Our whitelist lets DNS through untouched." },
+      { text: "Plain text sent to port 443 stalls while real TLS on 443 works, and ping dies too", correct: true,
+        explain: "Right. A port block looks at the port number; an allow-list looks at what's inside (here, whether the first byte is 0x16) and drops everything not on its list, ICMP included." },
+      { text: "TLS handshakes time out",
+        explain: "In both techniques TLS on 443 works. If TLS died, look at IP, prefix or SNI filtering." },
+    ] },
+  { tag: "why",
+    prompt: "Think, then reveal: why do researchers (and our <code>diagnose</code>) always include a <b>control</b> measurement and change only one thing at a time?",
+    hint: "Look at the 2×2 SNI grid (S1–S4). What could you conclude from S1 alone?",
+    reveal: "<p>One failed test has many possible causes: the server is down, the IP is blocked, the name is blocked, the network is slow. Changing one variable at a time (same IP + other name, same name + other IP, same name asked of another resolver) removes the other explanations one by one. S1 alone (\"TLS to .20 with the blocked name times out\") fits both an IP block and an SNI filter; S2 and S3 decide which. A control from outside the censor (D0, or a friend abroad, or OONI's control servers) shows what the answer <i>should</i> be. Without it, you can't tell a lie from the truth. Even then, one run isn't proof: repeat it, because real networks are noisy and real censors change.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

@@ -1,0 +1,1237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The evasion map</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 640px; }
+      .swipe-hint { display: block; }
+    }
+    /* The four categories */
+    .cat-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 12px 0; }
+    .cat-grid .card { margin: 0; border-top: 4px solid var(--c); }
+    .cat-grid .card h3 { margin: 0 0 4px; font-size: 1rem; }
+    .cat-grid .card p { margin: 0; font-size: 14px; }
+    .c-hide { --c: var(--secret); } .c-break { --c: var(--l4); } .c-disguise { --c: var(--l7); } .c-around { --c: var(--l3); }
+
+    /* The interactive map: leaks (rows) x categories (columns) */
+    .map-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    .map-filter button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+    .emap { display: grid; grid-template-columns: minmax(120px, 1fr) repeat(4, minmax(0, 1.2fr)); gap: 6px; margin: 10px 0; }
+    .emap > * { min-width: 0; }
+    .emap .hd { font: 700 13px var(--sans); color: var(--text-dim); padding: 6px 4px; border-bottom: 3px solid var(--c, var(--line)); }
+    .emap .leak { font: 700 13.5px var(--sans); padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--censor) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--censor) 50%, transparent); }
+    .emap .leak small { display: block; font-weight: 400; color: var(--text-dim); font-size: 12px; margin-top: 2px; }
+    .emap button.cell { text-align: left; font: 13px/1.35 var(--sans); padding: 8px; min-height: 44px; border-radius: 8px;
+      border: 1px solid var(--line); background: var(--bg-raised); color: var(--text); cursor: pointer; border-left: 4px solid var(--c); }
+    .emap button.cell.empty { color: var(--text-dim); font-style: italic; border-left-color: var(--line); }
+    .emap button.cell .ll { display: block; font: 700 11.5px var(--mono); color: var(--c); margin-top: 3px; }
+    .emap button.cell[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+    .emap.filtered button.cell:not(.on) { opacity: .28; }
+    .emap .hd-cat { display: none; }
+    @media (max-width: 760px) {
+      .emap { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .emap .hd { display: none; }
+      .emap .leak { grid-column: 1 / -1; margin-top: 8px; }
+      .emap .hd-cat { display: block; font: 700 11px var(--sans); color: var(--c); text-transform: uppercase; letter-spacing: .03em; }
+    }
+    .map-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px 14px; margin: 10px 0; }
+    .map-panel h4 { margin: 0 0 6px; }
+    .map-panel dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 14.5px; }
+    .map-panel dt { font-weight: 700; }
+    .map-panel dd { margin: 0; }
+    @media (max-width: 560px) { .map-panel dl { grid-template-columns: 1fr; } .map-panel dd { margin-bottom: 6px; } }
+
+    /* Tables that stack on phones */
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .tbl details summary { cursor: pointer; color: var(--accent); }
+    .sim-explain { margin-top: 10px; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .research ol li { margin: 4px 0; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L46 · Ch 12 · The evasion map · ~50 min (30 reading + 20 hands-on)</span>
+  <h1>The evasion map</h1>
+  <p class="lede">Every block you met in <a href="03-censor-toolbox.html">L41</a> and built in <a href="L42-build-a-censor.html">L42</a> works because
+    the censor can <b>read</b> something: a name, an address, a port, the way a handshake is built, the shape of the traffic, or how a server
+    answers a stranger. Every way through does one of four things to that thing: <b>hide it</b>, <b>break the parser</b> that reads it,
+    <b>disguise it</b>, or <b>go around</b> the place that reads it. This lesson is the map of chapter 12 and 13: which leak, which category of
+    fix, which later lesson goes deep. The question we keep asking: <b>which leak does this block use, which category of fix applies, and what
+    will the censor do next?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> the seven leaks a censor reads (DNS name, IP, port, SNI, fingerprint, protocol shape, behaviour under probing)</li>
+        <li><b>sort</b> any circumvention idea into one of four categories: hide, break the parser, disguise, go around</li>
+        <li><b>predict</b> the censor's next move for each category, and explain why no technique is permanent</li>
+        <li><b>tell</b> the history of the arms race (Tor's pluggable transports, Shadowsocks, domain fronting, ESNI/ECH, REALITY) with its sources</li>
+        <li><b>identify</b>, on the L42 bench, which leak each censor technique reads, using captures and <code>diagnose</code></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li>the map, a toy DPI and two animations on this page</li>
+        <li><code>labs/bench/censor.sh</code> from L42 (read-only: we only switch its techniques on and off and observe)</li>
+        <li><code>tcpdump</code> 4.99 inside the bench's client namespace, <code>dig</code>, <code>openssl s_client</code> 3.5, <code>ncat</code></li>
+        <li>a browser for reading GFW Report, net4people and OONI Explorer</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L42-build-a-censor.html">L42 Build your own censor</a> (the bench and its nine techniques)</li>
+        <li><a href="05-hands-on.html">L43 Diagnose a block</a> (one change at a time, against a control)</li>
+        <li>helpful: <a href="06-fingerprints.html">L44 Fingerprints</a>, <a href="L23-tls-certificates.html">L23 TLS</a>, <a href="L22-dns.html">L22 DNS</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">seven leaks, four categories, one map</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Leak</b>: anything on the wire the censor can read and use to decide. Here: the DNS name, the IP address, the port, the SNI, the
+    fingerprint, the protocol shape and the behaviour under probing.
+    <b>Circumvention</b> (or evasion): getting your traffic through a censor that wants to stop it.
+    <b>Parser</b>: the code inside the censor that reads bytes and pulls out a field (for example, finds the SNI inside a ClientHello).
+    <b>Fingerprint</b>: the way a program builds its handshake (which ciphers, extensions and order), which identifies the program even when the
+    content is encrypted (L44).
+    <b>Protocol shape</b>: the first bytes, packet sizes, timing and randomness of a connection, which say what kind of protocol it is.
+    <b>Active probing</b>: the censor connects to a suspicious server itself, pretending to be a user, to see what it really is.
+    <b>Tunnel</b>: a connection that carries another whole connection inside it (L51).
+    <b>Pluggable transport</b>: Tor's name for a swappable "outer layer" that changes how Tor traffic looks on the wire.
+    <b>CDN</b> (content delivery network): a company whose shared servers front millions of websites (L25, L50).
+    <b>Collateral damage</b>: the innocent traffic a censor also breaks when it blocks something big.
+    <b>Arms race</b> (cat and mouse): every new trick gets a new block, which gets a new trick.
+  </div>
+
+  <h3 id="leaks">1 · Where the seven leaks are in one connection</h3>
+  <p>Follow one visit to a website from left to right. Each stage puts something on the wire that a censor can read. That's all a censor
+    has: it never sees your intentions, only these fields. If a block exists, it reads at least one of them.</p>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 250" role="img" aria-label="A timeline of one connection. Stage 1, the DNS question, leaks the name. Stage 2, the TCP SYN, leaks the IP address and the port. Stage 3, the TLS ClientHello, leaks the SNI and the fingerprint. Stage 4, the encrypted data, leaks the protocol shape: first bytes, sizes, timing, randomness. Stage 5, later, the censor's own probe to the server leaks how the server behaves to a stranger.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <line x1="20" y1="70" x2="740" y2="70" stroke="#9aa7b4" stroke-dasharray="6 5"/>
+        <text x="20" y="22" fill="#9aa7b4">time →</text>
+        <rect x="20" y="40" width="120" height="60" rx="8" fill="#2b1d0e" stroke="#f0883e"/>
+        <text x="80" y="62" text-anchor="middle" font-weight="700">1 · DNS question</text>
+        <text x="80" y="82" text-anchor="middle" font-size="11">"A? blocked.lab.test"</text>
+        <rect x="160" y="40" width="120" height="60" rx="8" fill="#0d1d33" stroke="#58a6ff"/>
+        <text x="220" y="62" text-anchor="middle" font-weight="700">2 · TCP SYN</text>
+        <text x="220" y="82" text-anchor="middle" font-size="11">IP header + port</text>
+        <rect x="300" y="40" width="140" height="60" rx="8" fill="#2b1d0e" stroke="#f0883e"/>
+        <text x="370" y="62" text-anchor="middle" font-weight="700">3 · ClientHello</text>
+        <text x="370" y="82" text-anchor="middle" font-size="11">SNI + how it's built</text>
+        <rect x="460" y="40" width="130" height="60" rx="8" fill="#1b2129" stroke="#8b949e"/>
+        <text x="525" y="62" text-anchor="middle" font-weight="700">4 · 🔒 data</text>
+        <text x="525" y="82" text-anchor="middle" font-size="11">sizes, timing, bytes</text>
+        <rect x="610" y="40" width="130" height="60" rx="8" fill="#2a1214" stroke="#f85149"/>
+        <text x="675" y="62" text-anchor="middle" font-weight="700">5 · censor probes</text>
+        <text x="675" y="82" text-anchor="middle" font-size="11">"who are you?"</text>
+        <g fill="#f85149" font-weight="700" font-size="12">
+          <text x="80" y="130" text-anchor="middle">① DNS name</text>
+          <text x="220" y="130" text-anchor="middle">② IP address</text>
+          <text x="220" y="148" text-anchor="middle">③ port</text>
+          <text x="370" y="130" text-anchor="middle">④ SNI</text>
+          <text x="370" y="148" text-anchor="middle">⑤ fingerprint</text>
+          <text x="525" y="130" text-anchor="middle">⑥ protocol shape</text>
+          <text x="675" y="130" text-anchor="middle">⑦ behaviour</text>
+          <text x="675" y="148" text-anchor="middle">under probing</text>
+        </g>
+        <g font-size="11" fill="#9aa7b4">
+          <text x="80" y="176" text-anchor="middle">L22 · L49</text>
+          <text x="220" y="176" text-anchor="middle">L10 · L50 · L51</text>
+          <text x="370" y="176" text-anchor="middle">L23 · L44 · L47 · L49</text>
+          <text x="525" y="176" text-anchor="middle">L48 · L52 · L53</text>
+          <text x="675" y="176" text-anchor="middle">L53</text>
+        </g>
+        <text x="380" y="222" text-anchor="middle" fill="#e3b341">Stages 1–3 are readable by anyone on the path. Stage 4 is encrypted, but its shape is not.</text>
+        <text x="380" y="240" text-anchor="middle" fill="#e3b341">Stage 5 isn't your traffic at all: the censor makes it.</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The seven leaks, in the order they appear. The grey line under each one names the lessons where it's taught in depth.</figcaption>
+  </figure>
+  <div class="censor-view" id="leaks-censor-view">
+    a name in stage 1, an address and a port in every packet of stage 2, a name and a "handwriting" in stage 3, the sizes and timing of locked
+    boxes in stage 4, and in stage 5 whatever your server says to a stranger who knocks.
+  </div>
+
+  <h3 id="categories">2 · The four categories of fix</h3>
+  <div class="cat-grid">
+    <div class="card c-hide"><h3>🙈 Hide it</h3><p>Encrypt the field so there's nothing left to read. <span class="muted">DoH, ECH, any tunnel.</span></p></div>
+    <div class="card c-break"><h3>✂️ Break the parser</h3><p>Keep the field, but deliver it in a form that's legal for the server and confusing for a lazy censor. <span class="muted">Splitting, unusual-but-valid packets.</span></p></div>
+    <div class="card c-disguise"><h3>🎭 Disguise it</h3><p>Make the field say something <i>allowed</i>, or make the whole connection look like an allowed protocol. <span class="muted">TLS tunnels, borrowed handshakes, mimicry.</span></p></div>
+    <div class="card c-around"><h3>🧭 Go around</h3><p>Send traffic through a place the censor allows and can't afford to block. <span class="muted">CDNs, relays, a different path.</span></p></div>
+  </div>
+  <p>The categories are about <b>what you do to the leak</b>, not about a tool. One tool often uses several: a modern proxy <i>hides</i> the real
+    destination inside a tunnel, <i>disguises</i> the tunnel as HTTPS, and may <i>go around</i> IP blocks through a CDN.</p>
+
+  <h3 id="map">3 · The map: leak × category</h3>
+  <p>Click any cell. The panel says what the idea changes, what the censor sees afterwards, the censor's likely next step, and which lesson goes
+    deep. Use the buttons to light up one category. Grey cells are honest gaps: not every category works on every leak.</p>
+  <div class="map-filter" role="group" aria-label="Highlight one category">
+    <button type="button" data-cat="" aria-pressed="true">all</button>
+    <button type="button" data-cat="hide" aria-pressed="false">🙈 hide</button>
+    <button type="button" data-cat="break" aria-pressed="false">✂️ break the parser</button>
+    <button type="button" data-cat="disguise" aria-pressed="false">🎭 disguise</button>
+    <button type="button" data-cat="around" aria-pressed="false">🧭 go around</button>
+  </div>
+  <div class="emap" id="evasion-map" aria-label="Evasion map: seven leaks by four categories"></div>
+  <div class="map-panel" id="map-panel" aria-live="polite"><h4>Pick a cell</h4><p class="muted">Start with ④ SNI × ✂️ break the parser: it's the one the toy DPI below lets you try.</p></div>
+
+  <h3 id="toy-dpi">4 · ✂️ Break the parser: beat a toy DPI in your browser</h3>
+  <p>One cell of the map, up close. This is the same logic as <code>labs/03_toy_dpi.py</code> (which uses real sockets). Pick how smart the censor is
+    and how the ClientHello is delivered. Try to get <span class="verdict pass" style="font-size:13px;padding:2px 8px">PASS</span> against every censor
+    level. You'll find that the smartest one can't be beaten this way, and the reason why is the point of this whole lesson. The real bytes and
+    tools come in <a href="07-crafting-packets.html">L47</a>.</p>
+  <div class="card">
+    <div class="sim-controls">
+      <div><label for="sim-host">Hostname (SNI)</label><input type="text" id="sim-host" value="www.youtube.com"></div>
+      <div><label for="sim-brain">Censor brain</label>
+        <select id="sim-brain">
+          <option value="naive">1 · naive: search each TCP packet alone</option>
+          <option value="tcp">2 · reassembles TCP, parses first TLS record</option>
+          <option value="full">3 · reassembles TCP + TLS records</option>
+        </select></div>
+      <div><label for="sim-split">How the ClientHello travels</label>
+        <select id="sim-split">
+          <option value="none">whole: 1 record in 1 packet</option>
+          <option value="tcp">TCP split: 2 packets, cut inside hostname</option>
+          <option value="tls">TLS record split: 2 records, 1 packet</option>
+          <option value="both">both: 2 records in 2 packets</option>
+        </select></div>
+    </div>
+    <div class="segments" id="sim-segments"></div>
+    <div id="sim-verdict"></div>
+    <p class="sim-explain" id="sim-explain"></p>
+    <div class="censor-view" id="sim-censor-view"></div>
+  </div>
+  <div class="callout why">
+    <strong>Why splitting works at all, and why it can't last</strong>
+    TCP is a <i>byte stream</i>: the server's OS glues packets back together, and TLS glues records back together, so splitting is <b>legal</b>
+    and the server never notices. A censor that wants the same view must keep memory for <i>every</i> connection it watches, which is
+    expensive at national scale, so some cut that corner. That corner is the whole trick. Once the censor pays for reassembly (level 3),
+    splitting stops working and you need a different category. A related family sends extra packets the censor sees but the server ignores;
+    it's the same idea (exploit a parser shortcut) and has the same weakness. Research tools such as Geneva (② below) search for these
+    shortcuts automatically.
+  </div>
+
+  <h3 id="tunnel">5 · 🙈 + 🎭 Hide and disguise: a packet inside a packet</h3>
+  <p>Encapsulation (L03) used one more time. A tunnel takes your <i>whole</i> connection and makes it the encrypted <b>payload</b> of a different
+    connection, to a server abroad that you control. The real destination is now hidden. What's left for the censor is the <i>outer</i> connection,
+    and it has all seven leaks of its own.</p>
+  <p>Step through it: first without a tunnel, then wrapped. The three <b>cases</b> at the end are rows of the table below: same tunnel idea,
+    different outer connection, and what the censor sees on each.</p>
+  <div id="tunnel-scene"></div>
+  <p>So the whole game moves to one question: <b>how boring does the outer connection look?</b> That's what tunnel and proxy designs compete on.
+    Here is the map applied to them (the details are in L51–L53):</p>
+  <table class="tbl">
+    <thead><tr><th>Design family</th><th>Main category</th><th>What the censor sees</th><th>Known weak spot</th><th>Deep dive</th></tr></thead>
+    <tbody>
+      <tr><td>Classic VPNs (OpenVPN, WireGuard, IPsec)</td><td data-h="Category">🙈 hide</td><td data-h="Sees">content hidden, but a clear VPN handshake</td><td data-h="Weak spot">built for security, not stealth: the handshake is a fingerprint</td><td data-h="Deep dive">L52</td></tr>
+      <tr><td>Obfuscated WireGuard (AmneziaWG)</td><td data-h="Category">🙈 + ✂️</td><td data-h="Sees">WireGuard with junk packets and changed headers</td><td data-h="Weak spot">still UDP; UDP is reported to be throttled or blocked in Iran at times</td><td data-h="Deep dive">L52</td></tr>
+      <tr><td>"Look like nothing" (Shadowsocks, obfs4)</td><td data-h="Category">🙈 shape</td><td data-h="Sees">random-looking bytes from the first packet</td><td data-h="Weak spot">randomness is itself a shape (2021 heuristics, ②); active probing</td><td data-h="Deep dive">L53</td></tr>
+      <tr><td>TLS tunnels (Trojan, VLESS + TLS)</td><td data-h="Category">🎭 disguise</td><td data-h="Sees">normal-looking HTTPS to your own domain</td><td data-h="Weak spot">your domain and IP are new and unknown; fingerprint; TLS inside TLS</td><td data-h="Deep dive">L53</td></tr>
+      <tr><td>Borrowed handshake (REALITY)</td><td data-h="Category">🎭 disguise</td><td data-h="Sees">a TLS handshake that looks like a big real site's</td><td data-h="Weak spot">IP reputation: why is that site's name on a small VPS address?</td><td data-h="Deep dive">L53</td></tr>
+      <tr><td>Through a CDN (e.g. HTTP-based transports)</td><td data-h="Category">🧭 go around</td><td data-h="Sees">ordinary HTTPS to a CDN shared by millions</td><td data-h="Weak spot">CDN-wide throttling; the CDN's own rules</td><td data-h="Deep dive">L50</td></tr>
+      <tr><td>QUIC-based (Hysteria2, TUIC)</td><td data-h="Category">🎭 disguise</td><td data-h="Sees">QUIC on UDP</td><td data-h="Weak spot">UDP blocked or throttled (reported in Iran); QUIC Initials can be decrypted by anyone</td><td data-h="Deep dive">L48</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="reality">6 · 🎭 Disguise vs ⑦ probing: watch a borrowed identity answer a prober</h3>
+  <p>The last leak isn't in your traffic at all: the censor connects to your server itself and asks "who are you?". A design that answers strangers
+    like a real website passes this test. REALITY (Xray, 2023) goes further: the server <i>borrows the identity</i> of a real site. A secret,
+    hidden in random-looking ClientHello fields, tells your server "this is my user". Anyone without the secret, including the prober, is passed
+    through to the real site.</p>
+  <div id="reality-scene"></div>
+
+  <h3 id="next-move">7 · Every fix has a next move</h3>
+  <p>Read any column of the map and you'll see the same pattern: the censor's answer to each category is predictable.</p>
+  <table class="tbl">
+    <thead><tr><th>Category</th><th>What it costs the censor</th><th>The censor's usual next step</th></tr></thead>
+    <tbody>
+      <tr><td>🙈 hide</td><td data-h="Cost">it can't read the field any more</td><td data-h="Next step">block the hiding itself (ESNI in China 2020, ECH in Russia 2024, both reported) or the servers that offer it</td></tr>
+      <tr><td>✂️ break the parser</td><td data-h="Cost">it must keep more state per connection</td><td data-h="Next step">fix the parser: reassemble, check checksums, track every flow (level 3 in the toy DPI)</td></tr>
+      <tr><td>🎭 disguise</td><td data-h="Cost">it can't block by protocol without hitting real users</td><td data-h="Next step">look for imperfect copies: fingerprints, TLS inside TLS, sizes and timing, active probes</td></tr>
+      <tr><td>🧭 go around</td><td data-h="Cost">blocking the path means huge collateral damage</td><td data-h="Next step">throttle the big path, pressure the provider, or accept collateral damage (all have happened)</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="hook">🧠 Memory hook: the guard who reads envelopes</h3>
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 One guard, seven things on the envelope, four ways past</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 230" role="img" aria-label="A guard at a gate reads an envelope. The envelope shows seven things: the destination name, the street address, the door, the name on the inner letter, the handwriting, the weight and shape, and what happens when the guard knocks on the sender's door. Four ways past are drawn around it: a sealed envelope (hide), an address torn in two pieces (break), a costume that looks like the mail truck (disguise), and a detour through a road too big to close (go around). A sign says every costume has a seam.">
+        <rect x="0" y="0" width="420" height="230" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11" fill="#e6edf3">
+          <rect x="150" y="60" width="120" height="80" rx="8" fill="#2a1214" stroke="#f85149" stroke-width="2"/>
+          <text x="210" y="82" text-anchor="middle" font-weight="700">🛂 guard</text>
+          <text x="210" y="100" text-anchor="middle" font-size="10.5">reads 7 things</text>
+          <text x="210" y="116" text-anchor="middle" font-size="10.5">on every envelope</text>
+          <text x="12" y="24" font-weight="700" fill="#8b949e">🙈 sealed inside</text><text x="12" y="40" font-size="10">another envelope</text>
+          <text x="300" y="24" font-weight="700" fill="#3fb950">✂️ address torn</text><text x="300" y="40" font-size="10">in two pieces</text>
+          <text x="12" y="180" font-weight="700" fill="#f0883e">🎭 dressed as</text><text x="12" y="196" font-size="10">the mail truck</text>
+          <text x="300" y="180" font-weight="700" fill="#58a6ff">🧭 detour via</text><text x="300" y="196" font-size="10">the motorway</text>
+          <text x="210" y="168" text-anchor="middle" fill="#e3b341">"every costume has a seam"</text>
+          <text x="210" y="218" text-anchor="middle" fill="#9aa7b4" font-size="10">and the guard learns a little every day</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>The guard</b> reads seven things: <i>name, street, door, inner name, handwriting, weight, and the answer when he knocks</i> (DNS, IP, port, SNI, fingerprint, shape, probing)</li>
+        <li><b>Sealed inside another envelope</b> = 🙈 hide: nothing to read (but he sees a sealed envelope)</li>
+        <li><b>Address torn in two</b> = ✂️ break the parser: works until he learns to tape pieces together</li>
+        <li><b>Dressed as the mail truck</b> = 🎭 disguise: works until he spots the seam</li>
+        <li><b>Detour via the motorway</b> = 🧭 go around: he can close it, but the whole town notices</li>
+        <li><b>"Every costume has a seam"</b>: no trick is permanent, so always ask what he'll do next</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">fifteen years of cat and mouse, from the papers that documented it</span></h2>
+  <p>The four categories weren't designed on a whiteboard. Each one became popular because the previous one was blocked, and each block was
+    measured and published by researchers. That record is why you can trust the map: every arrow on it happened, and someone wrote down how.</p>
+  <ul class="timeline">
+    <li class="censor">2011 Tor bridges found in minutes (China)</li>
+    <li class="l7">2012 Shadowsocks</li>
+    <li class="censor">2012 GFW active probing of Tor (FOCI)</li>
+    <li class="secret">2013 "The Parrot is Dead" (IEEE S&amp;P)</li>
+    <li class="secret">2014–15 meek, obfs4 in Tor Browser</li>
+    <li class="l3">2015 domain fronting (PETS)</li>
+    <li class="censor">2018 Google and Amazon end fronting</li>
+    <li class="l4">2019 Geneva (CCS)</li>
+    <li class="censor">2020 China blocks ESNI (reported) · Iran's protocol filter (FOCI)</li>
+    <li class="censor">2021 GFW blocks "fully encrypted" traffic</li>
+    <li class="l7">2023 REALITY</li>
+    <li class="censor">2024 TLS-in-TLS detection (USENIX) · Russia blocks ECH (reported)</li>
+  </ul>
+
+  <div class="card origin secret" id="why-tor">
+    <h3>📖 Tor's bridges and pluggable transports <span class="year">2011 → 2015</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Tor's relays are public, so blocking them is just an IP list (leak ②). Tor added unlisted "bridges", but in China they
+        stopped working within minutes: on 4 October 2011 a user reported this on Tor's bug tracker. Winter and Lindskog (FOCI 2012) found why:
+        the GFW recognised Tor's TLS handshake (leak ⑤/⑥), then <b>actively probed</b> the server by trying to build a Tor circuit to it (leak ⑦).</dd>
+      <dt>🔧 Fix</dt><dd>Make the outer layer swappable: <b>pluggable transports</b>. obfs2 and obfs3 made Tor look like random bytes (🙈 shape);
+        ScrambleSuit and then obfs4 added a secret so the bridge stays silent to probers (⑦). meek used domain fronting (🧭). meek and ScrambleSuit
+        shipped in Tor Browser 4.0 (October 2014), obfs4 in 4.5 (April 2015).</dd>
+      <dt>🌍 Used today</dt><dd>obfs4, meek, Snowflake and WebTunnel bridges in Tor Browser; the idea of a separate, swappable "transport layer" is in
+        almost every proxy tool since.</dd>
+      <dt>🚫 NOT for</dt><dd>No transport is permanent. obfs2 was deprecated because censors learned to identify it, and obfs4's "look like nothing"
+        design is named among the protocols hit by China's 2021 fully-encrypted-traffic detection (Wu et al. 2023, below). A transport hides Tor,
+        not the fact that something unusual is happening.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.usenix.org/conference/foci12/workshop-program/presentation/Winter">Winter &amp; Lindskog, "How the Great Firewall of China is Blocking Tor", FOCI 2012</a> ·
+      <a href="https://lists.torproject.org/pipermail/tor-dev/2018-October/013524.html">tor-dev: the timeline of pluggable transports (2018)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-shadowsocks">
+    <h3>📖 Shadowsocks and "look like nothing" <span class="year">2012 → 2021</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>VPNs and Tor have clear handshakes (leak ⑤/⑥). Chinese users needed something with <i>no</i> recognisable header at all.</dd>
+      <dt>🔧 Fix</dt><dd>Shadowsocks, first published on GitHub in 2012 by a developer called clowwindy: a small proxy whose traffic is encrypted from
+        the first byte, so there's no plain-text header to match (🙈 shape). In August 2015 clowwindy announced that police had told them to stop,
+        and deleted the code; mirrors and forks kept it alive.</dd>
+      <dt>🌍 Used today</dt><dd>Shadowsocks servers and clients everywhere; its "fully encrypted" design inspired VMess and others; current versions use
+        authenticated (AEAD) encryption so a server can ignore strangers.</dd>
+      <dt>🚫 NOT for</dt><dd>Random-looking isn't invisible. GFW Report's IMC 2020 paper showed the GFW flagged Shadowsocks by the <b>lengths</b> of first
+        packets and then sent tens of thousands of active probes (⑦). From November 2021 the GFW blocked "fully encrypted" traffic in real time using
+        crude heuristics on randomness and printable characters (Wu et al., USENIX Security 2023). "Looking like nothing" is itself a shape.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://gfw.report/publications/imc20/en">Alice et al., "How China Detects and Blocks Shadowsocks", IMC 2020</a> ·
+      <a href="https://www.usenix.org/conference/usenixsecurity23/presentation/wu-mingshi">Wu et al., "How the Great Firewall of China Detects and Blocks Fully Encrypted Traffic", USENIX Security 2023</a> ·
+      <a href="https://en.greatfire.org/blog/2015/aug/chinese-developers-forced-delete-softwares-police">GreatFire, August 2015</a> ·
+      <a href="https://en.wikipedia.org/wiki/Shadowsocks">Wikipedia: Shadowsocks</a></p>
+  </div>
+
+  <div class="card origin secret" id="why-parrot">
+    <h3>📖 Mimicry, and why "the parrot is dead" <span class="year">2013 → 2024</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>If random bytes stand out, look like something allowed instead (🎭). Early tools imitated Skype or HTTP.</dd>
+      <dt>🔧 Fix</dt><dd>Houmansadr, Brubaker and Shmatikov (IEEE S&amp;P 2013) tested those imitators and found even a weak censor could tell them apart,
+        because copying a protocol's <i>look</i> without its full behaviour leaves gaps. Their lesson changed the field: don't imitate a protocol,
+        <b>run</b> it. Later designs carry traffic inside real TLS (Trojan, VLESS) or reuse a real site's handshake (REALITY, Xray-core 1.8.0, March 2023).</dd>
+      <dt>🌍 Used today</dt><dd>TLS-based proxies on port 443, browser-fingerprint libraries (uTLS), REALITY; <a href="L53-proxy-protocols.html">L53</a> builds them in namespaces.</dd>
+      <dt>🚫 NOT for</dt><dd>Running a real protocol still leaves seams. Xue et al. (USENIX Security 2024) detected many proxies by spotting a TLS
+        handshake <i>inside</i> another encrypted connection (the sizes and round trips of the inner handshake), tested at an ISP with over a million
+        users. Every disguise has a fingerprint; the question is only how expensive it is to find.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://dedis.cs.yale.edu/dissent/papers/parrot-abs">Houmansadr et al., "The Parrot is Dead", IEEE S&amp;P 2013</a> ·
+      <a href="https://www.usenix.org/conference/usenixsecurity24/presentation/xue">Xue et al., "Fingerprinting Obfuscated Proxy Traffic with Encapsulated TLS Handshakes", USENIX Security 2024</a> ·
+      <a href="https://xtls.github.io/en/about/news.html">Xray-core release history (v1.8.0, REALITY)</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-fronting">
+    <h3>📖 Domain fronting: hiding behind giants <span class="year">2015 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Any server you control has an IP and a name the censor can block (leaks ②, ④).</dd>
+      <dt>🔧 Fix</dt><dd>Fifield et al. (PETS 2015): on a big CDN, put an allowed name in the DNS question and SNI (outside), and the real destination in the
+        HTTP Host header (inside, encrypted). Blocking you means blocking the whole CDN, with enormous collateral damage (🧭 go around). Tor's meek,
+        Lantern and Psiphon used it.</dd>
+      <dt>🌍 Used today</dt><dd>The idea lives on in CDN-based transports: your traffic enters a CDN that millions of ordinary sites share (L50).</dd>
+      <dt>🚫 NOT for</dt><dd>It depends on the provider's goodwill, not on cryptography. In 2018 Google App Engine and then Amazon stopped allowing it; Signal
+        published Amazon's warning letter on 1 May 2018. "Going around" moves the decision from the censor to the company you go through.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.petsymposium.org/popets/2015/popets-2015-0009.php">Fifield et al., "Blocking-resistant communication through domain fronting", PoPETs 2015(2)</a> ·
+      <a href="https://signal.org/blog/looking-back-on-the-front/">Signal, "A letter from Amazon", 2018</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-geneva">
+    <h3>📖 Packet tricks, found by machine <span class="year">2019 → 2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Break-the-parser tricks were found by hand, one censor at a time, and broke whenever the censor patched its parser.</dd>
+      <dt>🔧 Fix</dt><dd>Geneva (Bock et al., ACM CCS 2019): a genetic algorithm that builds packet strategies from four primitives (drop, tamper with headers, duplicate,
+        fragment) and keeps what gets through; it found strategies against real censors in China, India and Kazakhstan automatically. The same team used it on Iran's protocol filter (FOCI 2020).</dd>
+      <dt>🌍 Used today</dt><dd>Desync tools (L47) and research that maps how a censor's parser behaves; it's also how researchers <i>measure</i> parser weaknesses.</dd>
+      <dt>🚫 NOT for</dt><dd>A parser bug is the censor's to fix. Each discovered strategy is a bug report the censor can read too; strategies that need
+        a lazy parser stop working once the censor pays for full reassembly (toy DPI level 3).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://geneva.cs.umd.edu/papers/geneva_ccs19.pdf">Bock et al., "Geneva: Evolving Censorship Evasion Strategies", CCS 2019</a> ·
+      <a href="https://www.usenix.org/conference/foci20/presentation/bock">Bock et al., "Detecting and Evading Censorship-in-Depth: A Case Study of Iran's Protocol Whitelister", FOCI 2020</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-ech">
+    <h3>📖 Encrypting the names: ESNI → ECH <span class="year">2018 → 2024</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>HTTPS hides the page but sends the site's name in the clear twice: in DNS (①) and in the SNI (④).</dd>
+      <dt>🔧 Fix</dt><dd>DoH/DoT encrypt the DNS question; Encrypted SNI (ESNI) and then Encrypted Client Hello (ECH) encrypt the name inside the
+        handshake, showing only a shared outer name such as the CDN's (🙈 hide). Cloudflare turned ECH on by default for its customers in October 2024. L49.</dd>
+      <dt>🌍 Used today</dt><dd>Browsers' DoH settings, Cloudflare-hosted sites with ECH, Firefox and Chrome ECH support.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding a field makes the hiding visible. On 29–30 July 2020 China began blocking TLS connections carrying the ESNI extension
+        (reported by iYouPort, the University of Maryland and GFW Report). In November 2024 Russia's regulator was reported to block Cloudflare's
+        ECH. ECH also doesn't hide the IP (②), and only works where the server supports it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://geneva.cs.umd.edu/posts/china-censors-esni/esni/">Bock, iYouPort, Merino, Fifield, Houmansadr, Levin: "China is now blocking all encrypted SNI (ESNI) traffic", 2020</a> ·
+      <a href="https://therecord.media/russia-blocks-thousands-of-websites-that-use-cloudflare-service">The Record: Russia blocks sites using Cloudflare's ECH, November 2024</a></p>
+  </div>
+
+  <h3 id="iran">🇮🇷 What has been reported about Iran</h3>
+  <p>All <b>reported</b>, not measured on this machine:</p>
+  <ul>
+    <li>In 2020 Iran was measured running a <b>protocol filter</b> on ports 53, 80 and 443 that let only traffic shaped like DNS, HTTP or TLS through (leak ⑥);
+      Bock et al. reverse-engineered it and found packet strategies that defeated it (FOCI 2020). Any real TLS tunnel passes that particular check.
+      The bench's <code>whitelist</code> technique is a small version of it.</li>
+    <li>DNS answers pointing to <code>10.10.34.36</code> for blocked names (leak ①), seen on a real home line in Iran in L24 and L41.</li>
+    <li>Community reports (net4people, Persian channels) describe UDP being throttled or cut at times, and new server IPs being blocked quickly. These
+      change week to week: treat any specific claim as dated, and check it yourself (L45).</li>
+  </ul>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions: which leak, which category, what next?</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">fill in the map yourself from the censor's side</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs inside <b>your own</b> network namespaces with the L42 bench: client, censor and "abroad" all live on your laptop, on documentation
+    addresses (<code>10.42.0.0/24</code>, <code>198.51.100.0/24</code>). Nothing touches a real network or a real censor. This part is <b>observational</b>:
+    you switch on a censor technique, watch which field it reads, and write that field into the map. It contains no bypass configurations; those
+    belong to the deep-dive lessons, and from inside Iran any real-network test should stay small and quiet (L45).
+    All output below was captured on this machine on 2026-11-16 (Fedora, kernel 7.3, tcpdump 4.99.6, OpenSSL 3.5.9). The bench script is used as it is; nothing in it is edited.
+  </div>
+
+  <h3 id="perms">🔑 Permissions</h3>
+  <p>Same as <a href="L42-build-a-censor.html#perms">L42</a>: no sudo. The bench uses <code>unshare -rnm</code>, so you're "root" only inside your own namespaces.
+    The two SNI techniques need the <code>xt_string</code> kernel module already loaded (<code>lsmod | grep xt_string</code>); if it isn't, either run
+    <code>sudo modprobe xt_string ts_bm</code> once, or skip <code>sni</code> and <code>sni-rst</code> (Plan B). Your <code>/etc/resolv.conf</code> and
+    <code>/etc/hosts</code> are never touched; their SHA-256 sums were checked before and after:</p>
+  <div class="term">
+    <pre class="cmd">sha256sum -c ~/pl-hosts-before.sha    # made with: sha256sum /etc/resolv.conf /etc/hosts &gt; ~/pl-hosts-before.sha</pre>
+    <pre class="out">/etc/resolv.conf: OK
+/etc/hosts: OK</pre>
+  </div>
+
+  <h3 id="tool-up">🛠 Tool tour 1 · bring the bench up and take a baseline</h3>
+  <div class="term">
+    <pre class="cmd">export BENCH_STATE_DIR=$HOME/.cache/pl-censor-l46
+cd ~/Desktop/learning/learning/packet-lab/labs/bench
+./censor.sh up
+./censor.sh diagnose</pre>
+    <pre class="out">## diagnosis from the client (every row is one real tool run; timeout 3 s)
+D0   control: dig @198.51.100.53 blocked.lab.test from outside 198.51.100.20
+D1   dig @198.51.100.53 blocked.lab.test                  198.51.100.20 in 79 ms
+D2   dig @198.51.100.21 blocked.lab.test (no DNS server there) no answer (timed out)
+D3   dig @198.51.100.53 ok.lab.test                       198.51.100.10 in 80 ms
+T1   TCP 198.51.100.20:443 (blocked site's IP)            open in 107 ms
+T2   TCP 198.51.100.21:443 (same /28)                     open in 96 ms
+T3   TCP 198.51.100.10:443 (control site)                 open in 110 ms
+T4   TCP 198.51.100.10:22 (SSH-like)                      open in 98 ms
+T5   TCP 198.51.100.10:444 (closed port: a REAL refusal)  refused in 94 ms (RST ttl=63)
+U1   UDP 198.51.100.10:51820 echo                         echo came back
+P1   ping 198.51.100.10                                   reply time=80.1 ms
+S1   TLS 198.51.100.20 SNI=blocked.lab.test               verified in 261 ms
+S2   TLS 198.51.100.20 SNI=ok.lab.test (same IP, other name) verified in 270 ms
+S3   TLS 198.51.100.10 SNI=blocked.lab.test (other IP, same name) verified in 263 ms
+S4   TLS 198.51.100.10 SNI=ok.lab.test                    verified in 278 ms
+R1   plain text to 198.51.100.10:443 (not TLS)            closed by the server in 178 ms
+B1   download 384 KiB from blocked.lab.test               4770 kbit/s
+B2   download 384 KiB from ok.lab.test                    5481 kbit/s
+## verdict
+  ✔ nothing: every probe matches an uncensored path</pre>
+  </div>
+  <p class="muted">The <code>up</code> output (about 25 lines of namespace and server setup) is left out; L42 tool tour 1 explains it.</p>
+  <table class="parts">
+    <tr><td><code>BENCH_STATE_DIR=…</code></td><td>where the bench keeps its PID files; a folder of your own, so it never collides with another bench</td></tr>
+    <tr><td><code>up</code></td><td>build client, censor and server namespaces with no censorship switched on</td></tr>
+    <tr><td><code>diagnose</code></td><td>run 18 small client-side tests; each row changes <b>one</b> thing (resolver, IP, name, port, protocol)</td></tr>
+  </table>
+  <p>Read the rows as <b>probes of the leaks</b>: D rows test ① DNS, T rows ② IP and ③ port, S rows ④ SNI (S2 and S3 change only the name or only the
+    IP), R1 and U1/P1 test ⑥ protocol shape, B rows test whether one address is slowed. There's no row for ⑤ fingerprint or ⑦ probing: this bench's
+    censor doesn't use them. Note that gap, it goes into the map too.</p>
+
+  <h3 id="tool-diagnose">🛠 Tool tour 2 · one technique at a time: which leak does it read?</h3>
+  <div class="term">
+    <pre class="cmd">for t in ip prefix port dns sni sni-rst rst throttle whitelist; do
+  ./censor.sh only "$t" &gt;/dev/null 2&gt;&amp;1
+  echo "== $t"; ./censor.sh diagnose | sed -n '/## verdict/,$p' | tail -n +2
+done
+./censor.sh off all</pre>
+    <pre class="out">== ip
+  ✔ ip: SYNs to 198.51.100.20 vanish (timeout) while the neighbour answers: an IP block
+== prefix
+  ✔ prefix: the blocked IP AND its neighbour time out at TCP: a block on the whole range
+== port
+  ✔ port: TCP 22 times out while 443 on the same IP opens: a port block
+  ✔ port (UDP): the 51820 echo never comes back, though the host pings
+== dns
+  ✔ dns: the answer (10.10.34.36) differs from the control (198.51.100.20)
+  ✔ dns (on-path): an address with NO DNS server 'answered' (10.10.34.36): an injector is on the path
+== sni
+  ✔ sni: TCP opens, the handshake with SNI=blocked.lab.test dies in silence, SNI=ok.lab.test on the same IP works
+== sni-rst
+  ✔ sni-rst: TCP opens, the handshake with SNI=blocked.lab.test gets a reset, SNI=ok.lab.test on the same IP works
+== rst
+  ✔ rst: 198.51.100.20:443 is 'refused', but the RST's TTL (64) differs from a real refusal by the server (63): forged by a box on the path
+== throttle
+  ✔ throttle: everything connects, but blocked.lab.test downloads at 889 kbit/s vs 5454 kbit/s for the control
+== whitelist
+  ✔ whitelist: ping, SSH and non-TLS bytes on 443 all die, while TLS still works: a protocol allow-list</pre>
+  </div>
+  <p class="muted">Each verdict is from its own full <code>diagnose</code> run (nine runs, about 10–40 s each); the loop above prints just the verdicts.
+    The full tables are kept in the agent's scratch folder. Key rows quoted below are from those runs.</p>
+  <table class="parts">
+    <tr><td><code>only "$t"</code></td><td>switch every technique off, then this one on (so exactly one is active)</td></tr>
+    <tr><td><code>sed -n '/## verdict/,$p' | tail -n +2</code></td><td>print from the "## verdict" line to the end, then drop that heading line</td></tr>
+    <tr><td><code>off all</code></td><td>leave the censor forwarding everything again</td></tr>
+  </table>
+  <p>The verdict names the technique; your job is to name the <b>leak</b>. The trick is to find the pair of rows that differ by exactly one field:</p>
+  <table class="tbl">
+    <thead><tr><th>Technique</th><th>The deciding rows (real)</th><th>Only this field changed</th><th>→ leak</th></tr></thead>
+    <tbody>
+      <tr><td>ip</td><td data-h="Rows">T1 <code>timeout after 3014 ms</code> · T2 <code>open in 108 ms</code></td><td data-h="Changed">the destination address (.20 vs .21)</td><td data-h="Leak">② IP</td></tr>
+      <tr><td>prefix</td><td data-h="Rows">T1 and T2 both <code>timeout</code> · T3 <code>open in 94 ms</code></td><td data-h="Changed">address inside vs outside 198.51.100.16/28</td><td data-h="Leak">② IP (a range)</td></tr>
+      <tr><td>port</td><td data-h="Rows">T4 <code>timeout after 3022 ms</code> · T3 <code>open in 99 ms</code></td><td data-h="Changed">port 22 vs 443, same IP</td><td data-h="Leak">③ port</td></tr>
+      <tr><td>dns</td><td data-h="Rows">D1 <code>10.10.34.36 in 0 ms</code> · D3 <code>198.51.100.10 in 79 ms</code></td><td data-h="Changed">the name in the question</td><td data-h="Leak">① DNS name</td></tr>
+      <tr><td>sni</td><td data-h="Rows">S1 <code>timeout after 3006 ms</code> · S2 <code>verified in 273 ms</code></td><td data-h="Changed">the SNI only, same IP</td><td data-h="Leak">④ SNI</td></tr>
+      <tr><td>sni-rst</td><td data-h="Rows">S1 <code>reset in 102 ms</code> · S2 <code>verified in 271 ms</code></td><td data-h="Changed">the SNI only (a different action)</td><td data-h="Leak">④ SNI</td></tr>
+      <tr><td>rst</td><td data-h="Rows">S1 and S2 <code>failed in 20 ms</code> / <code>15 ms</code> · S3 <code>verified</code></td><td data-h="Changed">the IP; the name doesn't matter</td><td data-h="Leak">② IP (with a forged reset)</td></tr>
+      <tr><td>throttle</td><td data-h="Rows">B1 <code>889 kbit/s</code> · B2 <code>5454 kbit/s</code></td><td data-h="Changed">the source address of the download</td><td data-h="Leak">② IP</td></tr>
+      <tr><td>whitelist</td><td data-h="Rows">R1 <code>stalled for 3003 ms</code> · S4 <code>verified in 261 ms</code></td><td data-h="Changed">the first bytes on port 443 (text vs TLS)</td><td data-h="Leak">⑥ protocol shape</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="tool-capture">🛠 Tool tour 3 · <code>tcpdump</code> + <code>rules</code>: see the field with your own eyes</h3>
+  <p>A verdict is an inference. A capture is evidence. For four techniques, capture on the client's cable and look for the exact bytes the censor's
+    rule matches; then read the rule itself with <code>censor.sh rules</code>, whose counters prove it matched.</p>
+
+  <h4>① DNS name (technique <code>dns</code>)</h4>
+  <div class="term">
+    <pre class="cmd">./censor.sh only dns
+./censor.sh client timeout 4 tcpdump -i eth0 -n -Z root --immediate-mode -l 'udp port 53' &amp;
+./censor.sh client dig +short @198.51.100.53 blocked.lab.test
+./censor.sh client dig +short @198.51.100.53 ok.lab.test</pre>
+    <pre class="out">10.10.34.36
+198.51.100.10
+16:24:16.100652 IP 10.42.0.10.48337 &gt; 198.51.100.53.domain: 58873+ [1au] A? <mark class="leak">blocked.lab.test.</mark> (57)
+16:24:16.100850 IP 198.51.100.53.domain &gt; 10.42.0.10.48337: 58873* 1/0/1 A <mark class="leak">10.10.34.36</mark> (61)
+16:24:16.134202 IP 10.42.0.10.34212 &gt; 198.51.100.53.domain: 40683+ [1au] A? ok.lab.test. (52)
+16:24:16.214399 IP 198.51.100.53.domain &gt; 10.42.0.10.34212: 40683* 1/0/1 A 198.51.100.10 (56)</pre>
+  </div>
+  <p class="muted">Trimmed: tcpdump's "listening on…" and packet-count lines, and the <code>[censor]</code> lines from <code>only</code>.</p>
+  <p>The name is in plain text in the question. Look at the clock too: the lie came back after <b>0.2 ms</b> (…100652 → …100850), the honest answer after
+    <b>80 ms</b> (…134202 → …214399), the length of the bench's "international" link. The rule matches the name's bytes:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh rules | sed -n '/censor_dns/,/^}/p'</pre>
+    <pre class="out">table ip censor_dns {
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname "lan0" udp dport 53 <mark>@th,160,128 0x7626c6f636b6564036c616204746573</mark> @th,288,16 0x7400 counter packets 1 bytes 85 dnat to 10.42.0.1 comment "question for blocked.lab.test: hand it to the liar"
+	}
+}</pre>
+  </div>
+  <p><code>@th,160,128</code> means "128 bits starting 160 bits into the transport header", which is where the DNS question's name starts; the hex is
+    <code>7 b l o c k e d 3 l a b 4 t e s</code> in DNS label format. Map: ① DNS name → <b>🙈 hide it</b> (DoH/DoT, L49).</p>
+
+  <h4>② IP address (technique <code>ip</code>)</h4>
+  <div class="term">
+    <pre class="cmd">./censor.sh only ip
+./censor.sh client timeout 6 tcpdump -i eth0 -n -Z root --immediate-mode -l 'tcp port 443' &amp;
+./censor.sh client timeout 4 openssl s_client -connect 198.51.100.20:443 -servername <b>ok.lab.test</b> -CAfile /run/censor-lab/ca.pem &lt;/dev/null</pre>
+    <pre class="out">16:24:42.199350 IP 10.42.0.10.60812 &gt; <mark class="leak">198.51.100.20</mark>.https: Flags [S], seq 4181858107, win 64240, options [mss 1460,sackOK,TS val 1529532378 ecr 0,nop,wscale 10], length 0
+16:24:43.235130 IP 10.42.0.10.60812 &gt; <mark class="leak">198.51.100.20</mark>.https: Flags [S], seq 4181858107, win 64240, options [mss 1460,sackOK,TS val 1529533414 ecr 0,nop,wscale 10], length 0
+16:24:44.259610 IP 10.42.0.10.60812 &gt; <mark class="leak">198.51.100.20</mark>.https: Flags [S], seq 4181858107, win 64240, options [mss 1460,sackOK,TS val 1529534439 ecr 0,nop,wscale 10], length 0
+16:24:45.283610 IP 10.42.0.10.60812 &gt; <mark class="leak">198.51.100.20</mark>.https: Flags [S], seq 4181858107, win 64240, options [mss 1460,sackOK,TS val 1529535463 ecr 0,nop,wscale 10], length 0</pre>
+  </div>
+  <p class="muted">Trimmed: tcpdump's header and count lines, and one leftover retransmission from the previous test's connection.</p>
+  <p>Four SYNs, one second apart, and nothing back. A harmless name (<code>ok.lab.test</code>) made no difference: the handshake never got far enough to
+    send any name. The only field the censor had was the destination address, in every packet:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh rules | sed -n '/censor_ip/,/^}/p'</pre>
+    <pre class="out">table inet censor_ip {
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		<mark>ip daddr 198.51.100.20</mark> counter packets 5 bytes 1740 drop comment "IP block: one address"
+	}
+}</pre>
+  </div>
+  <p>Map: ② IP → no hide, no break (every packet must carry an address the routers can read). Only <b>🧭 go around</b> (connect to a different address
+    that forwards for you: a relay, a CDN, L50/L51) or <b>🙈 hide inside a tunnel</b> to an address that isn't blocked.</p>
+
+  <h4>④ SNI (technique <code>sni</code>)</h4>
+  <div class="term">
+    <pre class="cmd">./censor.sh only sni
+./censor.sh client timeout 6 tcpdump -i eth0 -n -Z root --immediate-mode -l -A 'tcp port 443 and host 198.51.100.20' &amp;
+./censor.sh client timeout 4 openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test -CAfile /run/censor-lab/ca.pem &lt;/dev/null; echo "exit=$?"</pre>
+    <pre class="out">exit=124
+16:24:27.304266 IP 10.42.0.10.50952 &gt; 198.51.100.20.https: Flags [P.], seq 1:1563, ack 1, win 63, options [nop,nop,TS val 1270631233 ecr 3481862240], length 1562
+...	...........=.&lt;.5./...........k.g.9.3..................<mark class="leak">blocked.lab.test</mark>.........
+16:24:27.474607 IP 10.42.0.10.50952 &gt; 198.51.100.20.https: Flags [P.], seq 1449:1563, ack 1, win 63, options [nop,nop,TS val 1270631404 ecr 3481862240], length 114
+16:24:27.554710 IP 198.51.100.20.https &gt; 10.42.0.10.50952: Flags [.], ack 1, win 64, options [nop,nop,TS val 3481862492 ecr 1270631232,nop,nop,sack 1 {1449:1563}], length 0
+16:24:27.763606 IP 10.42.0.10.50952 &gt; 198.51.100.20.https: Flags [.], seq 1:1449, ack 1, win 63, options [nop,nop,TS val 1270631693 ecr 3481862492], length 1448
+...	...........=.&lt;.5./...........k.g.9.3..................<mark class="leak">blocked.lab.test</mark>.........</pre>
+  </div>
+  <p class="muted">Trimmed with <code>grep "Flags\|blocked.lab"</code>: the SYN/SYN-ACK/ACK lines and two more identical retransmissions are left out; <code>-A</code>'s
+    other payload lines are binary noise. <code>exit=124</code> is <code>timeout</code> killing a handshake that never finished.</p>
+  <table class="parts">
+    <tr><td><code>-A</code></td><td>print each packet's payload as ASCII: readable text (like a hostname) jumps out</td></tr>
+    <tr><td><code>'tcp port 443 and host 198.51.100.20'</code></td><td>only this one conversation</td></tr>
+    <tr><td><code>-servername blocked.lab.test</code></td><td>put this name in the ClientHello's SNI field</td></tr>
+  </table>
+  <p>The name sits in plain text in the first 1448-byte segment, and that segment is the one that keeps being retransmitted: the server only ever
+    got the second piece (its <code>sack 1 {1449:1563}</code> says "I have bytes 1449–1563, not the start"). The rule:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh rules | grep -i string</pre>
+    <pre class="out">		tcp dport 443 xt match "string"  counter packets 5 bytes 7614 drop
+       5     7614 DROP       tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:443 <mark>STRING match  "blocked.lab.test"</mark> ALGO name bm /* censor sni */</pre>
+  </div>
+  <p>This rule searches each packet on its own: it is the toy DPI's <b>level 1</b>. Map: ④ SNI → <b>🙈 hide</b> (ECH, L49), <b>✂️ break</b> (this exact
+    rule would miss a name cut across two packets, L47), <b>🎭 disguise</b> (show an allowed name, L50/L53). Then predict: the censor's next step is
+    reassembly, or blocking whatever replaced the name.</p>
+
+  <h4>⑥ Protocol shape (technique <code>whitelist</code>)</h4>
+  <div class="term">
+    <pre class="cmd">./censor.sh only whitelist
+./censor.sh client timeout 8 tcpdump -i eth0 -n -Z root --immediate-mode -l -X 'tcp port 443 and host 198.51.100.10 and (tcp[tcpflags] &amp; tcp-push != 0)' &amp;
+./censor.sh client sh -c 'printf "hello, plain text\n" | timeout 3 ncat 198.51.100.10 443; echo "ncat exit=$?"'
+./censor.sh client timeout 4 openssl s_client -connect 198.51.100.10:443 -servername ok.lab.test -CAfile /run/censor-lab/ca.pem &lt;/dev/null | grep -E "Verify return|^CONNECTED"</pre>
+    <pre class="out">ncat exit=124
+CONNECTED(00000003)
+Verify return code: 0 (ok)
+16:24:58.293529 IP 10.42.0.10.47890 &gt; 198.51.100.10.https: Flags [P.], seq 3409518494:3409518512, ack 3549733870, win 63, options [nop,nop,TS val 949902845 ecr 176426972], length 18
+	0x0000:  4500 0046 2c80 4000 4006 d9c0 0a2a 000a  E..F,.@.@....*..
+	0x0010:  c633 640a bb12 01bb cb39 1f9e d394 a3ee  .3d......9......
+	0x0020:  8018 003f 34aa 0000 0101 080a 389e 5dfd  ...?4.......8.].
+	0x0030:  0a84 0fdc <mark class="leak">6865</mark> 6c6c 6f2c 2070 6c61 696e  ....<mark class="leak">he</mark>llo,.plain
+16:25:01.329788 IP 10.42.0.10.47904 &gt; 198.51.100.10.https: Flags [P.], seq 1254785186:1254786743, ack 2194998034, win 63, options [nop,nop,TS val 2155900880 ecr 1066699742], length 1557
+	0x0000:  4500 0649 4ce7 4000 4006 b356 0a2a 000a  E..IL.@.@..V.*..
+	0x0010:  c633 640a bb20 01bb 4aca 80a2 82d5 0312  .3d.....J.......
+	0x0020:  8018 003f 3aad 0000 0101 080a 8080 6fd0  ...?:.........o.
+	0x0030:  3f94 8bde <mark>1603 01</mark>06 1001 0006 0c03 037b  ?..............{</pre>
+  </div>
+  <p class="muted">Trimmed: four retransmissions of the 18-byte text packet and the rest of the TLS packet's hex. The capture filter keeps only
+    packets with the PSH flag (packets that carry data).</p>
+  <table class="parts">
+    <tr><td><code>-X</code></td><td>print each packet in hex and ASCII side by side</td></tr>
+    <tr><td><code>tcp[tcpflags] &amp; tcp-push != 0</code></td><td>only segments with the PSH flag, i.e. the ones carrying data</td></tr>
+    <tr><td><code>printf … | ncat … 443</code></td><td>send plain text to the HTTPS port: legal TCP, but not TLS</td></tr>
+  </table>
+  <p>The payload starts after the 20-byte IP header and the 32-byte TCP header (with timestamps), at offset <code>0x34</code>. Plain text starts with
+    <code>68</code> ("h"); TLS starts with <code>16 03 01</code> (record type 22 = handshake, version 3.1). Same IP, same port: only the shape differs.
+    The rule reads exactly that one byte:</p>
+  <div class="term">
+    <pre class="cmd">./censor.sh rules | sed -n '/censor_whitelist/,/^}/p' | grep -E "0x16|!= 0x16"</pre>
+    <pre class="out">		tcp dport 443 <mark>@ih,0,8 0x16</mark> counter packets 2 bytes 3109 ct mark set 0x00000001 accept comment "first bytes are a TLS handshake: allow the flow"
+		tcp dport 443 <mark>@ih,0,8 != 0x16</mark> counter packets 6 bytes 420 drop comment "bytes on 443 that are not TLS"</pre>
+  </div>
+  <p>6 packets × 70 bytes = the text packet and its 5 tries; 2 packets of TLS were allowed. Map: ⑥ shape → <b>🎭 disguise</b>: anything that really
+    <i>is</i> TLS passes this check (as Bock et al. noted for Iran's filter). Predict the next step: look deeper than one byte (fingerprint ⑤, TLS
+    inside TLS, sizes and timing).</p>
+
+  <h3 id="build">🏗 Build scenario · Fill in the map yourself</h3>
+  <ol>
+    <li>Bring the bench up and take the baseline (tool tour 1).</li>
+    <li>For each of the nine techniques, run <code>./censor.sh only TECHNIQUE</code> and <code>./censor.sh diagnose</code>. Find the pair of rows that
+      differ by one field (tool tour 2).</li>
+    <li>For at least <code>dns</code>, <code>ip</code>, <code>sni</code> and <code>whitelist</code>, prove it with a capture and with <code>./censor.sh rules</code> (tool tour 3).</li>
+    <li>For each one, fill in the row below <b>before</b> opening the model answer: leak, the categories that could apply, and the censor's likely next step.</li>
+    <li>Finish with <code>./censor.sh down</code> and <code>sha256sum -c</code> on your hosts checksums.</li>
+  </ol>
+  <table class="tbl" id="fill-map">
+    <thead><tr><th>Technique</th><th>Your answer (leak · categories · next step)</th></tr></thead>
+    <tbody>
+      <tr><td>ip</td><td data-h="Answer"><details><summary>model answer</summary>② IP. 🙈 hide inside a tunnel to another address, 🎭 use an address shared with many allowed sites (a CDN), or 🧭 go around (relay). Break doesn't apply: every packet must carry a readable address. Next: block the new address too, or a whole prefix (that's <code>prefix</code>).</details></td></tr>
+      <tr><td>prefix</td><td data-h="Answer"><details><summary>model answer</summary>② IP, as a range. Same categories as <code>ip</code>; the neighbour .21 died too: that's collateral damage, the cost that makes "go around via a giant" work. Next: bigger ranges, until the collateral damage is too high.</details></td></tr>
+      <tr><td>port</td><td data-h="Answer"><details><summary>model answer</summary>③ port. 🎭 disguise (use 443, which everything uses) or 🙈 hide the service inside a tunnel on an allowed port. Next: stop trusting ports and check the protocol (that's <code>whitelist</code>).</details></td></tr>
+      <tr><td>dns</td><td data-h="Answer"><details><summary>model answer</summary>① DNS name. 🙈 hide (DoH/DoT, L49), 🧭 go around (a resolver it can't touch, or no DNS at all for a known IP). Next: block known DoH resolvers' IPs and port 853, then move to SNI.</details></td></tr>
+      <tr><td>sni</td><td data-h="Answer"><details><summary>model answer</summary>④ SNI. 🙈 ECH, ✂️ split (this level-1 rule reads one packet at a time), 🎭 an allowed name. Next: reassemble the stream, block ECH, compare the name with the IP.</details></td></tr>
+      <tr><td>sni-rst</td><td data-h="Answer"><details><summary>model answer</summary>④ SNI, same leak as <code>sni</code>; only the action differs (a forged reset instead of silence). The action tells you about the censor, the leak tells you about the fix.</details></td></tr>
+      <tr><td>rst</td><td data-h="Answer"><details><summary>model answer</summary>② IP, with a forged reset (TTL 64 vs the server's 63). Same categories as <code>ip</code>. Ignoring resets isn't a category of its own: it only helps against a censor that resets but doesn't drop.</details></td></tr>
+      <tr><td>throttle</td><td data-h="Answer"><details><summary>model answer</summary>② IP (it matches the source address of the download). 🙈 hide inside a tunnel elsewhere, or 🧭 go around. Next: throttle whole classes (all of UDP, a whole CDN), which costs collateral damage.</details></td></tr>
+      <tr><td>whitelist</td><td data-h="Answer"><details><summary>model answer</summary>⑥ protocol shape (the first byte on 443). 🎭 disguise: real TLS passes. Next: read more than one byte: fingerprints ⑤, TLS-in-TLS, timing.</details></td></tr>
+      <tr><td>(not in the bench)</td><td data-h="Answer"><details><summary>model answer</summary>⑤ fingerprint and ⑦ probing have no technique here: a real censor uses them (L44, ② above). Write them into your map as "seen in papers, not in my lab".</details></td></tr>
+    </tbody>
+  </table>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Baseline: every T and S row <b>open/verified</b>, real refusal <b>RST ttl=63</b>, downloads <b>4770</b> and <b>5481 kbit/s</b></span></label></li>
+    <li><label><input type="checkbox"> <span>ip → ②: T1 <b>timeout after 3014 ms</b>, T2 <b>open in 108 ms</b>; rule counter <b>5 packets</b> in the capture run</span></label></li>
+    <li><label><input type="checkbox"> <span>port → ③: T4 <b>timeout</b>, U1 <b>no reply</b>, P1 still <b>80.1 ms</b></span></label></li>
+    <li><label><input type="checkbox"> <span>dns → ①: the lie in <b>0.2 ms</b>, the truth in <b>80 ms</b>; D2 (no DNS server) "answered" <b>10.10.34.36</b></span></label></li>
+    <li><label><input type="checkbox"> <span>sni → ④: <code>blocked.lab.test</code> readable in the <b>1448-byte</b> first segment; server SACKs <code>1449:1563</code></span></label></li>
+    <li><label><input type="checkbox"> <span>whitelist → ⑥: text starts <code>68</code>, TLS starts <code>16 03 01</code>; drop counter <b>6 packets</b>, accept counter <b>2</b></span></label></li>
+    <li><label><input type="checkbox"> <span>Your map has all seven leaks, with ⑤ and ⑦ marked "not in my lab"</span></label></li>
+    <li><label><input type="checkbox"> <span>After <code>down</code>: <code>/etc/resolv.conf: OK</code>, <code>/etc/hosts: OK</code></span></label></li>
+  </ul>
+
+  <div class="if-then">
+    <div class="card"><strong>Two leaks seem to explain the same symptom</strong>
+      Look for the row pair that changes only one field. <code>rst</code> and <code>sni-rst</code> both give resets, but <code>rst</code> kills S2 (same IP, harmless
+      name) too, so its leak is the IP, not the SNI.</div>
+    <div class="card"><strong>A capture shows no packets at all</strong>
+      tcpdump started after the test, or you captured in the wrong namespace. Start it with <code>&amp;</code> first, wait a second, and capture inside
+      <code>client</code> on <code>eth0</code>.</div>
+    <div class="card"><strong>Changing the SNI didn't help</strong>
+      Then the SNI isn't the leak. In the <code>ip</code> capture the handshake never reached the ClientHello, so no name was ever sent.</div>
+    <div class="card"><strong>A cell of your map stays empty</strong>
+      That's a real finding: not every category applies to every leak (you can't "split" an IP address). Empty cells are where censors are strongest.</div>
+    <div class="card"><strong><code>on sni</code> fails with an iptables "string" error</strong>
+      The <code>xt_string</code> module isn't loaded. <code>sudo modprobe xt_string ts_bm</code> once, or skip the two SNI techniques (Plan B).</div>
+    <div class="card"><strong>You see an old retransmission in a new capture</strong>
+      A connection from the previous test was still retrying. Wait a few seconds between tests, or filter on the new connection's port.</div>
+    <div class="card"><strong>A community post says technique X "works now"</strong>
+      Translate it into the map: which leak, which category? Then you can predict how it will be blocked, and check reports dated after the post.</div>
+  </div>
+
+  <h3 id="keep-up">📰 How to keep up: the map changes every month</h3>
+  <p>The cells of this map move. What doesn't move is the method: read reports, translate each into leak + category + next step, and check the date.</p>
+  <table class="tbl">
+    <thead><tr><th>Source</th><th>What you'll find</th><th>How to read it</th></tr></thead>
+    <tbody>
+      <tr><td><a href="https://gfw.report/">GFW Report</a></td><td data-h="What">detailed measurements of China's firewall (Shadowsocks, fully encrypted traffic, ESNI, QUIC)</td><td data-h="How">read the "how we measured" part first; their method is the L43 method at scale</td></tr>
+      <tr><td><a href="https://github.com/net4people/bbs/issues">net4people BBS</a></td><td data-h="What">a multilingual forum (GitHub issues) where researchers and developers post new blocks, often from Iran, China, Russia</td><td data-h="How">fast but unreviewed: note the date, the country and the ISP; look for confirmations from others</td></tr>
+      <tr><td><a href="https://explorer.ooni.org/">OONI Explorer</a></td><td data-h="What">millions of measurements from volunteers, searchable by country, site and date</td><td data-h="How">one measurement isn't proof; look for patterns across time and networks (L45)</td></tr>
+      <tr><td><a href="https://censorbib.nymity.ch/">CensorBib</a></td><td data-h="What">the bibliography of censorship research papers (FOCI, USENIX, PETS, IMC)</td><td data-h="How">every card in ② is in it; read the abstract, then the "evasion" or "discussion" section</td></tr>
+      <tr><td><a href="https://forum.torproject.org/">Tor forum</a> and <a href="https://blog.torproject.org/">Tor blog</a></td><td data-h="What">which bridges and transports work where, from the people who run them</td><td data-h="How">good for the "censor's next step" column</td></tr>
+    </tbody>
+  </table>
+  <div class="research card">
+    <h4 style="margin-top:0">The researcher's checklist for any new block</h4>
+    <ol>
+      <li><b>Which leak?</b> Compare a blocked and an allowed connection (L43) and find the first packet where their fates differ.</li>
+      <li><b>What exactly does the censor parse?</b> Change one field at a time: name, IP, port, protocol, sizes. Note when the verdict flips.</li>
+      <li><b>Where is its parser lazy?</b> Does it reassemble? Does it keep state? Does it handle unusual-but-legal formats?</li>
+      <li><b>What's cheap for you and expensive for it?</b> Per-flow state, decryption and collateral damage cost the censor.</li>
+      <li><b>What will it do next?</b> Every trick has a fingerprint: think one step ahead before you rely on it.</li>
+    </ol>
+  </div>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: the evasion map</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Seven leaks</h3>
+        <ol>
+          <li>DNS name (question in clear) · L22, L49</li>
+          <li>IP address (every packet) · L50, L51</li>
+          <li>Port · L21, L51</li>
+          <li>SNI (ClientHello) · L23, L47, L49</li>
+          <li>Fingerprint (how the hello is built) · L44, L53</li>
+          <li>Protocol shape (first bytes, sizes, timing, randomness) · L48, L52, L53</li>
+          <li>Behaviour under probing · L53</li>
+        </ol>
+      </div>
+      <div>
+        <h3>Four categories → censor's next step</h3>
+        <ul>
+          <li>🙈 <b>hide</b> → block the hiding (ESNI 2020, ECH 2024, reported)</li>
+          <li>✂️ <b>break the parser</b> → reassemble, keep state</li>
+          <li>🎭 <b>disguise</b> → find the seam (fingerprint, TLS-in-TLS, probes)</li>
+          <li>🧭 <b>go around</b> → throttle the path, pressure the provider</li>
+          <li>No technique is permanent; every disguise has a fingerprint</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Bench technique → leak</h3>
+        <ul>
+          <li><code>ip</code> <code>prefix</code> <code>rst</code> <code>throttle</code> → ② IP</li>
+          <li><code>port</code> → ③ · <code>dns</code> → ① · <code>sni</code> <code>sni-rst</code> → ④</li>
+          <li><code>whitelist</code> → ⑥ (first byte <code>0x16</code>)</li>
+          <li>⑤ and ⑦: not in the bench (papers only)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>./censor.sh only T</code> · <code>diagnose</code> · <code>rules</code> · <code>off all</code> · <code>down</code></li>
+          <li><code>./censor.sh client tcpdump -i eth0 -n -A|-X 'filter' &amp;</code></li>
+          <li>Find the two rows that differ by <b>one</b> field</li>
+          <li>Keep up: GFW Report · net4people · OONI Explorer · CensorBib</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more</strong>
+    Tschantz, Afroz, anonymous and Paxson, <a href="https://www.ieee-security.org/TC/SP2016/papers/0824a914.pdf">"SoK: Towards Grounding Censorship
+    Circumvention in Empiricism"</a> (IEEE S&amp;P 2016): a survey of how circumvention tools are evaluated, and why lab results differ from real censors ·
+    the papers in ② · <code>labs/03_toy_dpi.py --matrix</code> for the toy DPI with real sockets.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L45-measuring-censorship.html"><small>← previous</small>L45 · Measuring censorship</a>
+    <a class="next" href="07-crafting-packets.html"><small>next →</small>L47 · Splitting packets</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+/* ── Lesson links resolved from the course manifest, so planned lessons become links once they exist ── */
+const LESSONS = (() => {
+  const byId = {};
+  const course = window.PACKETLAB_COURSE;
+  (course && course.chapters || []).forEach((chapter) => (chapter.lessons || []).forEach((lesson) => { byId[lesson.id] = lesson; }));
+  return byId;
+})();
+function lessonLink(id) {
+  const lesson = LESSONS[id];
+  if (lesson && lesson.file) return `<a href="${lesson.file}">${id} ${lesson.title}</a>`;
+  return `${id}${lesson ? " " + lesson.title : ""} <span class="muted">(planned)</span>`;
+}
+
+/* ── ① The map: leaks (rows) × categories (columns) ── */
+const CATEGORIES = [
+  { id: "hide", label: "🙈 hide it", color: "var(--secret)" },
+  { id: "break", label: "✂️ break the parser", color: "var(--l4)" },
+  { id: "disguise", label: "🎭 disguise it", color: "var(--l7)" },
+  { id: "around", label: "🧭 go around", color: "var(--l3)" },
+];
+/* Each cell: short label, the idea, what the censor sees after, its next step, deep-dive lessons. null = gap. */
+const LEAKS = [
+  { id: "dns", name: "① DNS name", note: "question in plain text", bench: "dns",
+    cells: {
+      hide: { short: "DoH / DoT", idea: "Send the DNS question inside HTTPS (DoH) or TLS (DoT), so the name is encrypted.", sees: "HTTPS or TLS to a resolver's address; no name.", next: "Block well-known DoH resolvers' IPs and port 853, or force everyone to the national resolver.", lessons: ["L49"] },
+      break: null,
+      disguise: { short: "DoH = ordinary HTTPS", idea: "DoH on port 443 looks like any other HTTPS connection.", sees: "an HTTPS connection; only the resolver's IP and SNI hint at DNS.", next: "Block by the resolver's IP or SNI (leaks ② and ④).", lessons: ["L49"] },
+      around: { short: "no DNS needed", idea: "Use an address you already know, or a resolver the censor can't touch.", sees: "a connection straight to an IP; no question at all.", next: "Move to IP and SNI blocking.", lessons: ["L43", "L49"] },
+    } },
+  { id: "ip", name: "② IP address", note: "in every packet", bench: "ip, prefix, rst, throttle",
+    cells: {
+      hide: { short: "tunnel to another IP", idea: "The real destination moves inside a tunnel; the outer packets go to your own server.", sees: "traffic to your server's address, not the site's.", next: "Find and block your server's address (by fingerprint, shape or probing).", lessons: ["L51", "L52"] },
+      break: null,
+      disguise: { short: "a shared CDN address", idea: "Use an address shared by many ordinary sites, so the IP alone says nothing.", sees: "an address that millions of allowed sites also use.", next: "Throttle or block the whole range and accept collateral damage, or look at SNI instead.", lessons: ["L50"] },
+      around: { short: "relay / CDN / other path", idea: "Connect to a place that is allowed and forwards for you.", sees: "a connection to the relay.", next: "Find the relays and cut them; pressure the provider.", lessons: ["L50", "L54"] },
+    } },
+  { id: "port", name: "③ port", note: "in every TCP/UDP header", bench: "port",
+    cells: {
+      hide: { short: "inside a tunnel", idea: "The service's own port is carried inside the tunnel; only the tunnel's port shows.", sees: "the tunnel's port only.", next: "Block the tunnel's port or protocol.", lessons: ["L51"] },
+      break: null,
+      disguise: { short: "use 443", idea: "Run on the port everything uses, so a port rule can't tell you apart.", sees: "TCP or UDP 443 like everyone else.", next: "Stop trusting ports: check that the bytes on 443 really are TLS (a protocol allow-list).", lessons: ["L51", "L53"] },
+      around: null,
+    } },
+  { id: "sni", name: "④ SNI", note: "name in the ClientHello", bench: "sni, sni-rst",
+    cells: {
+      hide: { short: "ECH", idea: "Encrypt the real name inside the ClientHello; the outside shows a shared name.", sees: "a ClientHello with an ECH extension and the provider's outer name.", next: "Block ECH itself (reported: Russia, 2024) or the provider that offers it.", lessons: ["L49"] },
+      break: { short: "split the ClientHello", idea: "Deliver the name across several TCP segments or TLS records; legal for the server, hard for a one-packet parser.", sees: "pieces that don't contain the whole name, if it doesn't reassemble.", next: "Reassemble TCP and TLS (toy DPI level 3).", lessons: ["L47"] },
+      disguise: { short: "show an allowed name", idea: "The visible name is an allowed one: domain fronting, or a borrowed real site's handshake.", sees: "an allowed name.", next: "Check that the name fits the IP; look for the seams (fingerprint, probing).", lessons: ["L50", "L53"] },
+      around: { short: "no name to read", idea: "Connect by IP through a tunnel, so the outer handshake never names the site.", sees: "your tunnel's own handshake.", next: "Block the tunnel by its other leaks.", lessons: ["L51"] },
+    } },
+  { id: "fp", name: "⑤ fingerprint", note: "how the hello is built", bench: "(not in the bench)",
+    cells: {
+      hide: null,
+      break: null,
+      disguise: { short: "copy a browser", idea: "Build the handshake exactly like a popular browser does (libraries such as uTLS).", sees: "a ClientHello that looks like Chrome or Firefox.", next: "Look for imperfect copies and for the behaviour after the handshake.", lessons: ["L44", "L53"] },
+      around: { short: "use the real stack", idea: "Let a real browser or a real CDN make the handshake, so there's nothing to copy.", sees: "a genuine browser or CDN handshake.", next: "Look at the inner traffic's shape (TLS inside TLS).", lessons: ["L44", "L50"] },
+    } },
+  { id: "shape", name: "⑥ protocol shape", note: "first bytes, sizes, timing", bench: "whitelist",
+    cells: {
+      hide: { short: "look like nothing", idea: "Encrypt from the first byte so there's no header to match (Shadowsocks, obfs4).", sees: "random-looking bytes.", next: "Block what looks too random (China, November 2021).", lessons: ["L53"] },
+      break: { short: "padding, sizes", idea: "Change packet sizes and timing so the statistics don't match a known pattern.", sees: "different sizes and gaps.", next: "Use better statistics or machine learning on many flows.", lessons: ["L53"] },
+      disguise: { short: "be real TLS / QUIC", idea: "Carry traffic inside a real, common protocol.", sees: "real TLS or QUIC.", next: "Look inside the shape: a TLS handshake within TLS, burst sizes.", lessons: ["L48", "L53"] },
+      around: { short: "inside ordinary web requests", idea: "Carry data as normal HTTP requests through a CDN.", sees: "ordinary HTTPS requests to a CDN.", next: "Throttle the CDN, or analyse request patterns.", lessons: ["L50"] },
+    } },
+  { id: "probe", name: "⑦ behaviour under probing", note: "the censor knocks", bench: "(not in the bench)",
+    cells: {
+      hide: { short: "silent to strangers", idea: "Answer nothing until the client proves it knows a secret.", sees: "a server that never answers its probes.", next: "Notice the silence itself, or replay a real client's first packet.", lessons: ["L53"] },
+      break: null,
+      disguise: { short: "answer like a real site", idea: "Strangers get a real website (fallback), or are passed through to the real site whose identity you borrow.", sees: "a normal website.", next: "Compare with the real site: certificate, IP owner, timing.", lessons: ["L53"] },
+      around: { short: "behind a CDN", idea: "The prober reaches the CDN, not your server.", sees: "the CDN's normal answers.", next: "Pressure the CDN or watch the requests' patterns.", lessons: ["L50"] },
+    } },
+];
+
+const mapBox = document.getElementById("evasion-map");
+const mapPanel = document.getElementById("map-panel");
+function buildMap() {
+  let html = `<div class="hd">leak ↓ · fix →</div>` +
+    CATEGORIES.map((c) => `<div class="hd" style="--c:${c.color}">${c.label}</div>`).join("");
+  LEAKS.forEach((leak) => {
+    html += `<div class="leak">${leak.name}<small>${leak.note}</small></div>`;
+    CATEGORIES.forEach((c) => {
+      const cell = leak.cells[c.id];
+      const style = `style="--c:${c.color}"`;
+      const head = `<span class="hd-cat" ${style}>${c.label}</span>`;
+      html += cell
+        ? `<button type="button" class="cell" ${style} data-leak="${leak.id}" data-cat="${c.id}" aria-pressed="false">${head}${cell.short}<span class="ll">${cell.lessons.join(" · ")}</span></button>`
+        : `<button type="button" class="cell empty" ${style} data-leak="${leak.id}" data-cat="${c.id}" aria-pressed="false">${head}— gap</button>`;
+    });
+  });
+  mapBox.innerHTML = html;
+}
+function showCell(button) {
+  mapBox.querySelectorAll("button.cell").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+  const leak = LEAKS.find((l) => l.id === button.dataset.leak);
+  const cat = CATEGORIES.find((c) => c.id === button.dataset.cat);
+  const cell = leak.cells[cat.id];
+  if (!cell) {
+    mapPanel.innerHTML = `<h4>${leak.name} × ${cat.label}: a gap</h4>
+      <p>No useful idea here. ${leak.id === "ip" ? "Every packet must carry an address the routers can read, so it can't be split or hidden in place." :
+        leak.id === "port" ? "A port is two bytes in every header; there's nothing to split and no 'around' that isn't another category." :
+        leak.id === "fp" ? "The handshake is built before any encryption exists, so it can't be hidden, and a broken handshake just doesn't work." :
+        leak.id === "probe" ? "The censor's probe is a fresh connection it controls; there's no parser of yours to confuse." :
+        "A DNS question is one small packet; there's little to split."} Gaps are where the censor is strongest.</p>
+      <p class="muted">Censor technique on the L42 bench that reads this leak: <code>${leak.bench}</code></p>`;
+    return;
+  }
+  mapPanel.innerHTML = `<h4>${leak.name} × ${cat.label}: ${cell.short}</h4>
+    <dl>
+      <dt>💡 Idea</dt><dd>${cell.idea}</dd>
+      <dt>👁 Censor sees after</dt><dd>${cell.sees}</dd>
+      <dt>♟ Censor's next step</dt><dd>${cell.next}</dd>
+      <dt>📚 Deep dive</dt><dd>${cell.lessons.map(lessonLink).join(" · ")}</dd>
+      <dt>🛂 Bench technique</dt><dd><code>${leak.bench}</code></dd>
+    </dl>`;
+}
+buildMap();
+mapBox.addEventListener("click", (event) => {
+  const button = event.target.closest("button.cell");
+  if (button) showCell(button);
+});
+document.querySelectorAll(".map-filter button").forEach((button) => button.addEventListener("click", () => {
+  document.querySelectorAll(".map-filter button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+  const cat = button.dataset.cat;
+  mapBox.classList.toggle("filtered", Boolean(cat));
+  mapBox.querySelectorAll("button.cell").forEach((b) => b.classList.toggle("on", b.dataset.cat === cat && !b.classList.contains("empty")));
+}));
+
+/* ── ① Toy DPI (same logic as labs/03_toy_dpi.py, plus a TLS-record level) ── */
+const BLOCKLIST = ["youtube.com", "instagram.com"];
+const escapeHtml = (s) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+function isBlocked(host) { return BLOCKLIST.some((d) => host === d || host.endsWith("." + d)); }
+/* A ClientHello is drawn as text pieces: record headers, filler and the hostname (maybe cut in two). */
+function buildPackets(host, split) {
+  const cut = Math.max(1, Math.floor(host.length / 2));
+  const a = host.slice(0, cut), b = host.slice(cut);
+  const rec = '<span class="muted">[TLS rec 16 03 01]</span> ';
+  const pre = "ClientHello … SNI: ", post = " … extensions";
+  if (split === "none") return [[rec + pre + `<mark>${escapeHtml(host)}</mark>` + post]];
+  if (split === "tcp") return [[rec + pre + `<mark>${escapeHtml(a)}</mark>`], [`<mark>${escapeHtml(b)}</mark>` + post]];
+  if (split === "tls") return [[rec + pre + `<mark>${escapeHtml(a)}</mark>`, rec + `<mark>${escapeHtml(b)}</mark>` + post]];
+  return [[rec + pre + `<mark>${escapeHtml(a)}</mark>`], [rec + `<mark>${escapeHtml(b)}</mark>` + post]];
+}
+function judge(host, brain, split) {
+  const blocked = isBlocked(host);
+  if (!blocked) return { pass: true, why: "This name isn't on the toy blocklist (youtube.com, instagram.com). Nothing to do: the censor lets it pass at every level.", sees: `the name <code>${escapeHtml(host)}</code>, allowed.` };
+  if (brain === "naive") {
+    if (split === "none") return { pass: false, why: "The whole name sits in one packet, so a simple text search finds it.", sees: "the full name in one packet. Match: block." };
+    return { pass: true, why: split === "tls"
+      ? "One packet, but a TLS record header sits between the two halves of the name, so the plain text never appears in one piece."
+      : "Each packet holds half a name; searching packets one at a time never sees the whole thing.", sees: "half a name per search. No match: pass." };
+  }
+  if (brain === "tcp") {
+    if (split === "none" || split === "tcp") return { pass: false, why: "It glues TCP packets back together before parsing, so a TCP split alone is undone.", sees: "the reassembled first record, with the whole name. Block." };
+    return { pass: true, why: "It reassembles TCP but parses only the first TLS record, which holds half the name; it can't find an SNI and lets the flow through (it fails open).", sees: "a first record with a broken SNI. Gives up: pass." };
+  }
+  return { pass: false, why: "It reassembles TCP <i>and</i> TLS records, exactly like the server. Any legal way of delivering the name is undone. Splitting can't beat this level: you need another category (hide, disguise or go around).", sees: "exactly what the server sees: the whole name. Block." };
+}
+function renderSim() {
+  const host = document.getElementById("sim-host").value.trim().toLowerCase() || "www.youtube.com";
+  const brain = document.getElementById("sim-brain").value;
+  const split = document.getElementById("sim-split").value;
+  document.getElementById("sim-segments").innerHTML = buildPackets(host, split)
+    .map((records, i) => `<div class="segment"><b>TCP packet ${i + 1}</b><br>${records.join("<br>")}</div>`).join("");
+  const result = judge(host, brain, split);
+  document.getElementById("sim-verdict").innerHTML = `<span class="verdict ${result.pass ? "pass" : "block"}">${result.pass ? "PASS" : "BLOCK"}</span>`;
+  document.getElementById("sim-explain").innerHTML = result.why;
+  document.getElementById("sim-censor-view").innerHTML = result.sees;
+}
+["sim-host", "sim-brain", "sim-split"].forEach((id) => document.getElementById(id).addEventListener("input", renderSim));
+renderSim();
+
+/* ── ① Tunnel scene: no tunnel vs wrapped, then three outer connections from the design table ── */
+const CONCEPT_BADGE = { kind: "illustrative", text: "concept picture, not a capture" };
+const OUTER_TO_SERVER = ["IP → your server", "l3"];
+PacketLab.createScene(document.getElementById("tunnel-scene"), {
+  title: "A tunnel: without it the censor reads the site's IP and name and drops the connection; with it the censor sees only a connection to your server abroad",
+  nodes: [
+    { id: "you", kind: "laptop", label: "You", x: 0, y: 200, compact: { x: 0, y: 0 } },
+    { id: "censor", kind: "censor", label: "Censor", x: 170, y: 90, compact: { x: 170, y: 0 } },
+    { id: "server", kind: "server", label: "Your server", sub: "abroad", x: 340, y: 200, compact: { x: 170, y: 170 } },
+    { id: "site", kind: "cloud", label: "Real site", sub: "blocked here", x: 510, y: 90, compact: { x: 0, y: 170 } },
+  ],
+  links: [["you", "censor"], ["censor", "server"], ["server", "site"]],
+  steps: [
+    { title: "Without a tunnel", short: "No tunnel", badge: CONCEPT_BADGE,
+      text: "<p>Your connection goes straight to the site. The censor reads the site's IP and SNI and drops it.</p>",
+      censor: "the site's IP (leak ②) and its name in the SNI (leak ④). Both on the block list.",
+      highlight: ["censor"],
+      packets: [{ from: "you", to: "site", type: "request", fate: "drop", layers: [["IP → site", "l3"], ["TCP 443", "l4"], ["SNI: blocked", "l7"]] }] },
+    { title: "With a tunnel: a packet inside a packet", short: "Wrapped", badge: CONCEPT_BADGE,
+      text: "<p>The whole connection is now the encrypted <b>payload</b> of a different connection. The outside names only your server.</p>",
+      censor: "a connection to <i>your server's</i> IP. The site's IP, SNI and data are inside the 🔒 part.",
+      changed: [["~", "outer IP: site → your server"], ["+", "🔒 the real connection, as payload"]],
+      packets: [{ from: "you", to: "server", type: "encrypted", duration: 1700, layers: [OUTER_TO_SERVER, ["TCP 443", "l4"], ["TLS", "l7"], ["🔒 IP→site · SNI · data", "secret"]] }] },
+    { title: "Your server unwraps it, outside the country", short: "Unwrapped",
+      text: "<p>Your server unwraps the inner connection and makes the real connection to the site, outside the censor's reach.</p>",
+      censor: "nothing: this part happens abroad, off the censor's path.",
+      highlight: ["server", "site"],
+      packets: [
+        { from: "server", to: "site", type: "request", layers: [["IP → site", "l3"], ["TCP 443", "l4"], ["SNI: site", "l7"]] },
+        { from: "site", to: "server", type: "response", layers: [["IP", "l3"], ["🔒 page", "secret"]] }] },
+    { title: "The answer comes back wrapped", short: "Answer",
+      text: "<p>The answer comes back wrapped. The censor saw one connection to your server: now <b>that</b> is what it will try to recognise.</p>",
+      censor: "a connection to <i>your server's</i> IP, with whatever SNI, fingerprint and shape the tunnel shows. Not the real site.",
+      packets: [{ from: "server", to: "you", type: "encrypted", duration: 1700, layers: [["IP → you", "l3"], ["TLS", "l7"], ["🔒 page", "secret"]] }] },
+    { kind: "case", reset: true, title: "Case: a classic VPN as the outer connection", short: "Classic VPN", badge: CONCEPT_BADGE,
+      text: "<p>OpenVPN, WireGuard, IPsec: built for <b>security</b>, not stealth. The content is hidden, but the handshake says what it is.</p>",
+      keyIdea: "Weak spot: the handshake itself is a fingerprint (deep dive in L52).",
+      censor: "content hidden, but a clear VPN handshake.",
+      changed: [["~", "outer connection: a VPN protocol"]],
+      highlight: ["censor"],
+      packets: [{ from: "you", to: "server", type: "handshake", layers: [OUTER_TO_SERVER, ["VPN handshake", "l7"], ["🔒 everything", "secret"]] }] },
+    { kind: "case", reset: true, title: "Case: \"look like nothing\"", short: "Look like nothing", badge: CONCEPT_BADGE,
+      text: "<p>Shadowsocks and obfs4 try to look like <b>no protocol at all</b>: random-looking bytes from the very first packet.</p>",
+      keyIdea: "Weak spot: randomness is itself a shape (the 2021 heuristics in ②), and the server can be actively probed (L53).",
+      censor: "random-looking bytes from the first packet.",
+      changed: [["~", "outer connection: random-looking bytes"]],
+      highlight: ["censor"],
+      packets: [{ from: "you", to: "server", type: "encrypted", layers: [OUTER_TO_SERVER, ["TCP", "l4"], ["random-looking bytes", "secret"]] }] },
+    { kind: "case", reset: true, title: "Case: a TLS tunnel to your own domain", short: "TLS tunnel", badge: CONCEPT_BADGE,
+      text: "<p>Trojan and VLESS + TLS <b>disguise</b> the tunnel as ordinary HTTPS to a domain you own.</p>",
+      keyIdea: "Weak spot: your domain and IP are new and unknown; the client's fingerprint; TLS inside TLS (L53).",
+      censor: "normal-looking HTTPS to your own domain.",
+      changed: [["~", "outer connection: HTTPS to your domain"]],
+      highlight: ["censor"],
+      packets: [{ from: "you", to: "server", type: "encrypted", layers: [OUTER_TO_SERVER, ["TCP 443", "l4"], ["SNI: your domain", "l7"], ["🔒 tunnel", "secret"]] }] },
+  ],
+});
+
+/* ── ① REALITY scene: a borrowed identity vs an active prober ── */
+PacketLab.createScene(document.getElementById("reality-scene"), {
+  title: "REALITY: your client's hello carries a hidden secret and your server becomes the proxy; the censor's own probe has no secret and is passed through to the real site",
+  nodes: [
+    { id: "user", kind: "laptop", label: "Your client", x: 0, y: 200, compact: { x: 0, y: 0 } },
+    { id: "censor", kind: "censor", label: "Censor", sub: "and prober", x: 170, y: 90, compact: { x: 170, y: 0 } },
+    { id: "server", kind: "server", label: "Your server", x: 340, y: 200, compact: { x: 170, y: 170 } },
+    { id: "real", kind: "cloud", label: "Big site", sub: "real, allowed", x: 510, y: 90, compact: { x: 0, y: 170 } },
+  ],
+  links: [["user", "censor"], ["censor", "server"], ["server", "real"]],
+  steps: [
+    { title: "Your client says hello, with a hidden secret", short: "Hello", badge: CONCEPT_BADGE,
+      text: "<p>The ClientHello names a real, allowed site in its SNI, and some fields that are normally random carry an encrypted proof that only your server can check.</p>",
+      censor: "a normal-looking ClientHello for a well-known site, sent to your server's IP.",
+      packets: [{ from: "user", to: "server", type: "handshake", duration: 1500, layers: [["IP → your server", "l3"], ["SNI: big-site", "l7"], ["random… (secret)", "secret"]] }] },
+    { title: "Your server recognises the secret and becomes the proxy", short: "Proxy",
+      text: "<p>The proof checks out, so your server completes the handshake itself and carries your traffic.</p>",
+      censor: "a TLS handshake that finishes normally, then encrypted records.",
+      packets: [{ from: "server", to: "user", type: "encrypted", duration: 1500, layers: [["IP", "l3"], ["TLS", "l7"], ["🔒 your traffic", "secret"]] }] },
+    { kind: "case", reset: true, title: "Case: the censor probes your server", short: "Probe", badge: CONCEPT_BADGE,
+      text: "<p>The censor connects itself, with the same SNI but no secret. It wants to see what this server really is (leak ⑦).</p>",
+      censor: "this is the censor's own connection.",
+      changed: [["~", "who connects: your client → the censor's prober"], ["-", "the secret"]],
+      highlight: ["censor"],
+      packets: [{ from: "censor", to: "server", type: "request", layers: [["IP → your server", "l3"], ["SNI: big-site", "l7"], ["no secret", "censor"]] }] },
+    { title: "No secret: the probe is passed through to the real site", short: "Passed through",
+      text: "<p>Your server just forwards the prober's bytes to the real site. The prober gets the real site's genuine certificate and pages.</p>",
+      censor: "the real big site's certificate. Nothing to block, by this test.",
+      packets: [
+        { from: "server", to: "real", type: "request", layers: [["probe bytes", "censor"]] },
+        { from: "real", to: "censor", type: "response", duration: 1500, layers: [["real certificate", "l7"], ["🔒 real pages", "secret"]] }] },
+    { kind: "recap", title: "The seam that's left", short: "The seam",
+      text: "<p>The disguise passed the probe, but one leak remains: the <b>IP</b>. The real site's addresses belong to its own network; yours belongs to a small hosting company. A censor that compares names with address owners, or watches traffic volume and timing, can still notice. Every disguise has a fingerprint.</p>",
+      keyIdea: "Compare: real site → its own network. Your server → a VPS range. That mismatch is the seam.",
+      censor: "a big site's name on an address that doesn't belong to that site (leak ②), plus your traffic's shape (⑥).",
+      highlight: ["server", "real"],
+      notes: { server: "a VPS range", real: "its own network" } },
+  ],
+});
+
+/* ── ③ Quiz ── */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "In this lesson, what is a <b>leak</b>?",
+    options: [
+      { text: "A bug that lets data escape from an encrypted connection.",
+        explain: "Not here. Our leaks aren't bugs: they're fields that protocols put on the wire on purpose (a name, an address), plus the traffic's shape and the server's behaviour." },
+      { text: "Anything on the wire, or in the server's behaviour, that the censor can read and use to decide.", correct: true,
+        explain: "Right. Seven of them: DNS name, IP, port, SNI, fingerprint, protocol shape, behaviour under probing. Every block reads at least one." },
+      { text: "Only the plain-text parts of a connection (DNS and SNI).",
+        explain: "Those are two leaks, but encrypted traffic leaks too: its sizes and timing (shape), the way its handshake is built (fingerprint), and how the server answers a probe." },
+    ] },
+  { tag: "what",
+    prompt: "Which of these is <b>break the parser</b>, not <b>hide it</b>?",
+    options: [
+      { text: "Encrypting the SNI with ECH.",
+        explain: "That's hide: after ECH, the real name isn't on the wire in readable form at all." },
+      { text: "Sending the ClientHello in two TCP packets with the name cut in the middle.", correct: true,
+        explain: "Right. The name is still there in plain text; it's just delivered in a legal shape that a lazy one-packet parser doesn't put back together." },
+      { text: "Sending all traffic through a tunnel to your own server.",
+        explain: "That's hide (the destination moves inside encryption), often combined with disguise for the outer connection." },
+    ] },
+  { tag: "why",
+    prompt: "Why did Tor build <b>pluggable transports</b> around 2012?",
+    options: [
+      { text: "Because Tor was too slow, and transports compress the traffic.",
+        explain: "Speed wasn't the reason. obfs4 and friends add work; they don't compress." },
+      { text: "Because in China even unlisted bridges were recognised by their TLS handshake and confirmed by active probing, within minutes.", correct: true,
+        explain: "Right: the bug report of October 2011 and Winter &amp; Lindskog's FOCI 2012 paper. Hiding the IP (bridges) wasn't enough when the fingerprint and the probe response gave Tor away; the outer layer had to change." },
+      { text: "Because Tor's relays used port 9001, and the transports move them to 443.",
+        explain: "A port change is only the 'disguise the port' cell. The documented problem was the handshake fingerprint and active probing, which a new port doesn't fix." },
+    ] },
+  { tag: "why",
+    prompt: "Shadowsocks and obfs4 were designed to look like random bytes. Why did China's November 2021 detection still catch them?",
+    options: [
+      { text: "It broke their encryption.",
+        explain: "No encryption was broken. The censor never needed to read the content." },
+      { text: "Normal traffic almost always has a recognisable header or printable text; a connection that is random from the first byte is itself a rare shape.", correct: true,
+        explain: "Right (Wu et al., USENIX Security 2023): crude heuristics exempt traffic that looks like known protocols or has enough printable characters, and block the rest. 'Looking like nothing' is a fingerprint. The authors estimated about 0.6% of normal traffic could be hit as collateral damage." },
+      { text: "Both use port 8388, which was blocked.",
+        explain: "Ports are configurable and weren't the mechanism; the detection looked at the bytes of the first packet." },
+    ] },
+  { tag: "where",
+    prompt: "Why does <b>going around through a big CDN</b> work at all?",
+    options: [
+      { text: "CDNs encrypt traffic better than other servers.",
+        explain: "CDN TLS is ordinary TLS. Its strength is who else is behind the same addresses." },
+      { text: "The same addresses serve millions of ordinary sites, so blocking them costs the censor huge collateral damage.", correct: true,
+        explain: "Right. The defence is economic, not cryptographic. That's also its weakness: the CDN can change its rules (Google and Amazon ended domain fronting in 2018) and a censor can decide to throttle the whole CDN anyway." },
+      { text: "Censors aren't allowed to block CDNs by international agreement.",
+        explain: "No such rule exists. Russia was reported blocking Cloudflare's ECH in 2024; censors weigh cost, not rules." },
+    ] },
+  { tag: "how",
+    prompt: "A block: TCP opens fine, the ClientHello with <code>SNI=site.example</code> dies in silence, the same IP with <code>SNI=other.example</code> works. Which leak, and which categories of fix could apply?",
+    options: [
+      { text: "② IP. Only going around can help.",
+        explain: "The IP is the same in both tests and one of them works, so the IP isn't what's read." },
+      { text: "④ SNI. Hide it (ECH), break the parser (split the name), or disguise it (show an allowed name).", correct: true,
+        explain: "Right, that's the S1/S2 pair from the bench's <code>sni</code> technique. Three categories apply; which one survives depends on the censor's next step (reassembly, blocking ECH, checking the name against the IP)." },
+      { text: "⑥ protocol shape. Use a different protocol.",
+        explain: "Both tests sent the same protocol with the same shape; only the name differed." },
+    ] },
+  { tag: "how",
+    prompt: "In the toy DPI, splitting beats levels 1 and 2 but never level 3. Why?",
+    options: [
+      { text: "Level 3 has a bigger blocklist.",
+        explain: "The blocklist is the same at every level. What changes is how much of the stream it puts back together." },
+      { text: "Level 3 reassembles TCP and TLS exactly like the server does, so any legal delivery of the name ends up readable.", correct: true,
+        explain: "Right. Break-the-parser tricks live in the gap between what the server reconstructs and what the censor bothers to reconstruct. When the censor pays for full reassembly, the gap is gone and you need hide, disguise or go around." },
+      { text: "Level 3 drops every split packet.",
+        explain: "Splits are legal and common (large ClientHellos are split anyway, like the 1562-byte one in ④). Dropping them would break normal traffic." },
+    ] },
+  { tag: "how",
+    prompt: "Pick the bench's <code>dns</code> technique. Name its leak, two categories of fix, and the censor's likely next step.",
+    hint: "Look at what changed between D1 and D3, and at what the capture shows in plain text.",
+    reveal: "<p><b>Leak ①, the DNS name</b>: the question <code>A? blocked.lab.test.</code> is in plain text, and the rule matches those bytes (<code>@th,160,128</code>). The lie came in 0.2 ms, the truth in 80 ms.</p><p><b>Fixes</b>: 🙈 hide it (DoH or DoT, L49), or 🧭 go around (a resolver the censor can't touch, or no DNS for a known address).</p><p><b>Next step</b>: block known DoH resolvers and port 853, and move to the leaks that are still readable: the IP and the SNI. That's why DoH alone rarely unblocks a site.</p>" },
+  { tag: "notfor",
+    prompt: "What is ECH <b>not</b> a fix for?",
+    options: [
+      { text: "Reading the site's name in the SNI.",
+        explain: "That's exactly what ECH fixes: the real name is encrypted inside the ClientHello." },
+      { text: "The IP address, and the fact that ECH itself is visible and can be blocked.", correct: true,
+        explain: "Right. Leak ② is untouched (ECH helps most when many sites share the address), and the ECH extension is visible on the wire: China blocked ESNI in July 2020 and Russia was reported to block Cloudflare's ECH in November 2024." },
+      { text: "Encrypting the page contents.",
+        explain: "Ordinary TLS already encrypts the contents. ECH is only about the handshake's name." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your tunnel is real TLS on port 443 with a perfect browser fingerprint. What can it still <b>not</b> hide?",
+    options: [
+      { text: "Nothing: with a perfect fingerprint it's invisible.",
+        explain: "'Every disguise has a fingerprint'. Xue et al. (USENIX Security 2024) detected proxies by the sizes and round trips of a TLS handshake carried inside TLS." },
+      { text: "Its destination IP, its traffic shape (such as a handshake inside the tunnel) and how the server answers a probe.", correct: true,
+        explain: "Right: leaks ②, ⑥ and ⑦ are still there. Disguising ③, ④ and ⑤ moves the fight; it doesn't end it." },
+      { text: "The port number.",
+        explain: "Port 443 is the most common port there is; it's the part that is best disguised." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran: “SSH to my server abroad dies, but ping works and HTTPS to the same server works.” Which leak, which category, and what might the censor do next?",
+    options: [
+      { text: "② IP: the server is blocked. Get a new server.",
+        explain: "Ping and HTTPS to the same address work, so the address isn't blocked. Changing servers wastes money on the wrong leak." },
+      { text: "③ port (or ⑥ the SSH protocol shape). Disguise: carry it as TLS on 443. Next step: a protocol allow-list that checks the bytes, like Iran's reported 2020 filter.", correct: true,
+        explain: "Right. That's the bench's <code>port</code> technique (T4 timeout, T3 open). Moving to 443 beats a port rule; a protocol filter (the bench's <code>whitelist</code>) checks that the bytes on 443 really are TLS, so the disguise must be real TLS." },
+      { text: "① DNS: they should use DoH.",
+        explain: "SSH to a known server usually doesn't even need a DNS lookup, and HTTPS to the same name works. DNS isn't the leak." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your new server worked for two days, then stopped. Its logs show connections from many unfamiliar addresses shortly after you first used it, each sending odd first packets. What happened, and which cell of the map is this?",
+    options: [
+      { text: "A random internet scanner found it; it's unrelated to the block.",
+        explain: "Background scanning exists, but probes that arrive right after your first real use, and are followed by a block, match the documented active-probing pattern (Tor 2012, Shadowsocks 2020)." },
+      { text: "Active probing: the censor flagged your traffic, then connected itself to check. Leak ⑦; the fixes are 'silent to strangers' (hide) or 'answer like a real site' (disguise).", correct: true,
+        explain: "Right. GFW Report's IMC 2020 paper documented tens of thousands of probes from thousands of addresses against Shadowsocks servers. The probe is triggered by another leak first (often ⑥, the first packet's length), so the map says: fix the trigger, and fix the answer." },
+      { text: "The server ran out of memory from too many users.",
+        explain: "Then it would fail for everyone, and the logs would show your own users, not unknown addresses sending odd first packets." },
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

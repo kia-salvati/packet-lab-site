@@ -1,0 +1,2192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitoring: metrics, logs, SNMP, NetFlow &amp; time</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    figure.fig { margin: 12px 0; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
+    .widget .controls label { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; max-width: 100%; }
+    .widget button { min-height: 40px; }
+    .widget input[type=range] { width: 160px; max-width: 100%; }
+    .widget svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; }
+    .widget select, .widget input[type=text] { max-width: 100%; }
+    .readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; font: 13px var(--mono); margin-top: 8px; }
+    .readout div { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; overflow-wrap: anywhere; }
+    .readout b { color: var(--accent); }
+    .readout .bad b { color: var(--censor); }
+    .readout .good b { color: var(--ok); }
+    .seg-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+    .seg-btns button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+    .w-msg { min-height: 1.5em; font-weight: 600; margin-top: 6px; }
+    .flags { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .flags td, .flags th { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .flags th { color: var(--text-dim); font-size: 13px; }
+    .flags td:first-child { font: 700 13px var(--mono); color: var(--l7); }
+    .tbl-wrap { overflow-x: auto; max-width: 100%; }
+    main > .widget, main > .side, .widget { min-width: 0; max-width: 100%; box-sizing: border-box; }
+    .dash { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .tile { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+    .tile h4 { margin: 0 0 2px; font-size: 13px; color: var(--text-dim); font-weight: 600; }
+    .tile .big { font: 700 22px var(--mono); }
+    .tile .big small { font-size: 12px; color: var(--text-dim); font-weight: 400; }
+    .tile.alarm { border-color: var(--censor); box-shadow: 0 0 0 1px var(--censor) inset; }
+    .tile svg { border: 0; background: transparent; }
+    .spark .area { opacity: .18; }
+    .spark .now { stroke: var(--text-dim); stroke-dasharray: 3 3; }
+    .oid-tree { font: 13px var(--mono); line-height: 1.7; }
+    .oid-tree ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px dashed var(--line); }
+    .oid-tree > ul { padding-left: 0; border-left: 0; }
+    .oid-tree button { font: inherit; min-height: 30px; padding: 1px 8px; margin: 1px 0; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+    .oid-tree button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .oid-info { font-size: 14px; min-height: 5em; }
+    .ladder { display: grid; gap: 4px; }
+    .ladder button { display: grid; grid-template-columns: 2.2em 7.5em minmax(0, 1fr) 4.5em; gap: 8px; align-items: center; text-align: left; min-height: 40px; }
+    .ladder button span:last-child { text-align: right; font-family: var(--mono); color: var(--text-dim); }
+    @media (max-width: 600px) { .ladder button { grid-template-columns: 1.4em 7.6em minmax(0, 1fr); gap: 6px; font-size: 14px; } .ladder button span:last-child { display: none; } }
+    .ladder .sev0, .ladder .sev1, .ladder .sev2 { border-left: 6px solid #ff5d5d; }
+    .ladder .sev3 { border-left: 6px solid #ff8a4c; }
+    .ladder .sev4 { border-left: 6px solid #e3b341; }
+    .ladder .sev5 { border-left: 6px solid #58a6ff; }
+    .ladder .sev6 { border-left: 6px solid #3fb950; }
+    .ladder .sev7 { border-left: 6px solid #8b949e; }
+    .parsed { display: grid; grid-template-columns: minmax(7em, max-content) minmax(0, 1fr); gap: 3px 10px; font-size: 14px; margin-top: 8px; }
+    .parsed dt { font: 700 13px var(--mono); color: var(--l7); }
+    .parsed dd { margin: 0; overflow-wrap: anywhere; }
+    .wire { font: 13px var(--mono); overflow-wrap: anywhere; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+    .wire .p { color: #ff8a4c; } .wire .v { color: #e3b341; } .wire .ts { color: #58a6ff; } .wire .h { color: #3fb950; }
+    .wire .a { color: #d2a8ff; } .wire .m { color: #79c0ff; } .wire .sd { color: #ffa657; }
+    .pkt-list { font: 12.5px var(--mono); max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+    .pkt-list div { padding: 2px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .pkt-list div.cur { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+    .pkt-list div.done { color: var(--text-dim); }
+    .flow-table { width: 100%; border-collapse: collapse; font: 12.5px var(--mono); }
+    .flow-table td, .flow-table th { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+    .flow-table td:nth-child(-n+3), .flow-table th:nth-child(-n+3) { text-align: left; }
+    #samp-table td:nth-child(n+2), #samp-table th:nth-child(n+2) { text-align: right; }
+    .flow-table tr.hit td { background: color-mix(in srgb, var(--l4) 22%, transparent); }
+    .flow-table tr.gone td { color: var(--text-dim); text-decoration: line-through; }
+    .cmp-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+    .cmp-grid .card { margin: 0; }
+    .cmp-grid .card.on { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok) inset; }
+    .cmp-grid .card.off { opacity: .55; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .wide-scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .wide-scroll > svg { min-width: 560px; } .wide-scroll::after { content: "← swipe to see the whole picture →"; display: block; font-size: 12px; color: var(--text-dim); text-align: center; } }
+    @media (prefers-reduced-motion: reduce) { .widget * { transition: none !important; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L36 · Ch 9 · Monitoring: metrics, logs, SNMP, NetFlow &amp; time · ~110 min (45 reading + 65 hands-on)</span>
+  <h1>Monitoring: metrics, logs, SNMP, NetFlow &amp; time</h1>
+  <p class="lede">A network that works today will break tomorrow, and the only question is whether <i>you</i> notice first or your users do.
+    Monitoring is how you notice. There are four ways to watch a network, and each one answers different questions: <b>metrics</b>
+    (numbers sampled over time: "how full is the link?"), <b>logs</b> (events written down: "when did the link go down, and why?"),
+    <b>flows</b> (a summary of every conversation: "who talked to whom, how much?") and <b>packet capture</b> (everything, byte by byte).
+    Under all of them sits one quiet requirement: every device must agree on <b>what time it is</b>. We build a small network with a
+    monitoring station inside rootless namespaces and run the real tools: <code>snmpd</code> + <code>snmpwalk</code>, <code>rsyslog</code>
+    over UDP, TCP and TLS, NetFlow v9/v5 and IPFIX into <code>nfcapd</code>, <code>chronyd</code> with NTS, PTP with <code>ptp4l</code>, and
+    Prometheus' <code>node_exporter</code>. The question we keep asking: <b>what does each kind of monitoring see, what does it miss, and who
+    else could be reading it?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>read</b> interface and device health: counters, rates, errors (CRC, runts, giants), drops, link state, speed/duplex, CPU, memory, temperature</li>
+        <li><b>set</b> a baseline and a threshold, and tell an alert from noise</li>
+        <li><b>query</b> a device with SNMP (get, walk, bulk, set), receive traps and informs, and explain v1/v2c vs v3 (communities vs USM auth/priv), MIBs and OIDs</li>
+        <li><b>send, collect and parse</b> syslog (facility, severity 0–7, RFC 5424 fields) over UDP 514, TCP 514 and TLS 6514</li>
+        <li><b>explain and build</b> flow records (NetFlow v5/v9, IPFIX, sFlow), sampling, exporters and collectors, and say what a flow reveals</li>
+        <li><b>explain</b> NTP (stratum, the four timestamps, offset, delay, jitter), NTS and PTP, and why logs, TLS and Kerberos break when clocks disagree</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip -s link</code>, <code>/proc/net/dev</code>, <code>ethtool</code> / <code>ethtool -S</code> (read-only), <code>nstat</code>, <code>ss -ti</code>, <code>sensors</code>, <code>tc -s</code></li>
+        <li>net-snmp 5.9.4: <code>snmpd</code>, <code>snmpget</code>, <code>snmpwalk</code>, <code>snmpbulkwalk</code>, <code>snmptable</code>, <code>snmpset</code>, <code>snmptrap</code>, <code>snmpinform</code>, <code>snmptrapd</code></li>
+        <li><code>rsyslogd</code> 8.2604 (+ gtls), <code>logger</code>, <code>journalctl -p</code> (read-only)</li>
+        <li>nfdump 1.7.7: <code>nfpcapd</code>, <code>nfreplay</code>, <code>nfcapd</code>, <code>nfdump</code>; and <code>labs/19_flow_records.py</code> (our own v5/IPFIX exporter)</li>
+        <li><code>chronyd</code>/<code>chronyc</code> 4.8, <code>timedatectl</code> (read-only), <code>ptp4l</code> (linuxptp 4.4), Prometheus <code>node_exporter</code> 1.12</li>
+        <li><code>tshark</code> 4.6 to look at every one of them on the wire; the rootless bench <code>labs/bench/monitoring.sh</code> (no sudo)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L21-ports-protocols.html">L21 Ports &amp; protocols</a> (UDP 161/162, 514, 123 are on that list) · <a href="L15-routing.html">L15 Routing</a> (the router we monitor)</li>
+        <li><a href="L37-qos-shaping.html#latency">L37 latency, jitter, loss</a>: the theory behind the numbers here (we don't repeat it)</li>
+        <li><a href="L08-switches.html#mirror">L08 port mirroring (SPAN)</a>: how a capture box gets a copy of the traffic</li>
+      </ul>
+    </div>
+  </div>
+
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═══════════════════════════════ ① SEE IT ═══════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">four ways to watch a network, and a clock under all of them</span></h2>
+
+  <div class="callout why">
+    <strong>📖 New words</strong>
+    <ul>
+      <li><b>Metric</b>: a number measured again and again (bytes sent, CPU %, round-trip time). A list of them over time is a <b>time series</b>.</li>
+      <li><b>Counter</b>: a metric that only goes up (total bytes since boot). The useful number is its <b>rate</b>: (new − old) ÷ seconds between.</li>
+      <li><b>Gauge</b>: a metric that goes up and down (temperature, queue length, memory in use).</li>
+      <li><b>Baseline</b>: what "normal" looks like, measured over days. <b>Threshold</b>: the line that, when crossed, raises an <b>alert</b>.</li>
+      <li><b>NMS</b> (network management system): the monitoring station that asks devices for numbers and receives their alarms.</li>
+      <li><b>SNMP</b> (Simple Network Management Protocol): the classic way an NMS reads and writes device values. The device runs an <b>agent</b>; the NMS is the <b>manager</b>.</li>
+      <li><b>MIB</b> (Management Information Base): the dictionary of things an agent can report. <b>OID</b> (object identifier): one entry's address in that dictionary, a dotted number like <code>1.3.6.1.2.1.1.5.0</code>.</li>
+      <li><b>Trap</b> / <b>inform</b>: a message the agent sends <i>by itself</i> when something happens (link down). An inform asks for a receipt; a trap doesn't.</li>
+      <li><b>Syslog</b>: the standard format and protocol for sending log lines to a central log server (a <b>collector</b>).</li>
+      <li><b>Facility</b> (which part of the system wrote it) and <b>severity</b> (how bad it is, 0 = emergency … 7 = debug): two labels on every syslog message.</li>
+      <li><b>Flow</b>: all packets with the same addresses, ports and protocol, close in time. A <b>flow record</b> is its summary (no content). <b>Exporter</b> sends records; <b>collector</b> stores them.</li>
+      <li><b>NetFlow / IPFIX / sFlow</b>: three formats for flow export (Cisco's, the IETF standard, and a sampling-based one).</li>
+      <li><b>Sampling</b> (1-in-N): looking at only every Nth packet and multiplying by N. Cheap, but an estimate.</li>
+      <li><b>NTP</b> (Network Time Protocol): how computers set their clocks over the network. <b>Stratum</b>: how many steps a clock is from a real reference (GPS, atomic clock). <b>Offset</b>: how far your clock is off. <b>NTS</b>: NTP with authentication. <b>PTP</b>: Precision Time Protocol, for microseconds and better.</li>
+      <li><b>SIEM</b> (security information and event management): a system that collects logs from everywhere and looks for attacks in them (more in <a href="L31-security-aaa.html">L31</a>).</li>
+    </ul>
+  </div>
+
+  <h3 id="four-ways">1 · Four ways to watch, from cheapest to richest</h3>
+  <p>Every monitoring tool sits somewhere on one line: <b>how much it records</b> vs <b>how much it costs</b> (disk, CPU, privacy). Pick a
+    question and see which kind of data can answer it. The sizes are from our own bench run (④): the same 4 seconds of traffic as a capture,
+    as flow records and as one counter.</p>
+  <div class="widget" id="cmp-widget">
+    <div class="controls" role="group" aria-label="Pick a question">
+      <span class="seg-btns" id="cmp-btns"></span>
+    </div>
+    <div class="cmp-grid" id="cmp-grid">
+      <div class="card" data-kind="metric"><strong>📈 Metrics (SNMP, Prometheus)</strong><p>A few numbers per interface every 10–60 s: bytes, packets, errors, state.</p>
+        <p class="muted">Our 4 s of traffic: one counter that grew by 1.1 MB = <b>8 bytes</b> of storage per sample.</p></div>
+      <div class="card" data-kind="log"><strong>📝 Logs (syslog, journald)</strong><p>One line per <i>event</i>: link down, login, config change, error.</p>
+        <p class="muted">Only when something happens. A line is 100–300 bytes.</p></div>
+      <div class="card" data-kind="flow"><strong>🧾 Flows (NetFlow, IPFIX, sFlow)</strong><p>One record per conversation: who, to whom, ports, start, duration, packets, bytes.</p>
+        <p class="muted">Our run: 986 packets → <b>14 records = 696 bytes</b> of NetFlow v5.</p></div>
+      <div class="card" data-kind="pcap"><strong>📦 Packet capture (tcpdump, SPAN, tap)</strong><p>Every byte of every packet.</p>
+        <p class="muted">Our run: <b>1,152,471 bytes</b> of pcap: 1,650 × the flow records.</p></div>
+    </div>
+    <p class="w-msg" id="cmp-msg" aria-live="polite"></p>
+  </div>
+  <p>You need a copy of the traffic for capture: a <b>SPAN/mirror port</b> on a switch or an inline <b>tap</b> (<a href="L08-switches.html#mirror">L08</a>).
+    Flows and metrics come from the device itself. Big networks therefore run all four: metrics everywhere, logs everywhere, flows at the
+    edges, and capture only where and when a problem needs it.</p>
+
+  <h3 id="dashboard">2 · A dashboard of real counters</h3>
+  <p>This is the router <b>r1</b> in our bench (④ build step 2), sampled every 0.5 s for 30 s while <code>iperf3</code> sends a steady
+    40 Mbit/s from h1 to h2 and <code>ping</code> runs alongside. At <b>t = 10 s</b> we broke the link with <code>tc netem delay 40ms 10ms loss 3%</code>;
+    at <b>t = 20 s</b> we repaired it. Every point is a real measurement. Press ▶ to replay it like a live dashboard, and move the threshold.</p>
+  <div class="widget" id="dash-widget">
+    <div class="controls">
+      <button type="button" class="primary" id="dash-play">▶ Replay the 30 s</button>
+      <button type="button" id="dash-all">Show everything</button>
+      <label>RTT alert threshold <input type="range" id="dash-thr" min="1" max="60" value="10" aria-describedby="dash-thr-v"> <b id="dash-thr-v">10 ms</b></label>
+      <label>for <select id="dash-for"><option value="1">1 sample</option><option value="3" selected>3 samples in a row</option><option value="10">10 samples in a row</option></select></label>
+    </div>
+    <div class="dash" id="dash">
+      <div class="tile" id="tile-mbps"><h4>r1-h2 throughput (from tx_bytes)</h4><div class="big" id="v-mbps">–</div><svg viewBox="0 0 300 70" class="spark" id="s-mbps" aria-label="throughput sparkline"></svg></div>
+      <div class="tile" id="tile-pps"><h4>r1-h2 packets per second</h4><div class="big" id="v-pps">–</div><svg viewBox="0 0 300 70" class="spark" id="s-pps" aria-label="packets per second sparkline"></svg></div>
+      <div class="tile" id="tile-rtt"><h4>ping h1 → h2 RTT (every 0.2 s)</h4><div class="big" id="v-rtt">–</div><svg viewBox="0 0 300 70" class="spark" id="s-rtt" aria-label="RTT sparkline"></svg></div>
+      <div class="tile" id="tile-drop"><h4>drops on r1-h2 (netem's counter, total)</h4><div class="big" id="v-drop">–</div><svg viewBox="0 0 300 70" class="spark" id="s-drop" aria-label="drops sparkline"></svg></div>
+    </div>
+    <p class="w-msg" id="dash-msg" aria-live="polite"></p>
+    <p class="muted" style="font-size:13px">Data: <code>counters.csv</code> and <code>ping.txt</code> from <code>monitoring.sh metrics</code> on this machine, 2026-11-17.
+      The 801 Mbit/s spike at t ≈ 19.6 s is real: <code>iperf3 -b 40M</code> paces to an <i>average</i>, so after the repair it sent the
+      backlog it owed as fast as it could. 5 of 150 pings were lost, all inside the fault window.</p>
+  </div>
+  <p>Read the dashboard like an operator: <b>throughput fell from ~41 to ~1 Mbit/s</b> although nothing changed at the sender. The cause shows in
+    the other tiles: RTT jumped from 0.07 ms to ~40 ms (the added delay), pings were lost, and the drop counter climbed. TCP reacts to loss
+    by shrinking its window (<a href="L20-tcp-udp.html">L20</a>), and 3 % loss plus 40 ms cut it to almost nothing. Why latency, jitter and loss do
+    this is <a href="L37-qos-shaping.html#latency">L37's job</a>; here the point is that <b>you only know "41 is normal" because you have a baseline</b>,
+    and that one tile alone (throughput) would not tell you <i>why</i>.</p>
+  <div class="if-then">
+    <div class="card"><strong>Counter → rate</strong>Devices report totals. <code>ifHCOutOctets</code> went 516 → 10,006 while we sent 20 pings of 1,000 bytes:
+      9,490 bytes. Rate = Δbytes × 8 ÷ Δseconds. Every graph you have ever seen of "Mbit/s" was computed this way.</div>
+    <div class="card"><strong>Counter wrap</strong>The old 32-bit <code>ifInOctets</code> rolls over at 4,294,967,295 bytes: at 1 Gbit/s that's every
+      <b>34 seconds</b>. Poll slower and you can't tell one wrap from two. That's why IF-MIB added 64-bit "HC" (high-capacity) counters.</div>
+    <div class="card"><strong>Polling interval</strong>A 5-minute average hides a 10-second outage completely. Our fault lasted 10 s: a 60 s poll
+      would show a dip to ~33 Mbit/s and no alarm. Short polls cost CPU and storage; pick per metric.</div>
+    <div class="card"><strong>Alert on symptoms, for a while</strong>One slow ping is noise. "RTT &gt; threshold for 3 samples in a row" (the widget's
+      <i>for</i>) is how Prometheus' <code>for:</code> and most NMS "hold-down" settings avoid waking you at 3 am for nothing.</div>
+  </div>
+
+  <h3 id="interfaces">3 · Interface health: what each counter means</h3>
+  <p>Every interface on Linux, a switch or a router keeps the same family of counters. These are the ones the exam (and real outages) care
+    about, with the value on <b>this machine's real Ethernet card</b> (read-only, 2026-11-17) where it has one:</p>
+  <div class="tbl-wrap table-scroll"><table class="flags">
+    <tr><th>Counter / state</th><th>What it counts</th><th>Usual cause when it grows</th><th>This machine</th></tr>
+    <tr><td>link state (up/down)</td><td>carrier present? <code>LOWER_UP</code> in <code>ip link</code>, <code>ifOperStatus</code> in SNMP</td><td>cable pulled, far end off, bad SFP</td><td><code>operstate=up</code>, <code>carrier_changes=4</code> since boot</td></tr>
+    <tr><td>speed / duplex</td><td>what autonegotiation agreed</td><td>a duplex mismatch (one side half, one full) → late collisions and CRC errors on one side, terrible throughput</td><td>2500 Mb/s, Full</td></tr>
+    <tr><td>rx/tx bytes, packets</td><td>traffic (the basis of every utilisation graph)</td><td>it's traffic: compare with the baseline</td><td>RX 896,721 packets at the first look</td></tr>
+    <tr><td>CRC / FCS errors</td><td>frames whose checksum (<a href="L06-ethernet-mac.html">L06</a> FCS) didn't match: bits were damaged on the wire</td><td>bad cable, interference, dirty fiber, duplex mismatch, failing NIC (<a href="L39-physical-faults.html">L39</a>)</td><td><code>crc 0</code></td></tr>
+    <tr><td>runts</td><td>frames shorter than 64 bytes (usually also with a bad CRC)</td><td>collisions on half duplex, a faulty NIC</td><td>(Linux folds them into <code>length</code> errors: 0)</td></tr>
+    <tr><td>giants</td><td>frames bigger than the MTU allows (1518 bytes on plain Ethernet)</td><td>MTU mismatch: one side uses jumbo frames or extra tags (VLAN, MPLS) without raising the MTU</td><td>bench: 4 drops when h2's MTU was 1000 (④ step 2)</td></tr>
+    <tr><td>encapsulation errors</td><td>frames in a format the port doesn't expect</td><td>trunk vs access mismatch (802.1Q tag on an access port), PPP vs HDLC on a serial link, wrong VLAN native tag</td><td>–</td></tr>
+    <tr><td>drops / discards</td><td>good frames thrown away: full queue, no buffer, policy</td><td>congestion, a policer, a firewall, a too-slow CPU</td><td>TX dropped 7</td></tr>
+    <tr><td>collisions</td><td>two senders at once (only on half-duplex / hubs)</td><td>half duplex somewhere, a hub</td><td><code>collsns 0</code></td></tr>
+  </table></div>
+  <p><b>Device health</b> is the same idea for the box itself: <b>CPU</b> (a router at 100 % CPU drops control traffic: routing protocols flap),
+    <b>memory</b> (a full table or a leak), <b>temperature</b> (fans failed, a blocked vent) and power supplies. <b>Environmental sensors</b>
+    watch the room: temperature and <b>humidity</b> (too dry = static, too wet = condensation), <b>electrical</b> (voltage, UPS on battery),
+    <b>flooding</b> (water sensors under raised floors), door contacts. Our machine's own sensors are below, including one real lesson in
+    bad thresholds: two memory-stick sensors report <code>ALARM (HIGH, CRIT)</code> at 32 °C because their limits were never set (0 °C).</p>
+  <div class="term">
+    <pre class="cmd">sensors</pre>
+    <pre class="out">coretemp-isa-0000
+Adapter: ISA adapter
+Package id 0:  +30.0°C  (high = +80.0°C, crit = +100.0°C)
+Core 0:        +27.0°C  (high = +80.0°C, crit = +100.0°C)
+…                                                   ← 9 more cores, 26–29 °C (trimmed)
+
+jc42-i2c-3-19
+Adapter: SMBus I801 adapter at 0000:00:1f.4
+temp1:        +32.5°C  (low  =  +0.0°C)                  <mark class="leak">ALARM (HIGH, CRIT)</mark>
+                       (high =  <mark>+0.0°C</mark>, hyst =  +0.0°C)
+                       (crit =  <mark>+0.0°C</mark>, hyst =  +0.0°C)
+
+r8169_0_500:00-mdio-0
+Adapter: MDIO adapter
+temp1:        +52.5°C  (high = +120.0°C)              ← the Ethernet chip itself</pre>
+  </div>
+
+  <div class="widget" id="avail-widget">
+    <strong>⏱ Uptime and availability: what "five nines" really allows</strong>
+    <p class="muted" style="margin:4px 0 0">Availability = uptime ÷ total time. For a component: MTBF ÷ (MTBF + MTTR) (mean time between failures, mean time to repair).</p>
+    <div class="controls">
+      <label>Availability <select id="avail-sel">
+        <option value="99">99 % ("two nines")</option><option value="99.9" selected>99.9 % (three nines)</option>
+        <option value="99.99">99.99 % (four nines)</option><option value="99.999">99.999 % (five nines)</option></select></label>
+      <label>or MTBF (h) <input type="text" id="avail-mtbf" inputmode="decimal" size="7" value="2000"></label>
+      <label>MTTR (h) <input type="text" id="avail-mttr" inputmode="decimal" size="5" value="4"></label>
+    </div>
+    <div class="readout" id="avail-out" aria-live="polite"></div>
+  </div>
+
+  <h3 id="snmp">4 · SNMP: a manager asks, an agent answers, and sometimes the agent shouts</h3>
+  <p>SNMP is a tiny request/response protocol on <b>UDP</b>: the manager sends to the agent's port <b>161</b>; the agent sends traps and informs to the
+    manager's port <b>162</b>. Every request names OIDs; every reply carries "OID = value" pairs (<b>variable bindings</b>). Step through the real
+    exchanges from our bench (r1 is the agent, mon is the manager). The strip on top says what anyone on the path can read; the
+    <b>case</b> switches the same GET to SNMPv3:</p>
+  <div id="snmp-scene"></div>
+
+  <h4 id="mib-tree">The MIB tree: where an OID comes from</h4>
+  <p>OIDs are paths in one global tree. Organisations get a branch (<code>1.3.6.1.4.1.N</code> = "private enterprise N"; net-snmp is 8072) and
+    standards live under <code>mib-2</code> (<code>1.3.6.1.2.1</code>). A <b>MIB file</b> (in a language called SMI) names the branches and says what type
+    each leaf is. The <b>instance</b> number at the end picks the row: <code>.0</code> for single values, the <code>ifIndex</code> for interface tables.
+    Click a node; the values are the ones our bench's r1 returned.</p>
+  <div class="widget">
+    <div class="side">
+      <div class="oid-tree" id="oid-tree"></div>
+      <div class="oid-info" id="oid-info" aria-live="polite"><p class="muted">Click a node of the tree.</p></div>
+    </div>
+  </div>
+
+  <h4 id="snmp-bytes">v2c vs v3 on the wire (real bytes)</h4>
+  <p>Hover or tap the bytes. Left: an SNMPv2c <b>get-request</b> from our NMS. SNMP is encoded in <b>BER</b> (type, length, value), the same
+    encoding as certificates (<a href="L23-tls-certificates.html">L23</a>). Look at bytes 7–16.</p>
+  <div class="side">
+    <div><div class="hex" id="v2-hex"></div><div class="hex-info" id="v2-info"><span class="muted">hover a byte</span></div></div>
+    <div><div class="hex" id="v3-hex"></div><div class="hex-info" id="v3-info"><span class="muted">hover a byte</span></div></div>
+  </div>
+  <div class="censor-view"><b>(and anyone on the path):</b> v1/v2c: the <b>community string</b> (<code>lab-public</code>), every OID and every
+    value, in clear. Our capture also caught the <b>read-write</b> community <code>lab-private</code> inside an <code>snmpset</code>: whoever sniffs it can change
+    the device. v3 authPriv: the user name (<code>nms</code>), the engine ID and the sizes are still visible; the OIDs and values are AES-encrypted and
+    the whole message is authenticated (HMAC-SHA-256), so it can't be read, changed or replayed.</div>
+  <div class="if-then">
+    <div class="card"><strong>v1 (1988)</strong>community string = password, in clear; 32-bit counters only; GET, GETNEXT, SET, Trap.</div>
+    <div class="card"><strong>v2c (1996)</strong>still the community string; adds <b>GETBULK</b> (many rows per request), 64-bit counters,
+      <b>Inform</b> (an acknowledged trap) and better error codes. Still the most common version in real networks.</div>
+    <div class="card"><strong>v3 (1998 → 2002)</strong>users instead of communities (USM): <b>noAuthNoPriv</b>, <b>authNoPriv</b> (HMAC: who sent it,
+      not changed) or <b>authPriv</b> (also encrypted: DES, AES-128; AES-192/256 are vendor extensions). Plus VACM: which user may see which part of the tree.</div>
+    <div class="card"><strong>Read-only by default</strong>Most networks never use SET: writing config through SNMP is fragile and dangerous. Use SNMP
+      to <i>read</i>; change config with SSH, NETCONF or an API.</div>
+  </div>
+
+  <h3 id="syslog">5 · Syslog: one line per event, sent to one place</h3>
+  <p>A log line is useless on a router that just rebooted (it's gone) or on a server an attacker controls (it's edited). So devices send copies
+    to a <b>central collector</b>. Every syslog message starts with <code>&lt;PRI&gt;</code>: <b>PRI = facility × 8 + severity</b>. The severities are the
+    same on every device; click one to see what belongs there. The counts are this machine's real journal for the current boot
+    (<code>journalctl -b -p N..N | wc -l</code>, read-only).</p>
+  <div class="widget">
+    <div class="ladder" id="sev-ladder" role="group" aria-label="Syslog severities"></div>
+    <p class="w-msg" id="sev-msg" aria-live="polite"></p>
+  </div>
+  <p class="muted">Memory aid for 0→7: "<b>E</b>very <b>A</b>wesome <b>C</b>isco <b>E</b>ngineer <b>W</b>ill <b>N</b>eed <b>I</b>ce-cream <b>D</b>aily"
+    (Emergency, Alert, Critical, Error, Warning, Notice, Informational, Debug). Lower number = worse. "Log level 4" on a device means "send 4 and
+    everything more serious (0–4)".</p>
+
+  <h4 id="syslog-parser">Take a message apart</h4>
+  <p>These lines are exactly what our collector received (④ build step 4). Pick one, or paste your own: the parser follows RFC 5424 (and falls back
+    to the old RFC 3164 shape).</p>
+  <div class="widget" id="parse-widget">
+    <div class="controls"><span class="seg-btns" id="parse-btns"></span></div>
+    <label for="parse-in" class="muted" style="font-size:13px">Message (edit me):</label>
+    <textarea id="parse-in" rows="3" style="width:100%;box-sizing:border-box;font:13px var(--mono)"></textarea>
+    <div class="wire" id="parse-wire" aria-live="polite"></div>
+    <dl class="parsed" id="parse-out"></dl>
+  </div>
+  <p>Now one message on its way to the collector. The first step is the classic UDP send; the <b>cases</b> change one thing each: a busy
+    link, then TCP, then TLS.</p>
+  <div id="syslog-scene"></div>
+
+  <h3 id="flows">6 · Flows: turn packets into conversations</h3>
+  <p>A router that exports flows keeps a <b>flow cache</b>. For each packet it builds a <b>key</b> (source IP, destination IP, protocol, source port,
+    destination port, plus TOS and input interface) and either adds the packet to that key's entry (packets + 1, bytes + size, last-seen time,
+    TCP flags OR-ed) or creates a new entry. An entry leaves the cache, becoming an exported <b>record</b>, when the TCP connection ends (FIN/RST),
+    when it has been idle for the <b>inactive timeout</b>, or when it has lived for the <b>active timeout</b>. Step through 24 packets
+    taken from our bench capture (times rounded) and watch the cache:</p>
+  <div class="widget" id="fb-widget">
+    <div class="controls">
+      <button type="button" id="fb-back">◀ Back</button>
+      <button type="button" class="primary" id="fb-next">Next packet ▶</button>
+      <button type="button" id="fb-play">▶▶ Play all</button>
+      <button type="button" id="fb-reset">↺ Reset</button>
+      <label>inactive timeout <select id="fb-inact"><option value="5" selected>5 s</option><option value="15">15 s (Cisco default)</option><option value="0.5">0.5 s</option></select></label>
+    </div>
+    <div class="side">
+      <div><h4 style="margin:4px 0">Packets r1 forwards</h4><div class="pkt-list" id="fb-pkts"></div></div>
+      <div><h4 style="margin:4px 0">Flow cache → exported records</h4><div class="tbl-wrap table-scroll" id="fb-cache"></div></div>
+    </div>
+    <p class="w-msg" id="fb-msg" aria-live="polite"></p>
+  </div>
+  <div class="if-then">
+    <div class="card"><strong>One direction per flow</strong>A download is two records: the small request side (43 packets, 2,326 bytes) and the big
+      answer side (143 packets, 207,649 bytes). Pairing them is the collector's job ("biflows" in IPFIX).</div>
+    <div class="card"><strong>The trailing ACK</strong>The last ACK after the FIN arrives once the flow was already exported, so it becomes its own
+      1-packet record. Real exporters do this too; nfdump shows it as <code>...A....</code>.</div>
+    <div class="card"><strong>Active timeout</strong>A 2-hour VPN session isn't one record at the end: with a 1-minute active timeout it's 120 records,
+      one per minute, so the collector sees long flows while they run.</div>
+    <div class="card"><strong>What a record holds</strong>Addresses, ports, protocol, TOS, TCP flags, interfaces, start/end time, packets, bytes (v9/IPFIX
+      can add MAC, VLAN, AS numbers, next hop, even a hostname from DNS/HTTP with vendor extensions). <b>Never the payload.</b></div>
+  </div>
+
+  <h4 id="sampling">Sampling: watching 1 packet in N</h4>
+  <p>A 100 Gbit/s link carries ~8 million packets per second: too many to look up in a cache. Busy routers <b>sample</b>: look at 1 packet in N and
+    multiply what they see by N. <b>sFlow</b> is built entirely on this (random packet samples + counter samples), and <b>Sampled NetFlow</b> /
+    IPFIX PSAMP do the same. Move N and compare the estimate with the truth for the flows of our bench run:</p>
+  <div class="widget" id="samp-widget">
+    <div class="controls">
+      <label>Sample 1 packet in <input type="range" id="samp-n" min="1" max="200" value="10" aria-describedby="samp-v"> <b id="samp-v">10</b></label>
+      <label><input type="checkbox" id="samp-rand"> random instead of every Nth</label>
+      <button type="button" id="samp-again">🎲 Resample</button>
+    </div>
+    <div class="tbl-wrap table-scroll"><table class="flow-table" id="samp-table"></table></div>
+    <p class="w-msg" id="samp-msg" aria-live="polite"></p>
+    <p class="muted" style="font-size:13px">The real flows (sizes and order) of the bench capture, sampled in your browser. ④ shows the same with
+      <code>labs/19_flow_records.py --sample 10</code> on the real pcap: 8 of 14 flows seen, 980 packets estimated for 986 real.</p>
+  </div>
+
+  <h4 id="v5-bytes">A NetFlow v5 export packet (real bytes)</h4>
+  <p>This is the start of the UDP payload <code>labs/19_flow_records.py</code> sent to <code>nfcapd</code> (which accepted it): a 24-byte header and two of the
+    fixed 48-byte records. Hover the fields.</p>
+  <div class="side">
+    <div class="hex" id="v5-hex"></div>
+    <div class="hex-info" id="v5-info"><span class="muted">hover a byte</span></div>
+  </div>
+  <div class="censor-view" id="flow-censor"><b>What a national ISP's flow collector learns about a VPN user, without decrypting anything</b> (reasoning
+    from the record fields; how widely Iranian operators collect flows is not publicly documented, so treat any specific claim as <i>reported</i>):
+    <ul>
+      <li><b>That</b> you talk to one foreign IP, on UDP 51820 (WireGuard's default) or TCP 443, for hours, every day: one long flow, cut every active
+        timeout. Our bench "VPN": <code>400 packets, 491,200 bytes, 1228 bytes/packet, 4.04 s</code>, in one record.</li>
+      <li><b>How much</b> and <b>when</b>: bytes and packet counts per minute give your usage pattern (sleeping, streaming, calls).</li>
+      <li><b>Everyone else who talks to that IP.</b> One query on the collector ("all flows to 203.0.113.7") lists every customer of that server.
+        That's how a server gets found and blocked, and why <a href="03-censor-toolbox.html">L41</a>'s IP blocking and flow data go together.</li>
+      <li><b>Shape:</b> constant packet sizes and steady rates (the bytes-per-packet column) separate tunnels from web browsing; research has used
+        flow records alone to correlate the two ends of Tor circuits (Chakravarty et al., PAM 2014).</li>
+      <li>Flow records are small enough to <b>keep for months</b>: a connection you made long ago can be looked up later. Measuring this safely is
+        <a href="L45-measuring-censorship.html">L45</a>'s topic.</li>
+    </ul>
+  </div>
+
+  <h3 id="time">7 · Time: the clock under every log</h3>
+  <p>Imagine three logs of one attack: the firewall says 10:02:11, the VPN server 10:01:58, the web server 10:03:40. Did the login come before
+    the exploit or after? If the clocks disagree, <b>you can't tell</b>. Time matters everywhere:</p>
+  <div class="if-then">
+    <div class="card"><strong>Log correlation</strong>A SIEM (<a href="L31-security-aaa.html">L31</a>) lines up events from hundreds of devices by
+      timestamp. A few seconds of drift and cause comes after effect.</div>
+    <div class="card"><strong>TLS certificates</strong>Every certificate has <i>notBefore</i> and <i>notAfter</i> (<a href="L23-tls-certificates.html">L23</a>).
+      A clock a year off makes every site "expired" or "not yet valid", and some VPN clients refuse to connect.</div>
+    <div class="card"><strong>Kerberos</strong>Tickets carry timestamps; by default a KDC rejects clients more than <b>5 minutes</b> off (MIT
+      <code>clockskew = 300</code>): "Clock skew too great" and nobody can log in.</div>
+    <div class="card"><strong>One-time codes and DNSSEC</strong>TOTP codes change every 30 s; DNSSEC signatures have validity windows. Both fail
+      quietly with a wrong clock.</div>
+  </div>
+
+  <h4 id="ntp-four">How NTP measures offset: four timestamps</h4>
+  <p>The client writes down when it sent the request (t1); the server stamps when it received it (t2) and when it sent the answer (t3); the
+    client notes when the answer arrived (t4). Two numbers fall out:
+    <b>delay δ = (t4 − t1) − (t3 − t2)</b> (time on the wire, both ways) and
+    <b>offset θ = ((t2 − t1) + (t3 − t4)) ÷ 2</b> (how far the server's clock is ahead of ours). The formula <b>assumes the way there takes as
+    long as the way back</b>. Use the slider to make the path asymmetric, as we did in the bench with 40 ms only on the answer's direction:</p>
+  <div class="widget" id="ntp-widget">
+    <div class="controls">
+      <label>extra delay, request direction <input type="range" id="ntp-up" min="0" max="100" value="0"> <b id="ntp-up-v">0 ms</b></label>
+      <label>extra delay, answer direction <input type="range" id="ntp-down" min="0" max="100" value="0"> <b id="ntp-down-v">0 ms</b></label>
+      <span class="seg-btns"><button type="button" id="ntp-real1">bench: symmetric</button><button type="button" id="ntp-real2">bench: 40 ms one way</button></span>
+    </div>
+    <div class="wide-scroll"><svg viewBox="0 0 600 230" id="ntp-svg" role="img" aria-label="NTP four timestamps: client timeline on the left, server on the right, request and answer arrows"></svg></div>
+    <div class="readout" id="ntp-out" aria-live="polite"></div>
+    <p class="muted" style="font-size:13px">Both clocks in the bench are the same kernel clock (h1 and r1 are namespaces on one machine), so the
+      <b>true</b> offset is exactly 0. The "bench" buttons load the real t1…t4 from <code>ntp.pcap</code>: symmetric gave −7.9 µs, the one-way 40 ms gave
+      <b>−20.01 ms</b>, an error of exactly half the asymmetry, which no NTP client can detect from the packets alone.</p>
+  </div>
+  <p>Good clients (chrony, ntpd) take many samples, prefer the ones with the <b>lowest delay</b> (least queuing, so least asymmetry), combine several
+    servers, and adjust the clock slowly (<b>slewing</b>: running it a tiny bit fast or slow) instead of jumping (<b>stepping</b>) so logs never go
+    backwards. <b>Jitter</b> here is how much the offset samples scatter.</p>
+
+  <h4 id="stratum">Stratum: how far from a real clock</h4>
+  <figure class="fig">
+    <div class="wide-scroll"><svg viewBox="0 0 640 250" role="img" aria-label="Stratum tree: stratum 0 reference clocks (GPS, atomic), stratum 1 servers attached to them, stratum 2 servers that ask stratum 1, stratum 3 clients such as this machine and the bench client">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="40" y="40" fill="#9aa7b4" text-anchor="start">stratum 0</text>
+        <rect x="140" y="20" width="120" height="32" rx="6" fill="#3a2a10" stroke="#e3b341"/><text x="200" y="41">🛰 GPS receiver</text>
+        <rect x="380" y="20" width="120" height="32" rx="6" fill="#3a2a10" stroke="#e3b341"/><text x="440" y="41">⚛ atomic clock</text>
+        <text x="40" y="100" fill="#9aa7b4" text-anchor="start">stratum 1</text>
+        <rect x="140" y="80" width="120" height="32" rx="6" fill="#10243a" stroke="#58a6ff"/><text x="200" y="101">time server A</text>
+        <rect x="380" y="80" width="120" height="32" rx="6" fill="#10243a" stroke="#58a6ff"/><text x="440" y="101">time server B</text>
+        <text x="40" y="160" fill="#9aa7b4" text-anchor="start">stratum 2</text>
+        <rect x="90" y="140" width="130" height="32" rx="6" fill="#11301b" stroke="#3fb950"/><text x="155" y="161">pool servers</text>
+        <rect x="260" y="140" width="130" height="32" rx="6" fill="#11301b" stroke="#3fb950"/><text x="325" y="161">bench r1 (claims 2)</text>
+        <rect x="430" y="140" width="130" height="32" rx="6" fill="#11301b" stroke="#3fb950"/><text x="495" y="161">company core router</text>
+        <text x="40" y="220" fill="#9aa7b4" text-anchor="start">stratum 3</text>
+        <rect x="90" y="200" width="130" height="32" rx="6" fill="#1c2128" stroke="#8b949e"/><text x="155" y="221">this machine</text>
+        <rect x="260" y="200" width="130" height="32" rx="6" fill="#1c2128" stroke="#8b949e"/><text x="325" y="221">bench h1</text>
+        <rect x="430" y="200" width="130" height="32" rx="6" fill="#1c2128" stroke="#8b949e"/><text x="495" y="221">switches, servers</text>
+        <g stroke="#9aa7b4" stroke-width="1.5"><line x1="200" y1="52" x2="200" y2="80"/><line x1="440" y1="52" x2="440" y2="80"/>
+          <line x1="200" y1="112" x2="155" y2="140"/><line x1="440" y1="112" x2="495" y2="140"/><line x1="200" y1="112" x2="495" y2="140"/>
+          <line x1="155" y1="172" x2="155" y2="200"/><line x1="325" y1="172" x2="325" y2="200"/><line x1="495" y1="172" x2="495" y2="200"/></g>
+      </g>
+    </svg></div>
+    <figcaption>Stratum = 1 + the stratum of the server you follow. Stratum 0 is the hardware reference itself (never on the network); 16 means
+      "unsynchronised". This machine's <code>chronyc tracking</code> says <code>Stratum : 3</code>; the bench client h1 also became stratum 3 under r1's
+      claimed stratum 2. A lower stratum is not automatically more accurate: a stratum 2 server 1 ms away beats a stratum 1 server 200 ms away.</figcaption>
+  </figure>
+  <div class="if-then">
+    <div class="card"><strong>SNTP</strong>"Simple NTP": one query, set the clock, no filtering. Fine for an IoT gadget, not for a server.</div>
+    <div class="card"><strong>NTS (Network Time Security, 2020)</strong>NTP has no authentication, so anyone on the path can forge answers and move your
+      clock (then your certificates "expire"). NTS first runs a TLS 1.3 key exchange on <b>TCP 4460</b>, then every NTP packet carries an
+      authenticated extension field. We ran it in the bench: <code>Mode NTS … Cook 8</code>.</div>
+    <div class="card"><strong>PTP (IEEE 1588)</strong>For microseconds to nanoseconds: telecom (5G), finance, power grids, audio/video studios. Network
+      cards and switches stamp packets <b>in hardware</b> and switches correct for their own delay. Bench (software timestamps): offsets of ±1 µs,
+      path delay ~2 µs. Ports UDP 319 (event) / 320 (general).</div>
+    <div class="card"><strong>Time zones are display only</strong>Clocks and logs should run in <b>UTC</b>; convert when you show them. Our bench
+      collector stores every line in UTC (<code>+00:00</code>).</div>
+  </div>
+
+  <h3 id="beyond">8 · Beyond SNMP: APIs, streaming telemetry and Prometheus</h3>
+  <p>SNMP <b>polls</b>: every 1–5 minutes the NMS asks every device for every counter. With thousands of devices and 100 Gbit/s links, that's both
+    too slow and too heavy. Newer devices <b>push</b> instead:</p>
+  <div class="if-then">
+    <div class="card"><strong>Streaming / model-driven telemetry</strong>The device sends chosen values every few seconds (or on change) over a
+      long-lived session: <b>gNMI</b> (gRPC, OpenConfig models), Cisco MDT, Juniper JTI. The data is described by <b>YANG</b> models instead of MIBs.</div>
+    <div class="card"><strong>APIs</strong>NETCONF (SSH, XML), RESTCONF (HTTPS, JSON) and vendor REST APIs read config and state as structured data;
+      cloud networks only offer APIs (CloudWatch, Azure Monitor).</div>
+    <div class="card"><strong>Prometheus (pull, but over HTTP)</strong>The server scrapes <code>/metrics</code> pages; <code>node_exporter</code> turns
+      <code>/proc</code> and <code>/sys</code> into lines like <code>node_network_transmit_bytes_total{device="r1-h2"} 10978</code>. Alerts are rules:
+      <code>rate(…[5m]) &gt; X for: 3m</code>. Same counters, same rate math. (Bench: ④ tool tour 7.)</div>
+    <div class="card"><strong>Logs → SIEM</strong>Collectors forward logs into a SIEM (Wazuh, Splunk, Elastic) that correlates events from many
+      sources ("10 failed logins, then a success, then a config change") and raises security alerts. That's <a href="L31-security-aaa.html">L31</a>.</div>
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: the hospital ward</h3>
+  <div class="memory-hook">
+    <strong>Monitor · Chart · Visitor book · Camera · Wall clock</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 220" role="img" aria-label="A hospital bed. Above it a heart monitor (metrics), beside it a nurse's chart (logs), at the door a visitor book (flows), a camera in the corner (packet capture), and a wall clock that every nurse sets the same (NTP).">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="120" y="140" width="200" height="40" rx="8" fill="#1c2128" stroke="#30363d"/><text x="220" y="165" text-anchor="middle">🛏 the network (patient)</text>
+          <rect x="140" y="50" width="150" height="60" rx="6" fill="#0b1f12" stroke="#3fb950"/>
+          <polyline points="150,85 175,85 182,65 190,100 198,80 215,85 285,85" fill="none" stroke="#3fb950" stroke-width="2"/>
+          <text x="215" y="44" text-anchor="middle" fill="#3fb950">📈 monitor = metrics</text>
+          <rect x="20" y="70" width="80" height="100" rx="4" fill="#2a1f10" stroke="#e3b341"/>
+          <text x="60" y="62" text-anchor="middle" fill="#e3b341">📝 chart = logs</text>
+          <line x1="30" y1="90" x2="90" y2="90" stroke="#e3b341"/><line x1="30" y1="105" x2="90" y2="105" stroke="#e3b341"/><line x1="30" y1="120" x2="80" y2="120" stroke="#e3b341"/>
+          <rect x="340" y="80" width="80" height="80" rx="4" fill="#10243a" stroke="#58a6ff"/>
+          <text x="380" y="72" text-anchor="middle" fill="#58a6ff">🧾 visitor book</text><text x="380" y="125" text-anchor="middle" fill="#58a6ff">= flows</text>
+          <text x="400" y="30" font-size="22">📷</text><text x="330" y="24" fill="#ff7b72">capture</text>
+          <circle cx="40" cy="25" r="16" fill="#1c2128" stroke="#d2a8ff"/><line x1="40" y1="25" x2="40" y2="14" stroke="#d2a8ff"/><line x1="40" y1="25" x2="48" y2="25" stroke="#d2a8ff"/>
+          <text x="64" y="30" fill="#d2a8ff">🕰 wall clock = NTP</text>
+          <text x="220" y="210" text-anchor="middle" fill="#9aa7b4">every note is useless if the nurses' watches disagree</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Monitor</b> (metrics): pulse and blood pressure every few seconds. Tells you <i>something</i> is wrong, fast. SNMP, Prometheus. A <b>baseline</b> is the patient's normal pulse; the alarm is the threshold.</li>
+        <li><b>Chart</b> (logs): the nurse writes down events: "02:10 fever, gave medicine". Severity = how urgently the doctor must come. Syslog.</li>
+        <li><b>Visitor book</b> (flows): who came, from where, when, how long they stayed. Not what they said. NetFlow/IPFIX.</li>
+        <li><b>Camera</b> (packet capture): everything, but expensive to store and watch, and the most invasive. Only when needed.</li>
+        <li><b>Wall clock</b> (NTP): all nurses set their watches from it, or the chart and the visitor book can't be read together.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════ ② WHY ═══════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">operators kept losing track of their own networks</span></h2>
+  <ul class="timeline">
+    <li class="l7">1980s BSD syslog (sendmail)</li>
+    <li class="l7">1985 NTP (RFC 958)</li>
+    <li class="l7">1988 SNMPv1 (RFC 1067)</li>
+    <li class="l7">1991 MIB-II (RFC 1213)</li>
+    <li class="l7">1996 NetFlow · SNMPv2c</li>
+    <li class="l7">2001 sFlow (RFC 3176)</li>
+    <li class="l7">2002 SNMPv3 (RFC 3411–3418) · IEEE 1588 PTP</li>
+    <li class="l7">2009 syslog RFC 5424/5425</li>
+    <li class="l7">2010 NTPv4 (RFC 5905)</li>
+    <li class="l7">2012 Prometheus</li>
+    <li class="l7">2013 IPFIX (RFC 7011)</li>
+    <li class="l7">2020 NTS (RFC 8915)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-snmp">
+    <h3>📖 SNMP and the MIB <span class="year">1988 → 2002</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>By the late 1980s the internet had thousands of routers from different vendors, each with its own console commands.
+        Operators needed one simple way to ask any box "how are your interfaces?" without logging in to each one.</dd>
+      <dt>🔧 Fix</dt><dd>SNMP (RFC 1067, 1988, by Case, Fedor, Schoffstall and Davin; RFC 1157 in 1990) was designed to be tiny so it fit in every
+        device: UDP, a handful of operations, values named by OIDs in a <b>MIB</b> (MIB-II, RFC 1213, 1991; today's interface table IF-MIB,
+        RFC 2863, 2000, with 64-bit counters). SNMPv2c (RFC 1901, 1996) added GETBULK and informs. SNMPv3 (RFC 3411–3418, 2002; user-based security
+        RFC 3414, AES RFC 3826, SHA-2 RFC 7860) finally added authentication and encryption.</dd>
+      <dt>🌍 Used today</dt><dd>Practically every switch, router, firewall, UPS, printer and PDU still speaks SNMP; Zabbix, LibreNMS, PRTG, Cacti and
+        Prometheus' <code>snmp_exporter</code> poll it. Traps feed alarm consoles in NOCs.</dd>
+      <dt>🚫 NOT for</dt><dd>v1/v2c are <b>not secure</b>: the community string is a password sent in clear, and many devices still ship with
+        "public"/"private". SNMP was also never good at <i>configuration</i> (SET is rarely used) or at high-speed telemetry (polling is slow);
+        NETCONF/YANG and gNMI streaming came later for those. SNMP over UDP can be abused for DDoS amplification (a GETBULK reply is much
+        bigger than the request): never expose 161 to the internet.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1067">RFC 1067</a> · <a href="https://www.rfc-editor.org/rfc/rfc1157">RFC 1157</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1213">RFC 1213</a> · <a href="https://www.rfc-editor.org/rfc/rfc2863">RFC 2863</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1901">RFC 1901</a> · <a href="https://www.rfc-editor.org/rfc/rfc3411">RFC 3411</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3414">RFC 3414</a> · <a href="https://www.rfc-editor.org/rfc/rfc3826">RFC 3826</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7860">RFC 7860</a> · <a href="https://www.rfc-editor.org/rfc/rfc3417">RFC 3417 (ports 161/162)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-syslog">
+    <h3>📖 Syslog <span class="year">1980s → 2009</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Every Unix program wrote its own log file in its own format, on its own disk.</dd>
+      <dt>🔧 Fix</dt><dd>Eric Allman wrote syslog for BSD Unix as part of the sendmail project in the 1980s: one daemon, a priority (facility + severity)
+        on every line, and the option to send lines to another host on UDP 514. It was a de facto standard for 20 years until RFC 3164 (2001)
+        <i>described</i> what existed. RFC 5424 (2009) then defined a proper format (version, ISO timestamp, host, app, process ID, message ID,
+        <b>structured data</b>), RFC 5426 UDP transport, RFC 5425 <b>TLS on port 6514</b>, and RFC 6587 (2012) the TCP framing.</dd>
+      <dt>🌍 Used today</dt><dd>Every network device's <code>logging host</code>, rsyslog and syslog-ng on Linux, journald forwarding, and the input
+        of every SIEM. Cloud log services still accept syslog.</dd>
+      <dt>🚫 NOT for</dt><dd>Classic syslog over UDP is <b>lossy and unauthenticated</b>: messages can be dropped under load, forged (anyone can send
+        "&lt;0&gt;…" to your collector), and read on the path (they often contain usernames and addresses). It's not an audit trail by itself: for that
+        you need TLS transport, a collector the device admin can't edit, and time sync. RFC 5848 "signed syslog" exists but is rarely used.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3164">RFC 3164</a> (history section credits Allman/sendmail) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5424">RFC 5424</a> · <a href="https://www.rfc-editor.org/rfc/rfc5426">RFC 5426</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5425">RFC 5425</a> · <a href="https://www.rfc-editor.org/rfc/rfc6587">RFC 6587</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5612">RFC 5612</a> (enterprise number 32473 for documentation, used in our structured data)</p>
+  </div>
+
+  <div class="card origin censor" id="why-flows">
+    <h3>📖 NetFlow, IPFIX and sFlow <span class="year">1996 → 2013</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Interface counters say a link is full, but not <i>who</i> fills it. ISPs needed to bill by traffic, plan capacity between
+        networks and find attacks, without capturing every packet.</dd>
+      <dt>🔧 Fix</dt><dd>Cisco built NetFlow around 1996 (credited to Darren Kerr and Barry Bruins; it began as a faster switching path, and the cache
+        turned out to be useful for accounting). Version 5 (fixed 48-byte records, IPv4) became the classic; <b>v9</b> (RFC 3954, 2004) added
+        templates so records can carry any fields. The IETF standardised it as <b>IPFIX</b> (RFC 5101 in 2008, RFC 7011 in 2013, information
+        elements in RFC 7012, port 4739). <b>sFlow</b> (InMon, RFC 3176, 2001, port 6343) took a different route: random packet samples sent to the
+        collector, cheap enough for any switch chip.</dd>
+      <dt>🌍 Used today</dt><dd>ISP traffic engineering and peering decisions, DDoS detection (Kentik, FastNetMon), billing, security forensics,
+        nfdump/nfsen, ntopng, ElastiFlow. Cloud "VPC flow logs" are the same idea.</dd>
+      <dt>🚫 NOT for</dt><dd>Flows don't see content, so they can't tell <i>what</i> was sent, and sampled flows miss small flows entirely. But
+        "no content" is not "private": a flow store is a list of who talked to whom, when and how much, for months. That is exactly what a
+        national operator or a censor wants for finding tunnel servers and their users (see the 👁 box in ① §6, and Chakravarty et al. 2014 on
+        correlating Tor traffic with NetFlow).</dd>
+    </dl>
+    <p class="source">Sources: Cisco NetFlow presentations (Kerr/Bruins, US patent 6,243,667) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3954">RFC 3954</a> · <a href="https://www.rfc-editor.org/rfc/rfc7011">RFC 7011</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7012">RFC 7012</a> · <a href="https://www.rfc-editor.org/rfc/rfc3176">RFC 3176</a> ·
+      Chakravarty, Barbera, Portokalidis, Polychronakis, Keromytis, "On the Effectiveness of Traffic Analysis against Anonymity Networks Using Flow Records", PAM 2014</p>
+  </div>
+
+  <div class="card origin l7" id="why-ntp">
+    <h3>📖 NTP, NTS and PTP <span class="year">1985 → 2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Computer clocks are cheap quartz crystals that drift by seconds per day (this machine's runs <b>14.6 ppm fast</b> ≈ 1.3 s/day
+        before correction). Networks need clocks that agree to milliseconds.</dd>
+      <dt>🔧 Fix</dt><dd>David L. Mills (University of Delaware) designed NTP: RFC 958 (1985), NTPv3 RFC 1305 (1992), NTPv4 <b>RFC 5905</b> (2010), UDP
+        port 123, the four-timestamp exchange, stratum, and clever filtering. <b>NTS</b> (RFC 8915, 2020) added authentication with a TLS key
+        exchange (TCP 4460). For sub-microsecond needs, IEEE 1588 <b>PTP</b> (2002, v2 2008, 2019) uses hardware timestamps. chrony (started by
+        Richard Curnow, maintained by Miroslav Lichvar) is the default NTP client on Fedora and RHEL.</dd>
+      <dt>🌍 Used today</dt><dd>Every OS (chrony, systemd-timesyncd, Windows w32time), <code>pool.ntp.org</code>, routers as NTP servers for their LAN,
+        PTP in 5G radio networks, stock exchanges and broadcast studios.</dd>
+      <dt>🚫 NOT for</dt><dd>Plain NTP has <b>no authentication</b>: an on-path attacker can shift your clock (and make certificates "expire" or old ones
+        valid again). It can't fix asymmetric paths (① §7: half the asymmetry becomes error). NTP servers also used to answer a "monlist" query
+        with 200× amplification (DDoS of 2014); modern servers disable it. NTS fixes forging, not asymmetry.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc958">RFC 958</a> · <a href="https://www.rfc-editor.org/rfc/rfc1305">RFC 1305</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5905">RFC 5905</a> · <a href="https://www.rfc-editor.org/rfc/rfc8915">RFC 8915</a> ·
+      <a href="https://standards.ieee.org/ieee/1588/6825/">IEEE 1588-2019</a> · <a href="https://chrony-project.org/">chrony project</a> ·
+      <a href="https://www.cisa.gov/news-events/alerts/2014/01/13/ntp-amplification-attacks-using-cve-2013-5211">CISA: NTP amplification (CVE-2013-5211)</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-telemetry">
+    <h3>📖 Pull to push: Prometheus and streaming telemetry <span class="year">2012 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>SNMP polling every 5 minutes misses short events, and polling 10,000 devices for 1,000 counters each is heavy. Servers and
+        containers come and go faster than anyone can add them to an NMS.</dd>
+      <dt>🔧 Fix</dt><dd>Prometheus (SoundCloud, 2012; CNCF project since 2016) scrapes plain-text <code>/metrics</code> over HTTP with labels and a query
+        language. On network gear, model-driven streaming telemetry pushes YANG-modelled data over gRPC (gNMI, OpenConfig) every few seconds.
+        Config/state APIs: NETCONF (RFC 6241, 2011), RESTCONF (RFC 8040, 2017), data models in YANG (RFC 7950, 2016).</dd>
+      <dt>🌍 Used today</dt><dd>Kubernetes and cloud monitoring (Prometheus + Grafana), hyperscale and ISP networks (gNMI), automation tools
+        (Ansible, Nornir) reading state through APIs.</dd>
+      <dt>🚫 NOT for</dt><dd>An HTTP <code>/metrics</code> page has no authentication by default: anyone who reaches port 9100 reads your host's
+        details (kernel version, interfaces). Metrics aren't logs: a counter tells you <i>how many</i>, never <i>which one</i>.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://prometheus.io/docs/introduction/overview/">Prometheus overview</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6241">RFC 6241</a> · <a href="https://www.rfc-editor.org/rfc/rfc8040">RFC 8040</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7950">RFC 7950</a> · <a href="https://github.com/openconfig/reference/blob/master/rpc/gnmi/gnmi-specification.md">gNMI specification</a></p>
+  </div>
+
+  <!-- ═══════════════════════════════ ③ CHECK ═══════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every answer explained</span></h2>
+  <p>Click an answer: every option then shows why it's right or wrong. Nothing is saved or scored.</p>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═══════════════════════════════ ④ DO ═══════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">counters, SNMP, syslog, flows, NTP, PTP, Prometheus</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    On your real machine we only <b>read</b>: <code>ip -s link</code>, <code>/proc</code>, <code>/sys</code>, <code>ethtool</code> without <code>-s</code>/<code>-K</code>,
+    <code>sensors</code>, <code>chronyc tracking/sources</code>, <code>timedatectl</code> (status only), <code>journalctl</code>. We never change the host clock,
+    journald or rsyslog config, and never open a port on your real network. Everything else runs in <code>labs/bench/monitoring.sh</code>: a private user +
+    network + mount + hostname namespace (<code>unshare -rnmu</code>) with four namespaces inside, no internet, no sudo. Inside it we are "root" of our own
+    tiny network, so the real ports (161, 162, 514, 6514, 2055, 4739, 123, 4460, 319/320) work without touching the host. Never point SNMP or NetFlow
+    tools at networks that aren't yours. All output below was captured on this machine (Fedora 43, kernel 7.3) on 2026-11-17; long outputs are
+    trimmed where marked; MAC addresses, the hostname, the time zone and public NTP server addresses are replaced with placeholders.
+  </div>
+
+  <h3 id="setup">🛠 Setup · get the tools without sudo</h3>
+  <p><code>snmpd</code>, <code>rsyslogd</code>, <code>chronyd</code>, <code>tcpdump</code>, <code>tshark</code> and <code>logger</code> are already on Fedora Workstation; the
+    client tools are not. Download the packages and unpack them into a folder (the trick from <a href="L00-lab-bench.html">L00</a>):</p>
+  <div class="term">
+    <pre class="cmd">mkdir -p ~/mon/rpms ~/mon/root &amp;&amp; cd ~/mon/rpms
+dnf download net-snmp-utils nfdump nfdump-libs rrdtool libdbi iperf3 linuxptp node-exporter rsyslog-gnutls
+cd ../root &amp;&amp; for r in ../rpms/*x86_64.rpm; do rpm2cpio "$r" | cpio -idm; done
+export MON_ROOT=$PWD</pre>
+    <pre class="out"> net-snmp-utils-1:5.9.4-18.fc43.x86_64  100% |  72.0 KiB/s | 217.0 KiB |  00m03s
+ nfdump-0:1.7.7-1.fc43.x86_64           100% |  67.0 KiB/s | 334.7 KiB |  00m05s
+ …                                                            ← 7 more packages (trimmed)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>dnf download</code></td><td>fetch the .rpm files only, install nothing (no sudo)</td></tr>
+    <tr><td><code>nfdump-libs rrdtool libdbi</code></td><td>libraries <code>nfcapd</code>/<code>nfdump</code> load (we found them one "cannot open shared object file" at a time)</td></tr>
+    <tr><td><code>rpm2cpio … | cpio -idm</code></td><td>unpack the files of each package into <code>./usr/…</code>; <code>-d</code> make folders, <code>-m</code> keep times</td></tr>
+    <tr><td><code>MON_ROOT</code></td><td>the bench looks for binaries in <code>$MON_ROOT/usr/bin</code> and sets <code>LD_LIBRARY_PATH=$MON_ROOT/usr/lib64</code></td></tr>
+  </table>
+  <p>With sudo instead: <code>sudo dnf install net-snmp net-snmp-utils nfdump iperf3 linuxptp node-exporter rsyslog-gnutls</code> and leave
+    <code>MON_ROOT</code> empty. The bench's topology:</p>
+  <div class="term"><pre class="out">   h1 10.36.1.10 ── r1-h1 [ r1 ] r1-h2 ── 10.36.2.20 h2        "users" left, "servers" right
+                   .1     │     .1
+                      r1-mon 10.36.9.1
+                          │
+                   mon-r1 10.36.9.9  [ mon ]                    the monitoring station: NMS, syslog + flow collector</pre></div>
+
+  <h3 id="tool-counters">🛠 Tool tour 1 · Counters on your own machine (read-only)</h3>
+  <div class="term">
+    <pre class="cmd">ip -s -s link show eno1</pre>
+    <pre class="out">2: eno1: &lt;BROADCAST,MULTICAST,UP,<mark>LOWER_UP</mark>&gt; mtu 1500 qdisc fq_codel state UP mode DEFAULT group default qlen 1000
+    link/ether (MAC removed) brd (removed)
+    RX:  bytes packets errors dropped  missed   mcast
+     608674072  896721      0       0       0     273
+    RX errors:  length    <mark>crc</mark>   frame    fifo overrun
+                     0      <mark>0</mark>       0       0       0
+    TX:  bytes packets errors dropped carrier collsns
+     136622222  564231      0       <mark>7</mark>       0       0
+    TX errors: aborted   fifo  window heartbt transns
+                     0      0       0       0       4
+    altname enp5s0
+    altname (a name built from the MAC: removed)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-s</code></td><td>statistics; <code>-s -s</code> adds the detailed error lines (CRC, frame, length = runts/giants, carrier…)</td></tr>
+    <tr><td><code>LOWER_UP</code></td><td>the carrier is present: the cable is plugged in and the other end is alive. <code>UP</code> alone only means "switched on"</td></tr>
+    <tr><td><code>crc</code> / <code>frame</code> / <code>length</code></td><td>damaged or wrongly sized frames: all 0 on a healthy wired link</td></tr>
+    <tr><td><code>transns</code></td><td>carrier transitions: how often the link went down and up (4 since boot)</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">cat /proc/net/dev</pre>
+    <pre class="out">Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 67539862   92847    0    0    0     0          0         0 67539862   92847    0    0    0     0       0          0
+  eno1: 677668487  989664    0    0    0     0          0       310 158233110  641565    0    7    0     0       0          0</pre>
+    <pre class="cmd">for f in speed duplex operstate carrier_changes mtu; do echo "$f=$(cat /sys/class/net/eno1/$f)"; done</pre>
+    <pre class="out">speed=2500
+duplex=full
+operstate=up
+carrier_changes=4
+mtu=1500</pre>
+    <pre class="cmd">ethtool eno1 | grep -E 'Speed|Duplex|Auto-negotiation|Link partner advertised link'</pre>
+    <pre class="out">	Link partner advertised link modes:  10baseT/Half 10baseT/Full
+	Speed: 2500Mb/s
+	Duplex: Full
+	Auto-negotiation: on</pre>
+    <pre class="cmd">ethtool -S eno1 | head -8</pre>
+    <pre class="out">NIC statistics:
+     tx_packets: 600189
+     rx_packets: 896721
+     tx_errors: 0
+     rx_errors: 0
+     rx_missed: 0
+     <mark>align_errors: 0</mark>
+     tx_single_collisions: 0</pre>
+    <pre class="cmd">nstat -az IpInReceives TcpOutSegs TcpRetransSegs TcpInErrs UdpInErrors UdpRcvbufErrors</pre>
+    <pre class="out">IpInReceives                    846706             0.0
+TcpOutSegs                      624383             0.0
+<mark>TcpRetransSegs                  18160</mark>              0.0
+TcpInErrs                       120                0.0
+UdpInErrors                     0                  0.0
+UdpRcvbufErrors                 0                  0.0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>/proc/net/dev</code></td><td>the same counters as plain text: what SNMP agents, <code>node_exporter</code> and every graph tool read</td></tr>
+    <tr><td><code>/sys/class/net/IF/…</code></td><td>one file per value: <code>speed</code> (Mb/s), <code>duplex</code>, <code>operstate</code>, <code>carrier_changes</code>; <code>statistics/rx_crc_errors</code> etc.</td></tr>
+    <tr><td><code>ethtool IF</code></td><td>what autonegotiation agreed (read-only without <code>-s</code>)</td></tr>
+    <tr><td><code>ethtool -S IF</code></td><td>the <b>driver's own</b> counters: names differ per NIC (Realtek here: <code>align_errors</code>, <code>rx_missed</code>)</td></tr>
+    <tr><td><code>nstat -az NAMES</code></td><td>kernel protocol counters (SNMP-MIB names!); <code>-a</code> totals since boot, <code>-z</code> include zeros. Without <code>-a</code> it shows the change since the last call</td></tr>
+  </table>
+  <p>Our line retransmitted <b>18,160 of 624,383 TCP segments (2.9 %)</b> since boot: that's a real baseline worth knowing for an international
+    link from Iran (part of it is circumvention traffic over lossy paths). The NIC itself is clean (0 CRC, 0 frame), so the loss is outside the
+    machine.</p>
+
+  <h3 id="build">🏗 Build scenario · A monitoring station for your lab</h3>
+  <p>Goal: run every kind of monitoring against r1, set a baseline, break something, and find the break from each source. One command runs all
+    seven scenarios (about 3 minutes); each can run alone.</p>
+  <ol>
+    <li><b>Run the bench</b>: <code>MON_ROOT=~/mon/root labs/bench/monitoring.sh all</code> (state: <code>$XDG_RUNTIME_DIR/packetlab-bench/monitoring</code>, or set
+      <code>BENCH_STATE_DIR</code>). No sudo; afterwards <code>cat /etc/resolv.conf</code> is unchanged (we checked).</li>
+    <li><b>Metrics + baseline + fault</b> (<code>monitoring.sh metrics</code>): 30 s of <code>iperf3 -b 40M</code>, ping every 0.2 s, r1's counters every 0.5 s,
+      netem from 10 s to 20 s, then a giant-frame test.</li>
+    <li><b>SNMP</b> (<code>monitoring.sh snmp</code>): get / walk / table / bulk / set, v2c and v3, a trap, an inform and a real link-down.</li>
+    <li><b>Syslog</b> (<code>monitoring.sh syslog</code>): UDP, TCP, TLS; all 8 severities; a filter.</li>
+    <li><b>Flows</b> (<code>monitoring.sh flows</code>): web, DNS-like, ping and a VPN-like UDP stream, exported as v9, v5 and IPFIX.</li>
+    <li><b>Time</b> (<code>monitoring.sh time</code> and <code>ptp</code>): NTP, asymmetry, NTS, PTP.</li>
+    <li><b>Prometheus</b> (<code>monitoring.sh exporter</code>): scrape <code>node_exporter</code>.</li>
+  </ol>
+
+  <h4 id="build-metrics">Step 2 · Metrics, a fault, and a giant</h4>
+  <div class="term">
+    <pre class="cmd">MON_ROOT=~/mon/root labs/bench/monitoring.sh metrics</pre>
+    <pre class="out">### baseline: ip -s link show r1-h2 (before)
+    RX:  bytes packets errors dropped  missed   mcast
+           266       3      0       0       0       0
+    TX:  bytes packets errors dropped carrier collsns
+           266       3      0       0       0       0
+### t=10 s: tc qdisc add dev r1-h2 root netem delay 40ms 10ms loss 3%
+### t=14 s: ss -ti on h1 (the iperf3 data connection, during the fault)
+ESTAB 0      790608    10.36.1.10:53138   10.36.2.20:5201
+	 cubic wscale:10,10 rto:240 <mark>rtt:39.756/3.834</mark> mss:1448 pmtu:1500 rcvmss:536 advmss:1448 <mark>cwnd:4</mark> ssthresh:3 bytes_sent:51689853
+	 <mark>bytes_retrans:789160</mark> … send 1165510bps … delivery_rate 287280bps … <mark>retrans:0/545</mark> … reordering:97 …   ← trimmed
+### t=14 s: tc -s qdisc show dev r1-h2
+qdisc netem 80b2: root refcnt 17 limit 1000 delay 40ms  10ms loss 3% seed 14976770733484501674
+ Sent 1555002 bytes 1043 pkt (<mark>dropped 40</mark>, overlimits 0 requeues 0)
+ backlog 9084b 6p requeues 0
+### t=20 s: tc qdisc del dev r1-h2 root (fault repaired)
+### after: ip -s link show r1-h2
+    TX:  bytes packets errors dropped carrier collsns
+     157921492  104991      0       0       0       0
+### nstat on h1 (TCP counters that moved during the run)
+TcpOutSegs                      104207             0.0
+TcpRetransSegs                  677                0.0
+TcpExtTCPLostRetransmit         299                0.0
+TcpExtTCPTimeouts               2                  0.0
+### iperf3 client summary (the per-5-second lines from iperf3-client.txt)
+[  4]   0.00-5.00   sec  23.9 MBytes  40.0 Mbits/sec    0    132 KBytes
+[  4]   5.00-10.00  sec  23.9 MBytes  40.1 Mbits/sec   52   94.7 KBytes
+[  4]  10.00-15.00  sec  1.50 MBytes  <mark>2.52 Mbits/sec</mark>  520   5.66 KBytes
+[  4]  15.00-20.00  sec   640 KBytes  <mark>1.05 Mbits/sec</mark>   90   5.66 KBytes
+[  4]  20.00-25.00  sec  69.4 MBytes   <mark>116 Mbits/sec</mark>    4    197 KBytes
+[  4]  25.00-30.01  sec  23.9 MBytes  40.0 Mbits/sec   11    197 KBytes
+### ping summary
+150 packets transmitted, 145 received, 3.33333% packet loss, time 30646ms
+rtt min/avg/max/mdev = 0.019/12.101/50.064/18.493 ms
+### giant: h2's MTU set to 1000 while r1 still sends 1500-byte frames
+3 packets transmitted, 0 received, 100% packet loss, time 3075ms
+    TX:  bytes packets errors dropped carrier collsns       ← r1-h2
+     157921492  104991      0       <mark>4</mark>       0       0
+    RX:  bytes packets errors dropped  missed   mcast       ← h2's eth0
+     157921492  104991      0       <mark>4</mark>       0       0
+    RX errors:  length    crc   frame    fifo overrun
+                     0      0       0       0       0</pre>
+  </div>
+  <p class="muted">Trimmed: the MAC lines, the idle iperf3 control connection, other nstat lines. The bench turns GSO/GRO offloads off
+    (<code>ethtool -K … tso off gso off gro off</code> inside the namespaces) so packet counters count real frames.</p>
+  <table class="parts">
+    <tr><td><code>ss -t -i -n</code></td><td>TCP sockets with internal info: <code>rtt</code> (smoothed/variance, ms), <code>cwnd</code> (window in packets), <code>bytes_retrans</code>, <code>retrans:now/total</code>. The per-connection view of the problem</td></tr>
+    <tr><td><code>tc -s qdisc</code></td><td>queue statistics: <code>dropped</code> is netem's loss here; on a real router it's queue overflow</td></tr>
+    <tr><td><code>nstat</code></td><td>since the last call (we reset it with <code>nstat -n</code> before the test): 677 of 104,207 segments retransmitted</td></tr>
+    <tr><td><code>ping -s 1400 -M dont</code></td><td>1428-byte packets without "don't fragment": they fit r1's 1500 MTU but not h2's 1000. The veth drops them as giants: counted as <b>dropped</b>, not as an error, on both ends</td></tr>
+  </table>
+
+  <h4 id="build-snmp">Step 3 · SNMP: ask, walk, set, and receive alarms</h4>
+  <p>The agent's config (<code>$STATE/snmp/snmpd.conf</code>, generated by the bench; the important lines):</p>
+  <div class="term"><pre class="out">agentAddress udp:10.36.9.1:161                       # listen on the management address only
+sysname r1
+syslocation lab rack 3, unit 12
+rocommunity lab-public 10.36.9.9                     # v2c read-only, and only from the NMS's address
+rwcommunity lab-private 10.36.9.9 .1.3.6.1.2.1.1     # v2c read-write, only the "system" branch
+createUser nms SHA-256 "auth-pass-1234" AES "priv-pass-5678"
+rouser nms priv                                      # v3 user, authPriv required
+trap2sink 10.36.9.9 lab-public                       # send v2c traps to the NMS
+notificationEvent linkDownTrap linkDown ifIndex ifAdminStatus ifOperStatus
+monitor -r 2 -e linkDownTrap "Generate linkDown" ifOperStatus == 2   # check every 2 s (+ the same for linkUp)</pre></div>
+  <div class="term">
+    <pre class="cmd">snmpget -v2c -c lab-public 10.36.9.1 sysDescr.0 sysUpTime.0 sysName.0 sysLocation.0</pre>
+    <pre class="out">SNMPv2-MIB::sysDescr.0 = STRING: Packet Lab router r1 (Linux network namespace)
+DISMAN-EVENT-MIB::sysUpTimeInstance = Timeticks: (112) 0:00:01.12
+SNMPv2-MIB::sysName.0 = STRING: r1
+SNMPv2-MIB::sysLocation.0 = STRING: lab rack 3, unit 12</pre>
+    <pre class="cmd">snmpget -v2c -c lab-public -On 10.36.9.1 sysName.0 IF-MIB::ifHCInOctets.5</pre>
+    <pre class="out">.1.3.6.1.2.1.1.5.0 = STRING: r1
+.1.3.6.1.2.1.31.1.1.1.6.5 = Counter64: 516</pre>
+    <pre class="cmd">snmpwalk -v2c -c lab-public 10.36.9.1 IF-MIB::ifOperStatus</pre>
+    <pre class="out">IF-MIB::ifOperStatus.1 = INTEGER: up(1)
+IF-MIB::ifOperStatus.2 = INTEGER: down(2)
+IF-MIB::ifOperStatus.3 = INTEGER: down(2)
+IF-MIB::ifOperStatus.4 = INTEGER: down(2)
+IF-MIB::ifOperStatus.5 = INTEGER: up(1)
+IF-MIB::ifOperStatus.6 = INTEGER: up(1)
+IF-MIB::ifOperStatus.7 = INTEGER: up(1)</pre>
+    <pre class="cmd">snmptable -v2c -c lab-public -Cb -Ci 10.36.9.1 IF-MIB::ifXTable | cut -c1-110</pre>
+    <pre class="out">SNMP table: IF-MIB::ifXTable
+
+ index    Name InMulticastPkts InBroadcastPkts OutMulticastPkts OutBroadcastPkts HCInOctets HCInUcastPkts
+     1      lo               0               0                0                0          0             0
+     2    gre0               0               0                0                0          0             0
+     …                                                                    ← gretap0, erspan0 (trimmed)
+     5   r1-h1               0               0                0                0        516             0
+     6   r1-h2               0               0                0                0        516             0
+     7  r1-mon               0               0                0                0        426             0</pre>
+    <pre class="cmd">snmpset -v2c -c lab-private 10.36.9.1 sysContact.0 s "oncall@lab.test"</pre>
+    <pre class="out">SNMPv2-MIB::sysContact.0 = STRING: oncall@lab.test</pre>
+    <pre class="cmd">snmpset -v2c -c lab-public 10.36.9.1 sysContact.0 s "attacker@evil.test"</pre>
+    <pre class="out">Error in packet.
+Reason: <mark>noAccess</mark>
+Failed object: SNMPv2-MIB::sysContact.0</pre>
+    <pre class="cmd">snmpget -v2c -c guess -t 1 -r 0 10.36.9.1 sysName.0</pre>
+    <pre class="out">Timeout: No Response from 10.36.9.1.</pre>
+    <pre class="cmd">snmpget -v3 -l authPriv -u nms -a SHA-256 -A auth-pass-1234 -x AES -X priv-pass-5678 10.36.9.1 sysName.0 IF-MIB::ifHCInOctets.5</pre>
+    <pre class="out">SNMPv2-MIB::sysName.0 = STRING: r1
+IF-MIB::ifHCInOctets.5 = Counter64: 21468</pre>
+    <pre class="cmd">snmpget -v3 -l authPriv -u nms -a SHA-256 -A wrong-pass-0000 -x AES -X priv-pass-5678 -t 1 -r 0 10.36.9.1 sysName.0</pre>
+    <pre class="out">snmpget: <mark>Authentication failure</mark> (incorrect password, community or key) (Sub-id not found: (top) -&gt; sysName)</pre>
+    <pre class="cmd">snmpget -v3 -l noAuthNoPriv -u nms -t 1 -r 0 10.36.9.1 sysName.0</pre>
+    <pre class="out">Error in packet
+Reason: authorizationError (access denied to that object)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-v2c -c COMMUNITY</code></td><td>version and community string (the "password" of v1/v2c)</td></tr>
+    <tr><td><code>sysName.0</code></td><td>an OID by name (from the MIB files in <code>/usr/share/snmp/mibs</code>); <code>.0</code> = the single instance</td></tr>
+    <tr><td><code>-On</code></td><td>print OIDs as numbers. <code>-Oqv</code> prints only the value (handy in scripts)</td></tr>
+    <tr><td><code>snmpwalk</code></td><td>GETNEXT again and again from a starting OID until the branch ends: a whole table column</td></tr>
+    <tr><td><code>snmpbulkwalk -Cr10</code> / <code>snmptable -Cb -Ci</code></td><td>GETBULK with 10 rows per request / a table view (<code>-Cb</code> short headers, <code>-Ci</code> show the index)</td></tr>
+    <tr><td><code>snmpset … s "TEXT"</code></td><td>SET with type <code>s</code> (string); <code>i</code> integer, <code>a</code> IP address</td></tr>
+    <tr><td><code>-v3 -l authPriv -u -a -A -x -X</code></td><td>v3 security level, user, auth protocol + passphrase, privacy protocol + passphrase</td></tr>
+    <tr><td><code>-t 1 -r 0</code></td><td>1 s timeout, no retries (the default is 1 s × 5 retries)</td></tr>
+  </table>
+  <p>Notice the failure modes: a wrong <b>community</b> gets <b>silence</b> (the agent drops it; you can't tell "wrong password" from "no agent"),
+    a read-only community trying SET gets <code>noAccess</code>, a wrong v3 key gets an explicit <b>report</b> (<code>usmStatsWrongDigests</code>,
+    OID <code>1.3.6.1.6.3.15.1.1.5.0</code> in the capture). The traps, received by <code>snmptrapd -n -On</code> on mon:</p>
+  <div class="term">
+    <pre class="cmd">snmptrap -v2c -c lab-public 10.36.9.9:162 '' SNMPv2-MIB::coldStart SNMPv2-MIB::sysName.0 s r1
+snmpinform -v2c -c lab-public 10.36.9.9:162 '' IF-MIB::linkDown IF-MIB::ifIndex.6 i 6 IF-MIB::ifAdminStatus.6 i 1 IF-MIB::ifOperStatus.6 i 2
+ip -n h2 link set eth0 down; sleep 5; ip -n h2 link set eth0 up      # inside the bench: a real "cable pull"
+cat $STATE/snmp/snmptrapd.log</pre>
+    <pre class="out">2026-11-17 07:34:10 UDP: [10.36.9.1]:55445-&gt;[10.36.9.9]:162 …: .1.3.6.1.6.3.1.1.4.1.0 = OID: .1.3.6.1.6.3.1.1.5.1 …   ← snmpd starting: coldStart
+2026-11-17 07:34:10 …: .1.3.6.1.6.3.1.1.4.1.0 = OID: .1.3.6.1.6.3.1.1.5.4 .1.3.6.1.2.1.2.2.1.1.1 = INTEGER: 1 …       ← 7 "first look" linkUp/linkDown, one per interface (trimmed)
+2026-11-17 07:34:16 …: .1.3.6.1.6.3.1.1.4.1.0 = OID: <mark>.1.3.6.1.6.3.1.1.5.1</mark> .1.3.6.1.2.1.1.5.0 = STRING: r1      ← our snmptrap (coldStart)
+2026-11-17 07:34:16 …: .1.3.6.1.6.3.1.1.4.1.0 = OID: <mark>.1.3.6.1.6.3.1.1.5.3</mark> .1.3.6.1.2.1.2.2.1.1.6 = INTEGER: 6 … ifOperStatus.6 = INTEGER: down(2)   ← our snmpinform
+2026-11-17 07:34:20 …: Timeticks: (1004) 0:00:10.04 … OID: <mark>.1.3.6.1.6.3.1.1.5.3</mark> … .1.3.6.1.2.1.2.2.1.8.6 = INTEGER: down(2)   ← REAL linkDown from snmpd
+2026-11-17 07:34:22 …: Timeticks: (1204) 0:00:12.04 … OID: <mark>.1.3.6.1.6.3.1.1.5.4</mark> … .1.3.6.1.2.1.2.2.1.8.6 = INTEGER: up(1)     ← REAL linkUp</pre>
+  </div>
+  <p class="muted">Lines shortened (the full log repeats the address tuple and the <code>snmpTrapEnterprise</code> varbind). OIDs: <code>…1.1.5.1</code> coldStart,
+    <code>…5.3</code> linkDown, <code>…5.4</code> linkUp. The startup burst is a real-world lesson: an agent's monitors fire once for every interface when they first
+    run, so a reboot of one switch can flood a NOC with "alarms".</p>
+  <p>Now the wire. <code>tshark</code> reads the capture <code>$STATE/snmp/snmp.pcap</code> without any keys:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r snmp.pcap -Y 'snmp.community' -T fields -e frame.number -e snmp.version -e snmp.community | sort -u -k3 | head -3</pre>
+    <pre class="out">9	1	<mark class="leak">lab-public</mark>
+77	1	<mark class="leak">lab-private</mark>      ← the READ-WRITE community, from the snmpset</pre>
+    <pre class="cmd">tshark -r snmp.pcap -Y 'frame.number==86' -O snmp | sed -n '/Simple Network/,$p'</pre>
+    <pre class="out">Simple Network Management Protocol
+    msgVersion: snmpv3 (3)
+    msgGlobalData
+        msgID: 1354249332
+        msgFlags: 07
+            .... .1.. = Reportable: Set
+            .... ..1. = Encrypted: Set
+            .... ...1 = Authenticated: Set
+        msgSecurityModel: USM (3)
+    msgAuthoritativeEngineID: 80001f8880e8b181287203fc6a00000000
+    msgAuthoritativeEngineBoots: 1
+    msgAuthoritativeEngineTime: 6
+    msgUserName: <mark>nms</mark>
+    msgAuthenticationParameters: 041af392ccd0aa86e8209682a82b2763947f03dd31b08bc2
+    msgPrivacyParameters: 71a1d78432679cd1
+    msgData: encryptedPDU (1)
+        encryptedPDU: <mark>5c1203364af12e53cfeb293515fcd748e6885e66…</mark>   ← trimmed</pre>
+    <pre class="cmd">tshark -r snmp.pcap -Y 'frame.number==86' -o 'uat:snmp_users:"","nms","SHA2-256","auth-pass-1234","AES","priv-pass-5678"' -V | grep -E 'Decrypted|Object Name'</pre>
+    <pre class="out">            Decrypted ScopedPDU: 3044041180001f8880e8b181287203fc6a000000000400a02d02042a5142a1020100…
+                                Object Name: 1.3.6.1.2.1.1.5.0 (iso.3.6.1.2.1.1.5.0)
+                                Object Name: 1.3.6.1.2.1.31.1.1.1.6.5 (iso.3.6.1.2.1.31.1.1.1.6.5)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-Y 'snmp.community'</code></td><td>display filter: packets that have a community field (v1/v2c)</td></tr>
+    <tr><td><code>-O snmp</code></td><td>expand only the SNMP layer in the packet details</td></tr>
+    <tr><td><code>-o 'uat:snmp_users:…'</code></td><td>give Wireshark the v3 user table (engine ID empty = any, user, auth, auth pass, priv, priv pass). With the keys, v3 decrypts; without them, it can't</td></tr>
+  </table>
+
+  <h4 id="build-syslog">Step 4 · Syslog: send, collect, parse, filter</h4>
+  <p>The collector on mon is a real <code>rsyslogd -n -f rsyslog.conf</code> (foreground, our own config, our own work dir; the host's rsyslog/journald are
+    untouched). Its key lines:</p>
+  <div class="term"><pre class="out">module(load="imudp")
+module(load="imtcp")
+input(type="imudp" address="10.36.9.9" port="514")
+input(type="imtcp" address="10.36.9.9" port="514")
+input(type="imtcp" address="10.36.9.9" port="6514" name="imtcp-tls"
+      StreamDriver.Name="gtls" StreamDriver.Mode="1" StreamDriver.AuthMode="anon")     # RFC 5425 TLS
+template(name="perhost" type="string" string="…/hosts/%fromhost-ip%.log")
+*.* action(type="omfile" dynaFile="perhost")                                          # one file per sender
+if $syslogseverity &lt;= 4 then action(type="omfile" file="…/alerts.log" template="fields")   # warning and worse</pre></div>
+  <div class="term">
+    <pre class="cmd">logger --rfc5424 -n 10.36.9.9 -P 514 -d -p local0.warning -t ifmon --msgid LINK \
+  --sd-id 'link@32473' --sd-param 'ifName="r1-h2"' --sd-param 'state="down"' "Interface r1-h2 changed state to down"
+logger --rfc5424 -n 10.36.9.9 -P 514 -T --octet-count -p auth.notice -t sshd --msgid AUTH "Accepted publickey for alice from 10.36.1.10 port 50122"
+logger --rfc3164 -n 10.36.9.9 -P 514 -d -p daemon.err -t dhcpd "no free leases on subnet 10.36.1.0/24"
+for sev in emerg alert crit err warning notice info debug; do logger --rfc5424 -n 10.36.9.9 -P 514 -d -p "local7.$sev" -t sevtest "this is severity $sev"; done
+printf '%d %s' "${#msg}" "$msg" | openssl s_client -quiet -connect 10.36.9.9:6514 -CAfile ca.pem -verify_return_error</pre>
+    <pre class="out">depth=1 CN=Lab Syslog CA
+verify return:1
+depth=0 CN=mon.lab.test</pre>
+    <pre class="cmd">cat raw.log            # template "raw": %inputname% from %fromhost-ip%: %rawmsg%</pre>
+    <pre class="out">imudp from 10.36.9.1: &lt;132&gt;1 2026-11-17T07:34:27.953025+00:00 lab ifmon - LINK [timeQuality tzKnown="1" isSynced="1" syncAccuracy="185273"][link@32473 ifName="r1-h2" state="down"] Interface r1-h2 changed state to down
+imtcp from 10.36.1.10: &lt;37&gt;1 2026-11-17T07:34:27.958800+00:00 lab sshd - AUTH [timeQuality tzKnown="1" isSynced="1" syncAccuracy="185273"] Accepted publickey for alice from 10.36.1.10 port 50122
+imudp from 10.36.9.1: &lt;27&gt;Nov 17 07:34:27 lab dhcpd: no free leases on subnet 10.36.1.0/24
+imudp from 10.36.9.1: &lt;184&gt;1 2026-11-17T07:34:27.972145+00:00 lab sevtest - - [timeQuality …] this is severity emerg
+…                                                                              ← 6 more severities (trimmed)
+imudp from 10.36.9.1: &lt;191&gt;1 2026-11-17T07:34:28.0…+00:00 lab sevtest - - [timeQuality …] this is severity debug
+<mark>imtcp-tls</mark> from 10.36.1.10: &lt;86&gt;1 2026-11-17T07:34:28.…Z h1 sudo 4242 AUDIT - alice : TTY=pts/0 ; COMMAND=/usr/bin/ip link</pre>
+    <pre class="cmd">head -3 fields.log     # the fields rsyslog parsed out</pre>
+    <pre class="out">pri=132 facility=local0(16) severity=warning(4) ver=1 time=2026-11-17T07:34:27.953025+00:00 host=lab app=ifmon procid=- msgid=LINK sd=[timeQuality …][link@32473 ifName="r1-h2" state="down"] msg=Interface r1-h2 changed state to down
+pri=37 facility=auth(4) severity=notice(5) ver=1 time=2026-11-17T07:34:27.958800+00:00 host=lab app=sshd procid=- msgid=AUTH sd=[timeQuality …] msg=Accepted publickey for alice from 10.36.1.10 port 50122
+pri=27 facility=daemon(3) severity=err(3) <mark>ver=0</mark> time=2026-11-17T07:34:27+00:00 host=lab app=dhcpd procid=- msgid=- sd=- msg= no free leases on subnet 10.36.1.0/24</pre>
+    <pre class="cmd">grep -o 'severity=[a-z]*([0-9])' alerts.log | sort -t'(' -k2 | uniq</pre>
+    <pre class="out">severity=emerg(0)
+severity=alert(1)
+severity=crit(2)
+severity=err(3)
+severity=warning(4)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--rfc5424</code> / <code>--rfc3164</code></td><td>message format: new (version 1, ISO time with micro-seconds and zone, structured data) or old BSD (no year, no zone)</td></tr>
+    <tr><td><code>-n HOST -P PORT</code></td><td>send over the network instead of to the local journal</td></tr>
+    <tr><td><code>-d</code> / <code>-T --octet-count</code></td><td>UDP / TCP with RFC 6587 octet counting (<code>LEN SP MESSAGE</code>), so a message may contain newlines</td></tr>
+    <tr><td><code>-p FACILITY.SEVERITY</code></td><td><code>local0.warning</code> = 16 × 8 + 4 = PRI <b>132</b>; <code>auth.notice</code> = 4 × 8 + 5 = <b>37</b></td></tr>
+    <tr><td><code>-t TAG --msgid ID</code></td><td>APP-NAME and MSGID fields</td></tr>
+    <tr><td><code>--sd-id name@32473 --sd-param</code></td><td>structured data: machine-readable key="value" pairs; <code>@32473</code> is the enterprise number reserved for examples (RFC 5612). <code>timeQuality</code> is added by <code>logger</code> itself (RFC 5424 §7.1)</td></tr>
+    <tr><td><code>openssl s_client -quiet</code></td><td>TLS client that sends stdin: one RFC 5425 frame. rsyslog then logged "TLS connection was non-properly terminated": s_client closed without a TLS close_notify</td></tr>
+  </table>
+  <p>On the wire the three transports look completely different: in the capture <code>syslog.pcap</code>, UDP and TCP 514 show every message (usernames
+    and addresses included) in clear; TLS 6514 shows only a handshake (<code>CN=mon.lab.test</code> in the server certificate) and encrypted records. Your
+    <b>own machine's</b> journal, read-only, filtered by severity (hostname replaced by HOST):</p>
+  <div class="term">
+    <pre class="cmd">journalctl -b -p warning -n 3 --no-pager -o short-iso</pre>
+    <pre class="out">2026-11-17T02:26:47-XX:XX HOST systemd-logind[1661]: /boot/loader/entries/…-0-rescue.conf:8: Unknown line 'grub_class', ignoring.
+2026-11-17T02:26:50-XX:XX HOST setroubleshoot[564416]: <mark>SELinux is preventing chronyc from setgid access</mark> on the cap_userns labeled chronyc_t. …
+2026-11-17T02:33:03-XX:XX HOST dbus-broker-launch[1590]: Activation request for 'org.freedesktop.timesync1' failed: The systemd unit 'dbus-org.freedesktop.timesync1.service' could not be found.</pre>
+    <pre class="cmd">for p in 0 1 2 3 4 5 6 7; do printf "%s:%s " $p $(journalctl -b -p $p..$p -q --no-pager | wc -l); done</pre>
+    <pre class="out">0:0 1:0 2:0 3:14 4:604 5:128 6:8743 7:263</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-b</code></td><td>this boot only</td></tr>
+    <tr><td><code>-p warning</code> / <code>-p 3..3</code></td><td>severity filter: "warning and worse", or a range (here exactly 3)</td></tr>
+    <tr><td><code>-o short-iso</code></td><td>ISO timestamps (zone offset replaced on this page)</td></tr>
+  </table>
+  <p>The middle line is a real story: while building this lesson, a <code>chronyc</code> inside the namespace failed with "setgroups() failed", and
+    SELinux wrote down exactly why. <b>That's what logs are for.</b> The second-most common level is warning (604): most of them harmless, which is
+    why nobody pages on "warning".</p>
+
+  <h4 id="build-flows">Step 5 · Flows: export, collect, query</h4>
+  <p>r1 captures what it forwards on <code>r1-h1</code>. Then <b>two exporters</b> send records to <b>three collectors</b> (<code>nfcapd</code>) on mon:
+    nfdump's <code>nfpcapd</code> builds the flow cache and <code>nfreplay</code> sends it as <b>NetFlow v9</b>; our <code>labs/19_flow_records.py</code> sends
+    <b>NetFlow v5</b> and <b>IPFIX</b>. (Why not live? <code>nfpcapd -i</code> needs a packet ring larger than an ordinary user's locked-memory limit,
+    8 MB here: it failed with <code>mmap() failed: Resource temporarily unavailable</code>. As root it works live.)</p>
+  <div class="term">
+    <pre class="cmd">MON_ROOT=~/mon/root labs/bench/monitoring.sh flows</pre>
+    <pre class="out">### r1 forwarded 986 IPv4 packets on r1-h1
+### exporter 1: nfpcapd builds r1's flow cache (active 10 s, inactive 5 s); nfreplay exports it as NetFlow v9 -&gt; mon:2055
+Processed: 986, skipped: 0, short caplen: 0, unknown: 0
+### exporter 2: labs/19_flow_records.py on r1 (NetFlow v5 -&gt; mon:2056, IPFIX -&gt; mon:4739)
+sent 1 NetFlow v5 datagram(s), 14 records, 696 bytes to 10.36.9.9:2056
+sent 1 IPFIX datagram(s), 14 records, 804 bytes to 10.36.9.9:4739
+### nfdump (nfpcapd's flows): every flow (-o extended)
+Date first seen         Duration         Proto      Src IP Addr:Port          Dst IP Addr:Port     Flags  Tos  Packets    Bytes      pps      bps    Bpp Flows
+2026-11-17 07:34:37.486     00:00:00.007 TCP         10.36.1.10:34060 -&gt;       10.36.2.20:80    ...AP.SF    0       43     2326     6142    2.7 M     54     1
+2026-11-17 07:34:37.486     00:00:00.007 TCP         10.36.2.20:80    -&gt;       10.36.1.10:34060 ...AP.SF    0      143   207649    20428  237.3 M   1452     1
+2026-11-17 07:34:37.493     00:00:00.000 TCP         10.36.1.10:34060 -&gt;       10.36.2.20:80    ...A....    0        1       52        0        0     52     1
+…                                                                              ← 2 more downloads (6 lines), trimmed
+2026-11-17 07:34:37.511     00:00:00.000 UDP         10.36.1.10:40001 -&gt;       10.36.2.20:53    ........    0        1       35        0        0     35     1
+2026-11-17 07:34:37.515     00:00:00.000 UDP         10.36.1.10:40002 -&gt;       10.36.2.20:53    ........    0        1       35        0        0     35     1
+…                                                                              ← 10 ICMP lines (one per echo / reply), trimmed
+2026-11-17 07:34:38.364     <mark>00:00:04.043 UDP         10.36.1.10:51000 -&gt;       10.36.2.20:51820</mark> ........    0      <mark>400   491200</mark>       98   971951   <mark>1228</mark>     1
+Summary: total flows: 22, total bytes: 1.1 M, total packets: 986, avg bps: 1.8 M, avg pps: 200, avg bpp: 1138
+### nfdump: top talkers (senders) by bytes (-s srcip/bytes)
+Top 5 Src IP Addr ordered by bytes:
+Date first seen             Duration     Proto       Src IP Addr    Flows(%)     Packets(%)       Bytes(%)         pps      bps   bpp
+2026-11-17 07:34:37.486     00:00:00.000 any          10.36.2.20        8(36.4)      434(44.0)   623367(55.5)      504    5.8 M  1436
+2026-11-17 07:34:37.486     00:00:00.004 any          10.36.1.10       14(63.6)      552(56.0)   499500(44.5)      112   812030   904
+### nfdump: only the 'VPN-like' flow (filter: proto udp and port 51820)
+Date first seen         Duration         Proto      Src IP Addr:Port          Dst IP Addr:Port   Packets    Bytes      bps    Bpp
+2026-11-17 07:34:38.364     00:00:04.043 UDP         10.36.1.10:51000 -&gt;       10.36.2.20:51820      400   491200   971951   1228
+### nfdump of lab 19's NetFlow v5 and IPFIX exports (summary lines)
+Summary: total flows: 14, total bytes: 1.1 M, total packets: 986, avg bps: 1.8 M, avg pps: 200, avg bpp: 1138
+Summary: total flows: 14, total bytes: 1.1 M, total packets: 986, avg bps: 1.8 M, avg pps: 200, avg bpp: 1138
+### the export packets on the wire (tshark: -d tells it these ports carry NetFlow/IPFIX)
+    1   0.000000    10.36.9.1 → 10.36.9.9    CFLOW 1278 total: 23 <mark>(v9)</mark> records Obs-Domain-ID=    1 [Data-Template:256] [Data:256]
+    2   0.044141    10.36.9.1 → 10.36.9.9    CFLOW 738 total: 14 <mark>(v5)</mark> flows
+    3   0.099648    10.36.9.1 → 10.36.9.9    CFLOW 846 <mark>IPFIX</mark> flow ( 804 bytes) Obs-Domain-ID=    1 [Data-Template:256] [Data:256]</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>nfcapd -w DIR -b IP -p PORT -t 60</code></td><td>collector: listen on IP:PORT, write a new file in DIR every 60 s (it accepts NetFlow v1/v5/v7/v9 and IPFIX; its twin <code>sfcapd</code> collects sFlow)</td></tr>
+    <tr><td><code>nfpcapd -r FILE -w DIR -e 10,5</code></td><td>build flows from packets (here from a pcap) with active 10 s / inactive 5 s timeouts</td></tr>
+    <tr><td><code>nfreplay -r FILE -H IP -p PORT -v 9</code></td><td>send stored flows to a collector as NetFlow v9 (or <code>-v 5</code>)</td></tr>
+    <tr><td><code>nfdump -R DIR -o extended</code></td><td>read every file in DIR, print one line per flow (<code>-o line</code>, <code>-o 'fmt:%ts %sap …'</code> for your own columns)</td></tr>
+    <tr><td><code>-s srcip/bytes -n 5</code></td><td>statistics: top 5 source addresses by bytes ("top talkers")</td></tr>
+    <tr><td><code>'proto udp and port 51820'</code></td><td>nfdump's filter language (like tcpdump's): <code>src host</code>, <code>dst net</code>, <code>bytes &gt; 1000000</code>, <code>duration &gt; 3600000</code></td></tr>
+  </table>
+  <p><b>Same 986 packets, different flow counts</b>: nfpcapd made 22 records (one per ICMP echo), our lab made 14 (it keys ICMP on type/code, so 5 pings
+    are one flow each way, as Cisco does). Exporters differ in such details; the byte and packet totals match exactly.</p>
+
+  <h4 id="build-time">Step 6 · Time: your clock, a lab NTP server, asymmetry, NTS and PTP</h4>
+  <p>First your real machine, read-only (public server addresses replaced by placeholders, time zone hidden):</p>
+  <div class="term">
+    <pre class="cmd">chronyc -n tracking</pre>
+    <pre class="out">Reference ID    : (hex of pool server A, removed)
+Stratum         : <mark>3</mark>
+Ref time (UTC)  : Tue Nov 17 07:26:28 2026
+System time     : <mark>0.000994432 seconds fast</mark> of NTP time
+Last offset     : +0.000055576 seconds
+RMS offset      : 0.005386649 seconds
+Frequency       : <mark>14.649 ppm fast</mark>
+Residual freq   : -0.011 ppm
+Skew            : 0.376 ppm
+Root delay      : <mark>0.127245426 seconds</mark>
+Root dispersion : 0.003292934 seconds
+Update interval : 1038.4 seconds
+Leap status     : Normal</pre>
+    <pre class="cmd">chronyc -n sources</pre>
+    <pre class="out">MS Name/IP address         Stratum Poll Reach LastRx Last sample
+===============================================================================
+^* (pool server A)               2  10   377   395  -4440us[-4384us] +/-   64ms
+^+ (pool server B)               2  10   377   858  -6719us[-6640us] +/-  100ms
+^+ (pool server C)               2  10   377   472   +176us[ +236us] +/-   70ms
+^+ (pool server D)               3   8   377   409  -1888us[-1832us] +/-   67ms</pre>
+    <pre class="cmd">timedatectl</pre>
+    <pre class="out">               Local time: Tue 2026-11-17 02:33:03 (zone hidden)
+           Universal time: Tue 2026-11-17 07:33:03 UTC
+                 RTC time: Tue 2026-11-17 02:33:03
+                Time zone: (hidden)
+System clock synchronized: yes
+              NTP service: active
+          <mark>RTC in local TZ: yes</mark>
+
+Warning: The system is configured to read the RTC time in the local time zone.
+         This mode cannot be fully supported. …                                  ← trimmed</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tracking</code></td><td>this machine's own state: stratum, current offset ("System time"), frequency error of the crystal, root delay (round trip to stratum 1: 127 ms from here)</td></tr>
+    <tr><td><code>sources</code></td><td>the servers: <code>^</code> server, <code>*</code> selected, <code>+</code> combined; <code>Poll 10</code> = 2¹⁰ = 1024 s; <code>Reach 377</code> = octal, the last 8 polls all answered; <code>+/-</code> the error bound</td></tr>
+    <tr><td><code>-n</code></td><td>no DNS lookups</td></tr>
+    <tr><td><code>RTC in local TZ: yes</code></td><td>the motherboard clock keeps local time (typical of dual-boot with Windows): a classic source of 1-hour jumps; the fix is <code>timedatectl set-local-rtc 0</code> (needs sudo; not run)</td></tr>
+  </table>
+  <p>Then the bench: r1 runs <code>chronyd -x</code> as a stratum 2 server (<code>local stratum 2</code>), h1 runs a second <code>chronyd -x</code> as its client.
+    <code>-x</code> means "never touch a clock": chrony keeps a private, virtual correction instead, so the host clock is never changed.</p>
+  <div class="term">
+    <pre class="cmd">chronyc -u root -h /run/chrony-client/chronyd.sock -n sources        # inside the bench, on h1</pre>
+    <pre class="out">MS Name/IP address         Stratum Poll Reach LastRx Last sample
+===============================================================================
+^* 10.36.1.1                     2   0   377     1  +8030ns[+9408ns] +/-   16us</pre>
+    <pre class="cmd">chronyc -u root -h /run/chrony-client/chronyd.sock -n ntpdata 10.36.1.1 | grep -E '^Stratum|^Offset|^Peer delay|^NTP tests|^Authenticated|TX timestamping'</pre>
+    <pre class="out">Stratum         : 2
+Offset          : -0.000025717 seconds
+Peer delay      : 0.000063229 seconds
+NTP tests       : 111 111 1111
+Authenticated   : No
+TX timestamping : Kernel</pre>
+    <pre class="cmd">tc qdisc add dev r1-h1 root netem delay 40ms     # on r1: ONLY the answers to h1 get slower</pre>
+    <pre class="out">### asymmetric path: 40 ms delay added on r1 -&gt; h1 ONLY (answers slow, requests fast)
+Offset          : <mark>-0.020021671 seconds</mark>
+Peer delay      : 0.040043291 seconds
+NTP tests       : 111 111 11<mark>0</mark>1                        ← test failed: delay jumped, sample REJECTED
+### a NEW client that starts on the asymmetric path (it never saw the true delay)
+(the first 4 measurements: offset and peer delay, seconds)
+07:35:05 10.36.1.1 offset=-2.002e-02 delay=4.004e-02
+07:35:05 10.36.1.1 offset=-2.002e-02 delay=4.004e-02
+07:35:06 10.36.1.1 offset=-2.002e-02 delay=4.004e-02
+07:35:06 10.36.1.1 offset=-5.824e-06 delay=4.005e-02
+System time     : <mark class="leak">0.020018425 seconds fast</mark> of NTP time
+^* 10.36.1.1                     2   0   377     1  -3022ns[-7353ns] +/-   20ms</pre>
+  </div>
+  <p>Read this carefully: the old client had seen the real 50 µs delay before, so it <b>rejected</b> the 40 ms samples as suspicious (the failed test
+    bit). The new client never knew better: it measured −20 ms, "corrected" its virtual clock, and now believes it is <b>20 ms fast</b>. It isn't: both
+    namespaces share one kernel clock. The error is exactly half the asymmetry, and the <code>+/- 20ms</code> bound is chrony honestly saying "it could
+    be anywhere within half the delay".</p>
+  <div class="term">
+    <pre class="cmd">chronyc … -n authdata          # the NTS client (server ntp.lab.test iburst nts)</pre>
+    <pre class="out">Name/IP address             Mode KeyID Type KLen Last Atmp  NAK Cook CLen
+=========================================================================
+10.36.1.1                    <mark>NTS</mark>     1   30  128    8    0    0    8   64</pre>
+    <pre class="cmd">tshark -r ntp.pcap -Y 'tcp.port == 4460 and tcp.len &gt; 0' -T fields -e ip.src -e ip.dst -e _ws.col.Protocol -e tcp.len -e tls.handshake.type
+tshark -r ntp.pcap -Y 'ntp.ext' -T fields -e ip.src -e ip.dst -e frame.len -e ntp.ext.type | head -2</pre>
+    <pre class="out">10.36.1.10	10.36.1.1	SSL	1448
+10.36.1.10	10.36.1.1	TLSv1.3	85	1               ← ClientHello (handshake type 1)
+10.36.1.1	10.36.1.10	TLSv1.3	1221	2               ← ServerHello …
+…                                                        ← 6 more TLS records (trimmed)
+10.36.1.10	10.36.1.1	<mark>230</mark>	0x0104,0x0204,0x0404     ← NTP + extension fields: unique ID, cookie, authenticator
+10.36.1.1	10.36.1.10	230	0x0104,0x0404</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>chronyd -d -x -u root -f FILE</code></td><td>foreground with log on stderr, don't control the clock, don't drop to the <code>chrony</code> user (it doesn't exist in our namespace), our own config</td></tr>
+    <tr><td><code>local stratum 2</code></td><td>serve time even without an upstream, announcing stratum 2 (a lab trick: real servers follow real sources)</td></tr>
+    <tr><td><code>bindcmdaddress /run/…sock</code></td><td>the control socket for <code>chronyc -h</code>; it must be in a folder only we can open, and the path must be under 108 bytes (our first try in the scratch folder failed on both)</td></tr>
+    <tr><td><code>ntsserverkey / ntsservercert</code>, <code>server … nts</code></td><td>NTS on the server and the client (<code>ntstrustedcerts</code> trusts our lab certificate)</td></tr>
+    <tr><td><code>ntpdata</code> / <code>authdata</code></td><td>the last exchange in detail / the NTS keys and cookies per source</td></tr>
+  </table>
+  <p>Also visible in the capture: chrony's client requests carry a <b>random transmit timestamp</b> (the first packet claims 2007), so a client doesn't
+    reveal its clock to the network. And PTP, with linuxptp's <code>ptp4l</code> in software-timestamp mode (<code>free_running 1</code>: measure only):</p>
+  <div class="term">
+    <pre class="cmd">ptp4l -f master.cfg -i r1-h1 -4 -m -q     # r1
+ptp4l -f client.cfg -i eth0 -4 -m -q      # h1: clientOnly 1, time_stamping software, free_running 1</pre>
+    <pre class="out">ptp4l[7328.605]: port 1 (r1-h1): LISTENING to MASTER on ANNOUNCE_RECEIPT_TIMEOUT_EXPIRES       ← r1
+ptp4l[7328.605]: port 1 (r1-h1): assuming the grand master role
+ptp4l[7332.606]: selected best master clock e6b73b.fffe.c1f0dd                               ← h1 (an ID made from a random veth MAC)
+ptp4l[7332.606]: port 1 (eth0): LISTENING to UNCALIBRATED on RS_SLAVE
+ptp4l[7335.606]: master offset       1113 s0 freq   +1135 path delay      2085
+ptp4l[7337.606]: master offset       -795 s0 freq    -463 path delay      3066
+ptp4l[7339.606]: master offset        623 s0 freq    +634 path delay      2917
+ptp4l[7341.606]: master offset        585 s0 freq     -19 path delay      2917</pre>
+    <pre class="cmd">tshark -r ptp.pcap | head -5</pre>
+    <pre class="out">    1   0.000000    10.36.1.1 → 224.0.1.129  PTPv2 106 Announce Message
+    2   0.998998    10.36.1.1 → 224.0.1.129  PTPv2 86 Sync Message
+    3   0.999018    10.36.1.1 → 224.0.1.129  PTPv2 86 Follow_Up Message
+    4   1.999147    10.36.1.1 → 224.0.1.129  PTPv2 86 Sync Message
+    5   1.999204    10.36.1.1 → 224.0.1.129  PTPv2 86 Follow_Up Message</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-4 -m -q</code></td><td>PTP over IPv4/UDP (multicast 224.0.1.129, ports 319/320), messages to stdout, not syslog</td></tr>
+    <tr><td><code>master offset 1113</code></td><td>nanoseconds: ±1 µs with software timestamps (hardware timestamping gets to tens of ns)</td></tr>
+    <tr><td><code>s0</code></td><td>servo state "unlocked": with <code>free_running</code> it never adjusts</td></tr>
+    <tr><td><code>path delay 2085</code></td><td>ns, measured with Delay_Req / Delay_Resp; Sync + Follow_Up carry the master's precise send time</td></tr>
+  </table>
+
+  <h4 id="build-exporter">Step 7 · Prometheus' view of the same router</h4>
+  <div class="term">
+    <pre class="cmd">node_exporter --web.listen-address=10.36.9.1:9100 --collector.disable-defaults --collector.netdev --collector.netclass --collector.loadavg --collector.uname   # on r1
+curl -s http://10.36.9.1:9100/metrics | grep 'device="r1-h2"'                                                                          # on mon</pre>
+    <pre class="out">node_network_mtu_bytes{device="r1-h2"} 1500
+node_network_receive_bytes_total{device="r1-h2"} 10978
+node_network_speed_bytes{device="r1-h2"} 1.25e+09
+# HELP node_network_transmit_bytes_total Network device statistic transmit_bytes.
+# TYPE node_network_transmit_bytes_total <mark>counter</mark>
+node_network_transmit_bytes_total{device="r1-h2"} 10978
+node_network_transmit_drop_total{device="r1-h2"} 0
+node_network_up{device="r1-h2"} 1
+node_uname_info{domainname="(none)",machine="x86_64",<mark>nodename="lab"</mark>,release="7.3.3-100.fc43.x86_64",sysname="Linux",…} 1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--collector.disable-defaults --collector.X</code></td><td>enable only the collectors we want (netdev = <code>/proc/net/dev</code>, netclass = <code>/sys/class/net</code>)</td></tr>
+    <tr><td><code>{device="r1-h2"}</code></td><td>a <b>label</b>: one metric name, one time series per label value</td></tr>
+    <tr><td><code># TYPE … counter</code></td><td>Prometheus also knows counters vs gauges; a query would be <code>rate(node_network_transmit_bytes_total[1m]) * 8</code></td></tr>
+    <tr><td><code>nodename="lab"</code></td><td>the bench's private hostname (UTS namespace). On your real machine this page would show your hostname to anyone who can reach port 9100</td></tr>
+  </table>
+
+  <h4 id="checklist">✅ Checklist (values from this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Baseline: ~41 Mbit/s, ~3,440 pkt/s, RTT 0.02–0.11 ms, 0 drops (dashboard, t &lt; 10 s)</span></label></li>
+    <li><label><input type="checkbox"> <span>Fault: throughput 2.52 → 1.05 Mbit/s per 5 s, RTT ~40 ms, 5/150 pings lost, netem <code>dropped 40</code> at t = 14 s, 677 TCP retransmits</span></label></li>
+    <li><label><input type="checkbox"> <span>Giant: h2 MTU 1000 → <code>dropped 4</code> on both ends, CRC 0</span></label></li>
+    <li><label><input type="checkbox"> <span>SNMP: <code>sysName.0 = r1</code>; <code>ifHCOutOctets.6</code> +9,490 bytes for 20 × 1000-byte pings; RO SET → <code>noAccess</code>; wrong community → timeout; wrong v3 key → <code>Authentication failure</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Traps: real <code>linkDown</code> (…5.3) then <code>linkUp</code> (…5.4) for ifIndex 6, 2 s after the cable pull</span></label></li>
+    <li><label><input type="checkbox"> <span>Wire: <code>lab-public</code> and <code>lab-private</code> readable with <code>-Y snmp.community</code>; v3 shows only <code>msgUserName: nms</code> + <code>encryptedPDU</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Syslog: PRI 132 = local0.warning; <code>alerts.log</code> holds severities 0–4 only; <code>imtcp-tls</code> line received</span></label></li>
+    <li><label><input type="checkbox"> <span>Flows: 986 packets → 22 (nfpcapd) / 14 (lab 19) records; VPN-like flow <code>400 pkts, 491200 B, 1228 B/pkt</code>; v9, v5 and IPFIX all decoded by tshark</span></label></li>
+    <li><label><input type="checkbox"> <span>Time: bench offset −25.7 µs; one-way 40 ms → offset −20.02 ms; fresh client "0.020018425 seconds fast"; NTS cookies 8</span></label></li>
+    <li><label><input type="checkbox"> <span>PTP: offsets −795 … +1113 ns, path delay ~2–3 µs</span></label></li>
+  </ul>
+
+  <h4 id="if-then">If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>snmpget: <code>Timeout: No Response</code></strong>Wrong community, wrong address/port, the agent's ACL doesn't allow your source, a firewall, or no agent at all. SNMP gives no hint which; check <code>ss -lun</code> on the agent and try v3 (which answers with reports).</div>
+    <div class="card"><strong><code>Unknown Object Identifier</code></strong>The MIB file isn't loaded (we saw it with our unpacked <code>snmptranslate</code>, which looked for MIBs in the wrong place). Use the numeric OID or <code>-m ALL -M /usr/share/snmp/mibs</code>.</div>
+    <div class="card"><strong>Counter went down / huge spike</strong>The device rebooted (counters restart at 0; <code>sysUpTime</code> went small) or a 32-bit counter wrapped. Use HC counters and check uptime before computing a rate.</div>
+    <div class="card"><strong>Rate looks too low but the link is "full"</strong>Offloads: GSO/TSO count one 64 KB "packet" (we saw 4,585 packets for 152 MB before turning them off). Bytes stay right; packets are wrong.</div>
+    <div class="card"><strong>CRC errors growing on one side only</strong>Duplex mismatch (the half-duplex side sees late collisions, the full side sees CRC/runts) or a bad cable/SFP. Check <code>ethtool</code> speed/duplex on both ends.</div>
+    <div class="card"><strong>Syslog lines missing at the collector</strong>UDP dropped them (bursts, full socket buffer: <code>UdpRcvbufErrors</code>), a firewall, or a severity filter on the sender (<code>logging trap 4</code> sends only 0–4). Use TCP or RELP for important logs.</div>
+    <div class="card"><strong>Log times in the future or out of order</strong>No NTP on that device, a time zone mixed with UTC, or an RTC in local time (<code>RTC in local TZ: yes</code>). Log in UTC everywhere.</div>
+    <div class="card"><strong><code>nfdump</code>: "No matching flows"</strong>The exporter hasn't exported yet (flows are in the cache until a timeout), the collector's file hasn't rotated (it writes on <code>-t</code> or on stop), or your filter syntax (<code>udp and port</code> fails; <code>proto udp and port</code> works).</div>
+    <div class="card"><strong><code>mmap() failed</code> from nfpcapd</strong>Not enough locked memory for the capture ring as a normal user (<code>ulimit -l</code> = 8192 KB). Run as root, or capture with tcpdump and use <code>-r</code>.</div>
+    <div class="card"><strong>chronyc: <code>Could not open connection to daemon</code></strong>chronyd couldn't create its socket (folder permissions, or a path longer than 108 bytes), or chronyd isn't running. On the real host: <code>chronyc</code> uses <code>/run/chrony/chronyd.sock</code>.</div>
+    <div class="card"><strong>Offset jumps by tens of ms with the route</strong>Asymmetric paths (upload and download over different links, a congested uplink). Prefer a nearby server, several servers, and trust the <code>+/-</code> bound.</div>
+    <div class="card"><strong>"Clock skew too great", certificates "not yet valid"</strong>The client's clock is minutes or years off. Check <code>timedatectl</code> and <code>chronyc tracking</code> before you blame the server.</div>
+  </div>
+
+  <h3 id="lab19">🧪 Optional: the exact bytes, with <code>labs/19_flow_records.py</code></h3>
+  <p>A stdlib-only flow exporter: it reads a pcap, runs a router-style flow cache (inactive/active timeouts, FIN/RST), prints the table, compares
+    1-in-N sampling with the truth, and sends real NetFlow v5 or IPFIX that <code>nfcapd</code> and Wireshark accept. Tests:
+    <code>labs/tests/test_flow_records.py</code>.</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/19_flow_records.py flows $STATE/flows/r1.pcap --inactive 5 --active 10 --sample 10</pre>
+    <pre class="out">986 IPv4 packets -&gt; 14 flow records (inactive timeout 5 s, active timeout 10 s)
+   start  dur s proto source                destination             pkts     bytes  B/pkt flags  ended-by
+   0.000   0.01 TCP   10.36.1.10:34060      10.36.2.20:80             43      2326     54 .AP.SF tcp-end
+   0.000   0.01 TCP   10.36.2.20:80         10.36.1.10:34060         143    207649   1452 .AP.SF tcp-end
+   0.007   0.00 TCP   10.36.1.10:34060      10.36.2.20:80              1        52     52 .A.... flush
+…                                                                     ← 2 more downloads (trimmed)
+   0.025   0.00 UDP   10.36.1.10:40001      10.36.2.20:53              1        35     35        flush
+   0.029   0.00 UDP   10.36.1.10:40002      10.36.2.20:53              1        35     35        flush
+   0.032   0.83 ICMP  10.36.1.10            10.36.2.20 icmp 8/0        5       420     84        flush
+   0.032   0.83 ICMP  10.36.2.20            10.36.1.10 icmp 0/0        5       420     84        flush
+   0.878   4.04 UDP   10.36.1.10:51000      10.36.2.20:51820         400    491200   1228        flush
+
+1-in-10 sampling: estimate = sampled count x 10
+flow                                          real pkts  est pkts real bytes  est bytes
+TCP 10.36.1.10:34060 &gt; 10.36.2.20:80                 43        30       2326       1560
+TCP 10.36.2.20:80 &gt; 10.36.1.10:34060                143       150     207649     212280
+TCP 10.36.1.10:34060 &gt; 10.36.2.20:80                  1    missed         52     missed
+…                                                                     ← 6 rows trimmed
+UDP 10.36.1.10:40001 &gt; 10.36.2.20:53                  1    missed         35     missed
+ICMP 10.36.1.10 &gt; 10.36.2.20                          5    missed        420     missed
+ICMP 10.36.2.20 &gt; 10.36.1.10                          5        10        420        840
+UDP 10.36.1.10:51000 &gt; 10.36.2.20:51820             400       400     491200     491200
+flows: 14 real, 8 seen, 6 missed completely; packets: 986 real vs 980 estimated</pre>
+    <pre class="cmd">python3 labs/19_flow_records.py hex $STATE/flows/r1.pcap --format v5 --records 2 --inactive 5 --active 10</pre>
+    <pre class="out">NetFlow v5: 2 record(s), 120 bytes (the UDP payload)
+0000  00 05 00 02 00 00 ee 4e 6a fc 03 8e 1d 67 9a 98
+0010  00 00 00 00 00 00 00 00 0a 24 01 0a 0a 24 02 14
+…                                                     ← the same bytes as the hex view in ① §6</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>flows PCAP</code></td><td>the records a router would export; <code>--sample N</code> adds the estimate-vs-truth table</td></tr>
+    <tr><td><code>export PCAP --to IP:PORT --format v5|ipfix</code></td><td>send them to a collector (<code>nfcapd</code>, or the lab's own <code>collect</code>)</td></tr>
+    <tr><td><code>collect --listen IP:PORT</code></td><td>a 60-line collector: decodes v5 and IPFIX (templates first, then data)</td></tr>
+    <tr><td><code>demo</code></td><td>the same with a built-in packet list, no file needed</td></tr>
+  </table>
+
+  <h3 id="cisco">🔷 Cisco view: the same monitoring on IOS</h3>
+  <p>Optional. Cisco Packet Tracer can show SNMP, syslog and NTP (it has SNMP/syslog/NTP server services and an MIB browser), but NetFlow support in
+    Packet Tracer is limited; a real IOS device or CML/GNS3 is better for Flexible NetFlow. Packet Tracer is free with a Cisco Networking Academy
+    account; access from Iran is <b>unconfirmed</b> (Cisco lists Iran as embargoed), and on Fedora it runs via Distrobox (official script tested up to
+    Fedora 37): see <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. We can't run IOS here: the commands below are from Cisco's
+    documentation, not captured on this machine.</p>
+  <div class="tbl-wrap table-scroll"><table class="flags">
+    <tr><th>Job</th><th>Linux (this lesson)</th><th>Cisco IOS / IOS-XE</th></tr>
+    <tr><td>SNMP v2c read-only, limited by ACL</td><td><code>rocommunity lab-public 10.36.9.9</code></td><td><code>access-list 10 permit 10.36.9.9</code><br><code>snmp-server community lab-public RO 10</code></td></tr>
+    <tr><td>SNMPv3 authPriv user</td><td><code>createUser nms SHA-256 … AES …</code> + <code>rouser nms priv</code></td><td><code>snmp-server group NMSGRP v3 priv</code><br><code>snmp-server user nms NMSGRP v3 auth sha AUTHPASS priv aes 128 PRIVPASS</code></td></tr>
+    <tr><td>where traps go, which ones</td><td><code>trap2sink 10.36.9.9 lab-public</code> + link monitors</td><td><code>snmp-server host 10.36.9.9 version 2c lab-public</code><br><code>snmp-server enable traps snmp linkdown linkup</code><br><code>snmp-server host 10.36.9.9 informs version 3 priv nms</code></td></tr>
+    <tr><td>system info</td><td><code>sysname / syslocation</code></td><td><code>hostname r1</code> · <code>snmp-server location lab rack 3</code> · <code>snmp-server contact noc@lab.test</code></td></tr>
+    <tr><td>send syslog to a collector</td><td><code>logger -n 10.36.9.9 …</code> / rsyslog <code>omfwd</code></td><td><code>logging host 10.36.9.9</code> (<code>transport tcp port 514</code> optional)<br><code>logging trap warnings</code> (send severity 0–4)<br><code>logging source-interface Gi0/2</code></td></tr>
+    <tr><td>timestamps in logs</td><td>RFC 5424 time, UTC</td><td><code>service timestamps log datetime msec show-timezone</code></td></tr>
+    <tr><td>flow export (traditional NetFlow)</td><td><code>nfpcapd</code> + <code>nfreplay -v 9</code> / lab 19</td><td><code>interface Gi0/0</code> → <code>ip flow ingress</code><br><code>ip flow-export destination 10.36.9.9 2055</code><br><code>ip flow-export version 9</code><br><code>ip flow-cache timeout active 1</code></td></tr>
+    <tr><td>Flexible NetFlow (v9/IPFIX)</td><td>IPFIX to 4739 (lab 19)</td><td><code>flow record REC</code> → <code>match ipv4 source address</code> … <code>collect counter bytes long</code><br><code>flow exporter EXP</code> → <code>destination 10.36.9.9</code> · <code>transport udp 4739</code> · <code>export-protocol ipfix</code><br><code>flow monitor MON</code> → <code>record REC</code> · <code>exporter EXP</code><br><code>interface Gi0/0</code> → <code>ip flow monitor MON input</code></td></tr>
+    <tr><td>NTP client / server</td><td><code>server 10.36.1.1 iburst</code> / <code>local stratum 2</code> + <code>allow</code></td><td><code>ntp server 10.36.1.1 prefer</code><br><code>ntp master 2</code> (be a server at stratum 2)<br><code>ntp authenticate</code> + <code>ntp authentication-key 1 md5 KEY</code> + <code>ntp trusted-key 1</code> (IOS has symmetric keys, not NTS)</td></tr>
+    <tr><td>check it</td><td><code>snmpwalk</code>, <code>nfdump</code>, <code>chronyc tracking</code></td><td><code>show snmp</code> · <code>show logging</code> · <code>show ip cache flow</code> / <code>show flow monitor MON cache</code> · <code>show ntp status</code> / <code>show ntp associations</code> · <code>show interfaces</code> (CRC, runts, giants, input errors)</td></tr>
+  </table></div>
+  <p>In Packet Tracer's <b>Simulation Mode</b>, filter the event list to SNMP, Syslog and NTP and watch: the GET leaving the PC (MIB browser) on UDP 161
+    and the response coming back; a syslog UDP 514 message leaving the router when you shut an interface; NTP request/reply pairs. Open a PDU: the
+    community string is right there in the SNMP layer, as in our capture.</p>
+
+  <!-- ═══════════════════════════════ CHEAT-SHEET ═══════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: monitoring</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Four sources</h3>
+        <ul>
+          <li><b>metrics</b> (SNMP, Prometheus): how much, how full, how hot; rate = Δcounter ÷ Δt; 64-bit HC counters</li>
+          <li><b>logs</b> (syslog): what happened, when; PRI = facility × 8 + severity</li>
+          <li><b>flows</b> (NetFlow/IPFIX/sFlow): who ↔ whom, ports, bytes, time; no payload</li>
+          <li><b>capture</b> (SPAN/tap + tcpdump): everything; costly, invasive</li>
+          <li>baseline first, then thresholds "for N samples"; availability = MTBF ÷ (MTBF + MTTR); 99.999 % = 5.26 min/year</li>
+        </ul>
+        <h3>Interface errors</h3>
+        <ul>
+          <li>CRC/FCS: damaged bits (cable, duplex mismatch) · runt &lt; 64 B · giant &gt; MTU (1518) · encapsulation: tag/trunk/PPP-HDLC mismatch</li>
+          <li>drops/discards: full queue or policy · collisions: half duplex only</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Ports &amp; versions</h3>
+        <ul>
+          <li>SNMP: agent <b>UDP 161</b>, traps/informs <b>UDP 162</b> (TLS/DTLS 10161/10162)</li>
+          <li>v1/v2c community in clear · v3 USM: noAuthNoPriv / authNoPriv / authPriv (SHA, AES)</li>
+          <li>GET, GETNEXT (walk), GETBULK (v2c+), SET, Trap (no ack), Inform (ack), Report (v3)</li>
+          <li>syslog: <b>UDP 514</b>, TCP 514 (RFC 6587), <b>TLS 6514</b> (RFC 5425)</li>
+          <li>severities 0 emerg · 1 alert · 2 crit · 3 err · 4 warning · 5 notice · 6 info · 7 debug</li>
+          <li>NetFlow 2055/9995/9996 (by convention) · IPFIX 4739 · sFlow 6343</li>
+          <li>NTP <b>UDP 123</b> · NTS-KE TCP 4460 · PTP UDP 319/320 · Prometheus node_exporter TCP 9100</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ip -s -s link</code> · <code>cat /proc/net/dev</code> · <code>ethtool IF</code> · <code>ethtool -S IF</code> · <code>nstat -az</code> · <code>ss -ti</code> · <code>sensors</code></li>
+          <li><code>snmpget/snmpwalk -v2c -c COMM HOST OID</code> · <code>-v3 -l authPriv -u U -a SHA-256 -A P -x AES -X P</code> · <code>-On</code></li>
+          <li><code>logger --rfc5424 -n HOST -P 514 -p local0.warning -t APP "msg"</code> · <code>journalctl -p warning -b</code></li>
+          <li><code>nfcapd -w DIR -p 2055</code> · <code>nfdump -R DIR -s srcip/bytes</code> · <code>'proto udp and port 51820'</code></li>
+          <li><code>chronyc tracking</code> · <code>chronyc sources -v</code> · <code>timedatectl</code></li>
+          <li>tshark: <code>-Y snmp.community</code> · <code>-d udp.port==2055,cflow</code> · <code>-Y ntp</code></li>
+        </ul>
+        <h3>Time</h3>
+        <ul>
+          <li>δ = (t4 − t1) − (t3 − t2) · θ = ((t2 − t1) + (t3 − t4)) ÷ 2 · asymmetry error = ½ the difference</li>
+          <li>stratum 0 = reference clock, 1 = attached server, 16 = unsynced · log in UTC · Kerberos skew 5 min</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>📚 Learn more</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc3411">RFC 3411</a> (SNMP architecture) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5424">RFC 5424</a> (syslog) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc7011">RFC 7011</a> (IPFIX) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5905">RFC 5905</a> (NTPv4) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc8915">RFC 8915</a> (NTS) ·
+    <a href="https://chrony-project.org/documentation.html">chrony documentation</a> ·
+    <a href="https://github.com/phaag/nfdump">nfdump</a> ·
+    <a href="https://www.rsyslog.com/doc/">rsyslog docs</a> ·
+    <a href="https://prometheus.io/docs/guides/node-exporter/">node_exporter guide</a>.
+    Next: <a href="L37-qos-shaping.html">L37</a> uses these measurements to shape traffic; <a href="L45-measuring-censorship.html">L45</a> measures a
+    censor the careful way.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L34-remote-access-vpn.html"><small>← previous</small>L34 · Remote access &amp; VPN basics</a>
+    <a href="L37-qos-shaping.html"><small>next →</small>L37 · Performance &amp; QoS</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+PacketLab.markCurrentNav();
+const $ = (id) => document.getElementById(id);
+const HEX_ROW = window.matchMedia("(max-width: 600px)").matches ? 8 : 16;   // 8 bytes per row fits a phone
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/* ══════════ ① §1 which source answers which question ══════════ */
+(() => {
+  const QUESTIONS = [
+    { q: "Is the uplink full right now?", yes: ["metric", "flow", "pcap"], best: "metric",
+      why: "An interface counter polled every minute answers it cheapest. Flows and capture can too, at much higher cost." },
+    { q: "Which user used most of the bandwidth yesterday?", yes: ["flow", "pcap"], best: "flow",
+      why: "Counters say <i>how much</i>, not <i>who</i>. Flow records list source, destination and bytes per conversation: <code>nfdump -s srcip/bytes</code>." },
+    { q: "When did the link go down, and what did the switch say?", yes: ["log", "metric"], best: "log",
+      why: "A log line (and an SNMP linkDown trap) records the exact moment and the reason. A polled metric shows only a gap between polls." },
+    { q: "Which URL / file did someone download?", yes: ["pcap"], best: "pcap",
+      why: "Only the bytes say that, and only if it isn't encrypted. Flows have no payload; with HTTPS even a capture shows only the SNI (L23)." },
+    { q: "Is somebody guessing SSH passwords?", yes: ["log", "flow"], best: "log",
+      why: "sshd logs each failure with the source (that's what lab 17 / fail2ban read). Flows show many short connections to port 22: a hint, not proof." },
+    { q: "Is the router's CPU overheating?", yes: ["metric", "log"], best: "metric",
+      why: "Temperature and CPU are gauges read over SNMP/telemetry; a log line may appear when a threshold trips." },
+  ];
+  const buttons = $("cmp-btns"), cards = [...$("cmp-grid").querySelectorAll(".card")];
+  QUESTIONS.forEach((item, index) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = item.q; b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      buttons.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      cards.forEach((card) => {
+        const ok = item.yes.includes(card.dataset.kind);
+        card.classList.toggle("on", card.dataset.kind === item.best);
+        card.classList.toggle("off", !ok);
+      });
+      $("cmp-msg").innerHTML = `Best source: <b>${cards.find((c) => c.dataset.kind === item.best).querySelector("strong").textContent}</b>. ${item.why}`;
+    });
+    buttons.append(b);
+    if (index === 0) b.click();
+  });
+})();
+
+/* ══════════ ① §2 the dashboard (real data from monitoring.sh metrics, 2026-11-17) ══════════ */
+const DASH = {"t":[0.52,1.05,1.58,2.12,2.64,3.17,3.7,4.23,4.76,5.3,5.83,6.36,6.89,7.42,7.96,8.49,9.03,9.56,10.1,10.63,11.16,11.69,12.23,12.75,13.28,13.81,14.33,14.86,15.37,15.91,16.44,16.98,17.51,18.03,18.54,19.05,19.58,20.1,20.64,21.16,21.69,22.22,22.75,23.26,23.77,24.31,24.84,25.35,25.89,26.42,26.95,27.46,28.0,28.53,29.06,29.59,30.13],
+"mbps":[40.08,43.46,41.38,42.65,42.18,41.39,41.38,41.39,41.38,42.65,41.39,41.38,43.46,41.38,40.62,44.05,40.62,43.46,36.6,13.37,1.05,0.76,0.79,1.31,1.05,0.94,1.52,1.51,0.91,0.97,1.24,1.44,1.19,1.07,1.43,0.76,0.87,0.96,801.32,42.18,41.38,43.46,39.32,43.01,43.01,40.62,41.39,43.01,40.62,43.45,41.39,42.19,41.64,41.38,41.39,43.45,30.48],
+"pps":[3337,3611,3438,3544,3504,3440,3438,3442,3438,3546,3440,3438,3611,3438,3376,3658,3376,3611,3039,1109,91,66,69,115,91,79,129,128,80,85,104,124,104,92,124,67,77,85,66493,3506,3438,3611,3268,3573,3573,3376,3440,3573,3376,3609,3440,3504,3461,3438,3442,3609,2552],
+"qdrop":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,22,25,29,32,34,37,39,40,40,42,42,43,43,45,45,47,49,50,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+"ping":[0.019,0.077,0.075,0.079,0.029,0.058,0.06,0.059,0.066,0.05,0.076,0.061,0.076,0.074,0.06,0.05,0.106,0.095,0.076,0.07,0.048,0.045,0.053,0.053,0.063,0.063,0.068,0.062,0.072,0.08,0.084,0.06,0.062,0.066,0.067,0.072,0.06,0.065,0.071,0.075,0.084,0.096,0.069,0.081,0.103,0.111,0.113,0.084,0.085,43.4,40.8,39.7,31.2,43.3,44.5,45.2,null,47.7,35.4,37.4,38.9,37.3,null,43.7,33.6,null,40.9,36.9,null,40.4,31.2,34.4,39.9,43.0,36.8,39.4,38.4,32.1,null,35.4,50.1,43.3,46.6,40.3,35.1,49.9,31.9,49.4,34.0,33.9,42.8,49.4,47.8,31.7,33.0,33.8,46.5,37.7,0.042,0.079,0.068,0.07,0.031,0.059,0.048,0.078,0.075,0.071,0.074,0.071,0.078,0.031,0.071,0.07,0.059,0.032,0.067,0.047,0.042,0.044,0.039,0.04,0.031,0.076,0.066,0.083,0.075,0.082,0.074,0.072,0.067,0.048,0.07,0.062,0.084,0.083,0.072,0.083,0.072,0.082,0.031,0.073,0.06,0.09,0.069,0.081,0.082,0.072,0.072,0.071]};
+(() => {
+  const W = 300, H = 70, PAD = 4, T_MAX = 30.2;
+  const svgNS = "http://www.w3.org/2000/svg";
+  const pingT = DASH.ping.map((_, i) => i * 0.2);
+  function spark(svg, xs, ys, upto, color, opts = {}) {
+    const visible = ys.map((y, i) => [xs[i], y]).filter(([x]) => x <= upto);
+    const max = opts.max || Math.max(1, ...ys.filter((y) => y !== null));
+    const sx = (x) => PAD + (x / T_MAX) * (W - 2 * PAD);
+    const sy = (y) => H - PAD - (Math.min(y, max) / max) * (H - 2 * PAD - 8);
+    let html = `<rect x="${sx(10)}" y="0" width="${sx(20) - sx(10)}" height="${H}" fill="#ff5d5d" opacity=".08"/>`;
+    if (opts.threshold !== undefined) html += `<line x1="0" x2="${W}" y1="${sy(opts.threshold)}" y2="${sy(opts.threshold)}" stroke="#ff5d5d" stroke-dasharray="4 3"/>`;
+    const pts = visible.filter(([, y]) => y !== null).map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`);
+    if (pts.length) {
+      html += `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="1.6"/>`;
+    }
+    visible.filter(([, y]) => y === null).forEach(([x]) => { html += `<text x="${sx(x)}" y="12" font-size="10" fill="#ff5d5d" text-anchor="middle">✕</text>`; });
+    if (opts.capLabel) html += `<text x="${W - 4}" y="10" font-size="9" fill="#9aa7b4" text-anchor="end">${opts.capLabel}</text>`;
+    html += `<text x="${sx(10)}" y="${H - 2}" font-size="9" fill="#9aa7b4">fault 10–20 s</text>`;
+    svg.innerHTML = html;
+  }
+  let shownUpto = T_MAX, timer = null;
+  function draw(upto) {
+    shownUpto = upto;
+    const thr = Number($("dash-thr").value), need = Number($("dash-for").value);
+    $("dash-thr-v").textContent = `${thr} ms`;
+    spark($("s-mbps"), DASH.t, DASH.mbps, upto, "#58a6ff", { max: 50, capLabel: "axis capped at 50 (spike: 801)" });
+    spark($("s-pps"), DASH.t, DASH.pps, upto, "#3fb950", { max: 4000, capLabel: "capped at 4,000 (spike: 66,493)" });
+    spark($("s-rtt"), pingT, DASH.ping, upto, "#e3b341", { max: 55, threshold: thr });
+    spark($("s-drop"), DASH.t, DASH.qdrop, upto, "#ff7b72", { max: 55 });
+    const last = (xs, ys) => { let v = null; xs.forEach((x, i) => { if (x <= upto) v = ys[i]; }); return v; };
+    const mb = last(DASH.t, DASH.mbps), pp = last(DASH.t, DASH.pps), dr = last(DASH.t, DASH.qdrop);
+    $("v-mbps").innerHTML = mb === null ? "–" : `${mb} <small>Mbit/s</small>`;
+    $("v-pps").innerHTML = pp === null ? "–" : `${pp.toLocaleString("en")} <small>pkt/s</small>`;
+    $("v-drop").innerHTML = dr === null ? "–" : `${dr} <small>${upto > 19.6 ? "(qdisc removed: counter gone)" : "dropped"}</small>`;
+    const rttNow = last(pingT, DASH.ping);
+    $("v-rtt").innerHTML = rttNow === null && upto > 0 ? "lost <small>(no reply)</small>" : `${rttNow ?? "–"} <small>ms</small>`;
+    // alert rule: RTT above threshold (or lost) for `need` consecutive pings
+    let run = 0, firedAt = null, clearedAt = null;
+    DASH.ping.forEach((rtt, i) => {
+      if (pingT[i] > upto) return;
+      const bad = rtt === null || rtt > thr;
+      run = bad ? run + 1 : 0;
+      if (run >= need && firedAt === null) firedAt = pingT[i];
+      if (firedAt !== null && clearedAt === null && !bad && pingT[i] > firedAt) clearedAt = pingT[i];
+    });
+    const active = firedAt !== null && clearedAt === null;
+    $("tile-rtt").classList.toggle("alarm", active);
+    $("dash-msg").textContent = firedAt === null ? "No alert yet." :
+      `🚨 Alert fired at t = ${firedAt.toFixed(1)} s (${need} sample${need > 1 ? "s" : ""} over ${thr} ms)` +
+      (clearedAt !== null ? `, cleared at t = ${clearedAt.toFixed(1)} s.` : ", still active.");
+  }
+  $("dash-play").addEventListener("click", () => {
+    clearInterval(timer);
+    let t = 0;
+    timer = setInterval(() => { t += 0.5; draw(t); if (t >= T_MAX) clearInterval(timer); }, 120);
+  });
+  $("dash-all").addEventListener("click", () => { clearInterval(timer); draw(T_MAX); });
+  $("dash-thr").addEventListener("input", () => draw(shownUpto));
+  $("dash-for").addEventListener("change", () => draw(shownUpto));
+  draw(T_MAX);
+})();
+
+/* ══════════ ① §3 availability ══════════ */
+(() => {
+  const YEAR_MIN = 365.25 * 24 * 60;
+  const fmt = (min) => min >= 1440 ? `${(min / 1440).toFixed(2)} days` : min >= 60 ? `${(min / 60).toFixed(2)} h` : min >= 1 ? `${min.toFixed(2)} min` : `${(min * 60).toFixed(1)} s`;
+  function show(pct, note) {
+    const down = (1 - pct / 100) * YEAR_MIN;
+    $("avail-out").innerHTML = `<div><b>${pct.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")} %</b> available ${note}</div>
+      <div>down per year: <b>${fmt(down)}</b></div><div>per month: <b>${fmt(down / 12)}</b></div><div>per week: <b>${fmt(down / 52.18)}</b></div>`;
+  }
+  $("avail-sel").addEventListener("change", () => show(Number($("avail-sel").value), ""));
+  const fromMtbf = () => {
+    const mtbf = Number($("avail-mtbf").value), mttr = Number($("avail-mttr").value);
+    if (mtbf > 0 && mttr >= 0) show(100 * mtbf / (mtbf + mttr), `(MTBF ${mtbf} h, MTTR ${mttr} h)`);
+  };
+  $("avail-mtbf").addEventListener("input", fromMtbf);
+  $("avail-mttr").addEventListener("input", fromMtbf);
+  show(99.9, "");
+})();
+</script>
+<script>
+"use strict";
+/* ══════════ ① §4 SNMP story scene (real exchanges from snmp.pcap) ══════════ */
+(() => {
+  const IP = ["IP", "l3"];
+  const v2 = (txt) => [IP, ["UDP → 161", "l4"], ["v2c · community lab-public", "l7"], [txt, "l7"]];
+  const back = (txt) => [IP, ["UDP 161 →", "l4"], ["v2c · community lab-public", "l7"], [txt, "l7"]];
+  const BENCH = { kind: "measured", text: "monitoring.sh snmp + snmp.pcap, 17 Nov 2026" };
+  PacketLab.createScene($("snmp-scene"), {
+  censorLabel: "What a sniffer on the path sees",
+    title: "The NMS mon polls the agent r1 over UDP 161; r1 sends traps to mon's port 162; anyone on the path between them can read v1/v2c",
+    nodes: [
+      { id: "mon", kind: "laptop", label: "mon · NMS", sub: "10.36.9.9 (manager)", x: 60, y: 300, compact: { x: 40, y: 340 } },
+      { id: "path", kind: "censor", label: "On the path", sub: "anyone with a sniffer", x: 270, y: 210, compact: { x: 180, y: 230 } },
+      { id: "r1", kind: "router", label: "r1 · agent", sub: "snmpd 10.36.9.1", x: 480, y: 300, compact: { x: 330, y: 340 } },
+      { id: "h2", kind: "server", label: "h2", sub: "10.36.2.20", x: 600, y: 430, compact: { x: 340, y: 500 }, ghostUntil: 7 },
+    ],
+    links: [["mon", "path"], ["path", "r1"], ["r1", "h2"]],
+    metrics: [
+      { id: "ver", label: "Version" },
+      { id: "secret", label: "Secret on the wire" },
+      { id: "reads", label: "Path reads" },
+      { id: "bytes", label: "Bytes" },
+    ],
+    steps: [
+      { title: "GET: ask for exact OIDs", short: "GET", highlight: ["r1"], badge: BENCH,
+        camera: { fit: ["mon", "path", "r1"] },
+        text: "<p><code>snmpget … sysName.0 IF-MIB::ifHCInOctets.5</code>: one request names two OIDs; one <b>get-response</b> carries both values (<code>r1</code>, <code>516</code>).</p>",
+        censor: "everything: the community, the OIDs and the values.",
+        packets: [{ from: "mon", to: "r1", type: "request", layers: v2("get-request sysName.0, ifHCInOctets.5") },
+                  { from: "r1", to: "mon", type: "response", layers: back("get-response \"r1\", 516") }],
+        metrics: { ver: "v2c", secret: { value: "<code>lab-public</code>", tone: "censor", note: "community, in clear" },
+                   reads: { value: "OIDs + values", tone: "censor" }, bytes: "106 → 110" },
+        keyIdea: "SNMP polling = the manager asks (UDP 161), the agent answers with “OID = value” pairs." },
+      { title: "GETNEXT: walk a table", short: "GETNEXT", badge: BENCH,
+        text: "<p><code>snmpwalk</code> asks \"what comes <i>after</i> this OID?\" again and again: after <code>ifDescr</code> comes <code>ifDescr.1 = lo</code>, then <code>.2 = gre0</code> … until the answer is outside the branch. One round trip per row.</p>",
+        censor: "the whole table, row by row.",
+        packets: [{ from: "mon", to: "r1", type: "request", layers: v2("get-next ifDescr") },
+                  { from: "r1", to: "mon", type: "response", layers: back("ifDescr.1 = lo") },
+                  { from: "mon", to: "r1", type: "request", layers: v2("get-next ifDescr.1") },
+                  { from: "r1", to: "mon", type: "response", layers: back("ifDescr.2 = gre0") }],
+        metrics: { reads: { value: "the table, row by row", tone: "censor" }, bytes: { value: "–", note: "one round trip per row" } } },
+      { title: "GETBULK: many rows at once (v2c and v3)", short: "GETBULK", badge: BENCH,
+        text: "<p><code>snmpbulkwalk -Cr10</code> says \"give me the next 10\": 7 interface names came back in one reply. Faster walks, but also why SNMP is an <b>amplifier</b> in DDoS attacks when an agent answers the internet.</p>",
+        censor: "the same data, in fewer, bigger packets.",
+        packets: [{ from: "mon", to: "r1", type: "request", layers: v2("getBulk max-repetitions 10 ifName") },
+                  { from: "r1", to: "mon", type: "response", layers: back("ifName.1…7 (7 rows)") }],
+        metrics: { reads: { value: "7 rows in one reply", tone: "censor" }, bytes: { value: "–", note: "small ask, big answer" } } },
+      { title: "SET: write a value (read-write community)", short: "SET", highlight: ["path"], badge: BENCH,
+        text: "<p><code>snmpset -c lab-private … sysContact.0 s oncall@lab.test</code> worked; the same with the read-only community got <code>noAccess</code>.</p>",
+        censor: "the read-write community <code>lab-private</code> in clear: whoever saw this packet can now change the device.",
+        notes: { path: "lab-private = write access" },
+        packets: [{ from: "mon", to: "r1", type: "request", layers: [IP, ["UDP → 161", "l4"], ["community lab-private", "censor"], ["set sysContact.0", "l7"]] },
+                  { from: "r1", to: "mon", type: "response", layers: back("get-response (new value)") }],
+        metrics: { secret: { value: "<code>lab-private</code>", tone: "censor", note: "read-write!" }, reads: { value: "the new value", tone: "censor" }, bytes: "–" },
+        changed: [["~", "community: <code>lab-public</code> → <code>lab-private</code> (read-write)"]] },
+      { title: "Wrong community: silence", short: "Wrong", highlight: ["r1"], badge: BENCH,
+        text: "<p><code>snmpget -c guess</code>: the agent counts it (<code>snmpInBadCommunityNames</code>) and drops it. The manager waits and prints <code>Timeout: No Response</code>. You can't tell a wrong password from a dead device.</p>",
+        censor: "a request; no answer.",
+        notes: { r1: "bad community: drop" },
+        packets: [{ from: "mon", to: "r1", type: "request", fate: "drop", until: "r1", layers: [IP, ["UDP → 161", "l4"], ["community guess", "l7"]] }],
+        metrics: { secret: "<code>guess</code>", reads: "a request, no reply", bytes: { value: "Timeout", note: "no response" } } },
+      { kind: "case", title: "Case · same GET, SNMPv3: discovery first", short: "Case: v3", reset: true, highlight: ["r1"], badge: BENCH,
+        camera: { fit: ["mon", "path", "r1"] },
+        text: "<p>Now change one thing: v3 instead of v2c. v3 keys are bound to the agent's <b>engine ID</b>, so the manager first sends an empty request and gets a <b>report</b> (<code>usmStatsUnknownEngineIDs</code>) with the engine ID, boots and time. Then the real, encrypted request.</p>",
+        censor: "the engine ID and, later, the user name <code>nms</code>: both in clear.",
+        packets: [{ from: "mon", to: "r1", type: "request", layers: [IP, ["UDP → 161", "l4"], ["v3 · empty get", "l7"]] },
+                  { from: "r1", to: "mon", type: "response", layers: [IP, ["UDP 161 →", "l4"], ["v3 · report: engine ID 80001f88…", "l7"]] }],
+        metrics: { ver: "v3", secret: { value: "none", note: "no community" }, reads: "engine ID 80001f88…", bytes: "106 → 157" },
+        changed: [["~", "version: v2c → <b>v3</b>"], ["-", "community string: gone"], ["+", "discovery round trip: report with the engine ID"]] },
+      { title: "SNMPv3 authPriv: encrypted and signed", short: "authPriv", highlight: ["path"], badge: BENCH,
+        text: "<p>The PDU is AES-encrypted with a key made from <code>priv-pass-5678</code> and the engine ID; a 24-byte HMAC-SHA-256 proves who sent it and that nothing changed. A wrong auth key → report <code>usmStatsWrongDigests</code>.</p>",
+        censor: "user <code>nms</code>, sizes (209/213 bytes) and timing. Not the OIDs, not the values.",
+        notes: { path: "user nms · 🔒 PDU" },
+        packets: [{ from: "mon", to: "r1", type: "encrypted", layers: [IP, ["UDP → 161", "l4"], ["v3 user nms", "l7"], ["encryptedPDU", "secret"]] },
+                  { from: "r1", to: "mon", type: "encrypted", layers: [IP, ["UDP 161 →", "l4"], ["v3 user nms", "l7"], ["encryptedPDU", "secret"]] }],
+        metrics: { secret: { value: "user <code>nms</code>", note: "name only" }, reads: "sizes + timing", bytes: "209 → 213" },
+        keyIdea: "v2c: the password and the data in clear. v3 authPriv: only the user name and sizes; the data is sealed and signed.",
+        changed: [["~", "OIDs and values: readable → <b>AES-encrypted</b>"], ["+", "HMAC-SHA-256: no forging, no replay"]] },
+      { title: "Trap: the agent shouts (UDP 162)", short: "Trap", highlight: ["h2", "r1"], badge: BENCH,
+        camera: { fit: ["mon", "path", "r1", "h2"] },
+        text: "<p>h2's cable end went down; 2 s later snmpd's monitor saw <code>ifOperStatus.6 = down(2)</code> and sent <code>linkDown</code> (<code>1.3.6.1.6.3.1.1.5.3</code>) to <code>trap2sink</code>. No reply: if this UDP packet is lost, nobody knows.</p>",
+        censor: "that interface 6 of r1 just went down.",
+        notes: { h2: "cable down" },
+        packets: [{ from: "r1", to: "mon", type: "request", layers: [IP, ["UDP → 162", "l4"], ["snmpV2-trap linkDown ifIndex 6", "l7"]] }],
+        metrics: { ver: "v2c", secret: { value: "<code>lab-public</code>", tone: "censor" }, reads: { value: "ifIndex 6 down", tone: "censor" }, bytes: { value: "–", note: "no reply" } },
+        changed: [["+", "h2, whose link r1-h2 went down"], ["~", "direction: now the agent starts it (port 162)"]] },
+      { title: "Inform: a trap with a receipt", short: "Inform", badge: BENCH,
+        text: "<p><code>snmpinform</code> waits for the manager's <b>response</b> and resends on timeout (exit code 0 = acknowledged). More reliable, more state on the agent.</p>",
+        censor: "the same notification, plus the acknowledgement.",
+        packets: [{ from: "r1", to: "mon", type: "request", layers: [IP, ["UDP → 162", "l4"], ["informRequest linkDown", "l7"]] },
+                  { from: "mon", to: "r1", type: "response", layers: [IP, ["UDP 162 →", "l4"], ["get-response (ack)", "l7"]] }],
+        metrics: { reads: { value: "the event + the ack", tone: "censor" }, bytes: { value: "–", note: "exit 0 = acked" } },
+        keyIdea: "Trap = fire and forget. Inform = the same message, but acknowledged and resent until it is." },
+    ],
+  });
+})();
+
+/* ══════════ ① §4 OID tree ══════════ */
+(() => {
+  const TREE = { n: "iso", id: "1", k: [{ n: "org", id: "3", k: [{ n: "dod", id: "6", k: [{ n: "internet", id: "1", k: [
+    { n: "mgmt", id: "2", k: [{ n: "mib-2", id: "1", k: [
+      { n: "system", id: "1", k: [
+        { n: "sysDescr", id: "1", v: "sysDescr.0 = STRING: Packet Lab router r1 (Linux network namespace)", t: "read-only DisplayString" },
+        { n: "sysUpTime", id: "3", v: "Timeticks: (112) 0:00:01.12  (hundredths of a second since the agent started)", t: "read-only TimeTicks" },
+        { n: "sysContact", id: "4", v: "after our SET: \"oncall@lab.test\"", t: "read-write DisplayString" },
+        { n: "sysName", id: "5", v: "sysName.0 = STRING: r1", t: "read-write DisplayString" },
+        { n: "sysLocation", id: "6", v: "\"lab rack 3, unit 12\"", t: "read-write DisplayString" }] },
+      { n: "interfaces", id: "2", k: [{ n: "ifTable", id: "2", k: [{ n: "ifEntry", id: "1", k: [
+        { n: "ifDescr", id: "2", v: ".1 lo · .2 gre0 · .3 gretap0 · .4 erspan0 · .5 r1-h1 · .6 r1-h2 · .7 r1-mon  (the instance = ifIndex)", t: "column of a table" },
+        { n: "ifSpeed", id: "5", v: "32-bit bits/s: caps at 4.29 Gbit/s, so fast links use ifHighSpeed (Mbit/s) instead", t: "Gauge32" },
+        { n: "ifOperStatus", id: "8", v: ".1 up · .2–.4 down · .5–.7 up(1); linkDown traps carry this value", t: "INTEGER up(1) down(2) testing(3) …" },
+        { n: "ifInOctets", id: "10", v: "32-bit byte counter: wraps every 34 s at 1 Gbit/s", t: "Counter32" },
+        { n: "ifInDiscards", id: "13", v: "good packets dropped (no buffer, policy)", t: "Counter32" },
+        { n: "ifInErrors", id: "14", v: "bad packets (CRC, runts, giants…) received", t: "Counter32" }] }] }] },
+      { n: "host", id: "25", k: [{ n: "hrDevice … hrProcessorLoad", id: "3.3.1.2", v: "CPU load per processor, % over the last minute (HOST-RESOURCES-MIB)", t: "Integer32" }] },
+      { n: "ifMIB", id: "31", k: [{ n: "ifXTable", id: "1.1", k: [{ n: "ifXEntry", id: "1", k: [
+        { n: "ifName", id: "1", v: "short names: same as ifDescr on Linux", t: "DisplayString" },
+        { n: "ifHCInOctets", id: "6", v: "ifHCInOctets.5 = Counter64: 516 (r1-h1); 64-bit, won't wrap for centuries", t: "Counter64" },
+        { n: "ifHCOutOctets", id: "10", v: "ifHCOutOctets.6 went 516 → 10006 during 20 pings of 1000 bytes", t: "Counter64" },
+        { n: "ifHighSpeed", id: "15", v: "speed in Mbit/s", t: "Gauge32" }] }] }] }] }] },
+    { n: "private", id: "4", k: [{ n: "enterprises", id: "1", k: [
+      { n: "ucdavis (net-snmp's old tree)", id: "2021", k: [{ n: "laLoad", id: "10.1.3", v: "load average 1/5/15 min as strings (UCD-SNMP-MIB)", t: "DisplayString" }] },
+      { n: "netSnmp", id: "8072", v: "Net-SNMP's own branch: snmpTrapEnterprise in our traps was .1.3.6.1.4.1.8072.3.2.10 (Linux)", t: "vendor branch" },
+      { n: "cisco", id: "9", v: "Cisco's private MIBs (CPU, memory, environment…) live here", t: "vendor branch" }] }] },
+    { n: "snmpV2", id: "6", k: [{ n: "snmpModules … snmpTraps", id: "3.1.1.5", k: [
+      { n: "coldStart", id: "1", v: "sent when the agent (re)starts: we got one at startup", t: "notification" },
+      { n: "linkDown", id: "3", v: "sent by snmpd 2 s after h2's link went down", t: "notification" },
+      { n: "linkUp", id: "4", v: "sent when it came back", t: "notification" }] }] }] }] }] }] };
+  const info = $("oid-info");
+  function render(node, path) {
+    const li = document.createElement("li");
+    const full = `${path}.${node.id}`;
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = `${node.n}(${node.id})`; b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      $("oid-tree").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      info.innerHTML = `<p><b>${esc(node.n)}</b></p><p>OID <code>${full.slice(1)}</code></p>` +
+        (node.t ? `<p class="muted">type: ${esc(node.t)}</p>` : "") +
+        (node.v ? `<p>${esc(node.v)}</p>` : `<p class="muted">a branch: ${node.k ? node.k.length : 0} children below</p>`);
+    });
+    li.append(b);
+    if (node.k) { const ul = document.createElement("ul"); node.k.forEach((c) => ul.append(render(c, full))); li.append(ul); }
+    return li;
+  }
+  const root = document.createElement("ul");
+  root.append(render(TREE, ""));
+  $("oid-tree").append(root);
+})();
+
+/* ══════════ ① §4 hex views: real bytes from snmp.pcap ══════════ */
+const V2_HEX = "303e020101040a6c61622d7075626c6963a02d02042f91b3c7020100020100301f300c06082b060102010105000500300f060b2b060102011f01010106050500";
+PacketLab.createHexView($("v2-hex"), $("v2-info"), [
+  { name: "SEQUENCE (the message)", start: 0, end: 2, cls: "l4", meaning: "BER: type 0x30 = SEQUENCE, length 0x3e = 62 bytes follow" },
+  { name: "version", start: 2, end: 5, cls: "l4", meaning: "INTEGER (0x02), length 1, value 1 = SNMPv2c (0 would be v1, 3 is v3)" },
+  { name: "community header", start: 5, end: 7, cls: "l7", meaning: "OCTET STRING (0x04), length 10" },
+  { name: "community: \"lab-public\"", start: 7, end: 17, cls: "censor", big: true, meaning: "the password of v1/v2c, in plain ASCII. Anyone who captures this packet can query the device" },
+  { name: "PDU type: GetRequest", start: 17, end: 19, cls: "l7", meaning: "0xa0 = GetRequest (a1 GetNext, a2 Response, a3 Set, a5 GetBulk, a6 Inform, a7 SNMPv2-Trap, a8 Report), length 45" },
+  { name: "request-id", start: 19, end: 25, cls: "l7", meaning: "0x2f91b3c7: the reply carries the same number so the manager can match it" },
+  { name: "error-status, error-index", start: 25, end: 31, cls: "l7", meaning: "both 0 in a request; a reply sets them (e.g. noAccess)" },
+  { name: "variable-bindings list", start: 31, end: 35, cls: "l7", meaning: "SEQUENCE of bindings, then the first binding's SEQUENCE" },
+  { name: "OID 1.3.6.1.2.1.1.5.0", start: 35, end: 45, cls: "l3", meaning: "0x06 = OBJECT IDENTIFIER, 8 bytes: 2b = \"1.3\", then 6.1.2.1.1.5.0 = sysName.0" },
+  { name: "value: NULL", start: 45, end: 47, cls: "l7", meaning: "a request sends NULL (05 00); the response puts the value here" },
+  { name: "second binding", start: 47, end: 49, cls: "l7", meaning: "SEQUENCE, 15 bytes" },
+  { name: "OID 1.3.6.1.2.1.31.1.1.1.6.5", start: 49, end: 62, cls: "l3", meaning: "ifHCInOctets.5: the 64-bit in-bytes counter of interface 5 (r1-h1)" },
+  { name: "value: NULL", start: 62, end: 64, cls: "l7", meaning: "to be filled in by the agent" },
+], V2_HEX, HEX_ROW);
+const V3_HEX = "3081a40201033011020450b83474020300ffe304010702010304443042041180001f8880e8b181287203fc6a0000000002010102010604036e6d730418041af392ccd0aa86e8209682a82b2763947f03dd31b08bc2040871a1d78432679cd104465c1203364af12e53cfeb293515fcd748e6885e6674449f521b42e1296f9c2bd73cba64a04bb7b3abdc914fc3194fa47d9f8905ce92578167a2c8d77c5e1ca54463fab6a5cb0c";
+PacketLab.createHexView($("v3-hex"), $("v3-info"), [
+  { name: "SEQUENCE + msgVersion 3", start: 0, end: 6, cls: "l4", meaning: "length 0xa4 = 164; version INTEGER 3 = SNMPv3" },
+  { name: "msgGlobalData", start: 6, end: 25, cls: "l4", meaning: "msgID 0x50b83474, msgMaxSize 65507, msgFlags 07 (reportable + priv + auth), security model 3 = USM. In clear" },
+  { name: "security parameters header", start: 25, end: 31, cls: "l7", meaning: "OCTET STRING (68 bytes) holding a USM SEQUENCE, then the engine-ID header" },
+  { name: "authoritative engine ID", start: 31, end: 48, cls: "l7", meaning: "80001f88 80 e8b18128… = enterprise 8072 (net-snmp), random format. Readable; it identifies the agent" },
+  { name: "engine boots / time", start: 48, end: 54, cls: "l7", meaning: "boots 1, time 6 s: part of v3's anti-replay window (±150 s)" },
+  { name: "user name \"nms\"", start: 54, end: 59, cls: "censor", big: true, meaning: "the v3 user is sent in CLEAR: an observer learns the account name, not its keys" },
+  { name: "authentication parameters (HMAC)", start: 59, end: 85, cls: "l3", meaning: "24 bytes: HMAC-SHA-256 truncated to 192 bits over the whole message (RFC 7860). A wrong key fails here" },
+  { name: "privacy parameters (salt)", start: 85, end: 95, cls: "l3", meaning: "8-byte salt that, with boots and time, forms the AES IV" },
+  { name: "encryptedPDU", start: 95, end: 167, cls: "secret", big: true, meaning: "70 bytes of AES-128-CFB ciphertext: the scoped PDU with the OIDs and values. Unreadable without priv-pass-5678" },
+], V3_HEX, HEX_ROW);
+
+/* ══════════ ① §5 severity ladder ══════════ */
+(() => {
+  const SEV = [
+    ["emerg", "Emergency", "the system is unusable (kernel panic, all fans failed)", 0],
+    ["alert", "Alert", "act immediately (database corrupted, power supply lost)", 0],
+    ["crit", "Critical", "critical condition (hardware failure, a routing process died)", 0],
+    ["err", "Error", "something failed (a service didn't start, a disk error)", 14],
+    ["warning", "Warning", "might become a problem (interface flapped, disk 85 % full); Cisco's \"logging trap warnings\" sends 0–4", 604],
+    ["notice", "Notice", "normal but significant (config changed, a user logged in, link up)", 128],
+    ["info", "Informational", "routine messages (a DHCP lease, a connection opened)", 8743],
+    ["debug", "Debug", "developer detail; never leave it on in production (floods disks, can log secrets)", 263],
+  ];
+  const box = $("sev-ladder");
+  SEV.forEach(([kw, name, what, count], level) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = `sev${level}`;
+    b.innerHTML = `<span><b>${level}</b></span><span>${name}</span><span>${esc(what)}</span><span>${count.toLocaleString("en")}</span>`;
+    b.addEventListener("click", () => {
+      $("sev-msg").innerHTML = `Severity <b>${level} ${name}</b> (keyword <code>${kw}</code>). As <code>local0.${kw}</code>: PRI = 16 × 8 + ${level} = <b>${128 + level}</b>; as <code>auth.${kw}</code>: 4 × 8 + ${level} = <b>${32 + level}</b>. This machine's journal had <b>${count.toLocaleString("en")}</b> line(s) at exactly this level this boot.`;
+    });
+    box.append(b);
+  });
+})();
+
+/* ══════════ ① §5 syslog parser (RFC 5424, with an RFC 3164 fallback) ══════════ */
+(() => {
+  const FAC = ["kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "ntp", "audit", "alert", "clock",
+    "local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7"];
+  const SEVN = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"];
+  const SAMPLES = [
+    ["ifmon LINK (UDP)", '<132>1 2026-11-17T07:34:27.953025+00:00 lab ifmon - LINK [timeQuality tzKnown="1" isSynced="1" syncAccuracy="185273"][link@32473 ifName="r1-h2" state="down"] Interface r1-h2 changed state to down'],
+    ["sshd AUTH (TCP)", '<37>1 2026-11-17T07:34:27.958800+00:00 lab sshd - AUTH [timeQuality tzKnown="1" isSynced="1" syncAccuracy="185273"] Accepted publickey for alice from 10.36.1.10 port 50122'],
+    ["sudo (TLS)", "<86>1 2026-11-17T07:34:28.012Z h1 sudo 4242 AUDIT - alice : TTY=pts/0 ; COMMAND=/usr/bin/ip link"],
+    ["dhcpd (old RFC 3164)", "<27>Nov 17 07:34:27 lab dhcpd: no free leases on subnet 10.36.1.0/24"],
+    ["emerg", '<184>1 2026-11-17T07:34:27.972145+00:00 lab sevtest - - [timeQuality tzKnown="1" isSynced="1" syncAccuracy="185273"] this is severity emerg'],
+  ];
+  const input = $("parse-in");
+  function parseSD(rest) {          // returns [sdText, remainder]
+    if (rest.startsWith("-")) return ["-", rest.slice(1)];
+    let i = 0, depth = 0, inQuote = false;
+    for (; i < rest.length; i += 1) {
+      const c = rest[i];
+      if (inQuote) { if (c === "\\") i += 1; else if (c === '"') inQuote = false; continue; }
+      if (c === '"') inQuote = true;
+      else if (c === "[") depth += 1;
+      else if (c === "]") { depth -= 1; if (depth === 0 && rest[i + 1] !== "[") { i += 1; break; } }
+    }
+    return [rest.slice(0, i), rest.slice(i)];
+  }
+  function parse(line) {
+    const m = /^<(\d{1,3})>(.*)$/s.exec(line.trim());
+    if (!m) return { error: "No <PRI> at the start: not a syslog message (a collector would treat it as user.notice, PRI 13)." };
+    const pri = Number(m[1]);
+    if (pri > 191) return { error: `PRI ${pri} is out of range (0–191 = 24 facilities × 8 severities).` };
+    const out = { pri, fac: pri >> 3, sev: pri & 7 };
+    const rest = m[2];
+    const v1 = /^1 (\S+) (\S+) (\S+) (\S+) (\S+) (.*)$/s.exec(rest);
+    if (v1) {
+      const [sd, msg] = parseSD(v1[6]);
+      Object.assign(out, { format: "RFC 5424", version: "1", time: v1[1], host: v1[2], app: v1[3], procid: v1[4], msgid: v1[5], sd, msg: msg.replace(/^ /, "") });
+    } else {
+      const old = /^([A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([^:\[\s]+)(?:\[(\d+)\])?: ?(.*)$/s.exec(rest);
+      if (old) Object.assign(out, { format: "RFC 3164 (BSD)", version: "none", time: `${old[1]} (no year, no time zone!)`, host: old[2], app: old[3], procid: old[4] || "-", msgid: "-", sd: "-", msg: old[5] });
+      else Object.assign(out, { format: "unknown after PRI", msg: rest });
+    }
+    return out;
+  }
+  function render() {
+    const line = input.value, p = parse(line);
+    const wire = $("parse-wire"), dl = $("parse-out");
+    if (p.error) { wire.innerHTML = esc(line); dl.innerHTML = `<dt>error</dt><dd>${esc(p.error)}</dd>`; return; }
+    wire.innerHTML = `<span class="p">&lt;${p.pri}&gt;</span>` + (p.format === "RFC 5424"
+      ? `<span class="v">1</span> <span class="ts">${esc(p.time)}</span> <span class="h">${esc(p.host)}</span> <span class="a">${esc(p.app)}</span> ${esc(p.procid)} <span class="m">${esc(p.msgid)}</span> <span class="sd">${esc(p.sd)}</span> ${esc(p.msg)}`
+      : esc(line.replace(/^<\d+>/, "")));
+    const rows = [
+      ["PRI", `${p.pri} = facility ${p.fac} × 8 + severity ${p.sev}`],
+      ["facility", `${p.fac} = ${FAC[p.fac] || "?"}`],
+      ["severity", `${p.sev} = ${SEVN[p.sev]}${p.sev <= 4 ? " → would land in alerts.log (≤ 4)" : ""}`],
+      ["format", p.format], ["VERSION", p.version], ["TIMESTAMP", p.time], ["HOSTNAME", p.host], ["APP-NAME", p.app],
+      ["PROCID", p.procid], ["MSGID", p.msgid], ["STRUCTURED-DATA", p.sd], ["MSG", p.msg],
+    ].filter(([, v]) => v !== undefined);
+    dl.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  }
+  SAMPLES.forEach(([label, line], i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label; b.setAttribute("aria-pressed", String(i === 0));
+    b.addEventListener("click", () => {
+      $("parse-btns").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      input.value = line; render();
+    });
+    $("parse-btns").append(b);
+  });
+  input.value = SAMPLES[0][1];
+  input.addEventListener("input", render);
+  render();
+})();
+
+/* ══════════ ① §5 a syslog message on its way: three transports as cases (story scene) ══════════ */
+(() => {
+  const IP = ["IP", "l3"];
+  const BENCH = { kind: "measured", text: "monitoring.sh syslog, rsyslog + capture, 17 Nov 2026" };
+  PacketLab.createScene($("syslog-scene"), {
+  censorLabel: "What a sniffer on the path sees",
+    title: "Senders r1 and h1 send syslog to the rsyslogd collector on mon, past anyone on the path, over UDP 514, TCP 514 or TLS 6514",
+    nodes: [
+      { id: "h1", kind: "laptop", label: "h1", sub: "10.36.1.10 · sshd, sudo", x: 60, y: 420, compact: { x: 40, y: 480 } },
+      { id: "r1", kind: "router", label: "r1", sub: "10.36.9.1 · ifmon", x: 140, y: 250, compact: { x: 80, y: 280 } },
+      { id: "path", kind: "censor", label: "On the path", sub: "sniffer · busy link", x: 340, y: 250, compact: { x: 220, y: 280 } },
+      { id: "mon", kind: "db", label: "mon · rsyslogd", sub: "10.36.9.9 collector", x: 540, y: 330, compact: { x: 340, y: 400 } },
+    ],
+    links: [["h1", "r1"], ["r1", "path"], ["path", "mon"]],
+    metrics: [
+      { id: "transport", label: "Transport" },
+      { id: "framing", label: "Framing" },
+      { id: "receipt", label: "Arrives?" },
+      { id: "reads", label: "Path reads" },
+    ],
+    steps: [
+      { title: "UDP 514: the classic", short: "UDP 514", highlight: ["mon"], badge: BENCH,
+        camera: { fit: ["r1", "path", "mon"] },
+        text: "<p><code>logger -d</code> (and almost every router's <code>logging host</code>): one datagram per message, no handshake, no receipt. Our ifmon line was 195 bytes of UDP payload (203 with the UDP header).</p>",
+        censor: "the full text: host, program, message. Ours: \"Interface r1-h2 changed state to down\".",
+        packets: [{ from: "r1", to: "mon", type: "request", layers: [IP, ["UDP → 514", "l4"], ["<132>1 … ifmon LINK … down", "l7"]] }],
+        metrics: { transport: "UDP 514", framing: { value: "1 datagram = 1 message", note: "195 B payload" }, receipt: { value: "no receipt", note: "fire and forget" },
+                   reads: { value: "the whole line", tone: "censor" } },
+        keyIdea: "Syslog's default is the cheapest possible: one UDP packet, plain text, no reply." },
+      { kind: "case", title: "Case · a burst on a busy link: UDP loses it silently", short: "Case: loss", reset: true, highlight: ["path"],
+        badge: { kind: "illustrative", text: "the loss is a picture; UDP's no-resend is real" },
+        text: "<p>A burst of logs during an outage (exactly when you need them) can overflow a buffer or a link. UDP doesn't resend; the collector never knows a line is missing.</p>",
+        censor: "a message, then nothing.",
+        notes: { path: "queue full: dropped" },
+        packets: [{ from: "r1", to: "mon", type: "request", fate: "drop", layers: [IP, ["UDP → 514", "l4"], ["<187>1 … err …", "l7"]] }],
+        metrics: { transport: "UDP 514", framing: "1 datagram", receipt: { value: "lost, unnoticed", tone: "censor" }, reads: "a message, then nothing" },
+        keyLabel: "🔍 What to notice",
+        keyIdea: "No sequence numbers, no acknowledgements: a gap in a UDP log is invisible to the collector.",
+        changed: [["-", "the line never reaches mon"], ["-", "nobody resends it, nobody logs the loss"]] },
+      { kind: "case", title: "Case · TCP 514: in order, resent, framed", short: "Case: TCP", reset: true, highlight: ["mon"], badge: BENCH,
+        camera: { fit: ["h1", "r1", "path", "mon"] },
+        text: "<p><code>logger -T --octet-count</code> from h1: a TCP connection; each message is prefixed with its length (RFC 6587), so a message can't be cut or merged. Still plain text. rsyslog logged it as <code>imtcp from 10.36.1.10</code>.</p>",
+        censor: "still everything: \"Accepted publickey for alice from 10.36.1.10\".",
+        packets: [{ from: "h1", to: "mon", type: "handshake", layers: [IP, ["TCP → 514 SYN", "l4"]] },
+                  { from: "h1", to: "mon", type: "request", layers: [IP, ["TCP → 514", "l4"], ["171 <37>1 … sshd AUTH …", "l7"]] }],
+        metrics: { transport: "TCP 514", framing: { value: "length prefix", note: "RFC 6587 octet count" }, receipt: "TCP acks + resend",
+                   reads: { value: "the whole line", tone: "censor" } },
+        changed: [["~", "UDP → <b>TCP</b>: ordered, resent"], ["+", "a length in front: <code>171 &lt;37&gt;1 …</code>"], ["~", "privacy: unchanged (plain text)"]] },
+      { kind: "case", title: "Case · TLS 6514: private and authenticated", short: "Case: TLS", reset: true, highlight: ["path"], badge: BENCH,
+        camera: { fit: ["h1", "r1", "path", "mon"] },
+        text: "<p>RFC 5425: a TLS session first (our collector's certificate: <code>CN=mon.lab.test</code>), then the same octet-counted messages inside. rsyslog marked the line <code>imtcp-tls</code>.</p>",
+        censor: "a TLS handshake to port 6514 and encrypted records: it's syslog, and how much, not what.",
+        notes: { path: "🔒 port 6514 = syslog" },
+        packets: [{ from: "h1", to: "mon", type: "handshake", layers: [IP, ["TCP → 6514", "l4"], ["TLS ClientHello", "l7"]] },
+                  { from: "h1", to: "mon", type: "encrypted", layers: [IP, ["TCP → 6514", "l4"], ["TLS 1.3", "secret"], ["encrypted log line", "secret"]] }],
+        metrics: { transport: "TLS 6514", framing: "length prefix, inside TLS", receipt: "TCP acks + resend", reads: { value: "sizes + timing", note: "not the text" } },
+        keyLabel: "🔍 What to notice",
+        keyIdea: "Only TLS hides the text. The port still says “this is syslog”, and the sizes say how much.",
+        changed: [["+", "TLS handshake with the collector's certificate"], ["~", "path reads: the line → <b>only sizes</b>"]] },
+      { kind: "recap", title: "The collector files, filters and forwards", short: "Collector", highlight: ["mon"], badge: BENCH,
+        camera: { fit: ["h1", "r1", "path", "mon"] },
+        text: "<p>rsyslog wrote every line to <code>raw.log</code>, parsed fields to <code>fields.log</code>, one file per sender to <code>hosts/IP.log</code>, and severity ≤ 4 to <code>alerts.log</code>. A real one would also forward to a SIEM (<a href=\"L31-security-aaa.html\">L31</a>).</p>",
+        censor: "nothing new on the wire; the logs now sit on one box, which is why that box must be protected.",
+        notes: { mon: "raw · fields · hosts/ · alerts" },
+        metrics: { transport: "UDP · TCP · TLS", framing: "datagram or length", receipt: "UDP no · TCP/TLS yes", reads: "UDP/TCP: all · TLS: sizes" },
+        keyIdea: "UDP is cheap and lossy, TCP is reliable but readable, TLS is reliable and private. Pick per message: auth and audit logs deserve TLS.",
+        changed: [["+", "four files on mon, one place to search"]] },
+    ],
+  });
+})();
+</script>
+<script>
+"use strict";
+/* ══════════ ① §6 NetFlow v5 bytes (labs/19_flow_records.py hex, on the bench's r1.pcap) ══════════ */
+const V5_HEX = "00050002 0000ee4e 6afc038e 1d679a98 00000000 00000000 0a24010a 0a240214 00000000 00010000 0000002b 00000916 0000ea60 0000ea66 850c0050 001b0600 00000000 00000000 0a240214 0a24010a 00000000 00010000 0000008f 00032b21 0000ea60 0000ea66 0050850c 001b0600 00000000 00000000".replace(/ /g, "");
+PacketLab.createHexView($("v5-hex"), $("v5-info"), [
+  { name: "version", start: 0, end: 2, cls: "l4", meaning: "5 = NetFlow v5 (9 = v9, 10 = IPFIX)" },
+  { name: "count", start: 2, end: 4, cls: "l4", meaning: "2 records in this datagram (v5 allows up to 30)" },
+  { name: "sys_uptime", start: 4, end: 8, cls: "l4", meaning: "0xee4e = 61,006 ms since the exporter \"booted\": record times are relative to this" },
+  { name: "unix_secs + unix_nsecs", start: 8, end: 16, cls: "l4", meaning: "export time 0x6afc038e = 1794900878 s (2026-11-17 07:34:38 UTC) + nanoseconds" },
+  { name: "flow_sequence", start: 16, end: 20, cls: "l4", meaning: "0: counts FLOWS sent so far; a gap tells the collector records were lost (UDP)" },
+  { name: "engine type/id, sampling", start: 20, end: 24, cls: "l4", meaning: "0 / 0, sampling 0 = every packet looked at (mode 01 + interval N when sampled)" },
+  { name: "srcaddr → dstaddr", start: 24, end: 32, cls: "l3", big: true, meaning: "0a24010a → 0a240214 = 10.36.1.10 → 10.36.2.20: who talked to whom" },
+  { name: "nexthop, input/output ifIndex", start: 32, end: 40, cls: "l3", meaning: "next hop 0.0.0.0, input interface 1, output 0 (our lab doesn't fill routing data)" },
+  { name: "dPkts, dOctets", start: 40, end: 48, cls: "censor", big: true, meaning: "0x2b = 43 packets, 0x916 = 2,326 bytes: the request side of a download" },
+  { name: "first, last", start: 48, end: 56, cls: "l4", meaning: "0xea60 → 0xea66: uptime 60,000 → 60,006 ms: the flow lasted 6 ms" },
+  { name: "srcport, dstport", start: 56, end: 60, cls: "l4", big: true, meaning: "0x850c = 34060 → 0x0050 = 80" },
+  { name: "pad, tcp_flags, prot, tos", start: 60, end: 64, cls: "l4", meaning: "flags 0x1b = ACK|PSH|SYN|FIN (OR of all packets), protocol 6 = TCP, TOS 0" },
+  { name: "AS numbers, masks, pad", start: 64, end: 72, cls: "l3", meaning: "src/dst AS and prefix lengths: 0 here; a BGP router fills them (traffic per neighbour network)" },
+  { name: "record 2: srcaddr → dstaddr", start: 72, end: 80, cls: "l3", meaning: "10.36.2.20 → 10.36.1.10: the answer direction is a separate record" },
+  { name: "record 2: nexthop, interfaces", start: 80, end: 88, cls: "l3", meaning: "as above" },
+  { name: "record 2: dPkts, dOctets", start: 88, end: 96, cls: "censor", big: true, meaning: "0x8f = 143 packets, 0x032b21 = 207,649 bytes: the 200 KB file plus headers" },
+  { name: "record 2: first, last, ports, flags…", start: 96, end: 120, cls: "l4", meaning: "same times; ports 80 → 34060; flags 0x1b; TCP" },
+], V5_HEX, HEX_ROW);
+
+/* ══════════ ① §6 flow-record builder (24 rows from the bench's r1.pcap) ══════════ */
+(() => {
+  const C = "10.36.1.10", S = "10.36.2.20";
+  // [time, src, dst, proto, sport, dport, ipLen, flags, count (rows that stand for several packets)]
+  const PKTS = [
+    [0.000000, C, S, "TCP", 34060, 80, 60, "S", 1], [0.000031, S, C, "TCP", 80, 34060, 60, "SA", 1],
+    [0.000044, C, S, "TCP", 34060, 80, 52, "A", 1], [0.000142, C, S, "TCP", 34060, 80, 134, "AP", 1],
+    [0.000161, S, C, "TCP", 80, 34060, 52, "A", 1], [0.006431, S, C, "TCP", 80, 34060, 257, "AP", 1],
+    [0.006447, C, S, "TCP", 34060, 80, 52, "A", 1], [0.006591, S, C, "TCP", 80, 34060, 207228, "A", 139],
+    [0.006913, C, S, "TCP", 34060, 80, 1976, "A", 38], [0.006931, C, S, "TCP", 34060, 80, 52, "AF", 1],
+    [0.006988, S, C, "TCP", 80, 34060, 52, "AF", 1], [0.006998, C, S, "TCP", 34060, 80, 52, "A", 1],
+    [0.025428, C, S, "UDP", 40001, 53, 35, "", 1], [0.028863, C, S, "UDP", 40002, 53, 35, "", 1],
+    [0.031850, C, S, "ICMP", 0, "8/0", 84, "", 1], [0.031869, S, C, "ICMP", 0, "0/0", 84, "", 1],
+    [0.237143, C, S, "ICMP", 0, "8/0", 84, "", 1], [0.237163, S, C, "ICMP", 0, "0/0", 84, "", 1],
+    [0.878470, C, S, "UDP", 51000, 51820, 1228, "", 1], [0.888553, C, S, "UDP", 51000, 51820, 1228, "", 1],
+    [0.898600, C, S, "UDP", 51000, 51820, 487516, "", 397], [4.920874, C, S, "UDP", 51000, 51820, 1228, "", 1],
+    [10.0, null], [25.0, null],
+  ];
+  const keyOf = (p) => `${p[3]} ${p[1]}${p[3] === "ICMP" ? "" : ":" + p[4]} → ${p[2]}${p[3] === "ICMP" ? " icmp " + p[5] : ":" + p[5]}`;
+  let index = 0, timer = null;
+  function simulate(upto) {
+    const inactive = Number($("fb-inact").value);
+    const cache = new Map(), exported = [];
+    let msg = "";
+    const expire = (now) => {
+      for (const [k, f] of [...cache]) if (now - f.last >= inactive) { cache.delete(k); exported.push({ ...f, why: `idle ≥ ${inactive} s` }); }
+    };
+    for (let i = 0; i < upto; i += 1) {
+      const p = PKTS[i];
+      expire(p[0]);
+      if (p[1] === null) { msg = `⏰ The clock reaches t = ${p[0]} s: every flow idle for ≥ ${inactive} s is exported.`; continue; }
+      const k = keyOf(p);
+      let f = cache.get(k), isNew = false;
+      if (!f) { f = { key: k, first: p[0], last: p[0], pkts: 0, bytes: 0, flags: new Set() }; cache.set(k, f); isNew = true; }
+      f.pkts += p[8]; f.bytes += p[6]; f.last = p[0]; [...p[7]].forEach((x) => f.flags.add(x));
+      msg = `${p[8] > 1 ? `${p[8]} packets (one row)` : "Packet"} ${k}: ${isNew ? "<b>new cache entry</b>" : "added to the existing entry"} (${f.pkts} pkts, ${f.bytes.toLocaleString("en")} B).`;
+      if (p[3] === "TCP" && p[7].includes("F")) {
+        cache.delete(k); exported.push({ ...f, why: "FIN" });
+        msg += " FIN seen → the record is <b>exported</b> right away.";
+      }
+    }
+    return { cache, exported, msg };
+  }
+  const flagText = (set) => ["A", "P", "S", "F"].filter((x) => set.has(x)).join("") || "–";
+  function draw() {
+    const { cache, exported, msg } = simulate(index);
+    $("fb-pkts").innerHTML = PKTS.map((p, i) => {
+      const cls = i === index - 1 ? "cur" : i < index - 1 ? "done" : "";
+      if (p[1] === null) return `<div class="${cls}">⏰ t = ${p[0].toFixed(1)} s (time passes, no packet)</div>`;
+      return `<div class="${cls}">${p[0].toFixed(4)} ${keyOf(p)} ${p[8] > 1 ? `<b>×${p[8]}</b> ` : ""}${p[6].toLocaleString("en")} B ${p[7] ? "[" + p[7] + "]" : ""}</div>`;
+    }).join("");
+    const cur = $("fb-pkts").querySelector(".cur");
+    if (cur) $("fb-pkts").scrollTop = Math.max(0, cur.offsetTop - 80);
+    const rows = [...cache.values()].map((f) => `<tr class="hit"><td>in cache</td><td>${esc(f.key)}</td><td>${flagText(f.flags)}</td><td>${f.pkts}</td><td>${f.bytes.toLocaleString("en")}</td><td>${(f.last - f.first).toFixed(3)}</td></tr>`)
+      .concat(exported.map((f) => `<tr><td>exported (${f.why})</td><td>${esc(f.key)}</td><td>${flagText(f.flags)}</td><td>${f.pkts}</td><td>${f.bytes.toLocaleString("en")}</td><td>${(f.last - f.first).toFixed(3)}</td></tr>`));
+    $("fb-cache").innerHTML = `<table class="flow-table"><tr><th>state</th><th>key</th><th>flags</th><th>pkts</th><th>bytes</th><th>dur s</th></tr>${rows.join("") || '<tr><td colspan="6">empty</td></tr>'}</table>`;
+    $("fb-msg").innerHTML = index === 0 ? "Press Next packet ▶." : msg;
+  }
+  $("fb-next").addEventListener("click", () => { index = Math.min(PKTS.length, index + 1); draw(); });
+  $("fb-back").addEventListener("click", () => { index = Math.max(0, index - 1); draw(); });
+  $("fb-reset").addEventListener("click", () => { clearInterval(timer); index = 0; draw(); });
+  $("fb-play").addEventListener("click", () => {
+    clearInterval(timer); index = 0; draw();
+    timer = setInterval(() => { index += 1; draw(); if (index >= PKTS.length) clearInterval(timer); }, 450);
+  });
+  $("fb-inact").addEventListener("change", draw);
+  draw();
+})();
+
+/* ══════════ ① §6 sampling explainer (the 14 real flows of the bench run, sampled in the browser) ══════════ */
+(() => {
+  const FLOWS = [
+    ["TCP 10.36.1.10:34060 → :80", 43, 2326], ["TCP 10.36.2.20:80 → :34060", 143, 207649], ["TCP :34060 → :80 (last ACK)", 1, 52],
+    ["TCP 10.36.1.10:34068 → :80", 49, 2638], ["TCP 10.36.2.20:80 → :34068", 143, 207649], ["TCP :34068 → :80 (last ACK)", 1, 52],
+    ["TCP 10.36.1.10:34070 → :80", 50, 2690], ["TCP 10.36.2.20:80 → :34070", 143, 207649], ["TCP :34070 → :80 (last ACK)", 1, 52],
+    ["UDP :40001 → :53", 1, 35], ["UDP :40002 → :53", 1, 35], ["ICMP echo 10.36.1.10 → .2.20", 5, 420], ["ICMP reply 10.36.2.20 → .1.10", 5, 420],
+    ["UDP 10.36.1.10:51000 → :51820", 400, 491200],
+  ];
+  // Packet order: each download's two directions interleaved, then the last ACK; DNS; pings alternating; the UDP stream.
+  function sequence() {
+    const seq = [];
+    const mix = (a, b) => { const [na, nb] = [FLOWS[a][1], FLOWS[b][1]]; let ia = 0, ib = 0;
+      while (ia < na || ib < nb) { if (ib >= nb || (ia < na && ia / na <= ib / nb)) { seq.push(a); ia += 1; } else { seq.push(b); ib += 1; } } };
+    for (let d = 0; d < 3; d += 1) { mix(d * 3, d * 3 + 1); seq.push(d * 3 + 2); }
+    seq.push(9, 10);
+    for (let i = 0; i < 5; i += 1) seq.push(11, 12);
+    for (let i = 0; i < 400; i += 1) seq.push(13);
+    return seq;
+  }
+  const SEQ = sequence();
+  function run() {
+    const n = Number($("samp-n").value), rand = $("samp-rand").checked;
+    $("samp-v").textContent = n;
+    const hits = new Array(FLOWS.length).fill(0);
+    let looked = 0;
+    SEQ.forEach((flow, i) => { if (rand ? Math.random() < 1 / n : (i + 1) % n === 0) { hits[flow] += 1; looked += 1; } });
+    let seen = 0, estTotal = 0;
+    const rows = FLOWS.map(([label, pk, by], i) => {
+      const est = hits[i] * n, estB = Math.round(hits[i] ? by / pk * hits[i] * n : 0);
+      if (hits[i]) seen += 1;
+      estTotal += est;
+      const err = hits[i] ? `${est >= pk ? "+" : ""}${Math.round((est - pk) / pk * 100)} %` : "missed";
+      return `<tr class="${hits[i] ? "hit" : "gone"}"><td>${esc(label)}</td><td>${pk}</td><td>${hits[i] ? est : "–"}</td><td>${by.toLocaleString("en")}</td><td>${hits[i] ? estB.toLocaleString("en") : "–"}</td><td>${err}</td></tr>`;
+    });
+    $("samp-table").innerHTML = `<tr><th>flow</th><th>real pkts</th><th>est. pkts</th><th>real bytes</th><th>est. bytes</th><th>error</th></tr>${rows.join("")}`;
+    $("samp-msg").innerHTML = `Looked at ${looked} of ${SEQ.length} packets. ` +
+      `<b>${seen} of ${FLOWS.length}</b> flows seen; total estimate ${estTotal} packets vs ${SEQ.length} real. The big flows survive sampling; the 1-packet DNS queries and last ACKs mostly vanish.`;
+  }
+  ["input", "change"].forEach((ev) => { $("samp-n").addEventListener(ev, run); $("samp-rand").addEventListener(ev, run); });
+  $("samp-again").addEventListener("click", run);
+  run();
+})();
+
+/* ══════════ ① §7 NTP four timestamps ══════════ */
+(() => {
+  // base values (µs) from the bench's first exchange: t2-t1 = 5, t3-t2 = 78 (server), t4-t3 = 21
+  const state = { up: 5, proc: 78, down: 21 };
+  function draw() {
+    const { up, proc, down } = state;
+    const t1 = 0, t2 = up, t3 = up + proc, t4 = up + proc + down;          // true times; both clocks agree (offset 0)
+    const delay = (t4 - t1) - (t3 - t2), offset = ((t2 - t1) + (t3 - t4)) / 2;
+    const fmt = (us) => Math.abs(us) >= 1000 ? `${(us / 1000).toFixed(3)} ms` : `${us.toFixed(1)} µs`;
+    const total = Math.max(t4, 1), Y0 = 40, Y1 = 200, sy = (t) => Y0 + (t / total) * (Y1 - Y0);
+    $("ntp-svg").innerHTML = `
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <text x="120" y="22" text-anchor="middle">client h1 (its clock)</text><text x="480" y="22" text-anchor="middle">server r1 (its clock)</text>
+        <line x1="120" y1="${Y0}" x2="120" y2="${Y1 + 10}" stroke="#9aa7b4"/><line x1="480" y1="${Y0}" x2="480" y2="${Y1 + 10}" stroke="#9aa7b4"/>
+        <line x1="120" y1="${sy(t1)}" x2="480" y2="${sy(t2)}" stroke="#58a6ff" stroke-width="2"/>
+        <line x1="480" y1="${sy(t3)}" x2="120" y2="${sy(t4)}" stroke="#3fb950" stroke-width="2"/>
+        <circle cx="120" cy="${sy(t1)}" r="4" fill="#58a6ff"/><text x="110" y="${sy(t1) + 4}" text-anchor="end">t1 send</text>
+        <circle cx="480" cy="${sy(t2)}" r="4" fill="#58a6ff"/><text x="490" y="${sy(t2) + 4}">t2 receive</text>
+        <circle cx="480" cy="${sy(t3)}" r="4" fill="#3fb950"/><text x="490" y="${Math.max(sy(t3) + 4, sy(t2) + 18)}">t3 send</text>
+        <circle cx="120" cy="${sy(t4)}" r="4" fill="#3fb950"/><text x="110" y="${sy(t4) + 4}" text-anchor="end">t4 receive</text>
+        <text x="300" y="${(sy(t1) + sy(t2)) / 2 - 6}" text-anchor="middle" fill="#58a6ff">request: ${fmt(up)}</text>
+        <text x="300" y="${(sy(t3) + sy(t4)) / 2 + 16}" text-anchor="middle" fill="#3fb950">answer: ${fmt(down)}</text>
+        <text x="300" y="${Y1 + 26}" text-anchor="middle" fill="#9aa7b4">time flows down · server holds the request ${fmt(proc)}</text>
+      </g>`;
+    const err = Math.abs(offset) > 0.05;
+    $("ntp-out").innerHTML = `<div>t2 − t1 = <b>${fmt(up)}</b></div><div>t3 − t2 = <b>${fmt(proc)}</b></div><div>t4 − t3 = <b>${fmt(down)}</b></div>
+      <div>delay δ = <b>${fmt(delay)}</b></div><div class="${err ? "bad" : "good"}">offset θ = <b>${fmt(offset)}</b></div>
+      <div class="${err ? "bad" : "good"}">true offset 0 → error <b>${fmt(Math.abs(offset))}</b> = ½ × |${fmt(up)} − ${fmt(down)}|</div>`;
+    $("ntp-up-v").textContent = `${Math.round((up - 5) / 1000)} ms`;
+    $("ntp-down-v").textContent = `${Math.round((down - 21) / 1000)} ms`;
+  }
+  $("ntp-up").addEventListener("input", () => { state.up = 5 + Number($("ntp-up").value) * 1000; draw(); });
+  $("ntp-down").addEventListener("input", () => { state.down = 21 + Number($("ntp-down").value) * 1000; draw(); });
+  $("ntp-real1").addEventListener("click", () => { Object.assign(state, { up: 5, proc: 78, down: 21 }); $("ntp-up").value = 0; $("ntp-down").value = 0; draw(); });
+  $("ntp-real2").addEventListener("click", () => { Object.assign(state, { up: 19, proc: 97, down: 40038 }); $("ntp-up").value = 0; $("ntp-down").value = 40; draw(); });
+  draw();
+})();
+</script>
+<script>
+"use strict";
+/* Spread the right answers over A–D: rotate each question's options by its index (questions are written correct-first). */
+const spreadAnswers = (questions) => questions.map((q, i) => {
+  if (!q.options) return q;
+  const k = (i * 3 + 1) % q.options.length;
+  return { ...q, options: q.options.slice(k).concat(q.options.slice(0, k)) };
+});
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), spreadAnswers([
+  { tag: "what",
+    prompt: "An SNMP manager reads <code>1.3.6.1.2.1.31.1.1.1.6.5</code> and gets <code>Counter64: 516</code>. What is that?",
+    options: [
+      { text: "The OID of ifHCInOctets for interface index 5: the total bytes received on that interface since the counter started", correct: true,
+        explain: "Right. <code>…31.1.1.1.6</code> is the ifHCInOctets column of IF-MIB's ifXTable; the last <code>.5</code> is the instance (ifIndex 5 = r1-h1 in our bench). A counter: you need two readings to get a rate." },
+      { text: "The current speed of interface 5 in bytes per second",
+        explain: "It's a running total, not a speed. Speed is ifSpeed/ifHighSpeed; utilisation = Δcounter × 8 ÷ Δt ÷ speed." },
+      { text: "The community string, encoded as a number",
+        explain: "The community is a plain text string (<code>lab-public</code> in bytes 7–16 of the v2c packet), never an OID." },
+      { text: "The MIB file name on the agent",
+        explain: "A MIB file is a text dictionary on the <i>manager</i> that names OIDs; on the wire there are only numbers." },
+    ] },
+  { tag: "what",
+    prompt: "A router's log line arrives as <code>&lt;132&gt;1 2026-11-17T07:34:27.953025+00:00 lab ifmon - LINK …</code>. What are its facility and severity?",
+    options: [
+      { text: "Facility 16 (local0), severity 4 (warning): 132 = 16 × 8 + 4", correct: true,
+        explain: "Right. PRI = facility × 8 + severity, so 132 ÷ 8 = 16 rest 4. The <code>1</code> after it is the RFC 5424 version." },
+      { text: "Facility 1, severity 32",
+        explain: "Severity only goes 0–7. The number in angle brackets packs both values." },
+      { text: "Severity 132: very serious",
+        explain: "Lower is worse, and 132 is not a severity: it's the combined PRI." },
+      { text: "Facility 13, severity 2",
+        explain: "13 × 8 + 2 = 106, not 132. Divide by 8: quotient = facility, remainder = severity." },
+    ] },
+  { tag: "why",
+    prompt: "Why was SNMPv3 created when v2c already had GETBULK and 64-bit counters?",
+    options: [
+      { text: "v1/v2c authenticate with a community string sent in clear; v3 added real users with HMAC authentication and encryption (USM) plus access control (VACM)", correct: true,
+        explain: "Right. Our capture shows <code>lab-public</code> and even the read-write <code>lab-private</code> readable by anyone on the path; v3 showed only the user name and an encryptedPDU." },
+      { text: "v2c could only run over TCP",
+        explain: "All SNMP versions normally run over UDP 161/162." },
+      { text: "v2c had no traps",
+        explain: "v2c has traps and added informs (acknowledged notifications)." },
+      { text: "To make SNMP faster",
+        explain: "v3 adds work (discovery, HMAC, AES). It's about security, not speed." },
+    ] },
+  { tag: "why",
+    prompt: "A security team says: \"We can't tell whether the firewall alert came before or after the VPN login.\" What was most likely missing?",
+    options: [
+      { text: "Synchronised clocks (NTP on every device, logs in UTC)", correct: true,
+        explain: "Right. Log correlation depends on timestamps; a few seconds of drift (or one device in local time) reorders events. That's why NTP was built and why logs should be UTC." },
+      { text: "A faster syslog server",
+        explain: "Speed doesn't fix ordering: the timestamps are written by the senders." },
+      { text: "More severity levels",
+        explain: "Severity says how bad, not when." },
+      { text: "SNMP traps instead of syslog",
+        explain: "Traps carry the sender's uptime, not a synchronised wall-clock time; the problem stays." },
+    ] },
+  { tag: "where",
+    prompt: "An ISP wants to know which customers and which destination networks use the most bandwidth on its border routers. Which tool fits best?",
+    options: [
+      { text: "Flow export (NetFlow v9/IPFIX, often sampled) from the border routers to a collector", correct: true,
+        explain: "Right. Flows answer \"who to whom, how much\" at low cost; sampling keeps it affordable on 100G links. It's also what DDoS detection and peering analysis use." },
+      { text: "SNMP interface counters",
+        explain: "Counters show how full each link is, not who is using it." },
+      { text: "Full packet capture on every border link",
+        explain: "Far too much data at ISP scale, and much more invasive. Capture is for specific problems." },
+      { text: "Syslog with severity debug",
+        explain: "Routers don't log every packet; debug logging at that rate would kill the router." },
+    ] },
+  { tag: "where",
+    prompt: "Where would you use PTP (IEEE 1588) instead of NTP?",
+    options: [
+      { text: "5G radio sites, stock exchanges, power-grid and broadcast networks that need sub-microsecond time, with hardware timestamping", correct: true,
+        explain: "Right. NTP gives milliseconds over the internet (microseconds on a LAN); PTP with hardware timestamps and PTP-aware switches reaches tens of nanoseconds. Our software-timestamp bench gave ±1 µs." },
+      { text: "Every home laptop, to replace NTP",
+        explain: "A laptop is fine with chrony/NTP; PTP needs network support to shine." },
+      { text: "Across the public internet to pool servers",
+        explain: "PTP is designed for managed networks; across the internet the queuing would ruin it." },
+      { text: "To encrypt time packets",
+        explain: "That's NTS (for NTP). PTP's own security options are separate and rarely deployed." },
+    ] },
+  { tag: "how",
+    prompt: "Polling every 60 s, a 32-bit <code>ifInOctets</code> on a busy 10 Gbit/s link gives nonsense rates. Why, and what's the fix?",
+    options: [
+      { text: "The 32-bit counter wraps every ~3.4 s at 10 Gbit/s, so many wraps happen between polls; read the 64-bit ifHCInOctets instead", correct: true,
+        explain: "Right. 2³² bytes ÷ 1.25 GB/s ≈ 3.4 s (34 s at 1 Gbit/s). IF-MIB's HC counters (Counter64) won't wrap in practice." },
+      { text: "SNMP rounds counters to the nearest megabyte",
+        explain: "Counters are exact integers; the problem is overflow." },
+      { text: "The agent resets the counter after each poll",
+        explain: "Counters only reset on reboot (or wrap); that's why you subtract two readings." },
+      { text: "UDP packets carrying the counter are compressed",
+        explain: "SNMP isn't compressed; BER encoding is just compact." },
+    ] },
+  { tag: "how",
+    prompt: "In our bench, a client measured t2 − t1 = 19 µs and t4 − t3 = 40.038 ms (the server held the request 97 µs). What offset did NTP compute, and is it right?",
+    hint: "θ = ((t2 − t1) + (t3 − t4)) ÷ 2. Both namespaces share one kernel clock.",
+    reveal: "<p>θ = (0.019 − 40.038) ÷ 2 ≈ <b>−20.01 ms</b>, delay δ ≈ 40.06 ms. The true offset is 0 (same clock), so the whole −20 ms is error: exactly half the path asymmetry. The packets can't reveal asymmetry, which is why chrony prefers low-delay samples, rejected these when it had seen the real 50 µs delay before, and a fresh client wrongly concluded it was \"0.020018425 seconds fast\".</p>" },
+  { tag: "notfor",
+    prompt: "A colleague says: \"Our switches use SNMPv2c with community <code>public</code>, but that's fine: SNMP is read-only monitoring.\" What's wrong?",
+    options: [
+      { text: "v2c sends the community in clear, many devices also accept SET with a guessable RW community, and an exposed agent leaks topology and can amplify DDoS; use v3 authPriv and ACLs", correct: true,
+        explain: "Right. We read both communities straight from the capture. Read access alone maps your network (interfaces, ARP and route tables); restrict by source address and move to v3." },
+      { text: "Nothing: SNMP can't change anything",
+        explain: "SET exists; we changed sysContact with the RW community." },
+      { text: "Only that \"public\" is too short",
+        explain: "Length doesn't help when it travels in clear." },
+      { text: "v2c can't monitor 10G links",
+        explain: "v2c has 64-bit counters; the issue is security." },
+    ] },
+  { tag: "notfor",
+    prompt: "A VPN user says: \"My traffic is encrypted, so the ISP's NetFlow collector learns nothing about me.\" Best reply?",
+    options: [
+      { text: "Flows don't need the content: they record your IP, the server's IP, port, protocol, start, duration, bytes and packets, for months, and list every other user of that server", correct: true,
+        explain: "Right. Our VPN-like flow was one record: UDP 51820, 400 packets, 1228 bytes each, 4 s. Constant sizes and long durations stand out; flow data has even been used to correlate Tor traffic (PAM 2014)." },
+      { text: "Correct: encrypted flows are not exported",
+        explain: "Routers export flows for all traffic; encryption hides payload, which flows never contain anyway." },
+      { text: "Correct, as long as sampling is on",
+        explain: "Sampling misses small flows, but a long VPN session is exactly the kind of big flow sampling always catches (400 of 400 estimated in our 1-in-10 test)." },
+      { text: "Flows only show MAC addresses",
+        explain: "Flows are IP-level (v9/IPFIX can add MACs inside the ISP's own segment, but addresses and ports are the core)." },
+    ] },
+  { tag: "scenario",
+    prompt: "Users complain the file server is \"slow since Monday\". <code>show interfaces</code> on its switch port shows <b>CRC errors and runts climbing</b>, speed 100 Mb/s, half duplex; the server's NIC says 100 Mb/s full duplex. Most likely cause?",
+    options: [
+      { text: "A duplex mismatch: one side half, the other full. Set both to auto (or both to the same fixed values) and watch the counters stop", correct: true,
+        explain: "Right. The full-duplex side transmits whenever it likes; the half-duplex side sees that as collisions (late collisions) and the frames it cut short arrive as runts/CRC errors. Classic, and invisible without interface counters and a baseline." },
+      { text: "The server is out of memory",
+        explain: "That wouldn't create CRC errors on the switch port." },
+      { text: "NTP is wrong",
+        explain: "Clocks don't corrupt frames." },
+      { text: "SNMP polling is too frequent",
+        explain: "Polling adds tiny traffic; it can't make CRC errors." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran runs a small VPN server and wants to know if it's being blocked or just overloaded. They have SSH to the server only. What would you monitor, and how?",
+    hint: "Think metrics (load, interface counters, retransmits), logs (connections, errors) and flows (who reaches it) — all on their own server.",
+    reveal: "<p>On the server itself: <b>metrics</b> (<code>ip -s link</code> / <code>node_exporter</code> for traffic, <code>nstat</code> TcpRetransSegs, CPU, memory) collected every minute to see a baseline; <b>logs</b> (<code>journalctl -p warning</code>, the VPN daemon's connection log) to see whether clients still arrive and fail, or stop arriving; <b>flows</b> from the server's own conntrack or a pcap through lab 19 to count distinct client IPs and bytes per client. Overloaded: CPU/bandwidth near the ceiling, many clients, retransmits up. Blocked: traffic and connections drop to near zero at a moment, from whole regions, while the server is idle (compare with OONI data, L45). Keep the logs private: they list users' IPs.</p>" },
+  ]));
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

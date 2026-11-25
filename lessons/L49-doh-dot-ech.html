@@ -1,0 +1,1452 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Encrypted DNS &amp; ECH</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 620px; }
+      .swipe-hint { display: block; }
+    }
+    /* Tables that stack on phones */
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl code { font-size: 12.5px; }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    /* ① The leak table: rows turn green as each standard is applied */
+    .leak-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .leak-controls button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+    .leaks { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .leaks td, .leaks th { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; text-align: left; }
+    .leaks tr.row { transition: background .5s; }
+    .leaks tr.row td.state { font-weight: 700; white-space: nowrap; }
+    .leaks tr.leak { background: color-mix(in srgb, var(--censor) 10%, transparent); }
+    .leaks tr.leak td.state { color: var(--censor); }
+    .leaks tr.part { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+    .leaks tr.part td.state { color: var(--warn); }
+    .leaks tr.safe { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+    .leaks tr.safe td.state { color: var(--ok); }
+    .leaks tr.flash { animation: flashrow 1s ease-out; }
+    @keyframes flashrow { 0% { box-shadow: inset 0 0 0 3px var(--ok); } 100% { box-shadow: inset 0 0 0 0 transparent; } }
+    .leaks .note { color: var(--text-dim); font-size: 13.5px; }
+    @media (max-width: 700px) {
+      .leaks thead { display: none; }
+      .leaks tr.row { display: block; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+      .leaks td { display: block; border: 0; padding: 2px 4px; }
+      .leaks tr.row td.state { white-space: normal; }
+    }
+    /* Framing: a row of nested boxes */
+    .nest { display: flex; flex-wrap: wrap; gap: 0; align-items: stretch; font: 12.5px/1.35 var(--mono); margin: 6px 0 12px; }
+    .nest span { padding: 5px 8px; border: 1px solid var(--c); background: color-mix(in srgb, var(--c) 16%, transparent);
+      color: var(--text); margin: 2px 2px 0 0; border-radius: 6px; }
+    .nest .l3 { --c: var(--l3); } .nest .l4 { --c: var(--l4); } .nest .l7 { --c: var(--l7); }
+    .nest .secret { --c: var(--secret); } .nest .censor { --c: var(--censor); }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .two { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .two > * { min-width: 0; }
+    @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L49 · Ch 12 · Encrypted DNS &amp; ECH: DoH, DoT, DoQ · ~80 min (35 reading + 45 hands-on)</span>
+  <h1>Encrypted DNS &amp; ECH: DoH, DoT, DoQ</h1>
+  <p class="lede">In <a href="02-journey-to-youtube.html#leaks">L24</a> you found six things HTTPS still shows the censor. Two of them are
+    <b>names</b>: the name you ask DNS about (leak 1) and the name in the TLS ClientHello, the SNI (leak 4). This lesson is about the
+    IETF standards that encrypt exactly those two: <b>DoT</b>, <b>DoH</b> and <b>DoQ</b> for the DNS question, and <b>ECH</b> for the SNI.
+    Every major browser and operating system ships them now. We'll open each one at the byte level, then put them in front of the
+    <a href="L42-build-a-censor.html">L42</a> censor and ask, as always: <b>what can the censor in the middle still read?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> which two L24 leaks encrypted DNS and ECH close, and which four they leave open</li>
+        <li><b>describe</b> DoT (TCP 853), DoH (HTTPS 443, HTTP/2 frames) and DoQ (QUIC, UDP 853) down to ports and framing</li>
+        <li><b>read</b> an ECH config from an HTTPS DNS record and explain the outer/inner ClientHello and HPKE</li>
+        <li><b>run</b> <code>dig +tls</code>, <code>dig +https</code> and <code>curl --doh-url</code> and show a DNS injector failing against them</li>
+        <li><b>capture</b> what the censor still sees (IPs, port 853, the DoH server's SNI, sizes) and block DoT/DoH yourself by endpoint</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>dig</code> 9.18 (<code>+tls</code>, <code>+https</code>, <code>HTTPS</code> records)</li>
+        <li><code>curl --doh-url</code>, <code>openssl</code>, <code>socat</code> (as a DoT server)</li>
+        <li><code>tcpdump</code> / <code>tshark</code> / Wireshark with <code>SSLKEYLOGFILE</code></li>
+        <li><code>labs/bench/censor.sh</code> (L42) + <code>labs/bench/encrypted-dns.sh</code> (new), <code>nft</code></li>
+        <li>optional: <code>kdig</code> (knot-utils), <code>unbound</code>, <code>dnsdist</code>, <code>dnscrypt-proxy</code></li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L22-dns.html">L22 DNS in depth</a>: messages, UDP/TCP 53, resolvers</li>
+        <li><a href="L23-tls-certificates.html">L23 TLS &amp; certificates</a>: ClientHello, SNI, ALPN, CAs</li>
+        <li><a href="02-journey-to-youtube.html">L24 Journey to YouTube</a>: the six leaks · <a href="L42-build-a-censor.html">L42</a>: the censor bench</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">two names leak; four standards hide them; four leaks stay</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Resolver</b>: the DNS server that answers your questions (your ISP's, or a public one like <code>1.1.1.1</code>).
+    <b>Stub</b>: the small DNS client in your OS or browser that asks the resolver. <b>DoT</b> (DNS over TLS): DNS messages inside a
+    TLS connection on TCP port 853. <b>DoH</b> (DNS over HTTPS): DNS messages carried as HTTPS requests, normally on port 443.
+    <b>DoQ</b> (DNS over QUIC): DNS messages on QUIC streams, UDP port 853. <b>ALPN</b> (Application-Layer Protocol Negotiation): a
+    ClientHello field that says which protocol will run inside TLS (<code>h2</code>, <code>http/1.1</code>, <code>dot</code>, <code>doq</code>).
+    <b>HTTP/2 frame</b>: HTTP/2 cuts a connection into small typed chunks (HEADERS, DATA, SETTINGS…) with a 9-byte header each.
+    <b>Stream</b>: one request/response pair inside an HTTP/2 or QUIC connection, numbered 1, 3, 5…
+    <b>ECH</b> (Encrypted Client Hello): a TLS extension that puts the real ClientHello (with the real SNI) inside an encrypted
+    envelope. <b>HPKE</b> (Hybrid Public Key Encryption): the "encrypt to someone's public key in one message" recipe ECH uses.
+    <b>HTTPS / SVCB record</b>: a DNS record type that tells clients how to connect to a service (ALPN, address hints, and the ECH key).
+    <b>Bootstrap</b>: how you find the encrypted resolver's address before you have encrypted DNS. <b>Bogon</b>: an address that
+    should never appear as a public site's answer (like <code>10.10.34.36</code>).
+  </div>
+
+  <h3 id="leak-table">1 · The L24 leak table, one standard at a time</h3>
+  <p>These are the six leaks from <a href="02-journey-to-youtube.html#leaks">L24</a>. Press a button to switch a standard on and watch which
+    rows turn <span class="chip" style="--c:var(--ok)">green</span>. Amber means "better, but not hidden".</p>
+  <div class="leak-controls" role="group" aria-label="Which standards are on">
+    <button type="button" data-mode="plain" aria-pressed="true">Plain HTTPS (L24)</button>
+    <button type="button" data-mode="dns" aria-pressed="false">+ DoT / DoH / DoQ</button>
+    <button type="button" data-mode="ech" aria-pressed="false">+ ECH only</button>
+    <button type="button" data-mode="both" aria-pressed="false">+ encrypted DNS + ECH</button>
+  </div>
+  <div class="table-scroll">
+  <table class="leaks" id="leaks">
+    <thead><tr><th>#</th><th>What leaks</th><th>State</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr class="row" data-row="1"><td>1</td><td>The domain you look up (DNS question)</td><td class="state"></td><td class="note"></td></tr>
+      <tr class="row" data-row="2"><td>2</td><td>The IP you connect to</td><td class="state"></td><td class="note"></td></tr>
+      <tr class="row" data-row="3"><td>3</td><td>The port / protocol</td><td class="state"></td><td class="note"></td></tr>
+      <tr class="row" data-row="4"><td>4</td><td>The hostname in the ClientHello (SNI)</td><td class="state"></td><td class="note"></td></tr>
+      <tr class="row" data-row="5"><td>5</td><td>The client's fingerprint (JA3/JA4)</td><td class="state"></td><td class="note"></td></tr>
+      <tr class="row" data-row="6"><td>6</td><td>The shape of the traffic</td><td class="state"></td><td class="note"></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="censor-view" id="leak-summary"></div>
+
+  <h3 id="four-ways">2 · Four ways to ask the same question</h3>
+  <p>The question is always the same DNS message: the bytes you built in <a href="L22-dns.html">L22</a>. Only the <b>envelope</b> changes.
+    Step through: plain DNS first (the censor reads it and forges an answer), then DoT, DoH and DoQ. The strip on top is what the
+    censor can still read each time. Then three <b>cases</b> from real runs: the censor drops port 853, and on a real home line in Iran DoH by
+    name vs DoH by IP.</p>
+  <div id="ask-scene"></div>
+
+  <h3 id="framing">3 · Ports and framing, side by side</h3>
+  <p>"Framing" is how the receiver knows where one DNS message ends. UDP has one message per datagram. TCP is a byte stream, so DNS over
+    TCP puts a 2-byte length in front of each message (RFC 1035 §4.2.2). DoT simply runs <b>that same TCP framing inside TLS</b>. DoH hands
+    the job to HTTP. DoQ uses one QUIC stream per query, with the 2-byte length in front as well.</p>
+  <div class="term-label">Plain DNS · UDP 53 · RFC 1035</div>
+  <div class="nest"><span class="l3">IP</span><span class="l4">UDP :53</span><span class="censor">DNS message: A? blocked.lab.test (readable)</span></div>
+  <div class="term-label">DoT · TCP 853 · ALPN <code>dot</code> · RFC 7858</div>
+  <div class="nest"><span class="l3">IP</span><span class="l4">TCP :853</span><span class="secret">🔒 TLS record</span><span class="l7">2-byte length</span><span class="l7">DNS message</span></div>
+  <div class="term-label">DoH · TCP 443 (or QUIC for HTTP/3) · ALPN <code>h2</code> · RFC 8484</div>
+  <div class="nest"><span class="l3">IP</span><span class="l4">TCP :443</span><span class="secret">🔒 TLS record</span><span class="l7">HTTP/2 HEADERS: POST /dns-query, content-type: application/dns-message</span><span class="l7">HTTP/2 DATA: DNS message</span></div>
+  <div class="term-label">DoQ · UDP 853 · ALPN <code>doq</code> · RFC 9250</div>
+  <div class="nest"><span class="l3">IP</span><span class="l4">UDP :853</span><span class="secret">🔒 QUIC packet</span><span class="l7">STREAM frame (one stream per query)</span><span class="l7">2-byte length</span><span class="l7">DNS message (ID 0)</span></div>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Standard</th><th>Transport · port</th><th>Message boundary</th><th>DNS ID</th><th>What the port tells the censor</th></tr></thead>
+    <tr><td>Plain DNS</td><td data-h="Transport">UDP/TCP 53</td><td data-h="Boundary">datagram / 2-byte length</td><td data-h="ID">random</td><td data-h="Port says">"DNS", and the question is readable</td></tr>
+    <tr><td>DoT</td><td data-h="Transport">TCP 853</td><td data-h="Boundary">2-byte length (inside TLS)</td><td data-h="ID">random</td><td data-h="Port says">"this is DoT": one rule blocks it</td></tr>
+    <tr><td>DoH</td><td data-h="Transport">TCP 443 (HTTP/2) or UDP 443 (HTTP/3)</td><td data-h="Boundary">HTTP message body</td><td data-h="ID">SHOULD be 0 (cache-friendly)</td><td data-h="Port says">"HTTPS", like every web page</td></tr>
+    <tr><td>DoQ</td><td data-h="Transport">UDP 853</td><td data-h="Boundary">one QUIC stream + 2-byte length</td><td data-h="ID">MUST be 0</td><td data-h="Port says">"this is DoQ" (QUIC on 853)</td></tr>
+  </table></div>
+
+  <h3 id="doh-h2">4 · Zoom in: a DoH request inside an HTTP/2 stream</h3>
+  <p>DoH isn't a new wire format: it's an ordinary HTTP request. Over HTTP/2, one DNS question becomes <b>one stream</b>: a HEADERS frame
+    (<code>:method POST</code>, <code>:path /dns-query</code>, <code>content-type: application/dns-message</code>) and a DATA frame holding the
+    DNS bytes. The answer comes back on the same stream number. A browser can have many streams open at once on one connection
+    (that's <b>multiplexing</b>), so dozens of lookups share one TLS session. Every frame below is a real one, decrypted from a capture of
+    one DoH query to <code>1.1.1.1</code> made on this machine (④, Tool tour 4).</p>
+  <div id="h2-scene"></div>
+
+  <p>And here are the real 181 bytes of the client's first flight <b>after</b> TLS decryption, exactly as Wireshark showed them with the
+    session keys. Hover (or tap) the bytes.</p>
+  <div class="hex-legend">
+    <span class="chip secret">connection preface</span><span class="chip l3">SETTINGS / WINDOW_UPDATE</span>
+    <span class="chip l4">frame headers (9 bytes)</span><span class="chip l7">HPACK headers</span><span class="chip censor">the DNS message</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="h2-hex"></div>
+    <div class="hex-info" id="h2-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view">none of these bytes. On the wire they are TLS "Application Data" records of 257, 215 and 146 bytes to
+    <code>1.1.1.1:443</code>. The censor can see <b>that</b> you talk to a well-known resolver and roughly <b>how big</b> the messages are,
+    not what you asked.</div>
+
+  <h3 id="ech">5 · ECH: an envelope inside an envelope</h3>
+  <p>Encrypted DNS hides leak 1, but the browser still sends the name in the ClientHello's SNI (leak 4). The ClientHello can't simply be
+    encrypted with the TLS session key, because it is the message that <i>starts</i> the key exchange (<a href="L23-tls-certificates.html">L23</a>).
+    ECH's trick: the server publishes a <b>public key in DNS</b> ahead of time, so the client can encrypt to it before any handshake.</p>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 400" role="img" aria-label="ECH diagram. Left: the DNS HTTPS record for crypto.cloudflare.com carries an ech config with public key and public_name cloudflare-ech.com. Middle: the client builds ClientHelloOuter, visible, with SNI cloudflare-ech.com, a normal key share and cipher list, and an encrypted_client_hello extension holding config_id 103, enc (the HPKE ephemeral public key) and payload, which is ClientHelloInner sealed with HPKE: SNI crypto.cloudflare.com, ALPN, everything real. Right: the client-facing server uses its private key to open the payload and continues the handshake with the inner hello; it confirms acceptance in the last 8 bytes of ServerHello.random.">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9aa7b4"/></marker>
+      </defs>
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <!-- DNS record -->
+        <rect x="12" y="20" width="200" height="150" rx="10" fill="#141b22" stroke="#f0883e"/>
+        <text x="112" y="40" text-anchor="middle" font-weight="700">① DNS: HTTPS record</text>
+        <text x="24" y="62" font-family="monospace" font-size="11">crypto.cloudflare.com</text>
+        <text x="24" y="78" font-family="monospace" font-size="11">HTTPS 1 . alpn="h2"</text>
+        <text x="24" y="94" font-family="monospace" font-size="11" fill="#f0883e">ech=AEX+DQBB…</text>
+        <text x="24" y="114" font-size="11" fill="#9aa7b4">public_key (X25519, 32 B)</text>
+        <text x="24" y="130" font-size="11" fill="#9aa7b4">config_id 103</text>
+        <text x="24" y="146" font-size="11" fill="#9aa7b4">public_name</text>
+        <text x="24" y="161" font-family="monospace" font-size="11">cloudflare-ech.com</text>
+        <!-- Outer hello -->
+        <rect x="250" y="20" width="300" height="360" rx="10" fill="#141b22" stroke="#f85149" stroke-width="2"/>
+        <text x="400" y="40" text-anchor="middle" font-weight="700" fill="#f85149">② ClientHelloOuter (visible to all)</text>
+        <text x="264" y="62" font-family="monospace" font-size="11">SNI: <tspan fill="#f85149" font-weight="700">cloudflare-ech.com</tspan></text>
+        <text x="264" y="78" font-family="monospace" font-size="11">cipher_suites, key_share,</text>
+        <text x="264" y="94" font-family="monospace" font-size="11">supported_groups, ALPN…</text>
+        <text x="264" y="110" font-size="11" fill="#9aa7b4">(still a fingerprint: JA3/JA4)</text>
+        <rect x="262" y="122" width="276" height="246" rx="8" fill="#0d1117" stroke="#d29922"/>
+        <text x="272" y="140" font-family="monospace" font-size="11" fill="#d29922">ext encrypted_client_hello (0xfe0d)</text>
+        <text x="272" y="158" font-family="monospace" font-size="11">type: outer · config_id: 103</text>
+        <text x="272" y="174" font-family="monospace" font-size="11">cipher: HKDF-SHA256 + AES-128-GCM</text>
+        <text x="272" y="190" font-family="monospace" font-size="11">enc: HPKE ephemeral public key</text>
+        <text x="272" y="206" font-family="monospace" font-size="11">payload:</text>
+        <rect x="282" y="214" width="246" height="144" rx="8" fill="#1d2630" stroke="#6e7681" stroke-dasharray="5 3"/>
+        <text x="405" y="234" text-anchor="middle" font-size="12">🔒 ClientHelloInner (HPKE-sealed)</text>
+        <text x="292" y="256" font-family="monospace" font-size="11">SNI: <tspan fill="#3fb950" font-weight="700">crypto.cloudflare.com</tspan></text>
+        <text x="292" y="272" font-family="monospace" font-size="11">ALPN, real extensions,</text>
+        <text x="292" y="288" font-family="monospace" font-size="11">ech type: inner</text>
+        <text x="292" y="304" font-family="monospace" font-size="11">padding (hides name length)</text>
+        <text x="292" y="326" font-size="11" fill="#9aa7b4">sealed to the DNS public key;</text>
+        <text x="292" y="342" font-size="11" fill="#9aa7b4">outer hello is the "AAD"</text>
+        <!-- Server -->
+        <rect x="586" y="20" width="162" height="250" rx="10" fill="#141b22" stroke="#3fb950"/>
+        <text x="667" y="40" text-anchor="middle" font-weight="700">③ client-facing server</text>
+        <text x="598" y="64" font-size="11">has the private key</text>
+        <text x="598" y="80" font-size="11">for config_id 103</text>
+        <text x="598" y="104" font-size="11">opens payload →</text>
+        <text x="598" y="120" font-size="11">continues with the</text>
+        <text x="598" y="136" font-size="11"><tspan font-weight="700">inner</tspan> hello</text>
+        <text x="598" y="160" font-size="11" fill="#9aa7b4">accept: last 8 bytes of</text>
+        <text x="598" y="176" font-size="11" fill="#9aa7b4">ServerHello.random =</text>
+        <text x="598" y="192" font-size="11" fill="#9aa7b4">confirmation value</text>
+        <text x="598" y="216" font-size="11" fill="#9aa7b4">reject: handshake for</text>
+        <text x="598" y="232" font-size="11" fill="#9aa7b4">public_name +</text>
+        <text x="598" y="248" font-size="11" fill="#9aa7b4">retry_configs</text>
+        <path d="M212 95 L248 95" stroke="#9aa7b4" stroke-width="1.5" marker-end="url(#arr)"/>
+        <path d="M552 150 L584 150" stroke="#9aa7b4" stroke-width="1.5" marker-end="url(#arr)"/>
+        <text x="20" y="200" font-size="11" fill="#9aa7b4">The key comes from DNS, so</text>
+        <text x="20" y="216" font-size="11" fill="#9aa7b4">fetch it with DoH/DoT, or the</text>
+        <text x="20" y="232" font-size="11" fill="#9aa7b4">HTTPS lookup itself names</text>
+        <text x="20" y="248" font-size="11" fill="#9aa7b4">the site in plain text.</text>
+      </g>
+    </svg>
+    </div>
+    <p class="swipe-hint">↔ swipe the figure sideways</p>
+    <figcaption>One ClientHello, two layers. The censor reads the outer one; only the holder of the ECH private key reads the inner one.</figcaption>
+  </figure>
+  <ol>
+    <li><b>Publish.</b> The site's operator generates an HPKE key pair and puts the public half, plus a harmless <code>public_name</code>,
+      into an <code>ech=</code> parameter of the site's <b>HTTPS</b> DNS record (RFC 9460 + RFC 9848).</li>
+    <li><b>Seal.</b> The client writes its real ClientHello (<b>inner</b>), then runs HPKE: a fresh one-time key pair, a Diffie-Hellman with the
+      server's public key, a key derived with HKDF, and AEAD encryption (AES-GCM). The one-time public key travels as <code>enc</code>, the
+      sealed inner hello as <code>payload</code>, both inside the extension <code>encrypted_client_hello</code> (0xfe0d) of an <b>outer</b>
+      ClientHello whose SNI is the <code>public_name</code>.</li>
+    <li><b>Open.</b> The client-facing server (a CDN edge, for example) uses its private key to decrypt <code>payload</code>, and the
+      handshake continues as if the inner hello had been sent. It proves acceptance by overwriting the last 8 bytes of
+      <code>ServerHello.random</code> with a confirmation value only the inner handshake can compute.</li>
+    <li><b>Fall back safely.</b> If the key is stale, the server rejects ECH, completes a handshake for <code>public_name</code> and sends
+      fresh <code>retry_configs</code>; the client retries on a new connection. Clients without a config may send a fake ("GREASE") ECH
+      extension so real ECH users don't stand out.</li>
+  </ol>
+  <p>This is the <b>real</b> ECH config <code>crypto.cloudflare.com</code> published on 2026-11-16 (from <code>dig HTTPS</code> in ④), 71 bytes:</p>
+  <div class="hex-legend">
+    <span class="chip l2">lengths</span><span class="chip l3">version / ids</span><span class="chip secret">public key</span>
+    <span class="chip l4">cipher suite</span><span class="chip censor">public_name (what the censor sees)</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="ech-hex"></div>
+    <div class="hex-info" id="ech-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view">with ECH: the outer SNI <code>cloudflare-ech.com</code>, shared by every ECH site behind the same provider, plus the
+    fact that ECH is in use (extension 0xfe0d is visible), the server IP and the fingerprint of the outer hello. Not the real site name.</div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: whisper the question, double-envelope the name, but the building is still visible</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 340 210" role="img" aria-label="A sealed outer envelope addressed to Reception, cloudflare-ech.com, containing a smaller sealed inner envelope addressed to the real site. Beside it a phone-book clerk behind glass labelled DoH. The building's street address and door number are still written on the outside.">
+        <rect x="10" y="40" width="200" height="140" rx="10" fill="#171e26" stroke="#9aa7b4" stroke-width="2"/>
+        <path d="M10 50 L110 115 L210 50" fill="none" stroke="#9aa7b4" stroke-width="2"/>
+        <rect x="60" y="120" width="110" height="50" rx="6" fill="#0d1117" stroke="#3fb950" stroke-dasharray="4 3"/>
+        <text x="115" y="140" font-size="10" fill="#3fb950" text-anchor="middle" font-family="monospace">🔒 To: real-site</text>
+        <text x="115" y="156" font-size="9" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">inner hello (ECH)</text>
+        <text x="20" y="30" font-size="11" fill="#f85149" font-family="monospace">To: Reception (public_name)</text>
+        <text x="20" y="196" font-size="10" fill="#58a6ff" font-family="monospace">104.18.6.137, door 443</text>
+        <rect x="236" y="40" width="94" height="110" rx="8" fill="#171e26" stroke="#f0883e"/>
+        <text x="283" y="64" font-size="22" text-anchor="middle">📖</text>
+        <text x="283" y="90" font-size="10" fill="#e6edf3" text-anchor="middle" font-family="sans-serif">phone book</text>
+        <text x="283" y="105" font-size="10" fill="#e6edf3" text-anchor="middle" font-family="sans-serif">behind glass</text>
+        <text x="283" y="124" font-size="10" fill="#f0883e" text-anchor="middle" font-family="monospace">DoH / DoT</text>
+        <text x="283" y="140" font-size="9" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">(you whisper)</text>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Whisper the question</b> (DoT/DoH/DoQ): the phone-book question goes through a private window. Bystanders see you at
+          the window, not what you asked. The clerk still hears everything.</li>
+        <li><b>Double-envelope the name</b> (ECH): the outside says "Reception"; only reception opens the inner envelope with the real
+          name. Reception needs a published lock (the key in DNS) for this to work.</li>
+        <li><b>The building is still visible</b>: the street address (IP), the door (port), your handwriting (fingerprint) and the
+          weight and rhythm of the letters (shape) are unchanged.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">pervasive monitoring, then one leak at a time</span></h2>
+
+  <ul class="timeline" aria-label="Timeline">
+    <li style="--c:var(--l7)">1987 DNS in clear (RFC 1034/1035)</li>
+    <li style="--c:var(--l7)">2003 SNI (RFC 3546)</li>
+    <li style="--c:var(--secret)">2014 "Pervasive monitoring is an attack" (RFC 7258)</li>
+    <li style="--c:var(--secret)">2015 DNS privacy problem (RFC 7626)</li>
+    <li style="--c:var(--l4)">2016 DoT (RFC 7858)</li>
+    <li style="--c:var(--l7)">2018 DoH (RFC 8484) · ESNI draft</li>
+    <li style="--c:var(--secret)">2022 HPKE (RFC 9180) · DoQ (RFC 9250)</li>
+    <li style="--c:var(--l7)">2023 HTTPS/SVCB records (RFC 9460)</li>
+    <li style="--c:var(--censor)">2026 ECH (RFC 9849) + ECH in DNS (RFC 9848)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-problem" style="--c:var(--secret)">
+    <h3>📖 The DNS privacy problem <span class="year">2013 → 2015</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>DNS was designed in the 1980s as a public directory: queries and answers in clear text, answers that anyone on
+        the path can forge (<a href="L42-build-a-censor.html">L42</a> built exactly that). After the 2013 mass-surveillance revelations, the IETF
+        declared that "Pervasive monitoring is an attack" (RFC 7258, 2014) and wrote down what DNS leaks (RFC 7626, 2015; updated as RFC 9076).</dd>
+      <dt>🔧 Fix</dt><dd>A working group, DPRIVE, created in 2014, to encrypt the stub-to-resolver hop first. That produced DoT. DoH came from
+        a separate group (DOH) that wanted DNS usable from browsers and web apps.</dd>
+      <dt>🌍 Used today</dt><dd>The privacy analysis behind every browser's "Secure DNS" setting; QNAME minimisation (RFC 9156) for the
+        resolver-to-authoritative hops.</dd>
+      <dt>🚫 NOT for</dt><dd>Encrypting the hop to your resolver doesn't hide anything <b>from the resolver</b>, and doesn't touch the
+        resolver-to-authoritative hops. You move trust; you don't remove it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc7258">RFC 7258</a> · <a href="https://www.rfc-editor.org/rfc/rfc7626">RFC 7626</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9076">RFC 9076</a> · <a href="https://www.rfc-editor.org/rfc/rfc9156">RFC 9156</a> ·
+      <a href="https://datatracker.ietf.org/wg/dprive/about/">IETF DPRIVE</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-dot" style="--c:var(--l4)">
+    <h3>📖 DoT: DNS over TLS <span class="year">2016</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Plain DNS on port 53 is readable and forgeable by anyone between you and your resolver.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 7858 (Hu, Zhu, Heidemann, Mankin, Wessels, Hoffman, May 2016): open a TLS connection to the resolver on
+        <b>TCP 853</b> and send ordinary DNS-over-TCP messages (2-byte length + message) inside it. RFC 8310 (2018) adds
+        "Strict" (verify the resolver's certificate) and "Opportunistic" (encrypt, but accept any certificate) profiles. In its own words,
+        TLS "eliminates opportunities for eavesdropping and on-path tampering with DNS queries in the network".</dd>
+      <dt>🌍 Used today</dt><dd>Android's "Private DNS" setting (since Android 9, 2018); systemd-resolved's <code>DNSOverTLS=</code> on Fedora
+        (this machine shows <code>-DNSOverTLS</code>: off); routers and Unbound/Knot Resolver/dnsdist forwarding.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding <b>that</b> you use encrypted DNS: port 853 is a dedicated port, so a censor can block all of DoT with
+        one rule (you'll do it in ④). It doesn't hide the resolver's IP, the site's IP or its SNI.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc7858">RFC 7858</a> · <a href="https://www.rfc-editor.org/rfc/rfc8310">RFC 8310</a> ·
+      <a href="https://android-developers.googleblog.com/2018/04/dns-over-tls-support-in-android-p.html">Android: DNS over TLS in Android P (2018)</a> ·
+      <code>man resolved.conf</code></p>
+  </div>
+
+  <div class="card origin l7" id="why-doh" style="--c:var(--l7)">
+    <h3>📖 DoH: DNS over HTTPS <span class="year">2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Web apps couldn't do DNS themselves, and a dedicated port like 853 is easy to single out and block.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 8484 (Hoffman, McManus, October 2018): "Each DNS query-response pair is mapped into an HTTP exchange." A
+        GET carries the message as base64url in <code>?dns=</code>, a POST carries it raw with <code>Content-Type: application/dns-message</code>.
+        HTTP/2 is "the minimum RECOMMENDED version"; the DNS ID SHOULD be 0 so HTTP caches can share answers.</dd>
+      <dt>🌍 Used today</dt><dd>Firefox ("DNS over HTTPS" on by default for US users since February 2020); Chrome and Edge "Secure DNS"
+        (from 2020, upgrading to DoH when your resolver supports it); Windows 11, iOS/macOS profiles, Cloudflare/Google/Quad9 public resolvers.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding the IP or the SNI of the site you then visit (leaks 2 and 4 stay). It also shows the <b>DoH server's</b>
+        SNI and IP, so the censor can block well-known resolvers by name or address, or poison the resolver's own name at bootstrap (Iran did
+        exactly that, below). The resolver sees every query.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc8484">RFC 8484</a> ·
+      <a href="https://blog.mozilla.org/en/products/firefox/firefox-continues-push-to-bring-dns-over-https-by-default-for-us-users/">Mozilla (Feb 2020)</a> ·
+      <a href="https://blog.chromium.org/2020/05/a-safer-and-more-private-browsing-DoH.html">Chromium blog (May 2020)</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-doq" style="--c:var(--l4)">
+    <h3>📖 DoQ: DNS over QUIC <span class="year">2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>DoT over TCP suffers "head-of-line blocking": one lost packet stalls every query behind it, and a new
+        connection costs a TCP handshake plus a TLS handshake.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 9250 (Huitema, Dickinson, Mankin, May 2022): DNS on <b>QUIC</b> (<a href="09-quic-and-udp.html">L48</a>), ALPN
+        <code>doq</code>, <b>UDP 853</b>. One query per QUIC stream, so a lost packet only delays its own query; QUIC's 0-RTT can resume quickly.
+        The 2-byte length prefix stays, and the DNS ID MUST be 0.</dd>
+      <dt>🌍 Used today</dt><dd>Some public resolvers (e.g. AdGuard DNS) offer it; <code>kdig +quic</code> and dnsdist support it. Still much less common
+        than DoH. (Not to be confused with DoH over HTTP/3, which is DoH on UDP 443.)</dd>
+      <dt>🚫 NOT for</dt><dd>Blending in: UDP 853 is as easy to block as TCP 853, and many networks drop unusual UDP anyway.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9250">RFC 9250</a> · <code>man kdig</code> (knot-utils)</p>
+  </div>
+
+  <div class="card origin censor" id="why-ech" style="--c:var(--censor)">
+    <h3>📖 ECH: Encrypted Client Hello <span class="year">2018 (ESNI) → 2026 (RFC 9849)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>SNI (RFC 3546, 2003) was added so one IP could host many HTTPS sites. It goes in clear, before any key exists,
+        and became the main hook for SNI filtering (<a href="L42-build-a-censor.html#tool-sni">L42</a>).</dd>
+      <dt>🔧 Fix</dt><dd>First "Encrypted SNI" (ESNI, drafts from 2018), which hid only the SNI. It was replaced by ECH, which hides the
+        <b>whole</b> ClientHello. RFC 9849 (Rescorla, Oku, Sullivan, Wood, March 2026) "describes a mechanism in Transport Layer Security (TLS)
+        for encrypting a ClientHello message under a server public key". The key and public name are published in DNS per RFC 9848 (Schwartz,
+        Bishop, Nygren, March 2026), using the HTTPS/SVCB record type of RFC 9460 (2023). The encryption is HPKE, RFC 9180 (2022).</dd>
+      <dt>🌍 Used today</dt><dd>Chrome and Firefox enabled ECH by default in autumn 2023 (Chrome 117; Firefox 118/119, reports differ);
+        Cloudflare serves ECH for sites on its network with <code>public_name</code> <code>cloudflare-ech.com</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Sites that haven't deployed it: ECH needs <b>server support and its own keys</b> in DNS. It doesn't hide the IP,
+        and if almost all ECH sites sit behind one provider, the IP and the shared <code>public_name</code> say "some Cloudflare site". The
+        ECH extension is visible, so a censor can block "any hello with ECH" (Russia, reported below). Fetch the key over plain DNS and the
+        HTTPS lookup names the site anyway.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849</a> · <a href="https://www.rfc-editor.org/rfc/rfc9848">RFC 9848</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9460">RFC 9460</a> · <a href="https://www.rfc-editor.org/rfc/rfc9180">RFC 9180</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3546">RFC 3546</a> · <a href="https://blog.mozilla.org/en/products/firefox/encrypted-hello/">Mozilla: Encrypted Hello</a> ·
+      <a href="https://developers.cloudflare.com/ssl/edge-certificates/ech/">Cloudflare ECH docs</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-svcb" style="--c:var(--l7)">
+    <h3>📖 HTTPS / SVCB records <span class="year">2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Before connecting, a client had no standard way to learn "this site speaks HTTP/3", "use these addresses" or
+        "here is my ECH key". It had to guess, connect, and upgrade (Alt-Svc).</dd>
+      <dt>🔧 Fix</dt><dd>RFC 9460 (Schwartz, Bishop, Nygren, November 2023) defines the SVCB record and its web flavour, type <b>HTTPS</b>
+        (type 65), with key=value parameters like <code>alpn</code>, <code>ipv4hint</code> and (from RFC 9848) <code>ech</code>.</dd>
+      <dt>🌍 Used today</dt><dd>Browsers query HTTPS records next to A/AAAA; CDNs publish them automatically (you'll read Cloudflare's in ④).</dd>
+      <dt>🚫 NOT for</dt><dd>Privacy by itself: the record is ordinary DNS. Over port 53 it's readable and forgeable, so a censor can
+        strip <code>ech=</code> or block the lookup. It is only private if fetched with DoT/DoH/DoQ.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9460">RFC 9460</a> · <a href="https://www.rfc-editor.org/rfc/rfc9848">RFC 9848</a></p>
+  </div>
+
+  <h3 id="censors">🌍 How censors have reacted (reported)</h3>
+  <p>All of these are <b>reported</b> by researchers or the press, not measured in this course, except the lines marked "measured here".
+    One measurement is a snapshot, not proof (<a href="L45-measuring-censorship.html">L45</a>).</p>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Country</th><th>What was reported</th><th>Source</th></tr></thead>
+    <tr><td>🇮🇷 Iran</td><td data-h="Reported">2020: DoT blocked on several ISPs; OONI tested 31 DoT endpoints, with signs of IP-level blocking (one Google DoT address blocked, another reachable).
+      From 20 September 2022: DoH endpoints such as <code>cloudflare-dns.com</code> and <code>doh.opendns.com</code> blocked by DNS tampering (bogon answers),
+      plus TLS-level interference that did not depend on the SNI alone.</td>
+      <td data-h="Source"><a href="https://ooni.org/post/2020-iran-dot/">OONI 2020</a> · <a href="https://ooni.org/post/2022-iran-blocks-social-media-mahsa-amini-protests/">OONI 2022</a></td></tr>
+    <tr><td>🇮🇷 measured here</td><td data-h="Measured">2026-11-16, on a home line in Iran, once each: <code>dig cloudflare-dns.com</code> → <code>10.10.34.36</code> (the injector's
+      bogon from L24/L42), so <code>curl</code> to <code>https://cloudflare-dns.com/dns-query</code> got a reset from <code>10.10.34.36</code>. A DoH POST to the IP
+      <code>https://1.1.1.1/dns-query</code> worked (HTTP/2 200). The <b>bootstrap name</b> was blocked, the IP wasn't, that day.</td><td data-h="Source">④ Tool tour 4</td></tr>
+    <tr><td>🇨🇳 China</td><td data-h="Reported">From 29–30 July 2020 the Great Firewall blocked TLS ClientHellos carrying <b>ESNI</b> (extension 0xffce) by dropping packets,
+      on all ports, with 120–180 s of residual blocking. OONI's DoT/DoH study saw DoH hostnames blocked by SNI with reset injection.</td>
+      <td data-h="Source"><a href="https://geneva.cs.umd.edu/posts/china-censors-esni/esni/">GFW Report / iYouPort / UMD 2020</a> · <a href="https://ooni.org/post/2022-doh-dot-paper-dnsprivacy21/">OONI DoT/DoH study</a></td></tr>
+    <tr><td>🇷🇺 Russia</td><td data-h="Reported">From 6 November 2024, about a month after Cloudflare widened ECH, Roskomnadzor blocked connections to Cloudflare that carried
+      ECH (reportedly matching the ECH extension with SNI <code>cloudflare-ech.com</code>) and told site owners to stop using Cloudflare.</td>
+      <td data-h="Source"><a href="https://therecord.media/russia-blocks-thousands-of-websites-that-use-cloudflare-service">The Record</a> · <a href="https://heise.de/-10012537">heise</a> ·
+      <a href="https://meduza.io/en/news/2024/11/08/russia-s-internet-censor-demands-a-break-from-cloudflare-after-the-american-company-enabled-new-privacy-tools-last-month">Meduza</a></td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>The pattern</strong>
+    Encryption takes away <b>reading</b>. The censor answers by blocking what's still visible: the dedicated port (853), the resolver's IP and
+    name (DoH), the extension itself (ESNI, ECH), or the provider's addresses. That is why ECH works best when blocking it would hurt a
+    huge share of normal sites, and why the next lesson (<b>L50</b>, CDNs) is about hiding behind something too big to block.
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">10 questions; every option explains itself</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">an encrypted resolver behind the L42 censor, and two looks at the real internet</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    The build runs in <b>your own</b> network namespaces with documentation addresses (<code>10.42.0.0/24</code>, <code>198.51.100.0/24</code>,
+    <code>203.0.113.0/24</code>); nothing leaves your laptop. Only four real-internet requests were made for this page, one each:
+    <code>dig HTTPS crypto.cloudflare.com</code>, <code>dig cloudflare-dns.com</code>, one DoH POST to <code>cloudflare-dns.com</code> (it failed) and one to
+    <code>1.1.1.1</code>. From inside Iran keep it like that: a single query to a big public resolver looks like any phone; scripted loops over many
+    resolvers don't. Using encrypted DNS is normal, built-in OS and browser behaviour. All output was captured on this machine on
+    2026-11-16 (Fedora 43, kernel 7.3, BIND dig 9.18.51, curl 8.15.0, OpenSSL 3.5.9, tshark 4.6.9).
+  </div>
+
+  <h3 id="perms">🔑 Permissions and tools: what's on this machine</h3>
+  <p>No sudo is needed: the bench is the rootless holder from <a href="L00-lab-bench.html">L00</a>/<a href="L42-build-a-censor.html">L42</a>,
+    and <code>pasta</code> records your own traffic. First, which encrypted-DNS tools exist here?</p>
+  <div class="term">
+    <pre class="cmd">for t in unbound dnsdist coredns kdig dnscrypt-proxy socat dig curl; do printf '%-15s %s\n' $t "$(command -v $t || echo MISSING)"; done</pre>
+    <pre class="out">unbound         MISSING
+dnsdist         MISSING
+coredns         MISSING
+kdig            MISSING
+dnscrypt-proxy  MISSING
+socat           /usr/bin/socat
+dig             /usr/bin/dig
+curl            /usr/bin/curl</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">dnf info --cacheonly unbound dnsdist knot-utils dnscrypt-proxy coredns 2&gt;&amp;1 | grep -E '^(Name|Version)'</pre>
+    <pre class="out">Name           : dnscrypt-proxy
+Version        : 2.1.14
+Name           : dnsdist
+Version        : 2.0.9
+Name           : knot-utils
+Version        : 3.4.11
+Name           : unbound
+Version        : 1.26.2</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>command -v</code></td><td>prints a program's path, or nothing if it isn't installed</td></tr>
+    <tr><td><code>dnf info --cacheonly</code></td><td>look a package up in dnf's local cache (no network); <code>coredns</code> isn't in Fedora's repos (no line)</td></tr>
+  </table>
+  <p>So <b>dig</b> (DoT and DoH client) and <b>curl</b> (DoH client) are here; no ready-made encrypted DNS <i>server</i>. The lab therefore uses
+    <code>socat</code> as a DoT server (a TLS terminator in front of a plain resolver's TCP port: that's literally what DoT is) and a tiny standard-library
+    Python DoH server, <code>labs/10_encrypted_dns.py</code> (HTTP/1.1 only). For the real servers and a DoQ client:</p>
+  <div class="term">
+    <pre class="cmd">sudo dnf install knot-utils unbound dnsdist dnscrypt-proxy</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>knot-utils</code></td><td><code>kdig</code>: DoT (<code>+tls</code>), DoH (<code>+https</code>) and DoQ (<code>+quic</code>) client. The only DoQ client in Fedora's repos</td></tr>
+    <tr><td><code>unbound</code></td><td>a full recursive resolver; can serve DoT (<code>tls-port: 853</code>) and DoH (<code>https-port: 443</code>, if built with nghttp2)</td></tr>
+    <tr><td><code>dnsdist</code></td><td>a DNS load balancer that terminates DoT, DoH (HTTP/2 and 3) and DoQ in front of any resolver</td></tr>
+    <tr><td><code>dnscrypt-proxy</code></td><td>a local stub: your apps ask it on 127.0.0.1:53 and it forwards with DoH (or DNSCrypt) to public resolvers</td></tr>
+  </table>
+  <p>Not run here (no sudo). Without them everything below still works.</p>
+
+  <h3 id="tool-dig">🛠 Tool tour 1 · <code>dig +tls</code> and <code>dig +https</code>: DoT and DoH from the command line</h3>
+  <p>First build the lab (Tool tours 1–2 use it; the <a href="#build">build scenario</a> explains it fully). <code>encrypted-dns.sh up</code> runs
+    <code>censor.sh up</code>, then adds a "public resolver abroad" at <code>203.0.113.53</code> (<code>dns.lab.test</code>) that speaks DoT and DoH:</p>
+  <div class="term">
+    <pre class="cmd">export BENCH_STATE_DIR=$XDG_RUNTIME_DIR/l49; labs/bench/encrypted-dns.sh up</pre>
+    <pre class="out">[censor] censor lab up, NO censorship yet. Try: censor.sh diagnose   then: censor.sh on dns
+[encrypted-dns] namespace resolver: ip netns add resolver
+[encrypted-dns] cable: ip link add wan1 netns censor type veth peer name eth0 netns resolver
+[encrypted-dns] censor/wan1: ip addr add 203.0.113.1/24
+[encrypted-dns] resolver/eth0: ip addr add 203.0.113.53/24
+[encrypted-dns] certificate for dns.lab.test + IP 203.0.113.53, signed by the lab CA
+[encrypted-dns] server dot: in resolver: socat OPENSSL-LISTEN:853,bind=203.0.113.53,reuseaddr,fork,cert=/run/censor-lab/dns.pem,key=/run/censor-lab/dns.key,verify=0 TCP:198.51.100.53:53
+[encrypted-dns] server doh: in resolver: python3 …/labs/10_encrypted_dns.py doh-server --listen 203.0.113.53 --port 443 --cert /run/censor-lab/dns.pem --key /run/censor-lab/dns.key --upstream 198.51.100.53
+[encrypted-dns] resolver up: DoT tls://203.0.113.53:853 · DoH https://dns.lab.test/dns-query (203.0.113.53) · CA: /run/censor-lab/ca.pem</pre>
+  </div>
+  <p class="muted">(Trimmed: the other <code>[censor] …</code> lines of <code>censor.sh up</code> are shown in L42. <code>…</code> = the repo path.)</p>
+  <p>Now switch on the censor's DNS injector from L42 and ask the same question three ways:</p>
+  <div class="term">
+    <pre class="cmd">C=labs/bench/censor.sh; $C only dns
+$C client dig @198.51.100.53 blocked.lab.test +noall +answer +stats</pre>
+    <pre class="out">[censor] dns: ON
+blocked.lab.test.	300	IN	A	<mark class="leak">10.10.34.36</mark>
+;; Query time: <mark class="leak">0 msec</mark>
+;; SERVER: 198.51.100.53#53(198.51.100.53) (UDP)</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">$C client dig +tls +tls-ca=/run/censor-lab/ca.pem +tls-hostname=dns.lab.test @203.0.113.53 blocked.lab.test +noall +answer +stats</pre>
+    <pre class="out">blocked.lab.test.	300	IN	A	<mark>198.51.100.20</mark>
+;; Query time: 400 msec
+;; SERVER: 203.0.113.53#853(203.0.113.53) (TLS)</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">$C client dig +https +tls-ca=/run/censor-lab/ca.pem +tls-hostname=dns.lab.test @203.0.113.53 blocked.lab.test</pre>
+    <pre class="out">;; Connection to 203.0.113.53#443(203.0.113.53) for blocked.lab.test failed: ALPN for HTTP/2 failed.
+;; no servers could be reached</pre>
+  </div>
+  <p class="muted">(Blank lines and the <code>WHEN</code>/<code>MSG SIZE</code> lines removed.)</p>
+  <table class="parts">
+    <tr><td><code>censor.sh only dns</code></td><td>switch everything off, then the L42 DNS injector on: UDP 53 questions for <code>blocked.lab.test</code>, to any address, get a fake answer</td></tr>
+    <tr><td><code>censor.sh client CMD</code></td><td>run <code>CMD</code> inside the client namespace</td></tr>
+    <tr><td><code>@198.51.100.53</code> / <code>@203.0.113.53</code></td><td>which server to ask (the plain resolver / the encrypted one)</td></tr>
+    <tr><td><code>+noall +answer +stats</code></td><td>print only the answer section and the statistics (query time, server, transport)</td></tr>
+    <tr><td><code>+tls</code></td><td>DNS over TLS: TCP 853, ALPN <code>dot</code></td></tr>
+    <tr><td><code>+https</code></td><td>DNS over HTTPS: TCP 443, HTTP/2 POST to <code>/dns-query</code> (<code>+https-get</code> for GET; <code>+https=/path</code> for another path)</td></tr>
+    <tr><td><code>+tls-ca=FILE</code></td><td>verify the server's certificate with this CA (RFC 8310 "strict"). Without it, dig encrypts but checks nothing ("opportunistic")</td></tr>
+    <tr><td><code>+tls-hostname=NAME</code></td><td>the name the certificate must carry (we connect by IP, so dig needs to be told)</td></tr>
+  </table>
+  <p><b>Read it:</b> plain DNS got the injector's <code>10.10.34.36</code> in 0 ms (the forged answer is faster than the real one could be). DoT got the
+    true <code>198.51.100.20</code>: the injector matches bytes in UDP 53 packets, and inside TLS on 853 there's nothing to match. It cost 400 ms
+    instead of 80: TCP handshake + TLS handshake (here with an extra HelloRetryRequest round, see the capture) + the query, over an 80 ms path.
+    Reusing one connection for many queries is what makes DoT/DoH fast in real life. <code>dig +https</code> failed honestly: BIND's DoH client
+    speaks only HTTP/2 and our tiny lab server only HTTP/1.1. Against a real DoH server it works (<code>dig +https @1.1.1.1 example.com</code>).</p>
+  <p>Strict vs opportunistic, for real:</p>
+  <div class="term">
+    <pre class="cmd">$C client dig +tls +tls-ca=/run/censor-lab/ca.pem +tls-hostname=wrong.lab.test @203.0.113.53 blocked.lab.test +short
+$C client dig +tls @203.0.113.53 blocked.lab.test +short</pre>
+    <pre class="out">;; TLS peer certificate verification for 203.0.113.53#853 failed: hostname mismatch
+198.51.100.20</pre>
+  </div>
+  <p>With the wrong expected name, strict mode refuses. Without <code>+tls-ca</code>, dig accepts any certificate: safe against a passive
+    reader, not against a censor that intercepts port 853 with its own certificate.</p>
+
+  <h3 id="tool-curl">🛠 Tool tour 2 · <code>curl --doh-url</code>: one program, DoH for its own lookups</h3>
+  <div class="term">
+    <pre class="cmd">$C client curl -sS --max-time 5 --cacert /run/censor-lab/ca.pem https://blocked.lab.test/</pre>
+    <pre class="out">curl: (7) Failed to connect to blocked.lab.test port 443 after 1 ms: Could not connect to server</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">$C client curl -sS --max-time 5 --cacert /run/censor-lab/ca.pem \
+   --doh-url https://dns.lab.test/dns-query --resolve dns.lab.test:443:203.0.113.53 https://blocked.lab.test/</pre>
+    <pre class="out">hello from blocked.lab.test (198.51.100.20)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--cacert FILE</code></td><td>trust the lab CA (for the site <b>and</b> for the DoH server)</td></tr>
+    <tr><td><code>--doh-url URL</code></td><td>resolve every hostname of this transfer with DoH at <code>URL</code> instead of the system resolver (RFC 8484 POST)</td></tr>
+    <tr><td><code>--resolve dns.lab.test:443:203.0.113.53</code></td><td>the <b>bootstrap</b>: tell curl the DoH server's IP, so finding the resolver doesn't need DNS</td></tr>
+    <tr><td><code>-sS --max-time 5</code></td><td>silent but show errors; give up after 5 s</td></tr>
+  </table>
+  <p>Without DoH, curl asked the system resolver, got the fake <code>10.10.34.36</code>, and its connection failed at once. With DoH it got the real
+    address and the page. The DoH server's own log (structured, one line per request) shows both lookups curl made:</p>
+  <div class="term">
+    <pre class="cmd">tail -2 $BENCH_STATE_DIR/encdns-doh.log</pre>
+    <pre class="out">16:29:29 level=INFO logger=encrypted_dns event=doh_request client=10.42.0.10 method=POST status=200 answer_bytes=50 answers=198.51.100.20
+16:29:29 level=INFO logger=encrypted_dns event=doh_request client=10.42.0.10 method=POST status=200 answer_bytes=34 answers=-</pre>
+  </div>
+  <p>Note <code>client=10.42.0.10</code>: the resolver knows exactly who asked what. Encryption protects you from the path, not from the resolver.
+    The second line is the AAAA (IPv6) question; the lab's resolver refuses those (<code>curl -v</code> prints <code>DoH: Bad RCODE type AAAA</code>) and curl
+    uses the A record.</p>
+
+  <h3 id="tool-ech">🛠 Tool tour 3 · ECH on this machine: <code>openssl</code> and <code>curl --ech</code></h3>
+  <div class="term">
+    <pre class="cmd">openssl version; openssl s_client -help 2&gt;&amp;1 | grep -i ech</pre>
+    <pre class="out">OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)
+ -dane_ee_no_namechecks     Disable name checks when matching DANE-EE(3) TLSA records</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">curl -V | grep -i features; curl --ech true https://127.0.0.1:9/</pre>
+    <pre class="out">Features: alt-svc AsynchDNS brotli GSS-API HSTS HTTP2 HTTPS-proxy IDN IPv6 Kerberos Largefile libz NTLM PSL SPNEGO SSL threadsafe TLS-SRP UnixSockets
+curl: option --ech: the installed libcurl version does not support this
+curl: try 'curl --help' for more information</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>openssl s_client -help | grep -i ech</code></td><td>does this OpenSSL's TLS client have ECH options? The only hit is "nam<b>ech</b>ecks": <b>no ECH</b> in OpenSSL 3.5</td></tr>
+    <tr><td><code>curl -V</code></td><td>the "Features" line would list <code>ECH</code> if curl was built with it; it doesn't</td></tr>
+    <tr><td><code>--ech true</code></td><td>"use ECH if the server publishes a config" (<code>hard</code> = ECH or fail). Here curl refuses before connecting</td></tr>
+  </table>
+  <p><b>Honest result:</b> no command-line ECH client on this machine. OpenSSL 3.5 has the HPKE building block in its library (RFC 9180) but no ECH options in
+    <code>s_client</code>, and curl's <code>--ech</code> works only when curl is built with an ECH-capable TLS library (its docs name BoringSSL,
+    wolfSSL and ECH-enabled OpenSSL builds); Fedora's isn't. The browsers have it built in: Firefox 160 and Chrome 156
+    are installed here. To see ECH yourself, open <code>https://crypto.cloudflare.com/cdn-cgi/trace</code> in Firefox with DoH on, and look for
+    <code>sni=encrypted</code> (vs <code>sni=plaintext</code>); in Wireshark, filter <code>tls.ech.config_id</code> and look at the outer SNI. That was
+    <b>not</b> captured for this page.</p>
+
+  <h3 id="tool-https-rr">🛠 Tool tour 4 · <code>dig HTTPS</code> + one real DoH query in HTTP/2</h3>
+  <p><b>(a) Where ECH keys live.</b> One real lookup of an HTTPS record:</p>
+  <div class="term">
+    <pre class="cmd">dig HTTPS crypto.cloudflare.com +noall +answer</pre>
+    <pre class="out">crypto.cloudflare.com.	300	IN	HTTPS	1 . alpn="h2" ipv4hint=104.18.6.137,104.18.7.137 <mark>ech=AEX+DQBBZwAgACCobxZeW7sEaFYhd4ovJ+sfq7xbDFOQFsMRbGY8KgK2BgAEAAEAAQASY2xvdWRmbGFyZS1lY2guY29tAAA=</mark> ipv6hint=2606:4700::6812:689,2606:4700::6812:789</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>HTTPS</code></td><td>ask for the HTTPS record (type 65) instead of A</td></tr>
+    <tr><td><code>1 .</code></td><td>priority 1 (a "service" record, 0 would be an alias), target <code>.</code> = "this same name"</td></tr>
+    <tr><td><code>alpn="h2"</code> · <code>ipv4hint</code> · <code>ipv6hint</code></td><td>speaks HTTP/2; addresses you may use straight away</td></tr>
+    <tr><td><code>ech=…</code></td><td>the ECHConfigList, base64: the key the browser seals the inner hello with</td></tr>
+  </table>
+  <p><b>Note:</b> this lookup went over <b>plain</b> DNS (systemd-resolved → <code>1.0.0.1</code>, UDP 53), so the path saw it, and could have stripped
+    the <code>ech=</code>. That's the RFC 9848 advice in practice: fetch HTTPS records over encrypted DNS. Decode it with the lab:</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/10_encrypted_dns.py ech-config AEX+DQBBZwAgACCobxZeW7sEaFYhd4ovJ+sfq7xbDFOQFsMRbGY8KgK2BgAEAAEAAQASY2xvdWRmbGFyZS1lY2guY29tAAA=</pre>
+    <pre class="out">ECHConfig #0
+  version             0xfe0d  (RFC 9849 ECH)
+  config_id           103  (the outer ClientHello names the key by this number)
+  kem_id              0x0020  DHKEM(X25519, HKDF-SHA256)
+  public_key          32 bytes  a86f165e5bbb04685621778a2f27eb1fabbc5b0c539016c3116c663c2a02b606
+  cipher_suites       HKDF-SHA256 + AES-128-GCM
+  maximum_name_length 0  (0 = not known: the client pads the inner name by its own rule)
+  public_name         <mark class="leak">cloudflare-ech.com</mark>  &lt;- the ONLY name the censor sees in the outer SNI
+  extensions          0 bytes</pre>
+  </div>
+  <p><b>(b) One real DoH query, decrypted.</b> First, the friendly URL, as a phone would use it:</p>
+  <div class="term">
+    <pre class="cmd">dig +short cloudflare-dns.com A</pre>
+    <pre class="out"><mark class="leak">10.10.34.36</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">pasta --config-net --pcap doh-real.pcap -- env SSLKEYLOGFILE=doh-real.keys curl -sS --http2 \
+  -H 'content-type: application/dns-message' -H 'accept: application/dns-message' --data-binary @q-example.bin \
+  -o ans-example.bin -w 'http_version=%{http_version} status=%{http_code} remote=%{remote_ip} bytes=%{size_download}\n' \
+  https://cloudflare-dns.com/dns-query</pre>
+    <pre class="out">curl: (7) Failed to connect to cloudflare-dns.com port 443 after 111 ms: Could not connect to server
+http_version=0 status=000 remote= bytes=0</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">tshark -r doh-real.pcap -n -Y tcp</pre>
+    <pre class="out">    7   0.050688 192.168.1.153 → <mark class="leak">10.10.34.36</mark>  TCP 74 33984 → 443 [SYN] Seq=0 Win=65480 Len=0 MSS=65480 SACK_PERM TSval=763400694 TSecr=0 WS=1024
+    8   0.115601  10.10.34.36 → 192.168.1.153 TCP 60 443 → 33984 [RST, ACK] Seq=1 Ack=1 Win=14600 Len=0</pre>
+  </div>
+  <p class="muted">(Trimmed: the IPv6 twin of these two lines, to <code>2001:4188:2:600:10:10:34:36</code>, also reset.)</p>
+  <p>The DoH server's <b>own name</b> was poisoned over plain DNS with the same bogon you met in L24 and L42: a bootstrap block, as OONI reported
+    in 2022. Now the same request to the resolver's <b>IP</b> (no DNS needed, and no SNI is sent for an IP URL):</p>
+  <div class="term">
+    <pre class="cmd">pasta --config-net --pcap doh-real2.pcap -- env SSLKEYLOGFILE=doh-real2.keys curl -sS --max-time 8 --http2 \
+  -H 'content-type: application/dns-message' -H 'accept: application/dns-message' --data-binary @q-example.bin \
+  -o ans-example.bin -w 'http_version=%{http_version} status=%{http_code} remote=%{remote_ip} bytes=%{size_download}\n' \
+  https://1.1.1.1/dns-query</pre>
+    <pre class="out">http_version=2 status=200 remote=1.1.1.1 bytes=61</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>pasta --config-net --pcap FILE --</code></td><td>run the command in a private namespace with internet and record every packet it sends (no sudo, L02/L24)</td></tr>
+    <tr><td><code>env SSLKEYLOGFILE=FILE</code></td><td>curl writes its TLS session secrets there, so Wireshark/tshark can decrypt <b>your own</b> capture</td></tr>
+    <tr><td><code>--http2</code></td><td>ask for HTTP/2 (ALPN <code>h2</code>)</td></tr>
+    <tr><td><code>-H 'content-type: application/dns-message'</code></td><td>the RFC 8484 media type: "the body is a raw DNS message"</td></tr>
+    <tr><td><code>--data-binary @q-example.bin</code></td><td>POST this file unchanged: a 29-byte DNS question for <code>example.com</code> (ID 0) built with <code>packet_tools.dns.build_query</code></td></tr>
+    <tr><td><code>-w '…'</code></td><td>print the HTTP version, status, the IP connected to and the bytes received</td></tr>
+  </table>
+  <p>What the censor saw, and what the keys reveal:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r doh-real2.pcap -n -Y 'tls.handshake.type==1' -T fields -e ip.dst -e tls.handshake.extensions_server_name -e tls.handshake.extensions_alpn_str</pre>
+    <pre class="out">1.1.1.1		h2,http/1.1</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">tshark -r doh-real2.pcap -n -o tls.keylog_file:doh-real2.keys -Y http2 -T fields -e frame.number -e frame.len -e _ws.col.Info</pre>
+    <pre class="out">17	598	SETTINGS[0], WINDOW_UPDATE[0]
+18	257	<mark>Standard query 0x0000 A example.com</mark>
+20	85	SETTINGS[0]
+21	85	SETTINGS[0]
+23	215	[TCP ZeroWindow] , HEADERS[1]: 200 OK
+24	146	[TCP ZeroWindow] , <mark>Standard query response 0x0000 A example.com A 172.66.147.243 A 104.20.23.154</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-Y 'tls.handshake.type==1'</code></td><td>only ClientHellos; the empty middle column = <b>no SNI</b> (we used an IP URL)</td></tr>
+    <tr><td><code>-o tls.keylog_file:FILE</code></td><td>decrypt with the secrets curl saved</td></tr>
+    <tr><td><code>-Y http2</code> · <code>-T fields -e …</code></td><td>only HTTP/2 frames; print frame number, size on the wire, summary</td></tr>
+  </table>
+  <p>Frame 18 holds the client's whole first flight (preface, SETTINGS, WINDOW_UPDATE, HEADERS and DATA on stream 1): those are the 181 bytes
+    in the hex view in ①. The headers, as tshark decodes them (<code>-O http2 -V</code>, trimmed to the header and DATA lines):</p>
+  <div class="term">
+    <pre class="out">    Stream: HEADERS, Stream ID: 1, Length 70, POST /dns-query
+        Header: :method: POST
+        Header: :scheme: https
+        Header: :authority: 1.1.1.1
+        Header: :path: /dns-query
+        Header: user-agent: curl/8.15.0
+        Header: content-type: application/dns-message
+        Header: accept: application/dns-message
+        Header: content-length: 29
+    Stream: DATA, Stream ID: 1, Length 29
+        Flags: 0x01, End Stream
+    Stream: HEADERS, Stream ID: 1, Length 130, 200 OK
+        Header: :status: 200 OK
+        Header: server: cloudflare
+        Header: content-type: application/dns-message
+        Header: content-length: 61
+        Header: cf-ray: a5b99aa1ca7d9763-FRA
+        Header: alt-svc: h3=":443"; ma=86400
+    Stream: DATA, Stream ID: 1, Length 61
+        Flags: 0x01, End Stream</pre>
+  </div>
+  <p>Two details worth noticing: <code>alt-svc: h3=":443"</code> invites the client to switch to DoH over HTTP/3 (QUIC, UDP 443) next time, and the
+    <code>[TCP ZeroWindow]</code> notes are an artefact of <code>pasta</code>'s user-space TCP, not of DoH.</p>
+
+  <h3 id="build">🏗 Build scenario · DNS injection vs DoT and DoH, and what the censor still sees</h3>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 230" role="img" aria-label="Four namespaces. client 10.42.0.10 connects to censor lan0 10.42.0.1. Censor wan0 198.51.100.1 connects to server with the L42 sites and the plain resolver 198.51.100.53. Censor wan1 203.0.113.1 connects to the new resolver namespace 203.0.113.53, dns.lab.test, running DoT on TCP 853 via socat and DoH on TCP 443 via the Python lab, both forwarding to 198.51.100.53 port 53.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <rect x="10" y="70" width="160" height="90" rx="10" fill="#141b22" stroke="#58a6ff"/>
+        <text x="90" y="94" text-anchor="middle" font-weight="700">💻 client</text>
+        <text x="90" y="114" text-anchor="middle" font-family="monospace" font-size="11">10.42.0.10</text>
+        <text x="90" y="132" text-anchor="middle" font-size="11" fill="#9aa7b4">dig, curl</text>
+        <rect x="250" y="60" width="170" height="110" rx="10" fill="#1e1416" stroke="#f85149" stroke-width="2"/>
+        <text x="335" y="84" text-anchor="middle" font-weight="700">🛂 censor (L42)</text>
+        <text x="335" y="104" text-anchor="middle" font-family="monospace" font-size="11">lan0 10.42.0.1</text>
+        <text x="335" y="122" text-anchor="middle" font-size="11" fill="#9aa7b4">nft dns injector,</text>
+        <text x="335" y="138" text-anchor="middle" font-size="11" fill="#9aa7b4">sni filter, tcpdump</text>
+        <rect x="510" y="12" width="240" height="90" rx="10" fill="#141b22" stroke="#3fb950"/>
+        <text x="630" y="34" text-anchor="middle" font-weight="700">🌍 server (L42)</text>
+        <text x="630" y="54" text-anchor="middle" font-family="monospace" font-size="11">198.51.100.10/.20/.21 sites</text>
+        <text x="630" y="72" text-anchor="middle" font-family="monospace" font-size="11">198.51.100.53 plain DNS :53</text>
+        <rect x="510" y="128" width="240" height="96" rx="10" fill="#141b22" stroke="#f0883e" stroke-width="2"/>
+        <text x="630" y="150" text-anchor="middle" font-weight="700">📖 resolver (new)</text>
+        <text x="630" y="170" text-anchor="middle" font-family="monospace" font-size="11">203.0.113.53 dns.lab.test</text>
+        <text x="630" y="188" text-anchor="middle" font-family="monospace" font-size="11">:853 DoT (socat)</text>
+        <text x="630" y="206" text-anchor="middle" font-family="monospace" font-size="11">:443 DoH (10_encrypted_dns.py)</text>
+        <path d="M170 115 L250 115" stroke="#9aa7b4" stroke-width="2"/>
+        <path d="M420 95 L510 60" stroke="#9aa7b4" stroke-width="2"/>
+        <path d="M420 140 L510 170" stroke="#9aa7b4" stroke-width="2"/>
+        <text x="430" y="70" font-family="monospace" font-size="10" fill="#9aa7b4">wan0 +40 ms</text>
+        <text x="430" y="172" font-family="monospace" font-size="10" fill="#9aa7b4">wan1 +40 ms</text>
+        <path d="M630 128 L630 102" stroke="#f0883e" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <text x="636" y="119" font-size="10" fill="#f0883e">asks :53</text>
+      </g>
+    </svg>
+    </div>
+    <p class="swipe-hint">↔ swipe the figure sideways</p>
+    <figcaption>The L42 bench plus one namespace. The encrypted resolver only changes the <b>transport</b>: it asks the same plain resolver behind it.</figcaption>
+  </figure>
+  <ol>
+    <li><b>Build:</b> <code>export BENCH_STATE_DIR=$XDG_RUNTIME_DIR/l49; labs/bench/encrypted-dns.sh up</code> (Tool tour 1). <code>censor.sh</code> is used
+      unchanged; the new script only adds the <code>resolver</code> namespace, a <code>wan1</code> cable on the censor, a certificate from the lab CA and the two servers.</li>
+    <li><b>Injector on, three questions:</b> <code>C=labs/bench/censor.sh; $C only dns</code>, then plain <code>dig</code>, <code>dig +tls</code> and
+      <code>curl --doh-url</code> as in Tool tours 1–2.</li>
+    <li><b>Record what the censor sees</b> on its client-side cable while you repeat the three:
+      <code>$C exec censor tcpdump -i lan0 -n -s 0 -U -Z root -w censor-view.pcap &amp;</code> (save <code>TP=$!</code>, stop it with <code>kill $TP</code>).</li>
+    <li><b>Read the capture</b> (below), then with the keys: <code>SSLKEYLOGFILE</code> works for curl inside the lab too.</li>
+    <li><b>Add SNI filtering</b> on top: <code>$C on sni</code>, and repeat the DoH fetch.</li>
+    <li><b>Block the encrypted resolver</b> with your own nft table on the censor (port 853, then the DoH endpoint).</li>
+    <li><b>Tear down:</b> <code>labs/bench/encrypted-dns.sh down</code>; check <code>sha256sum /etc/resolv.conf</code> is unchanged.</li>
+  </ol>
+
+  <p><b>Step 3–4 result</b>, the whole capture on the censor's <code>lan0</code> (one plain query, one DoT query, one DoH fetch of the blocked site):</p>
+  <div class="term">
+    <pre class="cmd">tshark -r censor-view.pcap -n -T fields -e frame.number -e ip.src -e ip.dst -e _ws.col.Protocol -e frame.len -e _ws.col.Info</pre>
+    <pre class="out">  1 10.42.0.10    198.51.100.53 DNS        99 Standard query 0xf161 A <mark class="leak">blocked.lab.test</mark> OPT
+  2 198.51.100.53 10.42.0.10    DNS       103 Standard query response 0xf161 A blocked.lab.test A <mark class="leak">10.10.34.36</mark> OPT
+  3 10.42.0.10    203.0.113.53  TCP        74 34583 → <mark>853</mark> [SYN]
+  6 10.42.0.10    203.0.113.53  TLSv1.2  1613 Client Hello
+  8 203.0.113.53  10.42.0.10    TLSv1.3   165 Hello Retry Request, Change Cipher Spec
+ 10 10.42.0.10    203.0.113.53  TLSv1.3   432 Change Cipher Spec, Client Hello
+ 12 203.0.113.53  10.42.0.10    TLSv1.3   940 Server Hello, Application Data, Application Data, Application Data, Application Data
+ 13 10.42.0.10    203.0.113.53  TLSv1.3   140 Application Data
+ 14 203.0.113.53  10.42.0.10    TLSv1.3   321 Application Data
+ 21 10.42.0.10    203.0.113.53  TCP        74 58212 → 443 [SYN]
+ 26 10.42.0.10    203.0.113.53  TLSv1.2  1642 Client Hello (<mark class="leak">SNI=dns.lab.test</mark>)
+ 28 203.0.113.53  10.42.0.10    TLSv1.3  2014 Server Hello, Change Cipher Spec, Application Data, …
+ 31 10.42.0.10    203.0.113.53  TLSv1.3   242 Application Data
+ 32 203.0.113.53  10.42.0.10    TLSv1.3   337 Application Data
+ 45 10.42.0.10    <mark class="leak">198.51.100.20</mark> TCP        74 38880 → 443 [SYN]
+ 48 10.42.0.10    198.51.100.20 TLSv1.2  1646 Client Hello (<mark class="leak">SNI=blocked.lab.test</mark>)
+ 50 198.51.100.20 10.42.0.10    TLSv1.3  2033 Server Hello, Change Cipher Spec, Application Data, …</pre>
+  </div>
+  <p class="muted">(Trimmed from 66 frames: pure ACKs, FINs, the TCP options of SYNs, IPv6 router solicitations, and repeated Application Data records.)</p>
+  <div class="term">
+    <pre class="cmd">tshark -r censor-view.pcap -n -Y 'tls.handshake.type==1' -T fields -e frame.number -e tcp.dstport -e tls.handshake.extensions_server_name -e tls.handshake.extensions_alpn_str</pre>
+    <pre class="out">6	853		dot
+10	853		dot
+26	443	dns.lab.test	h2,http/1.1
+48	443	blocked.lab.test	h2,http/1.1</pre>
+  </div>
+  <p>With the keys curl wrote (<code>$C client env SSLKEYLOGFILE=doh-lab.keys curl … --doh-url …</code>, a second capture), Wireshark opens the DoH
+    exchange; without them it's only "Application Data":</p>
+  <div class="term">
+    <pre class="cmd">tshark -r doh-lab.pcap -n -o tls.keylog_file:doh-lab.keys -Y 'http || dns'</pre>
+    <pre class="out">    9   0.163508   10.42.0.10 → 203.0.113.53 DoH 242 Standard query 0x0000 A blocked.lab.test
+   14   0.444403 203.0.113.53 → 10.42.0.10   DoH 343 Standard query response 0x0000 A blocked.lab.test A 198.51.100.20
+   16   0.444895   10.42.0.10 → 203.0.113.53 DoH 242 Standard query 0x0000 AAAA blocked.lab.test
+   20   0.807300 203.0.113.53 → 10.42.0.10   DoH 122 Standard query response 0x0000 Refused AAAA blocked.lab.test</pre>
+  </div>
+
+  <p><b>Step 5 result</b>, DoH plus the L42 SNI filter:</p>
+  <div class="term">
+    <pre class="cmd">$C on sni
+$C client curl -v -sS --max-time 5 --cacert /run/censor-lab/ca.pem --doh-url https://dns.lab.test/dns-query \
+   --resolve dns.lab.test:443:203.0.113.53 https://blocked.lab.test/</pre>
+    <pre class="out">[censor] sni: ON
+* Added dns.lab.test:443:203.0.113.53 to DNS cache
+* DoH: Bad RCODE type AAAA for blocked.lab.test
+* Host blocked.lab.test:443 was resolved.
+* IPv6: (none)
+* IPv4: <mark>198.51.100.20</mark>
+*   Trying 198.51.100.20:443...
+* ALPN: curl offers h2,http/1.1
+* TLSv1.3 (OUT), TLS handshake, Client hello (1):
+* Connection timed out after 5000 milliseconds
+curl: (28) <mark class="leak">Connection timed out after 5000 milliseconds</mark></pre>
+  </div>
+  <p class="muted">(Trimmed: <code>{ }</code> TLS trace lines and the CA path lines of <code>curl -v</code>.)</p>
+  <p>DoH found the right address, then the ClientHello with <code>SNI=blocked.lab.test</code> was dropped. <b>DoH doesn't hide the SNI.</b> Only ECH
+    would, and only if the site published an ECH key.</p>
+
+  <p><b>Step 6 result</b>, the censor blocks the encrypted resolver (your own table, next to the L42 ones):</p>
+  <div class="term">
+    <pre class="cmd">$C off sni
+$C exec censor nft add table inet l49_block
+$C exec censor nft add chain inet l49_block forward '{ type filter hook forward priority filter; policy accept; }'
+$C exec censor nft add rule inet l49_block forward tcp dport 853 counter drop comment '"DoT port block"'
+$C client dig +tls +tls-ca=/run/censor-lab/ca.pem +tls-hostname=dns.lab.test +time=3 +tries=1 @203.0.113.53 blocked.lab.test +short
+$C client curl -sS --max-time 5 --cacert /run/censor-lab/ca.pem --doh-url https://dns.lab.test/dns-query --resolve dns.lab.test:443:203.0.113.53 https://blocked.lab.test/</pre>
+    <pre class="out">;; Connection to 203.0.113.53#853(203.0.113.53) for blocked.lab.test failed: <mark class="leak">timed out</mark>.
+;; no servers could be reached
+<mark>hello from blocked.lab.test (198.51.100.20)</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">$C exec censor nft add rule inet l49_block forward ip daddr 203.0.113.53 tcp dport 443 counter drop comment '"DoH endpoint block (IP + port)"'
+$C client curl -sS --max-time 5 --cacert /run/censor-lab/ca.pem --doh-url https://dns.lab.test/dns-query --resolve dns.lab.test:443:203.0.113.53 https://blocked.lab.test/
+$C exec censor nft list table inet l49_block</pre>
+    <pre class="out">curl: (28) <mark class="leak">Resolving timed out after 5002 milliseconds</mark>
+table inet l49_block {
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		tcp dport 853 counter packets 3 bytes 180 drop comment "DoT port block"
+		ip daddr 203.0.113.53 tcp dport 443 counter packets 11 bytes 612 drop comment "DoH endpoint block (IP + port)"
+	}
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>censor.sh exec censor nft …</code></td><td>run <code>nft</code> inside the censor namespace (censor.sh itself is not changed)</td></tr>
+    <tr><td><code>add table inet l49_block</code> + <code>add chain … hook forward</code></td><td>a new table with a chain that sees every forwarded packet (L33/L42)</td></tr>
+    <tr><td><code>tcp dport 853 counter drop</code></td><td>drop anything to port 853: all of DoT, whoever the resolver is</td></tr>
+    <tr><td><code>ip daddr 203.0.113.53 tcp dport 443 … drop</code></td><td>drop HTTPS to <b>this one resolver</b>: port 443 can't be banned outright, so the censor needs a list of resolver IPs (or their SNIs)</td></tr>
+  </table>
+  <p>One rule killed DoT everywhere. DoH survived it, and needed an <b>endpoint</b> rule naming the resolver. That's the trade-off a real censor faces:
+    DoH to a resolver that shares IPs with a huge CDN is costly to block by IP, so censors turn to its name (DNS poisoning at bootstrap, SNI) instead.
+    Note also that curl did <b>not</b> fall back to plain DNS: with <code>--doh-url</code> it fails closed. Browsers in their default ("automatic")
+    mode fall back to the system resolver when DoH fails, so a blocked DoH silently becomes plain, injectable DNS again.</p>
+  <p><b>Step 7:</b></p>
+  <div class="term">
+    <pre class="cmd">labs/bench/encrypted-dns.sh down; sha256sum /etc/resolv.conf /etc/hosts</pre>
+    <pre class="out">[encrypted-dns] stopping dot (pid 1144961)
+[encrypted-dns] stopping doh (pid 1144966)
+[censor] stopping server pid 1144517 (server-https)
+…
+[censor] stopping holder pid 1144217; the kernel frees every namespace, bridge and cable
+[censor] bench is down
+5fe122d5b1e1b0de5bc630d813ad06897d0bc9930ee10828162c3fb7788ea9ab  /etc/resolv.conf
+84c21aea14c621764aa1eb5a83936171a378be1a5d967cf648fcff62a5f82a12  /etc/hosts</pre>
+  </div>
+  <p class="muted">(Trimmed: the other four <code>stopping server</code> lines. Here <code>BENCH_STATE_DIR</code> pointed at a scratch folder. Both sums are identical to the ones taken before <code>up</code>.)</p>
+
+  <h4>Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Plain <code>dig @198.51.100.53 blocked.lab.test</code> with <code>dns</code> on → <code>10.10.34.36</code> in 0 ms</label></li>
+    <li><label><input type="checkbox"> <code>dig +tls … @203.0.113.53</code> → <code>198.51.100.20</code>, <code>(TLS)</code>, ~400 ms</label></li>
+    <li><label><input type="checkbox"> <code>curl --doh-url …</code> → <code>hello from blocked.lab.test (198.51.100.20)</code></label></li>
+    <li><label><input type="checkbox"> Censor capture, filter <code>tcp.port == 853</code>: DoT is recognisable by port alone; ALPN <code>dot</code>, no SNI (dig sent none)</label></li>
+    <li><label><input type="checkbox"> Filter <code>tls.handshake.extensions_server_name</code>: <code>dns.lab.test</code> (the DoH server) and <code>blocked.lab.test</code> (the site) both in clear</label></li>
+    <li><label><input type="checkbox"> Sizes: DoH query records 242 bytes, answers 337/343 bytes; DoT 140/147 → 321 bytes. Similar sizes every time: a size pattern, not content</label></li>
+    <li><label><input type="checkbox"> With <code>-o tls.keylog_file:…</code>: <code>DoH 242 Standard query 0x0000 A blocked.lab.test</code> (ID 0, as RFC 8484 suggests)</label></li>
+    <li><label><input type="checkbox"> <code>dns</code> + <code>sni</code> on: DoH resolves, the site's ClientHello times out</label></li>
+    <li><label><input type="checkbox"> <code>tcp dport 853 drop</code>: DoT times out, DoH still works; endpoint rule: DoH "Resolving timed out"</label></li>
+    <li><label><input type="checkbox"> <code>/etc/resolv.conf</code> hash unchanged after <code>down</code></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>dig +https</code>: "ALPN for HTTP/2 failed"</strong>
+      The server doesn't offer <code>h2</code>. Our lab DoH server is HTTP/1.1 only (standard library); BIND's client needs HTTP/2. Use
+      <code>curl --doh-url</code> in the lab, or install <code>dnsdist</code>/<code>unbound</code> for an HTTP/2 DoH server.</div>
+    <div class="card"><strong><code>dig +tcp @198.51.100.53 blocked.lab.test</code> gets the TRUE answer</strong>
+      Lab limitation: the L42 injector only matches <b>UDP</b> 53. A real injector may well handle TCP 53 too (not tested here). Don't conclude that
+      "DNS over TCP bypasses censorship"; it bypasses <i>this</i> rule.</div>
+    <div class="card"><strong>"Hello Retry Request" in the DoT handshake</strong>
+      dig offered key shares for X25519MLKEM768 and X25519 (frame 6: groups 4588, 29); socat's OpenSSL server context preferred P-256 (23), so
+      it asked again. One extra round trip (80 ms here). Harmless, and itself a small fingerprint.</div>
+    <div class="card"><strong><code>DoH: Bad RCODE type AAAA</code> in <code>curl -v</code></strong>
+      curl asks for A and AAAA. The lab resolver (dnsmasq with only A records and <code>no-resolv</code>) answers AAAA with REFUSED. curl uses the A answer.</div>
+    <div class="card"><strong>"hostname mismatch" or a certificate error from dig/curl</strong>
+      Strict mode is working: the certificate doesn't match <code>+tls-hostname</code> / the URL's name, or you forgot <code>+tls-ca</code> / <code>--cacert</code>.
+      The lab cert covers <code>dns.lab.test</code> and IP <code>203.0.113.53</code>.</div>
+    <div class="card"><strong>No SNI in a DoT or DoH ClientHello</strong>
+      You connected by IP (<code>@203.0.113.53</code>, <code>https://1.1.1.1/…</code>). Clients don't send an IP as SNI. The censor still sees the IP.</div>
+    <div class="card"><strong>A DoH name answers <code>10.10.34.36</code> on your real line</strong>
+      Bootstrap poisoning, measured here for <code>cloudflare-dns.com</code>. The DoH URL's name is looked up with plain DNS first. Use an IP-based
+      URL, or a resolver whose name isn't on the list, and expect lists to change.</div>
+    <div class="card"><strong>Your browser shows DNS packets on port 53 although "Secure DNS" is on</strong>
+      Automatic mode fell back (DoH failed or the resolver doesn't support it), or the OS (systemd-resolved) is resolving for another app. Firefox's
+      strict mode is "Max Protection"; Chrome's is choosing a provider explicitly.</div>
+    <div class="card"><strong><code>[TCP ZeroWindow]</code> in a pasta capture</strong>
+      An artefact of pasta's user-space TCP stack splicing your namespace to the host, not a problem with the server.</div>
+    <div class="card"><strong><code>curl: option --ech: the installed libcurl version does not support this</code></strong>
+      Fedora's curl is built against OpenSSL 3.5, which has no ECH. Use Firefox/Chrome for ECH, or a curl built with an ECH-capable TLS library.</div>
+  </div>
+
+  <h3 id="python-lab">🧪 Optional: the exact bytes (<code>labs/10_encrypted_dns.py</code>)</h3>
+  <p>The lab is the DoH server the bench uses, plus two small tools. Read its <code>answer_doh_request()</code>: the whole of DoH, without sockets, in 25 lines.</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/10_encrypted_dns.py doh-url blocked.lab.test</pre>
+    <pre class="out">DNS query (34 bytes): 00 00 01 00 00 01 00 00 00 00 00 00 07 62 6c 6f 63 6b 65 64 03 6c 61 62 04 74 65 73 74 00 00 01 00 01
+GET https://dns.lab.test/dns-query?dns=AAABAAABAAAAAAAAB2Jsb2NrZWQDbGFiBHRlc3QAAAEAAQ
+Accept: application/dns-message</pre>
+  </div>
+  <p>That is an RFC 8484 GET: the 34 DNS bytes (ID <code>00 00</code>) as base64url without <code>=</code> padding. The censor never sees this URL either:
+    it's inside TLS. Tests: <code>python3 -m unittest discover -s labs/tests</code> (<code>test_encrypted_dns.py</code>: base64url, RFC 8484's own example,
+    GET/POST/415/404/502 handling, and the real Cloudflare ECH config).</p>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: encrypted DNS &amp; ECH</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>What closes which leak</h3>
+        <ul>
+          <li>Leak 1 (DNS question): <b>DoT</b> TCP 853 (RFC 7858) · <b>DoH</b> 443 (RFC 8484) · <b>DoQ</b> UDP 853 (RFC 9250)</li>
+          <li>Leak 4 (SNI): <b>ECH</b> (RFC 9849), key in DNS <b>HTTPS</b> record <code>ech=</code> (RFC 9460 + 9848), HPKE (RFC 9180)</li>
+          <li>Still open: IP, port/protocol (853!), fingerprint, shape, and the resolver sees all queries</li>
+          <li>ECH needs server support + keys; fetch them over encrypted DNS</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Wire facts</h3>
+        <ul>
+          <li>DoT = DNS-over-TCP (2-byte length) inside TLS, ALPN <code>dot</code></li>
+          <li>DoH = POST <code>/dns-query</code>, <code>content-type: application/dns-message</code>; GET <code>?dns=</code>base64url; ID 0; HTTP/2 stream per query</li>
+          <li>DoQ = one QUIC stream per query, ALPN <code>doq</code>, 2-byte length, ID 0</li>
+          <li>ECH = outer hello (SNI = <code>public_name</code>) + ext 0xfe0d {config_id, enc, payload = sealed inner hello}; accept = last 8 bytes of ServerHello.random</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>dig +tls +tls-ca=CA +tls-hostname=N @IP name</code> (strict DoT)</li>
+          <li><code>dig +https @1.1.1.1 name</code> (HTTP/2 only) · <code>kdig +quic</code> (DoQ)</li>
+          <li><code>curl --doh-url URL --resolve host:443:IP …</code></li>
+          <li><code>dig HTTPS name</code> → <code>ech=</code> → <code>labs/10_encrypted_dns.py ech-config</code></li>
+          <li><code>SSLKEYLOGFILE=keys curl …</code> + <code>tshark -o tls.keylog_file:keys</code></li>
+          <li>bench: <code>encrypted-dns.sh up|status|down</code> + <code>censor.sh only dns|on sni|client|exec</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Wireshark filters · censor moves</h3>
+        <ul>
+          <li><code>tcp.port == 853</code> · <code>tls.handshake.extensions_alpn_str == "dot"</code></li>
+          <li><code>tls.handshake.extensions_server_name</code> · <code>doh</code> · <code>http2</code> (with keys)</li>
+          <li><code>tls.ech.config_id</code> / <code>tls.handshake.extension.type == 0xfe0d</code> (ECH)</li>
+          <li>Censors: drop 853 · block resolver IP/SNI · poison the DoH name (Iran 2022, reported; seen here) · block ESNI/ECH extension (China 2020, Russia 2024, reported)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc7858">RFC 7858</a> · <a href="https://www.rfc-editor.org/rfc/rfc8484">RFC 8484</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9250">RFC 9250</a> · <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9848">RFC 9848</a> · <a href="https://www.rfc-editor.org/rfc/rfc9460">RFC 9460</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9180">RFC 9180</a> · <a href="https://ooni.org/post/2022-doh-dot-paper-dnsprivacy21/">OONI: Measuring DoT/DoH blocking</a> ·
+    <a href="https://geneva.cs.umd.edu/posts/china-censors-esni/esni/">China blocks ESNI (2020)</a> ·
+    <code>man dig</code> (<code>+tls</code>, <code>+https</code>), <code>man curl</code> (<code>--doh-url</code>, <code>--ech</code>), <code>man resolved.conf</code> (<code>DNSOverTLS=</code>).
+    Next: <b>L50</b> (CDNs &amp; domain fronting) builds on ECH's "hide among many sites behind one provider".
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="09-quic-and-udp.html"><small>← previous</small>L48 · QUIC &amp; UDP</a>
+    <a class="next" href="08-tiny-tunnel.html"><small>next →</small>L51 · Tiny tunnel</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+PacketLab.markCurrentNav();
+
+/* ── ① 1 · The leak table: each mode sets a state (leak / part / safe) and a note per row ── */
+const LEAK_MODES = {
+  plain: {
+    summary: "all six rows, exactly as in L24.",
+    rows: {
+      1: ["leak", "UDP 53 in clear: the censor reads the name and can forge the answer."],
+      2: ["leak", "The site's IP is in every packet."],
+      3: ["leak", "TCP 443 / UDP 443: \"this is web traffic\"."],
+      4: ["leak", "SNI = the real hostname, in clear, in the first packet."],
+      5: ["leak", "The ClientHello's shape names your software."],
+      6: ["leak", "Sizes, timing and direction."],
+    } },
+  dns: {
+    summary: "that you talk to a resolver (its IP, and its name in the SNI for DoH), not what you ask. The SNI still names the site.",
+    rows: {
+      1: ["safe", "Inside TLS (DoT/DoH) or QUIC (DoQ): unreadable and unforgeable on the path. The resolver still sees it."],
+      2: ["leak", "Unchanged, and the resolver's IP is now visible too."],
+      3: ["part", "DoT/DoQ use port 853: a dead giveaway. DoH on 443 looks like any HTTPS."],
+      4: ["leak", "Unchanged: the ClientHello to the site still says its name."],
+      5: ["leak", "Unchanged."],
+      6: ["leak", "Unchanged; DoH messages have recognisable sizes."],
+    } },
+  ech: {
+    summary: "the real name anyway, in the plain DNS lookups (A, AAAA and the HTTPS record that carries the ECH key). The SNI shows only the public_name.",
+    rows: {
+      1: ["leak", "Still plain DNS: the A and HTTPS lookups name the site, and the censor can strip ech= from the answer."],
+      2: ["leak", "Unchanged (often a big CDN's IP)."],
+      3: ["leak", "Unchanged."],
+      4: ["safe", "Outer SNI = public_name (e.g. cloudflare-ech.com); the real name is sealed with HPKE. Needs server support."],
+      5: ["part", "The outer hello is still a fingerprint, and the ECH extension (0xfe0d) itself is visible."],
+      6: ["leak", "Unchanged."],
+    } },
+  both: {
+    summary: "the IP, the port, that ECH and a resolver are used, the fingerprint and the shape. Not the names.",
+    rows: {
+      1: ["safe", "Encrypted to the resolver (which still sees it)."],
+      2: ["leak", "Unchanged: the strongest remaining signal. Block by IP is what's left."],
+      3: ["part", "Prefer DoH on 443 over 853."],
+      4: ["safe", "Real name sealed; key fetched privately."],
+      5: ["part", "Outer hello fingerprint + visible ECH extension."],
+      6: ["leak", "Unchanged."],
+    } },
+};
+
+const leakTable = document.getElementById("leaks");
+const leakSummary = document.getElementById("leak-summary");
+const leakButtons = document.querySelectorAll(".leak-controls button");
+const STATE_LABEL = { leak: "🔴 leaks", part: "🟠 partly", safe: "🟢 hidden" };
+
+function showLeakMode(mode) {
+  const config = LEAK_MODES[mode];
+  leakButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.mode === mode)));
+  leakTable.querySelectorAll("tr.row").forEach((row) => {
+    const [state, note] = config.rows[row.dataset.row];
+    const turnedGreen = state === "safe" && !row.classList.contains("safe");
+    row.classList.remove("leak", "part", "safe", "flash");
+    row.classList.add(state);
+    if (turnedGreen) { void row.offsetWidth; row.classList.add("flash"); }
+    row.querySelector(".state").textContent = STATE_LABEL[state];
+    row.querySelector(".note").textContent = note;
+  });
+  leakSummary.textContent = config.summary;
+}
+leakButtons.forEach((button) => button.addEventListener("click", () => showLeakMode(button.dataset.mode)));
+showLeakMode("plain");
+
+/* ── ① 2 · Four ways to ask: plain, DoT, DoH, DoQ, then three what-ifs (story scene) ── */
+const IP = ["IP", "l3"];
+const LAB_DIG = { kind: "measured", text: "dig in the L42 bench, 16 Nov 2026" };
+const ASK_LINE = { kind: "measured", text: "dig + curl + tshark, a home line in Iran, 16 Nov 2026" };
+PacketLab.createScene(document.getElementById("ask-scene"), {
+  title: "Your stub resolver, the censor on the path, a plain resolver, an encrypted resolver (DoT/DoH) and, on a real home line in Iran, Cloudflare's DoH service",
+  nodes: [
+    { id: "you", kind: "laptop", label: "You (stub)", sub: "10.42.0.10", x: 60, y: 300, compact: { x: 40, y: 330 } },
+    { id: "censor", kind: "censor", label: "Censor", sub: "inline: L42 / your ISP", x: 250, y: 300, compact: { x: 170, y: 330 } },
+    { id: "plain", kind: "resolver", label: "Plain resolver", sub: "198.51.100.53 :53", x: 470, y: 150, compact: { x: 330, y: 170 } },
+    { id: "enc", kind: "resolver", glyph: "🔒", label: "Encrypted resolver", sub: "203.0.113.53 · dns.lab.test", x: 500, y: 300, compact: { x: 350, y: 330 } },
+    { id: "cf", kind: "server", label: "Cloudflare DoH", sub: "1.1.1.1 · cloudflare-dns.com", x: 470, y: 460, compact: { x: 330, y: 500 }, ghostUntil: 5 },
+  ],
+  links: [["you", "censor"], ["censor", "plain"], ["censor", "enc"], ["censor", "cf"]],
+  metrics: [
+    { id: "name", label: "Censor sees: name" },
+    { id: "port", label: "port" },
+    { id: "sni", label: "SNI" },
+    { id: "sizes", label: "sizes" },
+    { id: "answer", label: "You get" },
+    { id: "time", label: "Time" },
+  ],
+  steps: [
+    { title: "Plain DNS: UDP 53, readable and forgeable", short: "Plain DNS", highlight: ["censor"], badge: LAB_DIG,
+      camera: { fit: ["you", "censor", "plain", "enc"] },
+      text: "<p>The question <code>A? blocked.lab.test</code> travels as plain bytes. The injector matches the name and answers first with <code>10.10.34.36</code>. The real answer arrives later and is ignored.</p><p><code>dig @198.51.100.53</code> printed <code>Query time: 0 msec</code>: faster than the 80 ms path could ever answer.</p>",
+      censor: "the full question, and it can reply before the real resolver.",
+      notes: { censor: "blocked.lab.test → answer first!" },
+      packets: [
+        { from: "you", to: "plain", layers: [IP, ["UDP 53", "l4"], ["A? blocked.lab.test", "l7"]] },
+        { wait: 200 },
+        { from: "censor", to: "you", fate: "forged", layers: [IP, ["UDP 53", "l4"], ["A 10.10.34.36", "censor"]] },
+      ],
+      metrics: { name: { value: "<code>blocked.lab.test</code>", tone: "censor" }, port: "UDP 53", sni: "–", sizes: "readable",
+                 answer: { value: "<code>10.10.34.36</code>", tone: "censor", note: "forged" }, time: { value: "0 ms", tone: "censor", note: "dig Query time" } },
+      keyIdea: "Plain DNS has no envelope: whoever is on the path can read the question <b>and</b> race the answer.",
+      changed: [["+", "the injector's forged answer <code>10.10.34.36</code>, in 0 ms"]] },
+    { title: "DoT: TCP 853, TLS, then DNS inside", short: "DoT", highlight: ["enc"], badge: LAB_DIG,
+      text: "<p>A TCP handshake and a TLS handshake (ALPN <code>dot</code>) to port 853, then the same DNS message with a 2-byte length in front, sealed in a TLS record. The injector has nothing to match.</p><p><code>dig +tls</code> got the true <code>198.51.100.20</code> in <b>400 ms</b> (TCP + TLS + a HelloRetryRequest round + the query over an 80 ms path).</p>",
+      censor: "TCP to <code>203.0.113.53:853</code>: \"DoT\". A ClientHello (maybe with the resolver's name), then encrypted records of ~140 and ~320 bytes.",
+      packets: [
+        { from: "you", to: "enc", type: "handshake", layers: [IP, ["TCP :853 SYN", "l4"]] },
+        { from: "you", to: "enc", type: "handshake", layers: [IP, ["TCP :853", "l4"], ["ClientHello ALPN dot", "l7"]] },
+        { from: "you", to: "enc", type: "encrypted", layers: [IP, ["TCP :853", "l4"], ["🔒 len + A? ……", "secret"]] },
+        { from: "enc", to: "you", type: "encrypted", layers: [IP, ["TCP :853", "l4"], ["🔒 len + A 198.51.100.20", "secret"]] },
+      ],
+      metrics: { name: { value: "hidden", note: "inside TLS" }, port: { value: "TCP 853", note: "says “DoT”" }, sni: "resolver's, maybe",
+                 sizes: "140 / 147 → 321 B", answer: { value: "198.51.100.20", note: "the true answer ✓" }, time: { value: "400 ms", note: "dig +tls" } },
+      keyIdea: "Same DNS bytes, new envelope: the name is sealed, but port 853 announces <b>what</b> you are doing.",
+      changed: [["~", "name: readable → <b>hidden</b>"], ["~", "answer: forged → the true <code>198.51.100.20</code>"], ["~", "time: 0 → 400 ms (handshakes)"]] },
+    { title: "DoH: HTTPS on 443, one HTTP/2 stream per question", short: "DoH", highlight: ["enc"],
+      badge: { kind: "measured", text: "curl --doh-url + capture, L42 bench, 16 Nov 2026" },
+      text: "<p>A normal HTTPS connection (ALPN <code>h2</code>) to the resolver, then <code>POST /dns-query</code> with the DNS message as the body. To the path it's web traffic.</p><p><code>curl --doh-url</code> got the real address and the page: <i>hello from blocked.lab.test (198.51.100.20)</i>.</p>",
+      censor: "TCP to <code>203.0.113.53:443</code>, <code>SNI=dns.lab.test</code> (the resolver's name, not the site's), records of ~242 and ~337 bytes.",
+      packets: [
+        { from: "you", to: "enc", type: "handshake", layers: [IP, ["TCP :443", "l4"], ["ClientHello SNI=dns.lab.test", "l7"]] },
+        { from: "you", to: "enc", type: "encrypted", layers: [IP, ["TCP :443", "l4"], ["🔒 HEADERS POST /dns-query", "secret"], ["🔒 DATA A?", "secret"]] },
+        { from: "enc", to: "you", type: "encrypted", layers: [IP, ["TCP :443", "l4"], ["🔒 HEADERS 200", "secret"], ["🔒 DATA A …", "secret"]] },
+      ],
+      metrics: { name: "hidden", port: { value: "TCP 443", note: "like every web page" }, sni: "<code>dns.lab.test</code>",
+                 sizes: "242 / 337 B", answer: { value: "198.51.100.20", note: "the true answer ✓" }, time: { value: "–", note: "not timed" } },
+      keyIdea: "DoH hides in the crowd of port 443; what still names it is the <b>resolver's</b> IP and SNI.",
+      changed: [["~", "port: 853 → <b>443</b> (looks like the web)"], ["+", "SNI: the resolver's name <code>dns.lab.test</code>"]] },
+    { title: "DoQ: QUIC on UDP 853", short: "DoQ", highlight: ["enc"],
+      badge: { kind: "illustrative", text: "not run: the bench has no DoQ server" },
+      text: "<p>A QUIC connection (ALPN <code>doq</code>) to UDP 853. Each question gets its own QUIC stream, so one lost packet delays only its own question.</p>",
+      censor: "QUIC packets to UDP <code>853</code>: easy to recognise and block. The QUIC Initial carries an SNI it can decrypt (L48).",
+      packets: [
+        { from: "you", to: "enc", type: "handshake", layers: [IP, ["UDP :853", "l4"], ["QUIC Initial ALPN doq", "l7"]] },
+        { from: "you", to: "enc", type: "encrypted", layers: [IP, ["UDP :853", "l4"], ["🔒 STREAM 0: len + A?", "secret"]] },
+        { from: "enc", to: "you", type: "encrypted", layers: [IP, ["UDP :853", "l4"], ["🔒 STREAM 0: len + A …", "secret"]] },
+      ],
+      metrics: { name: "hidden", port: { value: "UDP 853", note: "says “DoQ”" }, sni: "in the QUIC Initial", sizes: "–", answer: "–", time: "–" },
+      keyIdea: "Four envelopes, one DNS message. Each closes leak #1; none hides the IP, the port's meaning or the sizes.",
+      changed: [["~", "transport: TCP → <b>QUIC</b> (UDP 853)"]] },
+    { kind: "case", title: "Case · the censor drops port 853", short: "Case: 853", reset: true, highlight: ["censor"],
+      badge: { kind: "measured", text: "nft counters, L42 bench, 16 Nov 2026" },
+      camera: { fit: ["you", "censor", "enc"] },
+      text: "<p>One <code>nft</code> rule in the censor: <code>tcp dport 853 counter drop</code>. <code>dig +tls</code> now <i>timed out</i>; the counter showed <b>3 packets, 180 bytes</b> dropped. DoH on 443 still worked; killing it needed a second rule naming this resolver's IP (11 packets, 612 bytes dropped).</p>",
+      censor: "only the port. It never needed to read the question.",
+      notes: { censor: "tcp dport 853 → drop" },
+      packets: [
+        { from: "you", to: "enc", type: "handshake", fate: "drop", layers: [IP, ["TCP :853 SYN", "l4"]] },
+        { wait: 200 },
+        { from: "you", to: "enc", type: "handshake", layers: [IP, ["TCP :443", "l4"], ["ClientHello SNI=dns.lab.test", "l7"]] },
+      ],
+      metrics: { name: "hidden", port: { value: "TCP 853 ✗", tone: "censor", note: "3 pkts / 180 B dropped" }, sni: "–", sizes: "–",
+                 answer: { value: "DoT: timed out", tone: "censor" }, time: { value: "dig: timeout", tone: "censor" } },
+      keyLabel: "🔍 What to notice",
+      keyIdea: "Encryption hides <i>content</i>, not <i>metadata</i>: a port that only DoT uses is enough to block all of DoT.",
+      changed: [["+", "one nft rule: <code>tcp dport 853 drop</code>"], ["-", "DoT: no answer at all"], ["~", "DoH on 443: unaffected until an IP rule is added"]] },
+    { kind: "case", title: "Case · your real line: DoH by name, cloudflare-dns.com poisoned", short: "Case: by name", reset: true, highlight: ["censor"],
+      badge: ASK_LINE, camera: { fit: ["you", "censor", "plain", "cf"] },
+      text: "<p>A phone with the friendly DoH URL first looks up <code>cloudflare-dns.com</code> with <b>plain</b> DNS (the bootstrap). On a home line in Iran that answered <code>10.10.34.36</code>, the same bogon as L24/L42.</p><p>curl then tried TCP 443 to the bogon and got a <b>RST</b>: <i>Failed to connect … after 111 ms</i>. The DoH request was never sent.</p>",
+      censor: "the DoH server's <b>own name</b> in plain DNS, at bootstrap.",
+      notes: { censor: "cloudflare-dns.com → bogon" },
+      packets: [
+        { from: "you", to: "plain", layers: [IP, ["UDP 53", "l4"], ["A? cloudflare-dns.com", "l7"]] },
+        { wait: 200 },
+        { from: "censor", to: "you", fate: "forged", layers: [IP, ["UDP 53", "l4"], ["A 10.10.34.36", "censor"]] },
+        { from: "you", to: "censor", type: "handshake", layers: [IP, ["SYN → 10.10.34.36:443", "l4"]] },
+        { from: "censor", to: "you", fate: "forged", layers: [IP, ["RST, ACK", "censor"]] },
+      ],
+      metrics: { name: { value: "<code>cloudflare-dns.com</code>", tone: "censor", note: "bootstrap, plain DNS" }, port: "UDP 53, then 443",
+                 sni: "never sent", sizes: "–", answer: { value: "<code>10.10.34.36</code>", tone: "censor", note: "bogon" },
+                 time: { value: "RST, 111 ms", tone: "censor", note: "curl exit 7" } },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "Encrypted DNS still has to <b>find</b> its resolver. If that first lookup is plain, the censor blocks it there.",
+      changed: [["+", "Cloudflare's DoH service, on a real home line in Iran"], ["-", "bootstrap answer: <code>10.10.34.36</code> (bogon)"], ["-", "DoH never starts: RST after 111 ms"]] },
+    { kind: "case", title: "Case · your real line: DoH by IP, https://1.1.1.1/dns-query", short: "Case: by IP", reset: true, highlight: ["cf"],
+      badge: ASK_LINE, camera: { fit: ["you", "censor", "cf"] },
+      text: "<p>Same query, but the URL is the resolver's <b>IP</b>: no bootstrap lookup, and no SNI is sent for an IP URL. That day it worked: <code>http_version=2 status=200 remote=1.1.1.1 bytes=61</code>.</p><p>On the wire: TLS records of 257, 215 and 146 bytes to <code>1.1.1.1:443</code> (section 4 opens them).</p>",
+      censor: "that you talk to <code>1.1.1.1:443</code>, a well-known resolver, and roughly how big the messages are. Not the question.",
+      packets: [
+        { from: "you", to: "cf", type: "handshake", layers: [IP, ["TCP :443", "l4"], ["ClientHello (no SNI) ALPN h2", "l7"]] },
+        { from: "you", to: "cf", type: "encrypted", layers: [IP, ["TCP :443", "l4"], ["🔒 POST /dns-query", "secret"]] },
+        { from: "cf", to: "you", type: "encrypted", layers: [IP, ["TCP :443", "l4"], ["🔒 200 · 61 B answer", "secret"]] },
+      ],
+      metrics: { name: "hidden", port: "TCP 443", sni: { value: "none", note: "IP URL" }, sizes: "257 / 215 / 146 B",
+                 answer: { value: "HTTP/2 200 ✓", note: "61-byte DNS answer" }, time: "–" },
+      keyLabel: "🔍 What to notice",
+      keyIdea: "The <b>bootstrap name</b> was blocked, the IP wasn't, that day. Reports change daily: measure, don't assume.",
+      changed: [["~", "URL: <code>cloudflare-dns.com</code> → <code>1.1.1.1</code>"], ["-", "no bootstrap lookup, no SNI"], ["+", "HTTP/2 200, a real answer"]] },
+    { kind: "recap", title: "Recap: what the censor still sees", short: "Recap", reset: true, highlight: ["censor"],
+      badge: { kind: "measured", text: "bench + a home line in Iran, 16 Nov 2026" },
+      text: "<p>Every encrypted transport closed leak #1: the injector that fooled plain <code>dig</code> in 0 ms could not touch DoT or DoH. What stayed visible is <b>metadata</b>: the resolver's IP, the port (853 says DoT/DoQ), the resolver's SNI, the record sizes, and the plain bootstrap lookup.</p>",
+      metrics: { name: "hidden (if bootstrap is safe)", port: "853 = DoT/DoQ · 443 = DoH", sni: "the resolver's", sizes: "a repeating pattern",
+                 answer: "true, when it gets through", time: "+ handshakes" },
+      keyIdea: "Encrypted DNS hides <b>what</b> you asked, not <b>that</b> you asked, nor <b>whom</b>.",
+      changed: [["+", "closed: the DNS question (leak #1)"], ["-", "still open: IP, port, resolver SNI, sizes, bootstrap"], ["-", "the site's own SNI: next, ECH (section 5)"]] },
+  ],
+});
+
+/* ── ① 4 · A DoH request inside an HTTP/2 stream (real frames from the 1.1.1.1 capture) ── */
+const TLS = ["🔒 TLS record", "secret"];
+const H2_MEASURED = { kind: "measured", text: "curl + tshark with SSLKEYLOGFILE, 16 Nov 2026" };
+PacketLab.createScene(document.getElementById("h2-scene"), {
+  title: "curl, the censor on the path, and Cloudflare's DoH server at 1.1.1.1 port 443",
+  nodes: [
+    { id: "client", kind: "laptop", label: "curl", sub: "your machine", x: 60, y: 300, compact: { x: 50, y: 360 } },
+    { id: "censor", kind: "censor", label: "Censor", sub: "sees TLS records only", x: 290, y: 200, compact: { x: 200, y: 230 } },
+    { id: "resolver", kind: "resolver", label: "1.1.1.1:443", sub: "Cloudflare DoH", x: 520, y: 300, compact: { x: 350, y: 360 } },
+  ],
+  links: [["client", "censor"], ["censor", "resolver"]],
+  metrics: [
+    { id: "stream", label: "Stream" },
+    { id: "frames", label: "Frames inside" },
+    { id: "wire", label: "Censor sees" },
+  ],
+  steps: [
+    { title: "Connection preface + SETTINGS", short: "Preface", badge: H2_MEASURED,
+      text: "<p>Right after the TLS handshake the client sends the fixed 24-byte preface <code>PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n</code>, a SETTINGS frame (max 100 streams, 64 KiB windows, no push) and a WINDOW_UPDATE. Stream 0 = the connection itself.</p>",
+      censor: "an encrypted record. Nothing HTTP/2-specific is visible.",
+      packets: [{ from: "client", to: "resolver", type: "encrypted", layers: [IP, ["TCP 443", "l4"], TLS, ["preface + SETTINGS[0]", "l3"]] }],
+      metrics: { stream: "0 (connection)", frames: "preface · SETTINGS · WINDOW_UPDATE", wire: "TLS record" },
+      keyIdea: "HTTP/2 starts with housekeeping on stream 0 before any request." },
+    { title: "HEADERS on stream 1: POST /dns-query", short: "HEADERS", badge: H2_MEASURED,
+      text: "<p>A 70-byte HEADERS frame, HPACK-compressed: <code>:method POST</code>, <code>:scheme https</code>, <code>:authority 1.1.1.1</code>, <code>:path /dns-query</code>, <code>content-type: application/dns-message</code>, <code>accept: application/dns-message</code>, <code>content-length: 29</code>. Flag END_HEADERS.</p>",
+      censor: "still one encrypted record (all of steps 1–3 left in one 257-byte packet).",
+      packets: [{ from: "client", to: "resolver", type: "encrypted", layers: [IP, ["TCP 443", "l4"], TLS, ["HEADERS s1: POST /dns-query", "l7"]] }],
+      metrics: { stream: "1", frames: "HEADERS (70 B)" },
+      changed: [["+", "stream 1 opens"]] },
+    { title: "DATA on stream 1: the DNS question", short: "DATA ?", badge: H2_MEASURED,
+      text: "<p>A 29-byte DATA frame with flag END_STREAM. Its payload is a normal DNS message: ID <code>0x0000</code>, RD flag, one question <code>example.com A IN</code>. Exactly the bytes you built in L22.</p>",
+      censor: "the DNS name is three layers deep: TLS → HTTP/2 DATA → DNS.",
+      packets: [{ from: "client", to: "resolver", type: "encrypted", layers: [IP, ["TCP 443", "l4"], TLS, ["DATA s1", "l4"], ["DNS A? example.com", "censor"]] }],
+      metrics: { frames: "DATA (29 B) = the DNS question", wire: { value: "257 B record", note: "steps 1–3 together" } },
+      keyIdea: "DoH isn't a new DNS format: the same DNS bytes ride as an HTTP body." },
+    { title: "Response HEADERS on stream 1: 200", short: "200", badge: H2_MEASURED,
+      text: "<p><code>:status 200</code>, <code>content-type: application/dns-message</code>, <code>content-length: 61</code>, <code>server: cloudflare</code>, and <code>alt-svc: h3=\":443\"</code> (\"try HTTP/3 next time\").</p>",
+      censor: "a 215-byte record from 1.1.1.1.",
+      packets: [{ from: "resolver", to: "client", type: "response", layers: [IP, ["TCP 443", "l4"], TLS, ["HEADERS s1: 200", "l7"]] }],
+      metrics: { frames: "HEADERS 200 (130 B)", wire: "215 B record" } },
+    { title: "DATA on stream 1: the DNS answer (stream closes)", short: "DATA A",
+      badge: { kind: "measured", text: "stream 1 measured; streams 3 and 5 illustrative" },
+      text: "<p>61 bytes, END_STREAM: <code>example.com A 172.66.147.243, A 104.20.23.154</code>. Stream 1 is finished; the next lookup would use stream 3 on the same connection, possibly at the same time (<b>multiplexing</b>).</p>",
+      censor: "a 146-byte record. Query/answer sizes like these repeat for every lookup: a shape, not content.",
+      packets: [
+        { from: "resolver", to: "client", type: "response", layers: [IP, ["TCP 443", "l4"], TLS, ["DATA s1", "l4"], ["DNS A 172.66.147.243 …", "censor"]] },
+        { from: "client", to: "resolver", type: "encrypted", parallel: true, layers: [IP, TLS, ["s3: A? next.example", "l7"]] },
+        { wait: 250 },
+        { from: "client", to: "resolver", type: "encrypted", parallel: true, layers: [IP, TLS, ["s5: AAAA? next.example", "l7"]] },
+      ],
+      metrics: { stream: "1 closes · 3, 5 next", frames: "DATA (61 B) = the answer", wire: "146 B record" },
+      keyIdea: "One TLS connection, many streams: dozens of lookups share one handshake.",
+      changed: [["-", "stream 1 closed"], ["+", "streams 3 and 5 could run at the same time"]] },
+  ],
+});
+
+/* Real bytes: the client's first flight to 1.1.1.1 after TLS decryption (tshark -x, frame 18). */
+const H2_HEX = "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a0000120400000000000003000000640004000100000002000000000000040800000000003e7f0001000046010400000001838741850ae15c2b870488624a90b76b4b67af7a8825b650c3cb85b5c15f901d75d0620d263d4c495216a4a840e62f53901d75d0620d263d4c495216a4a840e62f0f0d02323900001d000100000001000001000001000000000000076578616d706c6503636f6d0000010001";
+const h2Fields = [
+  { name: "connection preface", start: 0, end: 24, cls: "secret", meaning: "The fixed 24 bytes PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n: \"I speak HTTP/2\". Sent once per connection." },
+  { name: "SETTINGS frame header", start: 24, end: 33, cls: "l4", meaning: "length 0x000012 (18) · type 0x04 SETTINGS · flags 0 · stream 0 (the connection)." },
+  { name: "SETTINGS payload", start: 33, end: 51, cls: "l3", meaning: "Three 6-byte settings: MAX_CONCURRENT_STREAMS=100, INITIAL_WINDOW_SIZE=65536, ENABLE_PUSH=0." },
+  { name: "WINDOW_UPDATE frame header", start: 51, end: 60, cls: "l4", meaning: "length 4 · type 0x08 WINDOW_UPDATE · stream 0." },
+  { name: "window increment", start: 60, end: 64, cls: "l3", meaning: "0x3e7f0001 = 1048510465: let the server send up to ~1 GB before waiting." },
+  { name: "HEADERS frame header", start: 64, end: 73, cls: "l4", meaning: "length 0x46 (70) · type 0x01 HEADERS · flags 0x04 END_HEADERS · stream 1: our DNS request opens stream 1." },
+  { name: "HPACK header block", start: 73, end: 143, cls: "l7", meaning: "70 bytes of compressed headers: :method POST (index 3, one byte 0x83), :scheme https (0x87), :authority 1.1.1.1, :path /dns-query, user-agent, content-type and accept application/dns-message, content-length 29. Strings are Huffman-coded." },
+  { name: "DATA frame header", start: 143, end: 152, cls: "l4", meaning: "length 0x1d (29) · type 0x00 DATA · flags 0x01 END_STREAM · stream 1: the request body, and the last frame of the request." },
+  { name: "DNS header", start: 152, end: 164, cls: "censor", meaning: "ID 0x0000 (RFC 8484: SHOULD be 0, so HTTP caches can share), flags 0x0100 (recursion desired), 1 question, 0 answers." },
+  { name: "DNS QNAME", start: 164, end: 177, cls: "censor", big: true, meaning: "07 example 03 com 00: the name, exactly as in plain DNS, but here three layers inside TLS." },
+  { name: "QTYPE + QCLASS", start: 177, end: 181, cls: "censor", meaning: "0x0001 A · 0x0001 IN." },
+];
+const h2View = PacketLab.createHexView(document.getElementById("h2-hex"), document.getElementById("h2-info"), h2Fields, H2_HEX);
+h2View.select(h2Fields.findIndex((field) => field.name === "DNS QNAME"));
+
+/* Real bytes: crypto.cloudflare.com's ECHConfigList (dig HTTPS, 2026-11-16). */
+const ECH_HEX = "0045fe0d00416700200020a86f165e5bbb04685621778a2f27eb1fabbc5b0c539016c3116c663c2a02b6060004000100010012636c6f7564666c6172652d6563682e636f6d0000";
+const echFields = [
+  { name: "ECHConfigList length", start: 0, end: 2, cls: "l2", meaning: "0x0045 = 69 bytes of ECHConfig entries follow (here: one)." },
+  { name: "version", start: 2, end: 4, cls: "l3", meaning: "0xfe0d = RFC 9849 ECH (also the extension's codepoint). Clients skip versions they don't know." },
+  { name: "length", start: 4, end: 6, cls: "l2", meaning: "0x0041 = 65 bytes of contents." },
+  { name: "config_id", start: 6, end: 7, cls: "l3", meaning: "0x67 = 103. The outer ClientHello repeats this number so the server knows which private key to use." },
+  { name: "kem_id", start: 7, end: 9, cls: "l3", meaning: "0x0020 = DHKEM(X25519, HKDF-SHA256): the HPKE key-encapsulation method." },
+  { name: "public_key length", start: 9, end: 11, cls: "l2", meaning: "0x0020 = 32 bytes." },
+  { name: "public_key", start: 11, end: 43, cls: "secret", big: true, meaning: "The server's X25519 public key. The client does Diffie-Hellman with it using a fresh one-time key (sent as enc)." },
+  { name: "cipher_suites length", start: 43, end: 45, cls: "l2", meaning: "4 bytes: one suite." },
+  { name: "cipher suite", start: 45, end: 49, cls: "l4", meaning: "KDF 0x0001 HKDF-SHA256 + AEAD 0x0001 AES-128-GCM: how the inner hello is sealed." },
+  { name: "maximum_name_length", start: 49, end: 50, cls: "l3", meaning: "0 = not known; the client pads the inner hello by its own rule so the real name's length doesn't leak." },
+  { name: "public_name length", start: 50, end: 51, cls: "l2", meaning: "0x12 = 18 bytes." },
+  { name: "public_name", start: 51, end: 69, cls: "censor", big: true, meaning: "\"cloudflare-ech.com\": what the OUTER SNI will say. Shared by every ECH site at this provider." },
+  { name: "extensions", start: 69, end: 71, cls: "l2", meaning: "0x0000: no extensions." },
+];
+const echView = PacketLab.createHexView(document.getElementById("ech-hex"), document.getElementById("ech-info"), echFields, ECH_HEX);
+echView.select(echFields.findIndex((field) => field.name === "public_name"));
+
+/* ── ③ Check it ── */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What does DoH (RFC 8484) actually put on the wire?",
+    options: [
+      { text: "A new encrypted DNS packet format on UDP 443.",
+        explain: "No new format: the DNS message is unchanged. DoH over HTTP/3 does use UDP 443, but as QUIC carrying HTTP, not a new DNS packet." },
+      { text: "Ordinary DNS messages as the body of HTTPS requests (POST, or base64url in a GET's <code>?dns=</code>), media type <code>application/dns-message</code>.", correct: true,
+        explain: "Right. Over HTTP/2 each query is one stream: a HEADERS frame and a DATA frame holding the DNS bytes, all inside TLS." },
+      { text: "A JSON API where the name is sent in the URL in clear.",
+        explain: "Some resolvers also offer a JSON API, but that's not RFC 8484; and even then the URL is inside TLS, not in clear." },
+      { text: "DNS over TCP 853 with HTTP headers added.",
+        explain: "TCP 853 is DoT, which has no HTTP at all: just the 2-byte length + DNS message inside TLS." },
+    ] },
+  { tag: "why",
+    prompt: "Why did the IETF create DoH in 2018 when DoT already existed since 2016?",
+    options: [
+      { text: "DoT was insecure and had to be replaced.",
+        explain: "DoT uses the same TLS as DoH; neither is weaker cryptographically. DoT is still standard (Android Private DNS)." },
+      { text: "To let browsers and web apps do DNS over the HTTPS stack they already have, on port 443 where it can't be singled out by port.", correct: true,
+        explain: "Right. A dedicated port (853) is easy to block with one rule, as you did in ④. DoH also reuses HTTP caching, HTTP/2 multiplexing and connection reuse." },
+      { text: "Because DoT couldn't carry AAAA records.",
+        explain: "DoT carries any DNS message, any record type." },
+      { text: "To hide the IP address of the websites you visit.",
+        explain: "No DNS transport can hide that: after resolving, you still connect to the site's IP." },
+    ] },
+  { tag: "how",
+    prompt: "In ECH, how can the client encrypt the ClientHello before any TLS key exists?",
+    options: [
+      { text: "It reuses the session key from the previous visit.",
+        explain: "That's session resumption (PSK). ECH works on a first visit too, because the key comes from DNS." },
+      { text: "It encrypts the inner hello with HPKE to a public key the server published in its HTTPS DNS record; the outer hello carries <code>config_id</code>, <code>enc</code> and the sealed <code>payload</code>.", correct: true,
+        explain: "Right. HPKE = one-time key pair + Diffie-Hellman with the server's public key + HKDF + AEAD. Only the holder of the private key can open the payload." },
+      { text: "It sends the SNI in a second packet after the handshake.",
+        explain: "The server needs the name to pick the certificate during the handshake; sending it later doesn't work in TLS 1.3." },
+      { text: "It splits the SNI across two TCP segments so DPI can't read it.",
+        explain: "That's a desync trick (L47), not ECH. It hides nothing from a censor that reassembles TCP." },
+    ] },
+  { tag: "how",
+    prompt: "How does a DoT receiver know where one DNS message ends inside the TLS stream?",
+    options: [
+      { text: "Each DNS message has a 2-byte length in front, exactly as in DNS over TCP.", correct: true,
+        explain: "Right: RFC 7858 reuses RFC 1035's TCP framing. That's why socat in front of TCP 53 makes a working DoT server." },
+      { text: "Each DNS message is one TLS record.",
+        explain: "TLS records may split or merge application data freely; framing must come from the application." },
+      { text: "The message ends with a zero byte.",
+        explain: "A zero byte ends a domain <i>name</i>, not a message. Messages contain many zero bytes." },
+      { text: "DoT uses one TCP connection per query.",
+        explain: "That would be slow; DoT is designed for many queries on one connection (and pipelining)." },
+    ] },
+  { tag: "where",
+    prompt: "Where is DoT, rather than DoH, the default way to encrypt DNS today?",
+    options: [
+      { text: "Firefox's \"DNS over HTTPS\" setting.", explain: "That's DoH, by name." },
+      { text: "Android's \"Private DNS\" setting (since Android 9), and systemd-resolved's <code>DNSOverTLS=</code>.", correct: true,
+        explain: "Right. OS-level stubs often use DoT; browsers use DoH. This machine's <code>resolvectl status</code> showed <code>-DNSOverTLS</code> (off)." },
+      { text: "Chrome's Secure DNS.", explain: "Chrome upgrades to DoH, not DoT." },
+      { text: "HTTPS records in DNS.", explain: "Those are a record type, not a transport. They are often fetched with DoH." },
+    ] },
+  { tag: "notfor",
+    prompt: "You switch on DoH. What is it NOT protecting you from?",
+    options: [
+      { text: "A forged DNS answer injected on the path.",
+        explain: "DoH does protect against that: in ④ the injector fooled plain dig but not DoH." },
+      { text: "Someone on the path reading which names you look up.",
+        explain: "DoH hides that from the path (it shows only that you talk to the resolver)." },
+      { text: "The censor seeing the site's IP and the SNI of the ClientHello you send next, and the resolver logging every query.", correct: true,
+        explain: "Right. In ④ the DoH lookup succeeded and the SNI filter still dropped <code>blocked.lab.test</code>. And the DoH server logged <code>client=10.42.0.10</code>." },
+      { text: "Eavesdropping between you and the resolver.",
+        explain: "That's exactly what TLS on the DoH connection prevents." },
+    ] },
+  { tag: "notfor",
+    prompt: "Why can't you just turn on ECH for any website you want to visit?",
+    options: [
+      { text: "ECH needs the site (or its CDN) to support it and publish its own ECH key in DNS; the client can't create that key.", correct: true,
+        explain: "Right. No published config, no ECH (at most a GREASE extension that hides nothing). Today it's mostly sites behind Cloudflare." },
+      { text: "ECH only works over QUIC.", explain: "ECH is a TLS extension; it works over TCP (TLS 1.3) and QUIC." },
+      { text: "ECH requires a VPN.", explain: "No: it's built into Chrome and Firefox, no VPN involved." },
+      { text: "ECH is only for DNS servers.", explain: "ECH protects the TLS ClientHello of any TLS service that deploys it." },
+    ] },
+  { tag: "why",
+    prompt: "Why does ECH's public_name (e.g. <code>cloudflare-ech.com</code>) help privacy?",
+    options: [
+      { text: "It's a secret name the censor can't read.", explain: "It's in the outer SNI, readable by everyone." },
+      { text: "Many different sites share the same public_name, so the outer SNI says \"one of thousands of sites at this provider\", not which one.", correct: true,
+        explain: "Right: the anonymity set. It's also why blocking it is costly, and why Russia's 2024 ECH block (reported) caught many unrelated sites." },
+      { text: "It makes the IP address disappear.", explain: "The IP is unchanged; ECH only seals the ClientHello." },
+      { text: "It's the name of the user's DNS resolver.", explain: "It's chosen by the server operator, unrelated to your resolver." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your cousin in Tehran turns on Firefox's DoH with the default provider and says sites still don't open, and that \"DoH must be broken\". In ④ on a home line in Iran, <code>cloudflare-dns.com</code> resolved to <code>10.10.34.36</code>. What's the most likely story?",
+    options: [
+      { text: "Firefox's DoH code is broken in Iran.", explain: "The code is fine; the network interferes with how it starts." },
+      { text: "The DoH server's own name is poisoned at bootstrap (and reported TLS interference), so DoH can't connect; in automatic mode Firefox falls back to plain DNS, which is injected. And even with working DoH, SNI or IP blocking would still stop many sites.", correct: true,
+        explain: "Right: measured here and reported by OONI (2022). Encrypted DNS fixes only the DNS leak, and only if you can reach the resolver." },
+      { text: "DoH needs port 853 open.", explain: "DoH uses 443. Port 853 is DoT/DoQ." },
+      { text: "The sites are down worldwide.", explain: "Always check with a control outside the censor (L42/L45) before concluding that." },
+    ] },
+  { tag: "scenario",
+    prompt: "In your lab capture the censor sees: TCP to <code>203.0.113.53:853</code>, a ClientHello with ALPN <code>dot</code>, then records of 140 and 321 bytes. With one nft rule, what can it block, and what can't it learn?",
+    options: [
+      { text: "It can't block anything without decrypting.", explain: "It doesn't need to decrypt: <code>tcp dport 853 drop</code> killed DoT in ④." },
+      { text: "It can drop all DoT by port 853 (or this resolver by IP), but it can't read which name was asked or forge the answer.", correct: true,
+        explain: "Right. The metadata (port, IP, ALPN, sizes) is enough to block; the content stays sealed. That's why DoH on 443 is harder to block." },
+      { text: "It can read the question from the 140-byte record because DNS is small.", explain: "Size hints at \"one DNS query\", not at which name." },
+      { text: "It can redirect the query to its liar dnsmasq like plain DNS.", explain: "It could redirect the TCP connection, but its server can't present a certificate for <code>dns.lab.test</code> from the lab CA: strict mode would refuse (Tool tour 1)." },
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

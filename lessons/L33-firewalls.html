@@ -1,0 +1,1726 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Firewalls, IDS &amp; hardening</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 600px; }
+      .swipe-hint { display: block; }
+    }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .tbl thead, .ct thead { display: none; }
+      .tbl tr, .ct tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td, .ct td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child, .ct td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before, .ct td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .three > *, .side > * { min-width: 0; }
+    .three .card > h3:first-child { margin-top: 0; }
+    @media (max-width: 860px) { .three { grid-template-columns: 1fr; } }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .ok-cell { color: var(--ok); font-weight: 700; } .no-cell { color: var(--censor); font-weight: 700; }
+    /* conntrack table next to the lane */
+    .ct { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 10px 12px; margin: 10px 0; }
+    .ct h4 { margin: 0 0 6px; font-size: 14px; }
+    .ct table { width: 100%; border-collapse: collapse; font: 13px var(--mono); }
+    .ct th, .ct td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top; }
+    .ct th { color: var(--text-dim); font-weight: 400; font-family: inherit; }
+    .ct tr.ct-new td { background: #2a2410; }
+    .ct .ct-empty td { color: var(--text-dim); font-style: italic; }
+    .ct-note { font-size: 13px; color: var(--text-dim); margin: 6px 0 0; }
+    /* netfilter hook walker */
+    .nfw { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .nfw svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border-radius: 8px; }
+    .nfw .hookbox rect { transition: fill .25s, stroke .25s; }
+    .nfw .hookbox.on rect { fill: #2a2410; stroke: #e3b341; stroke-width: 2.5; }
+    .nfw .hookbox.done rect { stroke: #3fb950; }
+    #nf-dot { transition: transform .55s ease-in-out; }
+    .nfw-info { min-height: 4.5em; margin: 8px 0 0; font-size: 14.5px; }
+    .nfw-info b { color: var(--warn); }
+    /* ACL evaluator */
+    .acl { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .acl textarea { width: 100%; box-sizing: border-box; min-height: 150px; font: 13.5px var(--mono); background: var(--bg-sunken);
+      color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; resize: vertical; }
+    .acl-form { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin: 10px 0; }
+    .acl-form label { display: flex; flex-direction: column; font-size: 13px; color: var(--text-dim); gap: 3px; }
+    .acl-form input, .acl-form select { font: 14px var(--mono); background: var(--bg-sunken); color: var(--text); border: 1px solid var(--line);
+      border-radius: 6px; padding: 6px; min-height: 36px; min-width: 0; }
+    .acl-result { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin-top: 8px; }
+    .acl-result td { border-bottom: 1px solid var(--line); padding: 5px 6px; vertical-align: top; overflow-wrap: anywhere; }
+    .acl-result tr.hit td { background: #13301c; } .acl-result tr.hit.deny td { background: #3a1416; }
+    .acl-result tr.skip td { color: var(--text-dim); } .acl-result tr.unreached td { opacity: .45; }
+    .acl-result tr.err td { color: var(--censor); }
+    .acl-verdict { font-weight: 700; margin: 8px 0 0; font-size: 15px; }
+    .acl-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+    .zone-matrix td, .zone-matrix th { text-align: center; }
+    .zone-matrix td:first-child, .zone-matrix th:first-child { text-align: left; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L33 · Ch 8 · Firewalls, IDS &amp; hardening · ~90 min (40 reading + 50 hands-on)</span>
+  <h1>Firewalls, IDS &amp; hardening</h1>
+  <p class="lede">A <b>firewall</b> is a checkpoint that decides, packet by packet, what may cross from one part of a network to another.
+    An <b>IDS</b> watches the traffic and raises an alarm; an <b>IPS</b> also blocks. <b>Hardening</b> means shrinking what an attacker
+    can even reach: fewer open ports, no default passwords, management kept apart. In this lesson we watch a packet walk through Linux's
+    netfilter hooks, play with an ACL that you write yourself, see why a "stateless" filter can be fooled by one changed port number,
+    and then build a real three-zone firewall (inside, DMZ, outside) with <code>nft</code>, read its counters, trace packets through it,
+    log its drops and turn it into a tiny IDS and IPS. At the end you'll see that a <b>national censor is built from the same parts</b>.
+    The question we keep asking: <b>what does this box look at, what does it remember, and what does it do when a packet matches?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> packet-filter, stateful and application / next-generation firewalls, and what each one looks at</li>
+        <li><b>read and write</b> an ACL: first match wins, the implicit deny at the end, permit/deny, inbound vs outbound</li>
+        <li><b>design</b> zones with a DMZ (screened subnet) and a traffic matrix, and say why NAT is not a firewall</li>
+        <li><b>build</b> a stateful nftables policy (default drop, <code>ct state</code>, logging) and debug it with counters, <code>nft monitor trace</code> and NFLOG</li>
+        <li><b>tell apart</b> IDS and IPS, signature and anomaly detection, and list the hardening steps for a new device</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>nft</code> 1.1.3 (nftables): tables, chains, sets, verdict maps, counters, <code>log group</code>, <code>monitor trace</code>, <code>list hooks</code></li>
+        <li><code>conntrack</code> 1.4.9: <code>-L</code>, <code>-E</code> (the state table)</li>
+        <li><code>curl</code>, <code>ncat</code>, <code>ping</code>, <code>socat</code>: test traffic; <code>tcpdump -i nflog:N</code> + <code>tshark</code>: read the firewall's log</li>
+        <li><code>firewall-cmd</code> and <code>ss</code>: your own machine's host firewall and open ports</li>
+        <li><code>bridge</code> + nft <code>bridge</code> family: Layer-2 hardening (port isolation, a DHCP-snooping-like rule)</li>
+        <li>a new rootless bench, <code>labs/bench/firewall.sh</code>: inside, DMZ, outside and a firewall, no sudo</li>
+        <li>optional: Suricata (not installed here: <code>sudo dnf install suricata</code>), 🔷 Cisco IOS ACLs (not run here)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L14-nat.html">L14 NAT &amp; PAT</a> (conntrack, nft tables and chains, "NAT is not a firewall")</li>
+        <li><a href="L20-tcp-udp.html">L20 TCP &amp; UDP</a> (flags, the handshake, ports) and <a href="L21-ports-protocols.html">L21 Ports &amp; protocols</a></li>
+        <li><a href="L32-attacks.html">L32 &quot;Attacks on the network&quot;</a>: the attacks this lesson defends against; <a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces without sudo)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">a checkpoint that looks, remembers and decides</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <ul style="margin:6px 0 0;padding-left:1.2em">
+      <li><i>Firewall basics:</i> <b>Firewall</b>: a device or program that allows or blocks traffic between networks (or into one computer) according to rules. <b>Rule</b>: "if a packet looks like X, do Y". <b>Match</b>: the "looks like X" part (addresses, ports, flags…). <b>Verdict</b> / <b>action</b>: the "do Y" part: <b>accept</b> (permit), <b>drop</b> (silently throw away), <b>reject</b> (throw away and tell the sender).</li>
+      <li><i>Rules:</i> <b>ACL</b> (Access Control List): an ordered list of permit/deny rules; the first rule that matches decides. <b>Implicit deny</b>: the invisible last rule "deny everything else". <b>Default policy</b>: Linux's name for it (<code>policy drop</code>).</li>
+      <li><i>State:</i> <b>Stateless</b> (packet filter): judges each packet alone. <b>Stateful</b>: remembers connections in a <b>state table</b> (Linux: <b>conntrack</b>, from L14) and judges a packet by the connection it belongs to. <b>NEW / ESTABLISHED / RELATED / INVALID</b>: the four conntrack states a packet can have.</li>
+      <li><i>Zones:</i> <b>Zone</b>: a group of interfaces/networks with the same trust level (inside, DMZ, outside). <b>DMZ</b> (demilitarised zone) or <b>screened subnet</b>: a zone for servers the internet must reach, kept apart from the inside.</li>
+      <li><i>Inspection &amp; detection:</i> <b>NGFW</b> (next-generation firewall): a firewall that also recognises applications and users and includes an IPS. <b>DPI</b> (deep packet inspection): looking past the headers into the payload. <b>IDS / IPS</b>: intrusion detection system (watches and alerts) / intrusion prevention system (sits in the path and blocks). <b>HIDS / NIDS</b>: host-based / network-based IDS. <b>Signature</b>: a pattern of a known attack. <b>Anomaly</b>: "not normal" behaviour (too many connections, unusual sizes). <b>False positive</b>: an alarm for innocent traffic; <b>false negative</b>: a missed attack.</li>
+      <li><i>Linux:</i> <b>Netfilter</b>: the packet-handling framework inside the Linux kernel; <b>hook</b>: one of its five checkpoints; <b>nftables</b> (<code>nft</code>): today's tool for writing its rules.</li>
+      <li><i>Hardening:</i> <b>Hardening</b>: reducing the attack surface of a device. <b>Attack surface</b>: everything an attacker can reach and try. <b>Management plane</b>: the traffic that configures a device (SSH, web GUI, SNMP), as opposed to the user traffic it forwards (data plane).</li>
+    </ul>
+  </div>
+
+  <h3 id="zones">1 · The picture: zones and a checkpoint between them</h3>
+  <p>This is the network you build in ④. One Linux box, <b>fw</b>, has three network cards, one per zone. Every packet that goes from one
+    zone to another must cross fw, so fw is the one place where the rules live. The green arrows are what our policy allows; the red ones
+    are blocked. Notice that the arrows have a <b>direction</b>: "inside may open connections to the DMZ web server" says nothing about the
+    DMZ opening connections to the inside.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 700 300" role="img" aria-label="Three zones around one firewall. Inside 10.0.1.0/24 with pc, DMZ 10.0.2.0/24 with the web server, outside 203.0.113.0/24. Allowed: inside to outside, inside to DMZ web port 80, outside to DMZ web port 80, inside to the firewall's SSH. Blocked: outside to inside, DMZ to inside, inside to DMZ admin port 22, DMZ to outside, outside to the firewall's SSH.">
+      <defs>
+        <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#3fb950"/></marker>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#f85149"/></marker>
+      </defs>
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <rect x="10" y="20" width="190" height="120" rx="10" fill="#122318" stroke="#3fb950"/>
+        <text x="105" y="40" font-weight="700">🏠 inside (trusted)</text><text x="105" y="58" font-size="11" fill="#9aa7b4">10.0.1.0/24 · fw port lan0</text>
+        <text x="105" y="92" font-size="22">💻</text><text x="105" y="114" font-size="11">pc 10.0.1.10</text><text x="105" y="129" font-size="10.5" fill="#9aa7b4">db on :3306</text>
+        <rect x="500" y="20" width="190" height="120" rx="10" fill="#2a2410" stroke="#e3b341"/>
+        <text x="595" y="40" font-weight="700">🧱 DMZ (screened subnet)</text><text x="595" y="58" font-size="11" fill="#9aa7b4">10.0.2.0/24 · fw port dmz0</text>
+        <text x="595" y="92" font-size="22">🖥</text><text x="595" y="114" font-size="11">web 10.0.2.10</text><text x="595" y="129" font-size="10.5" fill="#9aa7b4">site :80 · admin :22</text>
+        <rect x="255" y="200" width="190" height="90" rx="10" fill="#2b1214" stroke="#f85149"/>
+        <text x="350" y="220" font-weight="700">🌍 outside (untrusted)</text><text x="350" y="238" font-size="11" fill="#9aa7b4">203.0.113.0/24 · fw port wan0</text>
+        <text x="350" y="262" font-size="11">out .10 · attacker .66</text>
+        <rect x="300" y="65" width="100" height="70" rx="10" fill="#1f2630" stroke="#58a6ff" stroke-width="2"/>
+        <text x="350" y="92" font-size="20">🛡</text><text x="350" y="112" font-weight="700">fw</text><text x="350" y="127" font-size="10" fill="#9aa7b4">policy drop</text>
+        <line x1="200" y1="80" x2="298" y2="80" stroke="#3fb950" stroke-width="2.5" marker-end="url(#ag)"/>
+        <text x="250" y="72" font-size="10" fill="#3fb950">→ DMZ :80 ✔</text>
+        <line x1="402" y1="80" x2="498" y2="80" stroke="#3fb950" stroke-width="2.5" marker-end="url(#ag)"/>
+        <line x1="200" y1="115" x2="298" y2="115" stroke="#f85149" stroke-width="2" stroke-dasharray="5 4" marker-start="url(#ar)"/>
+        <text x="250" y="132" font-size="10" fill="#f85149">✖ DMZ → inside</text>
+        <line x1="402" y1="115" x2="498" y2="115" stroke="#f85149" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+        <text x="450" y="132" font-size="10" fill="#f85149">✖ inside → :22</text>
+        <line x1="330" y1="198" x2="330" y2="137" stroke="#3fb950" stroke-width="2.5" marker-end="url(#ag)"/>
+        <text x="278" y="170" font-size="10" fill="#3fb950">→ DMZ :80 ✔</text>
+        <line x1="370" y1="137" x2="370" y2="198" stroke="#f85149" stroke-width="2" stroke-dasharray="5 4" marker-start="url(#ar)"/>
+        <text x="425" y="170" font-size="10" fill="#f85149">✖ outside → inside</text>
+        <text x="105" y="165" font-size="10.5" fill="#3fb950">inside → internet ✔ (replies come back</text>
+        <text x="105" y="179" font-size="10.5" fill="#3fb950">because fw REMEMBERS the flow)</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The ④ bench. Each zone is a network namespace, fw is a namespace with three veth cables. All addresses are private
+      or documentation ranges (RFC 1918, RFC 5737).</figcaption>
+  </figure>
+
+  <p>The same rules written as a <b>traffic matrix</b> ("from" row, "to" column). Every cell was tested in ④ (<code>firewall.sh try …</code>);
+    the result is in the cell. A traffic matrix is how real teams review a firewall: if a cell isn't written down, it should be ✖.</p>
+  <table class="tbl zone-matrix">
+    <thead><tr><th>from ↓ / to →</th><th>inside (pc)</th><th>DMZ (web)</th><th>outside</th><th>fw itself</th></tr></thead>
+    <tbody>
+      <tr><td>inside</td><td data-h="to inside">(same zone)</td><td data-h="to DMZ"><span class="ok-cell">✔ :80</span> · <span class="no-cell">✖ :22 (explicit deny, logged)</span></td><td data-h="to outside"><span class="ok-cell">✔ any</span></td><td data-h="to fw"><span class="ok-cell">✔ SSH :22</span> (management)</td></tr>
+      <tr><td>DMZ</td><td data-h="to inside"><span class="no-cell">✖ (a hacked web server must not reach the inside)</span></td><td data-h="to DMZ">(same zone)</td><td data-h="to outside"><span class="no-cell">✖ (no outbound: stops data theft and malware downloads)</span></td><td data-h="to fw"><span class="no-cell">✖</span></td></tr>
+      <tr><td>outside</td><td data-h="to inside"><span class="no-cell">✖ (only replies to inside's own flows)</span></td><td data-h="to DMZ"><span class="ok-cell">✔ :80</span> · <span class="no-cell">✖ :22</span></td><td data-h="to outside">–</td><td data-h="to fw"><span class="no-cell">✖ (management never from outside)</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="generations">2 · Three kinds of firewall: what each one looks at</h3>
+  <p>All firewalls answer "allow or block?". They differ in <b>how much of the packet they read</b> and <b>how much they remember</b>.</p>
+  <div class="three">
+    <div class="card"><h3>📋 Packet filter (stateless)</h3>
+      <p>Reads only <b>headers</b> of each packet on its own: source/destination address (L3), protocol, ports and TCP flags (L4).
+        Remembers <b>nothing</b>. Fast and simple; router ACLs work like this.</p>
+      <p><b>Weakness:</b> to let replies in, you must write a rule like "allow anything <i>from</i> port 80", and an attacker can simply use
+        port 80 as their source (④ shows it getting in).</p></div>
+    <div class="card"><h3>📒 Stateful firewall</h3>
+      <p>Same header checks, plus a <b>state table</b>: every allowed connection is written down, and a later packet is judged by the
+        connection it belongs to (NEW / ESTABLISHED / RELATED / INVALID). You only write rules for who may <i>start</i> a connection;
+        replies are allowed automatically. Linux netfilter + conntrack, Cisco ASA, every home router.</p></div>
+    <div class="card"><h3>🔍 Application / next-gen (NGFW)</h3>
+      <p>Also reads the <b>payload</b> (L7): HTTP host and path, the TLS SNI, DNS names, file types. Recognises <i>applications</i>
+        ("this is Telegram", even on port 443), users and URLs, and usually includes an IPS, antivirus and a <b>content filter</b> (URL
+        categories). A <b>proxy firewall</b> (application gateway) goes further: it terminates the connection and opens its own.</p>
+      <p><b>Cost:</b> much more CPU; and it sees content only if it isn't encrypted (or if it breaks TLS open with its own certificate).</p></div>
+  </div>
+  <p><b>UTM</b> (Unified Threat Management) is the small-office version of the same idea: one box that does firewall, VPN, IPS, antivirus,
+    content filtering and spam filtering. "NGFW" and "UTM" are marketing categories more than strict definitions; what matters is
+    the question above: how deep does it read, and what does it remember?</p>
+
+  <h3 id="hooks">3 · Inside a Linux firewall: a packet walks the netfilter hooks</h3>
+  <p>The Linux kernel doesn't have "a firewall"; it has <b>five hooks</b>, fixed checkpoints on every packet's path, where code can
+    look at the packet. Conntrack hangs on them, NAT hangs on them, and your nftables chains hang on them. Which hooks a packet meets
+    depends on one thing: the <b>routing decision</b> (is this packet <i>for me</i>, or do I forward it?). Pick a packet and press play.
+    The numbers are the real priorities that <code>nft list hooks</code> printed inside our fw namespace (④ tool tour 1): lower runs first.</p>
+  <div class="nfw" id="nf-walker">
+    <div class="btn-row">
+      <button type="button" class="primary" data-path="forward">▶ Play: packet THROUGH fw (out → web)</button>
+      <button type="button" data-path="input">▶ Play: packet TO fw (pc → fw SSH)</button>
+      <button type="button" data-path="output">▶ Play: packet FROM fw (fw's reply)</button>
+    </div>
+    <svg viewBox="0 0 720 250" role="img" aria-label="Netfilter hooks. A packet arrives, passes PREROUTING, then the routing decision. Packets for the local machine go to INPUT then the local process; forwarded packets go to FORWARD then POSTROUTING and out. Packets the machine sends go through OUTPUT, routing and POSTROUTING.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <path d="M40 190 H660" stroke="#3a4350" stroke-width="2" fill="none"/>
+        <path d="M250 190 V60 H330" stroke="#3a4350" stroke-width="2" fill="none"/>
+        <path d="M470 60 H530 V190" stroke="#3a4350" stroke-width="2" fill="none"/>
+        <text x="40" y="215" font-size="11" fill="#9aa7b4">NIC in</text><text x="680" y="215" font-size="11" fill="#9aa7b4">NIC out</text>
+        <g class="hookbox" id="hb-pre"><rect x="80" y="168" width="120" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="140" y="187" font-weight="700">PREROUTING</text><text x="140" y="203" font-size="10" fill="#9aa7b4">conntrack −200 · dstnat</text></g>
+        <g class="hookbox" id="hb-route"><rect x="215" y="168" width="70" height="44" rx="22" fill="#1f2630" stroke="#3a4350"/><text x="250" y="187" font-size="11">routing</text><text x="250" y="202" font-size="10" fill="#9aa7b4">for me?</text></g>
+        <g class="hookbox" id="hb-fwd"><rect x="320" y="168" width="120" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="380" y="187" font-weight="700">FORWARD</text><text x="380" y="203" font-size="10" fill="#9aa7b4">our chain "forward" 0</text></g>
+        <g class="hookbox" id="hb-post"><rect x="480" y="168" width="130" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="545" y="187" font-weight="700">POSTROUTING</text><text x="545" y="203" font-size="10" fill="#9aa7b4">srcnat · confirm</text></g>
+        <g class="hookbox" id="hb-in"><rect x="200" y="38" width="100" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="250" y="57" font-weight="700">INPUT</text><text x="250" y="73" font-size="10" fill="#9aa7b4">chain "input" 0</text></g>
+        <g class="hookbox" id="hb-local"><rect x="330" y="38" width="140" height="44" rx="8" fill="#16202c" stroke="#58a6ff"/><text x="400" y="57" font-weight="700">local process</text><text x="400" y="73" font-size="10" fill="#9aa7b4">fw's SSH server</text></g>
+        <g class="hookbox" id="hb-out"><rect x="480" y="38" width="100" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="530" y="57" font-weight="700">OUTPUT</text><text x="530" y="73" font-size="10" fill="#9aa7b4">conntrack −200</text></g>
+        <text x="360" y="120" font-size="11" fill="#9aa7b4">a packet meets INPUT <tspan font-weight="700">or</tspan> FORWARD, never both</text>
+        <g id="nf-dot" transform="translate(40 190)"><circle r="9" fill="#f0883e" stroke="#fff" stroke-width="1.5"/></g>
+      </g>
+    </svg>
+    <p class="nfw-info" id="nf-info" aria-live="polite">Choose a packet above. Each hook lights up as the packet reaches it.</p>
+  </div>
+  <p>Three ideas to keep: (1) <b>conntrack runs before your filter chains</b> (priority −200 vs 0), so by the time your rule runs, the packet
+    already has a state; that's why <code>ct state established</code> works. (2) A <b>forwarded</b> packet never touches INPUT or OUTPUT: rules
+    in <code>input</code> protect the firewall itself, rules in <code>forward</code> protect the zones behind it. (3) nftables has no built-in
+    chains: <b>you</b> create a chain and bolt it onto a hook with <code>type filter hook forward priority filter</code>. The containers are
+    <b>table</b> (a namespace for your chains, with a family: <code>ip</code>, <code>ip6</code>, <code>inet</code> = both, <code>arp</code>,
+    <code>bridge</code>, <code>netdev</code>) → <b>chain</b> (base chain on a hook, or a regular chain you <code>jump</code> to) → <b>rule</b>
+    (matches + statements + verdict).</p>
+
+  <h3 id="acl">4 · Try it: an ACL evaluator (first match wins)</h3>
+  <p>Write rules, one per line, top to bottom, in a simplified Cisco-style syntax:
+    <code>permit|deny tcp|udp|icmp|ip SOURCE [eq PORT] DEST [eq PORT | range A B] [established]</code>, where SOURCE/DEST is
+    <code>any</code>, <code>host 10.0.2.10</code>, a prefix <code>10.0.1.0/24</code> or a Cisco wildcard <code>10.0.1.0 0.0.0.255</code>.
+    Then describe a packet. The evaluator walks the list like a router does: the <b>first</b> matching line decides, the rest are never
+    read, and if nothing matches, the <b>implicit deny</b> drops it. <code>established</code> means "TCP ACK or RST flag set", exactly like
+    Cisco's keyword: it's a <i>stateless</i> guess, not real state. Lines starting with <code>!</code> are comments.</p>
+  <div class="acl" id="acl-box">
+    <div class="acl-presets">
+      <button type="button" data-preset="zones">Our zone policy (outside → in)</button>
+      <button type="button" data-preset="order">Order matters</button>
+      <button type="button" data-preset="hole">The "established" hole</button>
+    </div>
+    <label for="acl-rules" class="muted" style="font-size:13px">ACL rules (applied INBOUND on the outside interface, wan0)</label>
+    <textarea id="acl-rules" spellcheck="false"></textarea>
+    <div class="acl-form">
+      <label>protocol <select id="acl-proto"><option>tcp</option><option>udp</option><option>icmp</option></select></label>
+      <label>source IP <input id="acl-src" value="203.0.113.66"></label>
+      <label>source port <input id="acl-sport" value="80" inputmode="numeric"></label>
+      <label>destination IP <input id="acl-dst" value="10.0.1.10"></label>
+      <label>destination port <input id="acl-dport" value="3306" inputmode="numeric"></label>
+      <label>TCP flags <select id="acl-flags"><option value="syn">SYN (new connection)</option><option value="ack">ACK (mid-connection)</option><option value="synack">SYN+ACK (a reply)</option></select></label>
+    </div>
+    <div class="btn-row"><button type="button" class="primary" id="acl-run">Evaluate this packet</button></div>
+    <table class="acl-result" id="acl-result" aria-live="polite"></table>
+    <p class="acl-verdict" id="acl-verdict"></p>
+  </div>
+  <p>Things to try: in "Order matters", move the <code>deny</code> line below the broad <code>permit</code> and watch it become dead
+    code. In "The established hole", change the flags from SYN to ACK: a stateless "established" rule lets a crafted ACK through to
+    any port. Inbound vs outbound: an ACL is attached to <b>one interface in one direction</b> (Cisco <code>ip access-group 110 in</code>);
+    "in" means "packets arriving on this interface", before routing. The same rules applied "out" on another interface would see
+    different packets.</p>
+
+  <h3 id="state">5 · Stateless vs stateful: watch the attacker with source port 80</h3>
+  <p>Same bench, two rule sets. First the old-style <b>stateless ACL</b> (<code>firewall.sh stateless</code>): "pc may talk to web servers
+    outside (<code>tcp dport 80</code>)" plus, because replies need a way back, "allow anything from outside <i>from</i> port 80
+    (<code>tcp sport 80</code>)". Then the <b>stateful</b> policy (step 4 on the timeline is the switch). Every address, port and result
+    here is from the real runs in ④; fw's state table under the scene follows the step you're on.</p>
+  <div id="state-scene"></div>
+  <div class="ct" id="ct-box" aria-live="polite">
+    <h4>📒 fw's state table (what <code>conntrack -L</code> shows now)</h4>
+    <table>
+      <thead><tr><th>#</th><th>original direction</th><th>reply direction</th><th>state</th></tr></thead>
+      <tbody id="ct-rows"></tbody>
+    </table>
+    <p class="ct-note" id="ct-note"></p>
+  </div>
+
+  <h3 id="dmz">6 · DMZ and screened subnet designs</h3>
+  <p>Servers the internet must reach (web, mail, DNS, VPN gateway) are the most likely to be hacked, because they're the most exposed.
+    So they don't live on the inside: they live in a <b>DMZ</b>, a zone that the outside may reach (only on the published ports), that the
+    inside may reach, but that <b>may not reach the inside</b>. If the web server is taken over, the attacker is stuck in a small room.
+    CompTIA calls it a <b>screened subnet</b>: a subnet "screened" by firewall rules on both sides. Two common layouts:</p>
+  <div class="side">
+    <figure class="fig"><svg viewBox="0 0 340 170" role="img" aria-label="Three-legged firewall: one firewall with inside, DMZ and outside interfaces.">
+      <g font-family="sans-serif" font-size="11.5" fill="#e6edf3" text-anchor="middle">
+        <rect x="130" y="65" width="80" height="40" rx="8" fill="#1f2630" stroke="#58a6ff" stroke-width="2"/><text x="170" y="90">🛡 fw</text>
+        <rect x="10" y="65" width="90" height="40" rx="8" fill="#122318" stroke="#3fb950"/><text x="55" y="90">inside</text>
+        <rect x="240" y="65" width="90" height="40" rx="8" fill="#2a2410" stroke="#e3b341"/><text x="285" y="90">DMZ</text>
+        <rect x="125" y="125" width="90" height="35" rx="8" fill="#2b1214" stroke="#f85149"/><text x="170" y="147">internet</text>
+        <line x1="100" y1="85" x2="130" y2="85" stroke="#9aa7b4"/><line x1="210" y1="85" x2="240" y2="85" stroke="#9aa7b4"/><line x1="170" y1="105" x2="170" y2="125" stroke="#9aa7b4"/>
+        <text x="170" y="30" font-weight="700">three-legged (our bench)</text><text x="170" y="48" font-size="10.5" fill="#9aa7b4">one box, one policy; cheap; one point of failure</text>
+      </g></svg><figcaption>One firewall, three interfaces. What we build in ④.</figcaption></figure>
+    <figure class="fig"><svg viewBox="0 0 340 170" role="img" aria-label="Back-to-back firewalls: internet, outer firewall, DMZ, inner firewall, inside.">
+      <g font-family="sans-serif" font-size="11.5" fill="#e6edf3" text-anchor="middle">
+        <rect x="5" y="80" width="62" height="36" rx="8" fill="#2b1214" stroke="#f85149"/><text x="36" y="102">internet</text>
+        <rect x="80" y="80" width="52" height="36" rx="8" fill="#1f2630" stroke="#58a6ff" stroke-width="2"/><text x="106" y="102">🛡 A</text>
+        <rect x="145" y="80" width="55" height="36" rx="8" fill="#2a2410" stroke="#e3b341"/><text x="172" y="102">DMZ</text>
+        <rect x="213" y="80" width="52" height="36" rx="8" fill="#1f2630" stroke="#58a6ff" stroke-width="2"/><text x="239" y="102">🛡 B</text>
+        <rect x="278" y="80" width="57" height="36" rx="8" fill="#122318" stroke="#3fb950"/><text x="306" y="102">inside</text>
+        <line x1="67" y1="98" x2="80" y2="98" stroke="#9aa7b4"/><line x1="132" y1="98" x2="145" y2="98" stroke="#9aa7b4"/><line x1="200" y1="98" x2="213" y2="98" stroke="#9aa7b4"/><line x1="265" y1="98" x2="278" y2="98" stroke="#9aa7b4"/>
+        <text x="170" y="30" font-weight="700">back-to-back (dual firewall)</text><text x="170" y="48" font-size="10.5" fill="#9aa7b4">attacker must beat two boxes (ideally two vendors)</text>
+        <text x="170" y="145" font-size="10.5" fill="#9aa7b4">the classic "screened subnet" between two screens</text>
+      </g></svg><figcaption>Two firewalls with the DMZ between them: more cost, more defence in depth.</figcaption></figure>
+  </div>
+  <p>Related ideas from the same family: <b>NAC</b> (Network Access Control, e.g. 802.1X with posture checks) decides whether a device may
+    join a zone at all; a <b>honeypot</b> is a deliberately exposed fake server in a watched zone: nobody legitimate ever connects to it,
+    so every connection is an alert (zero false positives by design). An <b>IoT zone</b> (cameras, smart TVs, printers) is a
+    zone of its own with no route to the inside: these devices are rarely patched.</p>
+  <div class="callout why">
+    <strong>NAT is not a firewall (from <a href="L14-nat.html">L14</a>)</strong>
+    A NAT router drops unsolicited inbound packets only because it doesn't know where to send them; that's a side effect, not a policy.
+    A port-forward opens a hole, IPv6 has no NAT at all (every device has a global address, so it needs real firewall rules), and NAT does
+    nothing about what goes <i>out</i> or between inside zones. Both use the same conntrack table, which is why they're often confused. A
+    firewall is a written <b>policy</b>; NAT is an <b>address rewrite</b>.
+  </div>
+
+  <h3 id="ids">7 · IDS vs IPS: a camera or a guard</h3>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 700 200" role="img" aria-label="IDS connected to a mirror port beside the traffic path: it gets copies and can only alert. IPS sits inline in the path: every packet passes through it and it can drop.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="175" y="22" font-weight="700">IDS: out of band (passive)</text>
+        <rect x="20" y="60" width="70" height="36" rx="8" fill="#2b1214" stroke="#f85149"/><text x="55" y="82">internet</text>
+        <rect x="140" y="60" width="70" height="36" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="175" y="82">switch</text>
+        <rect x="260" y="60" width="70" height="36" rx="8" fill="#2a2410" stroke="#e3b341"/><text x="295" y="82">server</text>
+        <line x1="90" y1="78" x2="140" y2="78" stroke="#3fb950" stroke-width="2.5"/><line x1="210" y1="78" x2="260" y2="78" stroke="#3fb950" stroke-width="2.5"/>
+        <rect x="140" y="140" width="70" height="36" rx="8" fill="#16202c" stroke="#58a6ff"/><text x="175" y="162">📹 IDS</text>
+        <line x1="175" y1="96" x2="175" y2="140" stroke="#58a6ff" stroke-dasharray="4 3"/><text x="245" y="122" font-size="10.5" fill="#58a6ff">SPAN / TAP copy</text>
+        <text x="175" y="194" font-size="10.5" fill="#9aa7b4">sees copies · alerts · can't stop the original</text>
+        <text x="525" y="22" font-weight="700">IPS: inline (active)</text>
+        <rect x="380" y="60" width="70" height="36" rx="8" fill="#2b1214" stroke="#f85149"/><text x="415" y="82">internet</text>
+        <rect x="490" y="60" width="70" height="36" rx="8" fill="#1f2630" stroke="#f0883e" stroke-width="2"/><text x="525" y="82">🛡 IPS</text>
+        <rect x="610" y="60" width="70" height="36" rx="8" fill="#2a2410" stroke="#e3b341"/><text x="645" y="82">server</text>
+        <line x1="450" y1="78" x2="490" y2="78" stroke="#3fb950" stroke-width="2.5"/><line x1="560" y1="78" x2="610" y2="78" stroke="#3fb950" stroke-width="2.5"/>
+        <text x="525" y="125" font-size="10.5" fill="#9aa7b4">every packet passes through it · can drop</text>
+        <text x="525" y="142" font-size="10.5" fill="#9aa7b4">if it dies: fail-open (traffic flows, unprotected)</text>
+        <text x="525" y="158" font-size="10.5" fill="#9aa7b4">or fail-closed (safe, but the network is down)</text>
+        <text x="525" y="180" font-size="10.5" fill="#f85149">a false positive here = real users blocked</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Where it sits decides what it can do. Our ④ nft "IDS" chain is inline but only logs (IDS mode); <code>ips-on</code> makes it drop.</figcaption>
+  </figure>
+  <table class="tbl">
+    <thead><tr><th>Detection method</th><th>How it works</th><th>Good at</th><th>Bad at</th></tr></thead>
+    <tbody>
+      <tr><td>Signature (misuse)</td><td data-h="How">compares traffic to patterns of known attacks: bytes, a URL, a sequence (Snort/Suricata rules, our <code>GET /admin</code> rule)</td><td data-h="Good at">known attacks, few false positives, easy to explain an alert</td><td data-h="Bad at">new (zero-day) attacks; trivial variations (<code>//admin</code> walked past our rule in ④)</td></tr>
+      <tr><td>Anomaly (behaviour)</td><td data-h="How">learns or is told what "normal" looks like and alerts on deviations: rates, sizes, new destinations (our "&gt;5 new connections/s" rule)</td><td data-h="Good at">scans, floods, new attacks, data exfiltration</td><td data-h="Bad at">more false positives; "normal" changes (a backup job looks like an attack)</td></tr>
+      <tr><td>Reputation / policy</td><td data-h="How">known-bad IP lists, domain categories, "no SMB to the internet" rules</td><td data-h="Good at">cheap, broad blocking</td><td data-h="Bad at">lists age; shared IPs (CDNs) cause collateral damage</td></tr>
+    </tbody>
+  </table>
+  <p><b>NIDS</b> watches a network segment (Suricata, Snort, Zeek). <b>HIDS</b> runs on one host and watches its logs, files and processes
+    (OSSEC/Wazuh, AIDE file-integrity checks, auditd), and it can see what encryption hides from a NIDS. <b>fail2ban</b> (Fedora package 1.1.0)
+    is a small host IPS: it reads logs, and after N failed SSH logins it adds a firewall rule against that address.</p>
+
+  <h3 id="host">8 · Host firewalls</h3>
+  <p>A <b>host firewall</b> runs on the computer it protects: Windows Defender Firewall, macOS's application firewall, and on Fedora
+    <b>firewalld</b> (which writes nftables rules for you). It protects the machine even on a hostile Wi-Fi where no network firewall exists,
+    and it can filter <i>per program</i>. In ④ we read the real host firewall on this Fedora machine: its default "FedoraWorkstation" zone
+    opens <b>all ports 1025–65535</b> (TCP and UDP) inbound, which is convenient for desktop apps and a real hardening finding.</p>
+
+  <h3 id="hardening">9 · Hardening: make the attack surface small</h3>
+  <p>A firewall limits who can reach a service; hardening makes sure there are as few services, defaults and weak spots as possible to reach.
+    The checklist below covers the device itself, the management plane and Layer 2. Each item names the attack it stops (L32).</p>
+  <table class="tbl">
+    <thead><tr><th>Do this</th><th>Why / which attack it stops</th><th>Linux / Cisco example</th></tr></thead>
+    <tbody>
+      <tr><td>Disable unneeded services and close unused ports</td><td data-h="Why">every listening socket is a door; unused ones aren't watched or patched</td><td data-h="Example"><code>ss -tulnp</code>, <code>systemctl disable --now SERVICE</code> · IOS <code>no ip http server</code></td></tr>
+      <tr><td>Shut unused switch ports, move them to an unused VLAN, don't use the default VLAN 1</td><td data-h="Why">someone plugging into a meeting-room socket; VLAN hopping (L09)</td><td data-h="Example">IOS <code>shutdown</code>, <code>switchport access vlan 999</code></td></tr>
+      <tr><td>Use secure protocols</td><td data-h="Why">Telnet, HTTP, FTP, SNMPv1/v2c send passwords in clear text</td><td data-h="Example">SSH not Telnet, HTTPS not HTTP, SFTP not FTP, <b>SNMPv3</b> (authPriv) not v2c community strings</td></tr>
+      <tr><td>Change default passwords; enforce a password policy</td><td data-h="Why">"admin/admin" lists are the first thing botnets (e.g. Mirai, 2016) try</td><td data-h="Example">unique long passwords, MFA where possible, lock-out after failures (fail2ban)</td></tr>
+      <tr><td>Least privilege and RBAC</td><td data-h="Why">a stolen helpdesk login shouldn't be able to rewrite the firewall</td><td data-h="Example">sudo rules, IOS <code>privilege</code> levels / AAA command authorisation</td></tr>
+      <tr><td>Patch and update firmware</td><td data-h="Why">known CVEs in VPN gateways and firewalls are among the most exploited bugs</td><td data-h="Example"><code>dnf upgrade</code>, vendor firmware, subscribe to advisories</td></tr>
+      <tr><td>Separate the management plane</td><td data-h="Why">the admin interface must never be reachable from the internet</td><td data-h="Example">our <code>input</code> chain: SSH only from <code>lan0</code> · IOS <code>access-class</code> on vty lines, an out-of-band management network</td></tr>
+      <tr><td>Control-plane policing (CoPP)</td><td data-h="Why">a flood aimed at the router's own CPU can kill routing protocols</td><td data-h="Example">IOS <code>control-plane</code> + <code>service-policy</code> · Linux: rate limits in the <code>input</code> chain</td></tr>
+      <tr><td>Port security</td><td data-h="Why">MAC flooding, unknown devices on a port</td><td data-h="Example">IOS <code>switchport port-security maximum 2</code></td></tr>
+      <tr><td>DHCP snooping</td><td data-h="Why">a rogue DHCP server handing out a fake gateway/DNS (L12, L32)</td><td data-h="Example">only "trusted" ports may send DHCP offers · Linux: nft bridge rule in ④</td></tr>
+      <tr><td>Dynamic ARP Inspection (DAI)</td><td data-h="Why">ARP spoofing / on-path attacks (L07)</td><td data-h="Example">checks ARP replies against the DHCP snooping table</td></tr>
+      <tr><td>IPv6 RA Guard (RFC 6105)</td><td data-h="Why">a rogue router advertisement makes hosts use the attacker as their IPv6 gateway (L13)</td><td data-h="Example">drop ICMPv6 type 134 from host ports</td></tr>
+      <tr><td>Private VLANs / port isolation</td><td data-h="Why">guests or hotel rooms attacking each other on the same subnet</td><td data-h="Example">Linux <code>bridge … isolated on</code> (④), Wi-Fi client isolation</td></tr>
+      <tr><td>Log, and send logs elsewhere</td><td data-h="Why">an attacker who owns the box deletes local logs</td><td data-h="Example"><code>log group</code> / syslog to a collector (<a href="L36-monitoring.html">L36</a>)</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="censor">10 · The same parts, a different owner: firewall → national censor</h3>
+  <p>Look at the toolbox you just learned: match on addresses and ports, remember connections, read the payload (HTTP host, TLS SNI,
+    DNS names), recognise applications by their fingerprints, count rates and act on anomalies, drop or reset. That <b>is</b> a censor's
+    toolbox. The difference is who owns the box, where it sits (at the country's borders and ISPs instead of your office edge) and whose
+    interests the policy serves.</p>
+  <table class="tbl">
+    <thead><tr><th>Firewall / IDS feature (this lesson)</th><th>Censorship use (L41 "The censor's toolbox", L42 "Build your own censor")</th></tr></thead>
+    <tbody>
+      <tr><td>IP/port ACL, IP sets</td><td data-h="Censor">block lists of addresses (VPN servers, Telegram ranges); allow-lists during shutdowns</td></tr>
+      <tr><td>Stateful tracking (conntrack)</td><td data-h="Censor">follow every flow so later packets of a "bad" connection can be dropped or throttled</td></tr>
+      <tr><td>DPI / NGFW application ID</td><td data-h="Censor">read SNI and Host, recognise protocols (OpenVPN, WireGuard, Tor) by their byte patterns</td></tr>
+      <tr><td>Signature IDS rule</td><td data-h="Censor">a rule that matches a protocol's handshake bytes, exactly like our <code>@ih</code> match on <code>GET /admin</code></td></tr>
+      <tr><td>Anomaly detection</td><td data-h="Censor">"high-entropy traffic to one foreign IP for hours" → probably a tunnel → throttle it</td></tr>
+      <tr><td>IPS "reject" with a TCP RST</td><td data-h="Censor">RST injection (documented for China's Great Firewall since 2006)</td></tr>
+    </tbody>
+  </table>
+  <div class="censor-view">a firewall can only judge what it can read. In ④ our signature caught
+    <code>GET /admin</code> in plain HTTP, but it missed <code>//admin</code> and would see nothing at all inside TLS except the SNI and sizes.
+    The same limits apply to a national DPI system, which is why evasion (lesson 04) works on exactly these gaps: change the bytes the
+    signature expects, split them across packets, or encrypt them. Iran's filtering has been measured to use DPI on HTTP Host and TLS SNI,
+    plus throttling (Aryan, Aryan &amp; Halderman, FOCI 2013); how today's system works is reported, not measured here.</div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 The building guard</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 200" role="img" aria-label="A building with an entrance guard holding a clipboard and a visitor book, a camera on the wall, a lobby where public visitors may go, and locked offices. Unused side doors are bricked up.">
+        <rect x="0" y="0" width="420" height="200" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11.5" fill="#e6edf3" text-anchor="middle">
+          <rect x="140" y="30" width="270" height="150" rx="8" fill="#141b24" stroke="#3a4350"/>
+          <rect x="150" y="100" width="110" height="70" rx="6" fill="#2a2410" stroke="#e3b341"/><text x="205" y="125">🛋 lobby</text><text x="205" y="142" font-size="10" fill="#9aa7b4">= DMZ (public)</text>
+          <rect x="280" y="100" width="120" height="70" rx="6" fill="#122318" stroke="#3fb950"/><text x="340" y="125">🔒 offices</text><text x="340" y="142" font-size="10" fill="#9aa7b4">= inside</text>
+          <rect x="280" y="40" width="120" height="45" rx="6" fill="#1f2630" stroke="#3a4350"/><text x="340" y="60">🧱 bricked doors</text><text x="340" y="76" font-size="10" fill="#9aa7b4">= hardening</text>
+          <text x="105" y="120" font-size="26">💂</text><text x="105" y="142" font-size="10.5">guard + clipboard</text><text x="105" y="156" font-size="10" fill="#9aa7b4">rules, top to bottom</text>
+          <text x="105" y="60" font-size="18">📒</text><text x="105" y="78" font-size="10" fill="#9aa7b4">visitor book = conntrack</text>
+          <text x="215" y="62" font-size="18">📹</text><text x="215" y="80" font-size="10" fill="#9aa7b4">camera = IDS</text>
+          <text x="40" y="120" font-size="18">🚶</text><text x="40" y="140" font-size="10" fill="#9aa7b4">visitor</text>
+          <text x="210" y="195" font-size="10" fill="#f85149">"not on the list" = implicit deny</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>The guard's clipboard</b> = the ACL: read top to bottom, the first line that fits decides; nobody on the list → turned away (implicit deny)</li>
+        <li><b>A guard who only checks badges</b> = a packet filter: a fake badge saying "I'm returning from lunch" (source port 80) works</li>
+        <li><b>The visitor book</b> = conntrack: "this person left at 10:02, let them back in" (ESTABLISHED); a courier with a parcel for them (RELATED)</li>
+        <li><b>Opening the parcels</b> = DPI / NGFW; a sealed, opaque envelope (TLS) can only be judged by its label (SNI) and size</li>
+        <li><b>The CCTV camera</b> = IDS: records and alarms; <b>a guard who tackles</b> = IPS</li>
+        <li><b>The lobby</b> = DMZ: the public may enter, but the lobby has no door into the offices</li>
+        <li><b>Bricked-up side doors, changed locks, staff-only service entrance</b> = hardening, default passwords changed, management plane</li>
+        <li><b>The same guard posted at a country's border</b> = a censor</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from screening routers to firewalls that read everything</span></h2>
+  <ul class="timeline">
+    <li class="l3">1987 Denning's intrusion-detection model</li>
+    <li class="l3">1989 DEC "screend" packet filter paper</li>
+    <li class="l7">1994 Cheswick &amp; Bellovin "Firewalls and Internet Security"</li>
+    <li class="l4">1994 Check Point FireWall-1: stateful inspection</li>
+    <li class="l3">1998 Snort</li>
+    <li class="l4">Jan 2001 Linux 2.4: netfilter + iptables + conntrack</li>
+    <li class="l7">2004 "UTM" (IDC) · 2009 "NGFW" (Gartner)</li>
+    <li class="l3">Jul 2010 Suricata 1.0</li>
+    <li class="l4">Jan 2014 nftables in Linux 3.13</li>
+    <li class="censor">2006 → today: the same DPI used for national censorship</li>
+  </ul>
+
+  <div class="card origin l3" id="why-filter">
+    <h3>📋 Packet filters (screening routers) <span class="year">late 1980s → 1989</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The internet of the 1980s was built on trust: any host could reach any other on any port. As companies connected
+        their internal networks, every internal machine (with its default passwords and unpatched services) became reachable from everywhere;
+        the Morris worm of November 1988 made the danger obvious.</dd>
+      <dt>🔧 Fix</dt><dd>Let the gateway router "screen" packets by header fields. Jeffrey Mogul (DEC Western Research Lab) described the
+        <code>screend</code> program in "Simple and Flexible Datagram Access Controls for Unix-based Gateways" (WRL Research Report 89/4,
+        March 1989; USENIX Summer 1989). The paper already names the two approaches still used today: packet screening and application gateways.</dd>
+      <dt>🌍 Used today</dt><dd>Router and switch ACLs (Cisco <code>access-list</code>), cloud "network ACLs" (stateless in AWS VPCs), the fast first
+        line in front of heavier firewalls.</dd>
+      <dt>🚫 NOT for</dt><dd>Anything that needs memory: it can't tell a real reply from a packet that just claims to be one (source port 80, or
+        the ACK bit), and it can't handle protocols that open extra ports (FTP data). Stateful firewalls were the answer.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ftp.mirrorservice.org/sites/www.bitsavers.org/pdf/dec/tech_reports/WRL-89-4.pdf">Mogul, WRL Research Report 89/4 (PDF)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2979">RFC 2979 Behavior of and Requirements for Internet Firewalls (2000)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-appgw">
+    <h3>🔍 Application gateways and proxies <span class="year">1990s</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Headers say where a packet goes, not what it carries. A mail server reachable on port 25 could still be attacked
+        through the mail protocol itself.</dd>
+      <dt>🔧 Fix</dt><dd>Put a program in the middle that speaks the protocol, checks every command, and opens its own connection onward. Bill
+        Cheswick and Steve Bellovin (AT&amp;T Bell Labs) described this design in the first edition of <i>Firewalls and Internet Security:
+        Repelling the Wily Hacker</i> (1994), the book that made "firewall" a household word in networking.</dd>
+      <dt>🌍 Used today</dt><dd>Web proxies and secure web gateways, mail gateways, WAFs (web application firewalls) in front of websites,
+        the "application control" part of every NGFW.</dd>
+      <dt>🚫 NOT for</dt><dd>Encrypted traffic, unless the proxy breaks TLS with its own certificate (TLS inspection), which needs that
+        certificate installed on every client (L23) and breaks certificate pinning.</dd>
+    </dl>
+    <p class="source">Sources: Cheswick &amp; Bellovin, <i>Firewalls and Internet Security</i>, Addison-Wesley, 1994 (book) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4949">RFC 4949 Internet Security Glossary v2</a> ("firewall", "proxy")</p>
+  </div>
+
+  <div class="card origin l4" id="why-stateful">
+    <h3>📒 Stateful inspection <span class="year">1994 → Linux 2001</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Packet filters had to leave wide holes for replies; proxies were slow and needed one program per protocol.</dd>
+      <dt>🔧 Fix</dt><dd>Keep a table of connections and judge each packet by its connection. Check Point's FireWall-1 (1994) was the first
+        commercial product marketed on "Stateful Inspection" (US patent 5,606,668, inventor Gil Shwed, issued February 1997). In Linux, the
+        netfilter project founded by Paul "Rusty" Russell rewrote the kernel firewall for Linux 2.4 (January 2001): netfilter hooks, iptables
+        and connection tracking. nftables (started by Patrick McHardy, presented 2008, merged in Linux 3.13 in January 2014) replaced iptables'
+        separate tools and fixed tables with one language and a small virtual machine in the kernel.</dd>
+      <dt>🌍 Used today</dt><dd>Every home router and phone hotspot, Linux servers (firewalld writes nftables), cloud "security groups" (stateful),
+        Cisco ASA / Firepower, pfSense/OPNsense.</dd>
+      <dt>🚫 NOT for</dt><dd>Seeing content: state is about addresses, ports and TCP flags. A state table also has a size limit (here
+        <code>nf_conntrack_max = 262144</code>): a SYN flood can fill it, which is why big sites put some traffic in a <code>notrack</code> path.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://patents.google.com/patent/US5606668A/en">US 5,606,668 (Google Patents)</a> ·
+      <a href="https://www.netfilter.org/about.html">netfilter.org: About</a> ·
+      <a href="https://wiki.nftables.org/wiki-nftables/index.php/What_is_nftables%3F">nftables wiki: What is nftables?</a> ·
+      <a href="https://www.linux.com/news/nftables-steals-show-linux-313/">Linux.com: nftables in Linux 3.13</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-ids">
+    <h3>📹 Intrusion detection and prevention <span class="year">1987 → 1998 → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A firewall allows some traffic, and attacks can ride inside allowed traffic. Someone has to watch what actually happens.</dd>
+      <dt>🔧 Fix</dt><dd>Dorothy Denning's "An Intrusion-Detection Model" (IEEE Transactions on Software Engineering, February 1987) proposed
+        detecting attacks as deviations from normal behaviour profiles: the anomaly idea. Martin Roesch released <b>Snort</b> in 1998, whose
+        simple rule language made signature-based network IDS common. The OISF released <b>Suricata 1.0</b> on 27 July 2010: multi-threaded,
+        Snort-compatible rules, and an inline IPS mode (NFQUEUE on Linux). Fedora 43 ships Suricata 7.0.17.</dd>
+      <dt>🌍 Used today</dt><dd>Suricata/Snort/Zeek sensors in SOCs, IPS modules in every NGFW, cloud "threat detection" services, fail2ban on single servers.</dd>
+      <dt>🚫 NOT for</dt><dd>Encrypted traffic (it sees metadata only), attacks it has no signature for, and noisy networks where false positives
+        bury the real alert. An IDS that nobody reads is decoration.</dd>
+    </dl>
+    <p class="source">Sources: Denning, IEEE TSE SE-13(2), 1987, <a href="https://doi.org/10.1109/TSE.1987.232894">doi:10.1109/TSE.1987.232894</a> ·
+      <a href="https://www.linuxtoday.com/developer/oisf-open-information-security-foundation-releases-suricata-1-0-nids">Linux Today: Suricata 1.0 released</a> ·
+      <a href="https://csrc.nist.gov/pubs/sp/800/94/final">NIST SP 800-94 Guide to IDPS</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-ngfw">
+    <h3>🧰 UTM and next-generation firewalls <span class="year">2004 → 2009</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Applications stopped respecting ports: everything moved to 80/443, so "allow port 443" now meant "allow almost everything".
+        Small offices also didn't want five boxes for firewall, VPN, IPS, antivirus and spam.</dd>
+      <dt>🔧 Fix</dt><dd>IDC named the all-in-one box <b>UTM</b> in 2004. Gartner's note "Defining the Next-Generation Firewall" (John Pescatore
+        and Greg Young, October 2009) described firewalls that identify <i>applications</i> regardless of port, integrate an IPS and use
+        information from outside the firewall (users, reputation).</dd>
+      <dt>🌍 Used today</dt><dd>Palo Alto, Fortinet, Check Point, Cisco Firepower; content filtering by URL category at schools and companies;
+        national filtering systems are built on the same DPI engines.</dd>
+      <dt>🚫 NOT for</dt><dd>Strong privacy-preserving traffic: with TLS 1.3, encrypted DNS and ECH, an NGFW sees less every year unless it
+        decrypts, which is exactly the fight between censors and circumvention tools.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.paloaltonetworks.com/blog/2009/10/next-generation-firewall-defined-by-gartner/">Palo Alto Networks blog on Gartner's 2009 NGFW note</a> (vendor) ·
+      <a href="https://www.helpnetsecurity.com/2005/09/30/fortinet-named-2004-worldwide-leader-of-the-unified-threat-management-utm-security-appliance-market/">Help Net Security: IDC UTM market 2004</a> (reported)</p>
+  </div>
+
+  <div class="card origin censor" id="why-hardening">
+    <h3>🧱 Hardening and Layer-2 guards <span class="year">2000s → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Devices shipped with every service on and default passwords; Layer 2 (ARP, DHCP, IPv6 RAs) trusts whoever speaks first (L07, L12, L13).</dd>
+      <dt>🔧 Fix</dt><dd>Hardening guides (NIST SP 800-41 Rev. 1 for firewalls, 2009; CIS Benchmarks), SNMPv3's user-based security
+        (RFC 3414, 2002), IPv6 RA-Guard (RFC 6105, 2011), private VLANs (RFC 5517, 2010), and switch features like DHCP snooping, DAI and port security.</dd>
+      <dt>🌍 Used today</dt><dd>Every enterprise switch template, cloud baseline images, compliance checklists (PCI DSS).</dd>
+      <dt>🚫 NOT for</dt><dd>A one-time job: patches, new services and new devices undo hardening unless someone checks again (<a href="L36-monitoring.html">L36 monitoring</a>, <a href="L35-policies.html">L35 baselines</a>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://csrc.nist.gov/pubs/sp/800/41/r1/final">NIST SP 800-41 Rev. 1</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3414">RFC 3414</a> · <a href="https://www.rfc-editor.org/rfc/rfc6105">RFC 6105</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5517">RFC 5517</a> ·
+      <a href="https://jhalderman.com/pub/papers/iran-foci13.pdf">Aryan, Aryan &amp; Halderman, Internet Censorship in Iran: A First Look (FOCI 2013)</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions</span></h2>
+  <div id="fw-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">a three-zone nftables firewall, its logs, and a tiny IDS</span></h2>
+
+  <div class="callout warn">
+    <strong>Safety first</strong>
+    Everything below runs inside private network namespaces on your own machine. The "internet" is a namespace called <code>out</code> using
+    documentation addresses (<code>203.0.113.0/24</code>, RFC 5737); the "scan" in step 7 touches only our own DMZ namespace. Nothing leaves your
+    computer. This lesson is <b>defensive</b>: build and test your own rules on your own lab. Never scan or probe networks you don't own; from
+    inside Iran, keep any real-network testing small and quiet. All output on this page was captured on this machine (Fedora 43, kernel 7.3.3,
+    nft 1.1.3) on 16 November 2026. No sudo was used.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? Not inside the bench</h3>
+  <p>The host's own firewall belongs to root. A namespace's firewall belongs to whoever created the namespace:</p>
+  <div class="term">
+    <pre class="cmd">nft list ruleset                         # on the real host, as a normal user</pre>
+    <pre class="out">Operation not permitted (you must be root)
+netlink: Error: cache initialization failed: Operation not permitted</pre>
+    <pre class="cmd">dmesg | head -1                          # where kernel "log" lines normally go</pre>
+    <pre class="out">dmesg: read kernel buffer failed: Operation not permitted</pre>
+    <pre class="cmd">sysctl net.netfilter.nf_log_all_netns</pre>
+    <pre class="out">net.netfilter.nf_log_all_netns = 0</pre>
+  </div>
+  <p>Two consequences. Inside the bench, <code>nft</code> and <code>conntrack</code> work fully (you are root of that namespace). But a plain
+    <code>log prefix "…"</code> rule in a namespace writes <b>nothing</b> to the kernel log, because <code>nf_log_all_netns = 0</code> keeps other
+    namespaces out of it (and we couldn't read it anyway). Plan B, used below: <code>log group N</code> sends the logged packets to
+    <b>NFLOG</b> group N, a netlink channel any program in the namespace can listen on, including <code>tcpdump -i nflog:N</code>. On a real
+    server you'd use <code>sudo journalctl -k</code> for kernel log lines, or ulogd2 for NFLOG (not run here).</p>
+
+  <h3 id="tool-nft">🛠 Tool tour 1 · <code>nft</code>: tables, chains, hooks, sets</h3>
+  <p>First, see the hooks for yourself. With the stateful policy and the tracing table loaded, inside fw:</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh exec fw nft list hooks</pre>
+    <pre class="out">family ip {
+	hook prerouting {
+		-0000000400 ipv4_conntrack_defrag [nf_defrag_ipv4]
+		<mark>-0000000301 chain inet tracing pre [nf_tables]</mark>
+		<mark>-0000000200 ipv4_conntrack_in [nf_conntrack]</mark>
+	}
+	hook input {
+		<mark> 0000000000 chain inet zones input [nf_tables]</mark>
+		+2147483647 nf_confirm [nf_conntrack]
+	}
+	hook forward {
+		-0000000225 selinux_ip_forward
+		<mark> 0000000000 chain inet zones forward [nf_tables]</mark>
+	}
+	hook output {
+		-0000000400 ipv4_conntrack_defrag [nf_defrag_ipv4]
+		-0000000225 selinux_ip_output
+		-0000000200 ipv4_conntrack_local [nf_conntrack]
+	}
+	hook postrouting {
+		+0000000225 selinux_ip_postroute
+		+2147483647 nf_confirm [nf_conntrack]
+	}
+}
+family ip6 {
+…</pre>
+  </div>
+  <p class="muted">Trimmed: the <code>ip6</code> family lists the same hooks again (our <code>inet</code> tables cover both).</p>
+  <table class="parts">
+    <tr><td><code>list hooks</code></td><td>everything attached to each hook, in run order; lower number runs first</td></tr>
+    <tr><td><code>-400 conntrack_defrag</code></td><td>reassemble IP fragments first, so conntrack and rules see whole packets</td></tr>
+    <tr><td><code>-301 chain inet tracing pre</code></td><td>our tracing chain (priority <code>raw - 1</code>): runs before conntrack, so it can mark packets for tracing</td></tr>
+    <tr><td><code>-200 ipv4_conntrack_in</code></td><td>conntrack looks up the packet's flow and sets its state (NEW, ESTABLISHED…)</td></tr>
+    <tr><td><code>0 chain inet zones forward</code></td><td>our policy (priority <code>filter</code> = 0): already sees the state</td></tr>
+    <tr><td><code>+2147483647 nf_confirm</code></td><td>the very last step: only now is a NEW flow written into the table (a dropped packet never creates an entry)</td></tr>
+    <tr><td><code>selinux_ip_*</code></td><td>Fedora's SELinux also hooks here: netfilter is shared infrastructure, not only "the firewall"</td></tr>
+  </table>
+  <p>The bench's <code>stateful</code> command loads this file in one go with <code>nft -f -</code>. Loading a whole file is <b>atomic</b>: the kernel
+    switches from the old ruleset to the new one in one step, so there is never a moment with half the rules.</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh exec fw nft -f - &lt;&lt;'EOF'</pre>
+    <pre class="out">table inet zones {
+	set admin_ports { type inet_service; elements = { 22 } }
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related counter accept comment "return traffic of allowed flows"
+		ct state invalid counter drop comment "packets that fit no known flow"
+		iifname "lan0" oifname "wan0" counter accept comment "inside -> internet"
+		iifname "lan0" oifname "dmz0" tcp dport 80 counter accept comment "inside -> DMZ web"
+		iifname "lan0" oifname "dmz0" tcp dport @admin_ports counter log prefix "DENY lan->dmz admin " group 1 drop comment "explicit deny"
+		iifname "wan0" oifname "dmz0" tcp dport 80 counter accept comment "internet -> DMZ web"
+		iifname "lan0" icmp type echo-request counter accept comment "inside may ping anywhere"
+		counter log prefix "DROP forward " group 1 comment "log what the policy drops"
+	}
+
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iif "lo" accept
+		ct state established,related accept
+		iifname "lan0" tcp dport 22 counter accept comment "management plane: only from inside"
+		iifname "lan0" icmp type echo-request accept
+		counter log prefix "DROP input " group 1
+	}
+}
+EOF</pre>
+  </div>
+  <p class="muted">This is the heredoc inside <code>labs/bench/firewall.sh</code> (<code>cmd_stateful</code>), shown as you'd type it.</p>
+  <table class="parts">
+    <tr><td><code>table inet zones</code></td><td>a table in the <code>inet</code> family: one set of rules for IPv4 <i>and</i> IPv6</td></tr>
+    <tr><td><code>set admin_ports { type inet_service; … }</code></td><td>a named <b>set</b> of port numbers; rules refer to it as <code>@admin_ports</code>. Add a port later with <code>nft add element inet zones admin_ports { 2222 }</code>, no rule change needed</td></tr>
+    <tr><td><code>type filter hook forward priority filter</code></td><td>a base chain on the FORWARD hook at priority 0: sees every packet crossing between zones</td></tr>
+    <tr><td><code>policy drop</code></td><td>the default verdict when no rule decides: Linux's <b>implicit deny</b></td></tr>
+    <tr><td><code>ct state established,related … accept</code></td><td><b>first</b> rule, so the big majority of packets (replies, mid-connection) leave after one check</td></tr>
+    <tr><td><code>ct state invalid … drop</code></td><td>packets that don't fit TCP's rules or any flow (we send one in step 5)</td></tr>
+    <tr><td><code>iifname "lan0" oifname "wan0"</code></td><td>match by zone: in on the inside cable, out on the outside cable</td></tr>
+    <tr><td><code>counter</code></td><td>count packets and bytes for this rule (read them with <code>nft list</code>)</td></tr>
+    <tr><td><code>log prefix "…" group 1</code></td><td>copy the packet to NFLOG group 1 with this label; <code>log</code> doesn't decide anything, the packet continues</td></tr>
+    <tr><td><code>… drop</code> on the admin line</td><td>an <b>explicit deny</b>: same result as the policy, but documented, counted and logged with its own label</td></tr>
+    <tr><td><code>comment "…"</code></td><td>a note stored in the kernel with the rule; shows up in listings and traces</td></tr>
+    <tr><td><code>chain input</code></td><td>protects fw itself: loopback, replies, SSH only from inside (management plane), ping from inside</td></tr>
+  </table>
+  <p>The same policy can be written with <b>verdict maps</b> (<code>vmap</code>): one lookup jumps to a chain per zone pair, which scales to many
+    zones. We checked it with <code>nft -c</code> (parse and validate against the kernel, change nothing):</p>
+  <div class="term">
+    <pre class="cmd">cat vmap.nft</pre>
+    <pre class="out">table inet zones2 {
+	chain lan_to_wan {
+		accept
+	}
+	chain lan_to_dmz {
+		tcp dport 80 accept
+		tcp dport 22 drop
+	}
+	chain wan_to_dmz {
+		tcp dport 80 accept
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state vmap { established : accept, related : accept, invalid : drop }
+		iifname . oifname vmap { "lan0" . "wan0" : jump lan_to_wan, "lan0" . "dmz0" : jump lan_to_dmz, "wan0" . "dmz0" : jump wan_to_dmz }
+	}
+}</pre>
+    <pre class="cmd">firewall.sh exec fw nft -c -f vmap.nft; echo "check rc=$?"</pre>
+    <pre class="out">check rc=0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>chain lan_to_wan { … }</code></td><td>a <b>regular</b> chain (no hook): only runs when another chain jumps to it</td></tr>
+    <tr><td><code>ct state vmap { established : accept, … }</code></td><td>one lookup, verdict chosen by the state</td></tr>
+    <tr><td><code>iifname . oifname</code></td><td>a <b>concatenation</b>: the pair "in-interface, out-interface" as one key</td></tr>
+    <tr><td><code>jump lan_to_wan</code></td><td>run that chain; if it ends without a verdict, come back and continue (<code>goto</code> wouldn't come back)</td></tr>
+    <tr><td><code>-c</code></td><td>check only. A syntax error looks like this (real, a typo for "accept"):</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">firewall.sh exec fw nft add rule inet zones forward tcp dport 80 acept</pre>
+    <pre class="out">Error: syntax error, unexpected newline
+add rule inet zones forward tcp dport 80 acept
+                                              ^</pre>
+    <pre class="cmd">firewall.sh exec fw nft -a list chain inet zones forward | head -6</pre>
+    <pre class="out">table inet zones {
+	chain forward { # handle 1
+		type filter hook forward priority filter; policy drop;
+		ct state established,related counter packets 27 bytes 1964 accept comment "return traffic of allowed flows" # handle 4
+		ct state invalid counter packets 0 bytes 0 drop comment "packets that fit no known flow" # handle 5
+		iifname "lan0" oifname "wan0" counter packets 0 bytes 0 accept comment "inside -> internet" # handle 6</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-a</code></td><td>show each rule's <b>handle</b>, its ID. You need it to change one rule: <code>nft delete rule inet zones forward handle 6</code>, <code>nft replace rule … handle 6 …</code>, or <code>nft insert rule … position 6 …</code> (the bench's <code>ips-on</code> uses <code>replace</code>)</td></tr>
+  </table>
+
+  <h3 id="tool-conntrack">🛠 Tool tour 2 · <code>conntrack -E</code>: watch a flow's states change</h3>
+  <p>Empty the table, start watching events, and let pc fetch a page from <code>out</code> and ping it:</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh exec fw conntrack -F
+firewall.sh exec fw timeout 4 conntrack -E -o timestamp &amp;
+firewall.sh try pc out 80; firewall.sh ping pc out</pre>
+    <pre class="out">conntrack v1.4.9 (conntrack-tools): connection tracking table has been emptied.
+[1794859850.500721]	    <mark>[NEW]</mark> tcp      6 120 SYN_SENT src=10.0.1.10 dst=203.0.113.10 sport=49060 dport=80 [UNREPLIED] src=203.0.113.10 dst=10.0.1.10 sport=80 dport=49060
+[1794859850.500867]	 [UPDATE] tcp      6 60 SYN_RECV src=10.0.1.10 dst=203.0.113.10 sport=49060 dport=80 src=203.0.113.10 dst=10.0.1.10 sport=80 dport=49060
+[1794859850.500881]	 [UPDATE] tcp      6 <mark>432000 ESTABLISHED</mark> src=10.0.1.10 dst=203.0.113.10 sport=49060 dport=80 src=203.0.113.10 dst=10.0.1.10 sport=80 dport=49060 [ASSURED]
+[1794859850.503623]	 [UPDATE] tcp      6 120 FIN_WAIT src=10.0.1.10 dst=203.0.113.10 sport=49060 dport=80 src=203.0.113.10 dst=10.0.1.10 sport=80 dport=49060 [ASSURED]
+[1794859850.503714]	 [UPDATE] tcp      6 30 LAST_ACK src=10.0.1.10 dst=203.0.113.10 sport=49060 dport=80 src=203.0.113.10 dst=10.0.1.10 sport=80 dport=49060 [ASSURED]
+[1794859850.503732]	 [UPDATE] tcp      6 120 TIME_WAIT src=10.0.1.10 dst=203.0.113.10 sport=49060 dport=80 src=203.0.113.10 dst=10.0.1.10 sport=80 dport=49060 [ASSURED]
+[1794859850.514556]	    [NEW] icmp     1 30 src=10.0.1.10 dst=203.0.113.10 type=8 code=0 id=41576 [UNREPLIED] src=203.0.113.10 dst=10.0.1.10 type=0 code=0 id=41576
+[1794859850.514577]	 [UPDATE] icmp     1 30 src=10.0.1.10 dst=203.0.113.10 type=8 code=0 id=41576 src=203.0.113.10 dst=10.0.1.10 type=0 code=0 id=41576
+conntrack v1.4.9 (conntrack-tools): 8 flow events have been shown.</pre>
+  </div>
+  <p class="muted">The page body ("out: a site on the internet …") and the ping line are left out of this block.</p>
+  <table class="parts">
+    <tr><td><code>-F</code></td><td>flush: empty the table (in this namespace only)</td></tr>
+    <tr><td><code>-E</code></td><td>events: print every change to the table as it happens; <code>-o timestamp</code> adds the Unix time</td></tr>
+    <tr><td><code>SYN_SENT … [UNREPLIED]</code></td><td>conntrack's <i>TCP</i> state. To nft, this first packet was state <b>NEW</b></td></tr>
+    <tr><td><code>ESTABLISHED … [ASSURED]</code></td><td>packets both ways: every later packet matches <code>ct state established</code>. Timeout 432,000 s (5 days) if idle</td></tr>
+    <tr><td><code>icmp … type=8 … type=0</code></td><td>conntrack tracks pings too: the echo reply (type 0) is "established" for that echo request</td></tr>
+  </table>
+  <p>The four <b>ct states</b> nft can match: <b>NEW</b> (first packet of a flow that isn't in the table yet), <b>ESTABLISHED</b> (belongs to a flow
+    that has seen traffic both ways, or is the reply), <b>RELATED</b> (a new flow that an existing one caused: an ICMP error about it, an FTP data
+    connection opened by a helper), <b>INVALID</b> (fits no flow and breaks the protocol's rules). There's also <b>UNTRACKED</b> for packets you
+    excluded with <code>notrack</code>.</p>
+
+  <h3 id="tool-trace">🛠 Tool tour 3 · <code>nft monitor trace</code>: follow one packet through every rule</h3>
+  <p>Counters tell you <i>how many</i>; a trace tells you <i>which rule, in which order</i>. <code>firewall.sh trace-on</code> adds a tiny chain that
+    sets <code>meta nftrace</code> on packets from the outside; then we watch. Here an outside SYN to pc's database, and then a UDP packet from pc to a
+    closed port on <code>out</code> (which answers with an ICMP "port unreachable"):</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh trace-on
+firewall.sh exec fw timeout 7 nft monitor trace &amp;
+firewall.sh try out pc 3306
+firewall.sh exec pc sh -c "echo hi | ncat -u -w1 203.0.113.10 9999"</pre>
+    <pre class="out">[firewall] adding table inet tracing: meta nftrace set 1 for packets from out (watch with: exec fw nft monitor trace)
+Ncat: Connection refused.
+trace id 63c05602 inet tracing pre packet: iif "wan0" ether saddr 1a:58:6b:06:43:69 ether daddr 6e:63:d3:4f:9e:2b ip saddr 203.0.113.10 ip daddr 10.0.1.10 ip dscp cs0 ip ecn not-ect ip ttl 64 ip id 56884 ip protocol tcp ip length 60 tcp sport 36396 tcp dport 3306 tcp flags == syn tcp window 64240
+trace id 63c05602 inet tracing pre rule iifname "wan0" meta nftrace set 1 (verdict continue)
+trace id 63c05602 inet tracing pre policy accept
+trace id 63c05602 inet zones forward packet: iif "wan0" oif "lan0" ether saddr 1a:58:6b:06:43:69 ether daddr 6e:63:d3:4f:9e:2b ip saddr 203.0.113.10 ip daddr 10.0.1.10 ip dscp cs0 ip ecn not-ect ip ttl 63 ip id 56884 ip protocol tcp ip length 60 tcp sport 36396 tcp dport 3306 tcp flags == syn tcp window 64240
+trace id 63c05602 inet zones forward rule counter packets 6 bytes 360 log prefix "DROP forward " group 1 comment "log what the policy drops" (verdict continue)
+<mark class="leak">trace id 63c05602 inet zones forward policy drop </mark>
+…  (the SYN's retransmission, trace id da0ff434, takes exactly the same path)
+trace id bd569eb5 inet tracing pre packet: iif "wan0" … ip saddr 203.0.113.10 ip daddr 10.0.1.10 ip dscp cs6 … ip protocol icmp ip length 59 icmp type destination-unreachable icmp code 3 icmp id 0 icmp sequence 0
+trace id bd569eb5 inet tracing pre rule iifname "wan0" meta nftrace set 1 (verdict continue)
+trace id bd569eb5 inet tracing pre policy accept
+trace id bd569eb5 inet zones forward packet: iif "wan0" oif "lan0" … icmp type destination-unreachable icmp code 3 icmp id 0 icmp sequence 0
+<mark>trace id bd569eb5 inet zones forward rule ct state established,related counter packets 8 bytes 503 accept comment "return traffic of allowed flows" (verdict accept)</mark></pre>
+  </div>
+  <p class="muted">Trimmed: the retransmission's six lines are replaced by "…", and in the ICMP lines the repeated MAC/TTL fields are replaced by "…".</p>
+  <table class="parts">
+    <tr><td><code>meta nftrace set 1</code></td><td>flag this packet for tracing (only flagged packets are traced, so a trace on a busy box stays readable)</td></tr>
+    <tr><td><code>monitor trace</code></td><td>print one line per chain entered, rule matched and verdict, for every flagged packet</td></tr>
+    <tr><td><code>trace id 63c05602</code></td><td>the same id on every line about the same packet</td></tr>
+    <tr><td><code>(verdict continue)</code></td><td>the rule matched but didn't decide (our log rule), so evaluation goes on</td></tr>
+    <tr><td><code>policy drop</code></td><td>no rule decided: the chain's default policy dropped it (implicit deny)</td></tr>
+    <tr><td>ICMP <code>destination-unreachable code 3</code></td><td>a brand-new packet from outside, yet accepted by the <code>related</code> rule: conntrack recognised it as an error <i>about</i> pc's UDP flow. That's RELATED, and why "Connection refused" reached pc</td></tr>
+  </table>
+
+  <h3 id="tool-nflog">🛠 Tool tour 4 · NFLOG + <code>tcpdump</code>: read what the firewall logged</h3>
+  <div class="term">
+    <pre class="cmd">firewall.sh exec fw timeout 9 tcpdump -U -Z root -n -i nflog:1 -w drops.pcap &amp;
+firewall.sh try pc web 22; firewall.sh try out pc 3306; firewall.sh try out fw 22</pre>
+    <pre class="out">DROPPED (no answer at all within 2 s)
+DROPPED (no answer at all within 2 s)
+DROPPED (no answer at all within 2 s)
+tcpdump: listening on nflog:1, link-type NFLOG (Linux netfilter log messages), snapshot length 262144 bytes
+6 packets captured
+6 packets received by filter
+0 packets dropped by kernel</pre>
+    <pre class="cmd">tshark -r drops.pcap -T fields -E separator=" | " -e frame.number -e nflog.prefix -e ip.src -e ip.dst -e tcp.dstport -e tcp.flags.str</pre>
+    <pre class="out">1 <mark>DENY\ lan-&gt;dmz\ admin\ </mark> 10.0.1.10 10.0.2.10 22 ··········S·
+2 DENY\ lan-&gt;dmz\ admin\  10.0.1.10 10.0.2.10 22 ··········S·
+3 <mark>DROP\ forward\ </mark> 203.0.113.10 10.0.1.10 3306 ··········S·
+4 DROP\ forward\  203.0.113.10 10.0.1.10 3306 ··········S·
+5 <mark>DROP\ input\ </mark> 203.0.113.10 10.0.1.1 22 ··········S·
+6 DROP\ input\  203.0.113.10 10.0.1.1 22 ··········S·</pre>
+  </div>
+  <p class="muted">tshark prints the field-separator option literally as spaces here and escapes the spaces inside the prefix with <code>\</code>.</p>
+  <table class="parts">
+    <tr><td><code>-i nflog:1</code></td><td>listen on NFLOG group 1 instead of a network card: you get the packets the rules logged, with their prefix</td></tr>
+    <tr><td><code>-U</code></td><td>write each packet to the file immediately (so stopping tcpdump never loses the last ones)</td></tr>
+    <tr><td><code>-Z root</code></td><td>don't switch to the <code>tcpdump</code> user, which doesn't exist inside the user namespace</td></tr>
+    <tr><td><code>timeout 9</code></td><td>stop tcpdump after 9 s by itself (never leave a capture running; it also holds the NFLOG group)</td></tr>
+    <tr><td><code>-e nflog.prefix</code></td><td>the label from <code>log prefix "…"</code>: which rule logged it</td></tr>
+  </table>
+  <p>Each blocked connection appears <b>twice</b>: the client's SYN and its retransmission one second later. That's what a "drop" looks like from the
+    sender: silence, then retries. A <code>reject</code> verdict would answer at once with a TCP RST or an ICMP error. Drop hides that anything is
+    there; reject is kinder to your own users (no waiting) and makes troubleshooting easier.</p>
+
+  <h3 id="tool-host">🛠 Tool tour 5 · Your own host firewall and open ports</h3>
+  <div class="term">
+    <pre class="cmd">firewall-cmd --state; firewall-cmd --get-active-zones</pre>
+    <pre class="out">running
+FedoraWorkstation (default)
+  interfaces: eno1</pre>
+    <pre class="cmd">firewall-cmd --list-all</pre>
+    <pre class="out">FedoraWorkstation (default, active)
+  target: default
+  ingress-priority: 0
+  egress-priority: 0
+  icmp-block-inversion: no
+  interfaces: eno1
+  sources:
+  services: dhcpv6-client samba-client ssh
+  ports: <mark class="leak">1025-65535/udp 1025-65535/tcp</mark>
+  protocols:
+  forward: yes
+  masquerade: no
+…</pre>
+    <pre class="cmd">ss -tulnH | grep -v -E '127\.0\.0\.|\[::1\]|::ffff:127'</pre>
+    <pre class="out">udp UNCONN 0      0             224.0.0.251:5353  0.0.0.0:*
+udp UNCONN 0      0                 0.0.0.0:5353  0.0.0.0:*
+udp UNCONN 0      0                 0.0.0.0:<mark>5355</mark>  0.0.0.0:*
+udp UNCONN 0      0                       *:<mark>1716</mark>        *:*
+udp UNCONN 0      0                    [::]:5353     [::]:*
+udp UNCONN 0      0                    [::]:5355     [::]:*
+tcp LISTEN 0      4096              0.0.0.0:5355  0.0.0.0:*
+tcp LISTEN 0      50                      *:1716        *:*
+tcp LISTEN 0      4096                 [::]:5355     [::]:*</pre>
+  </div>
+  <p class="muted"><code>--list-all</code> trimmed after "masquerade" (the remaining lines were empty).</p>
+  <table class="parts">
+    <tr><td><code>firewall-cmd --list-all</code></td><td>the active zone's allowed services and ports (reading needs no root on Fedora; changing does)</td></tr>
+    <tr><td><code>ports: 1025-65535/…</code></td><td>Fedora Workstation's default: every non-privileged port is open inbound. Fine at home, wide open on café Wi-Fi</td></tr>
+    <tr><td><code>ss -tulnH</code></td><td>TCP (<code>t</code>) and UDP (<code>u</code>) sockets that are listening (<code>l</code>), numeric (<code>n</code>), no header (<code>H</code>); the <code>grep</code> hides loopback-only ones</td></tr>
+    <tr><td><code>5353</code> / <code>5355</code></td><td>mDNS and LLMNR (local name discovery, systemd-resolved: <code>resolvectl status</code> shows <code>LLMNR=resolve</code>). LLMNR is a classic spoofing target on untrusted LANs</td></tr>
+    <tr><td><code>1716</code></td><td>KDE Connect (<code>ss -tulnp</code> names the process <code>kdeconnectd</code>)</td></tr>
+  </table>
+  <p>Hardening ideas for this machine (with sudo; <b>not run here</b>, decide for yourself): <code>sudo firewall-cmd --set-default-zone=public</code>
+    on untrusted networks (only ssh and dhcpv6-client), or remove the wide port range with
+    <code>sudo firewall-cmd --permanent --zone=FedoraWorkstation --remove-port=1025-65535/tcp --remove-port=1025-65535/udp</code> then
+    <code>sudo firewall-cmd --reload</code>; turn LLMNR off with <code>LLMNR=no</code> in <code>/etc/systemd/resolved.conf</code>; and drop
+    <code>ssh</code> from the zone if you never log in to this laptop remotely.</p>
+
+  <h3 id="tool-l2">🛠 Tool tour 6 · Layer-2 hardening on a Linux bridge</h3>
+  <p>A throwaway namespace (<code>unshare -rnm</code>) with a bridge <code>br0</code> ("switch" <code>sw</code>) and two hosts, a and b. First port
+    isolation (Linux's version of a private VLAN / Wi-Fi client isolation), then a DHCP-snooping-like rule in the nft <code>bridge</code> family:</p>
+  <div class="term">
+    <pre class="out">a -&gt; b: reply</pre>
+    <pre class="cmd">ip -n sw link set dev p-a type bridge_slave isolated on
+ip -n sw link set dev p-b type bridge_slave isolated on
+bridge -n sw -d link show dev p-a</pre>
+    <pre class="out">8: p-a@br0: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+    hairpin off guard off root_block off fastleave off learning on flood on mcast_flood on bcast_flood on mcast_router 1 mcast_to_unicast off neigh_suppress off neigh_vlan_suppress off vlan_tunnel off <mark>isolated on</mark> locked off mab off mcast_n_groups 1 mcast_max_groups 0
+a -&gt; b: <mark class="leak">no reply</mark></pre>
+    <pre class="cmd">ip netns exec sw nft add table bridge l2guard
+ip netns exec sw nft add chain bridge l2guard guard '{ type filter hook forward priority filter; policy accept; }'
+ip netns exec sw nft add rule bridge l2guard guard iifname '{ "p-a", "p-b" }' udp sport 67 udp dport 68 counter drop comment '"rogue DHCP server"'
+ip netns exec b socat -u - UDP-DATAGRAM:192.168.50.255:68,broadcast,bind=:67 &lt;&lt;&lt; "fake DHCPOFFER"
+ip netns exec sw nft list table bridge l2guard</pre>
+    <pre class="out">table bridge l2guard {
+	chain guard {
+		type filter hook forward priority filter; policy accept;
+		iifname { "p-a", "p-b" } udp sport 67 udp dport 68 <mark>counter packets 1 bytes 43 drop</mark> comment "rogue DHCP server"
+	}
+}</pre>
+  </div>
+  <p class="muted">The "a -&gt; b" lines come from a one-packet ping in the demo script (<code>ping -c1 -W1</code>, printed as reply / no reply).</p>
+  <table class="parts">
+    <tr><td><code>bridge_slave isolated on</code></td><td>an isolated port may talk only to non-isolated ports (the uplink/router), never to another isolated port</td></tr>
+    <tr><td><code>table bridge …</code></td><td>the nft <code>bridge</code> family filters frames <i>being switched</i>, before any IP routing</td></tr>
+    <tr><td><code>iifname { "p-a", "p-b" }</code></td><td>an anonymous set: the untrusted host ports (the uplink would be the trusted one)</td></tr>
+    <tr><td><code>udp sport 67 udp dport 68</code></td><td>a DHCP <i>server</i> reply (offer/ack). Hosts send from 68 to 67; only a server sends 67 → 68</td></tr>
+    <tr><td><code>socat … bind=:67</code></td><td>forge a packet from source port 67 as host b would if it ran a rogue DHCP server (L12, L32)</td></tr>
+  </table>
+  <p>Real switches do more: DHCP snooping also <i>records</i> which IP each port got, and DAI then rejects ARP replies that don't match that record.</p>
+
+  <h3 id="tool-suricata">🛠 Tool tour 7 · Suricata (not installed here)</h3>
+  <div class="term">
+    <pre class="cmd">command -v suricata || echo missing; dnf info --available suricata | sed -n '1,8p'</pre>
+    <pre class="out">missing
+Updating and loading repositories:
+Repositories loaded.
+Available packages
+Name           : suricata
+Epoch          : 0
+Version        : 7.0.17
+Release        : 1.fc43
+Architecture   : x86_64</pre>
+  </div>
+  <p>To install it: <code>sudo dnf install suricata</code> (not run here). Suricata can analyse a capture file <b>offline, without root</b>, so you can
+    replay the bench's traffic into it. We saved one: <code>tcpdump</code> on fw's <code>dmz0</code> while <code>out</code> requested
+    <code>/admin</code>, <code>//admin</code> and <code>/Admin</code>:</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh exec fw timeout 6 tcpdump -U -Z root -n -i dmz0 -w dmz-web.pcap tcp port 80 &amp;
+for p in /admin //admin /Admin; do firewall.sh exec out curl -s -m 2 http://10.0.2.10$p &gt;/dev/null; done
+tshark -r dmz-web.pcap -Y http.request -T fields -e ip.src -e http.request.method -e http.request.uri -e http.user_agent</pre>
+    <pre class="out">203.0.113.10	GET	/admin	curl/8.15.0
+203.0.113.10	GET	//admin	curl/8.15.0
+203.0.113.10	GET	/Admin	curl/8.15.0</pre>
+  </div>
+  <p>A Suricata rule that catches all three, because it parses HTTP, normalises the path and ignores case (written for this lesson, <b>not run
+    here</b>; after installing, run it with the command below and read <code>fast.log</code>):</p>
+  <div class="term">
+    <pre class="out">alert http any any -&gt; 10.0.2.0/24 80 (msg:"L33 lab: request for /admin"; flow:to_server,established; http.uri; content:"/admin"; nocase; sid:1000001; rev:1;)</pre>
+    <pre class="cmd">suricata -r dmz-web.pcap -S l33.rules -l ./suricata-out -k none &amp;&amp; cat ./suricata-out/fast.log</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>alert http</code></td><td>action <code>alert</code> (IDS); <code>drop</code> in IPS mode. Protocol <code>http</code>: match on the parsed HTTP layer, not raw bytes</td></tr>
+    <tr><td><code>any any -&gt; 10.0.2.0/24 80</code></td><td>source address/port → destination address/port, like an ACL line</td></tr>
+    <tr><td><code>flow:to_server,established</code></td><td>Suricata keeps its own state: only client-to-server data in a set-up TCP connection</td></tr>
+    <tr><td><code>http.uri; content:"/admin"; nocase</code></td><td>search the normalised URI (<code>//admin</code> → <code>/admin</code>) anywhere, case-insensitive. Our nft rule could only compare fixed bytes at a fixed offset</td></tr>
+    <tr><td><code>sid</code> / <code>rev</code></td><td>signature ID (1,000,000+ is reserved for local rules) and revision</td></tr>
+    <tr><td><code>-r</code> / <code>-S</code> / <code>-l</code> / <code>-k none</code></td><td>read a pcap; use only this rule file; log directory; don't drop packets for bad checksums (common in captures)</td></tr>
+  </table>
+  <p>Inline IPS mode on Linux uses an nft rule with <code>queue num 0</code> to hand packets to Suricata (<code>suricata -q 0</code>, needs root): Suricata
+    returns a verdict for each packet. If Suricata stops, queued traffic stops too (fail-closed) unless the rule says <code>queue … bypass</code>.</p>
+
+  <h3 id="build">🏗 Build scenario · A three-zone firewall: stateless, stateful, IDS, IPS</h3>
+  <ol>
+    <li><b>Build the network with no firewall</b> and prove the danger: <code>labs/bench/firewall.sh up</code>, then
+      <code>firewall.sh try out pc 3306</code> and <code>firewall.sh try web pc 3306</code>.</li>
+    <li><b>Load the stateless ACL</b> (<code>firewall.sh stateless</code>) and test: pc browsing out, out → pc, then
+      <code>firewall.sh attack-sport80</code> (a connection from 203.0.113.66 <i>source port 80</i> to pc:3306). Read the counters with <code>rules</code>.</li>
+    <li><b>Load the stateful policy</b> (<code>firewall.sh stateful</code>) and fill in the traffic matrix with <code>try</code> and <code>ping</code>; run
+      <code>attack-sport80</code> again. Read the counters.</li>
+    <li><b>Watch it</b>: <code>conntrack -E</code>, <code>nft monitor trace</code> and NFLOG (tool tours 2–4).</li>
+    <li><b>INVALID</b>: <code>firewall.sh invalid pc 3306</code> and <code>invalid web 80</code> send a TCP segment with the illegal flag pair SYN+FIN; watch the <code>ct state invalid</code> counter.</li>
+    <li><b>IDS</b>: <code>firewall.sh ids-on</code>, capture NFLOG group 2, request <code>/</code> and <code>/admin</code>, and run a burst of connection attempts against our own DMZ host.</li>
+    <li><b>IPS</b>: <code>firewall.sh ips-on</code> and request <code>/admin</code> again. Then try to slip past the signature.</li>
+    <li><b>Clean up</b>: <code>firewall.sh down</code>; check <code>/etc/resolv.conf</code> wasn't touched.</li>
+  </ol>
+  <p class="muted">Set <code>BENCH_STATE_DIR</code> if you run several benches at once. Plan B if user namespaces are disabled: the same commands work as
+    root on a spare VM with <code>sudo ip netns add …</code> (not needed on this machine).</p>
+
+  <p><b>Steps 1–3: real transcript</b> (the bench's <code>[firewall] …</code> progress lines after <code>up</code> are trimmed except the last):</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh up</pre>
+    <pre class="out">…
+[firewall] server out-http: ncat -lk 203.0.113.10 80 in out
+[firewall] server fw-admin: ncat -lk 22 in fw
+[firewall] 3 zones up, NO firewall yet. Try: firewall.sh try out pc 3306   then: firewall.sh stateful</pre>
+    <pre class="cmd">firewall.sh try out pc 3306; firewall.sh try web pc 3306</pre>
+    <pre class="out"><mark class="leak">pc: private database</mark>
+<mark class="leak">pc: private database</mark></pre>
+    <pre class="cmd">firewall.sh stateless
+firewall.sh try pc out 80; firewall.sh try out pc 3306; firewall.sh attack-sport80; firewall.sh ping pc out</pre>
+    <pre class="out">[firewall] loading stateless ACL: table inet acl (no ct state anywhere)
+out: a site on the internet (you asked for /)
+DROPPED (no answer at all within 2 s)
+<mark class="leak">GOT IN: pc: private database</mark>
+pc -&gt; out: --</pre>
+    <pre class="cmd">firewall.sh rules</pre>
+    <pre class="out">table inet acl {
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		iifname "lan0" oifname "wan0" tcp dport 80 counter packets 9 bytes 581 accept comment "pc -&gt; web servers outside"
+		<mark>iifname "wan0" oifname "lan0" tcp sport 80 counter packets 9 bytes 575 accept</mark> comment "the 'replies': anything FROM port 80"
+		counter packets 3 bytes 204 log prefix "DROP acl " group 1
+	}
+}</pre>
+    <pre class="cmd">firewall.sh stateful
+for t in "pc out 80" "pc web 80" "out web 80" "pc web 22" "out web 22" "out pc 3306" "web pc 3306" "web out 80" "pc fw 22" "out fw 22"; do firewall.sh try $t; done
+firewall.sh attack-sport80</pre>
+    <pre class="out">[firewall] nft delete table inet acl
+[firewall] loading stateful policy: table inet zones (nft -f -)
+out: a site on the internet (you asked for /)
+web: the public site in the DMZ (you asked for /)
+web: the public site in the DMZ (you asked for /)
+DROPPED (no answer at all within 2 s)
+DROPPED (no answer at all within 2 s)
+DROPPED (no answer at all within 2 s)
+DROPPED (no answer at all within 2 s)
+DROPPED (no answer at all within 2 s)
+SSH-2.0-fw (management port of the firewall itself)
+DROPPED (no answer at all within 2 s)
+<mark>stopped: Ncat: TIMEOUT.</mark></pre>
+    <pre class="cmd">for p in "pc out" "pc web" "out pc" "web pc"; do firewall.sh ping $p; done</pre>
+    <pre class="out">pc -&gt; out: ok ttl=63
+pc -&gt; web: ok ttl=63
+out -&gt; pc: --
+web -&gt; pc: --</pre>
+    <pre class="cmd">firewall.sh rules | sed -n '/chain forward/,/^\t}/p'</pre>
+    <pre class="out">	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related counter <mark>packets 29 bytes 2099</mark> accept comment "return traffic of allowed flows"
+		ct state invalid counter packets 0 bytes 0 drop comment "packets that fit no known flow"
+		iifname "lan0" oifname "wan0" counter packets 2 bytes 144 accept comment "inside -&gt; internet"
+		iifname "lan0" oifname "dmz0" tcp dport 80 counter packets 1 bytes 60 accept comment "inside -&gt; DMZ web"
+		iifname "lan0" oifname "dmz0" tcp dport @admin_ports counter packets 2 bytes 120 log prefix "DENY lan-&gt;dmz admin " group 1 drop comment "explicit deny"
+		iifname "wan0" oifname "dmz0" tcp dport 80 counter packets 1 bytes 60 accept comment "internet -&gt; DMZ web"
+		iifname "lan0" icmp type echo-request counter packets 1 bytes 84 accept comment "inside may ping anywhere"
+		counter packets 12 bytes 768 log prefix "DROP forward " group 1 comment "log what the policy drops"
+	}</pre>
+  </div>
+  <p class="muted">The <code>for</code> loops are shown compactly; the real run printed each command before its result (the order above matches).
+    The last listing came from the same run's <code>firewall.sh rules</code>, cut to the forward chain.</p>
+  <p>Read the counters like a story: the "start a connection" rules each saw <b>one or two</b> packets (the SYNs), while the
+    <code>established,related</code> rule saw <b>29</b>, everything after the first packet of every allowed flow. That's the whole idea of a stateful
+    firewall: decide once per connection, then let the table do the work.</p>
+
+  <p><b>Step 5: INVALID.</b> Raw sockets need <code>CAP_NET_RAW</code>, which we have inside the namespace. The bench's <code>invalid</code> command runs
+    a few lines of stdlib Python (in <code>firewall.sh</code>, <code>SYNFIN_PY</code>) that build one TCP header with SYN and FIN both set, which no real TCP
+    stack sends, and send it from the attacker address to pc's database and to the DMZ web port (which the outside is normally allowed to reach):</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh exec fw nft list chain inet zones forward | grep invalid
+firewall.sh invalid pc 3306; firewall.sh invalid web 80
+firewall.sh exec fw nft list chain inet zones forward | grep invalid</pre>
+    <pre class="out">		ct state invalid counter packets 0 bytes 0 drop comment "packets that fit no known flow"
+sent SYN+FIN 203.0.113.66:40001 -&gt; 10.0.1.10:3306
+sent SYN+FIN 203.0.113.66:40001 -&gt; 10.0.2.10:80
+		ct state invalid counter <mark>packets 2 bytes 80</mark> drop comment "packets that fit no known flow"</pre>
+  </div>
+  <p>The counter went 0 → 2. The second packet would otherwise have matched "internet → DMZ web": the INVALID rule stops malformed
+    packets before any "allow" rule sees them. (<code>nf_conntrack_tcp_loose</code> was <code>1</code> here: conntrack still accepts a plain mid-stream
+    ACK as a NEW flow, so a lone ACK is <i>not</i> INVALID; the SYN+FIN combination is.)</p>
+
+  <p><b>Steps 6–7: IDS, then IPS</b> (real run; NFLOG group 2 captured for the whole time):</p>
+  <div class="term">
+    <pre class="cmd">firewall.sh ids-on</pre>
+    <pre class="out">[firewall] adding chain inet zones ids (priority filter - 10: it sees packets before the policy decides)</pre>
+    <pre class="cmd">firewall.sh exec out curl -s -m 3 http://10.0.2.10/
+firewall.sh exec out curl -s -m 3 http://10.0.2.10/admin</pre>
+    <pre class="out">web: the public site in the DMZ (you asked for /)
+web: the public site in the DMZ (you asked for /admin)</pre>
+    <pre class="cmd">firewall.sh exec out sh -c 'for p in $(seq 20 40); do ncat -z -w 1 10.0.2.10 $p &amp; done; wait'</pre>
+    <pre class="cmd">firewall.sh ips-on</pre>
+    <pre class="out">[firewall] IPS: replacing rule handle 18 so the signature DROPS instead of only logging</pre>
+    <pre class="cmd">firewall.sh exec out curl -s -m 3 http://10.0.2.10/admin; echo "(exit $?)"
+firewall.sh exec out curl -s -m 3 http://10.0.2.10/; echo "(exit $?)"</pre>
+    <pre class="out"><mark class="leak">(exit 28)</mark>
+web: the public site in the DMZ (you asked for /)
+(exit 0)</pre>
+    <pre class="cmd">firewall.sh exec fw nft list chain inet zones ids</pre>
+    <pre class="out">table inet zones {
+	chain ids {
+		type filter hook forward priority filter - 10; policy accept;
+		tcp dport 80 @ih,0,80 0x474554202f61646d696e counter packets 7 bytes 910 log prefix "IPS drop GET /admin " group 2 drop comment "sig-1001"
+		tcp flags syn ct state new add @synrate { ip saddr limit rate over 5/second burst 5 packets } counter <mark>packets 18 bytes 1080</mark> log prefix "IDS anomaly SYN rate " group 2 comment "anom-2001"
+	}
+}</pre>
+    <pre class="cmd">tshark -r ids.pcap -T fields -e frame.number -e nflog.prefix -e ip.src -e ip.dst -e tcp.dstport -e tcp.flags.str</pre>
+    <pre class="out">1 <mark>IDS\ sig\ GET\ /admin\ </mark> 203.0.113.10 10.0.2.10 80 ·······AP···
+2 <mark>IDS\ anomaly\ SYN\ rate\ </mark> 203.0.113.10 10.0.2.10 25 ··········S·
+3 IDS\ anomaly\ SYN\ rate\  203.0.113.10 10.0.2.10 24 ··········S·
+…  (frames 4–19: 16 more anomaly alerts, ports 20–40 in random order)
+20 <mark class="leak">IPS\ drop\ GET\ /admin\ </mark> 203.0.113.10 10.0.2.10 80 ·······AP···
+21 IPS\ drop\ GET\ /admin\  203.0.113.10 10.0.2.10 80 ·······AP···
+…  (frames 22–26: five more retransmissions of the same request, all dropped)</pre>
+  </div>
+  <p class="muted">Trimmed where marked "…". The tcpdump summary said 26 packets captured.</p>
+  <table class="parts">
+    <tr><td><code>priority filter - 10</code></td><td>the IDS chain runs just before the policy chain on the same hook, and with <code>policy accept</code> it never blocks by default</td></tr>
+    <tr><td><code>@ih,0,80</code></td><td>raw payload match: <b>i</b>nner <b>h</b>eader (the data after the TCP header), offset 0 bits, length 80 bits = 10 bytes</td></tr>
+    <tr><td><code>0x474554202f61646d696e</code></td><td>"GET /admin" in hex (<code>printf 'GET /admin' | xxd -p</code> printed <code>474554202f61646d696e</code>)</td></tr>
+    <tr><td><code>meter synrate { ip saddr limit rate over 5/second }</code></td><td>a dynamic set keyed by source address with a rate limiter each: matches when one source opens more than 5 new connections per second (nft lists it as <code>add @synrate …</code>)</td></tr>
+    <tr><td><code>ips-on</code> → <code>nft replace rule … handle 18 … drop</code></td><td>the same signature, now with a <code>drop</code> verdict: IDS became IPS</td></tr>
+    <tr><td><code>(exit 28)</code></td><td>curl's "operation timed out": the request never reached the server, so no answer came; the plain <code>/</code> still works</td></tr>
+  </table>
+  <p>Now the lesson every IDS teaches: the signature is <b>exact bytes at an exact place</b>. With the IPS on:</p>
+  <div class="term">
+    <pre class="cmd">for path in //admin /Admin /%61dmin; do firewall.sh exec out curl -s -m 3 "http://10.0.2.10$path"; done</pre>
+    <pre class="out"><mark class="leak">web: the public site in the DMZ (you asked for //admin)</mark>
+<mark class="leak">web: the public site in the DMZ (you asked for /Admin)</mark>
+<mark class="leak">web: the public site in the DMZ (you asked for /%61dmin)</mark></pre>
+  </div>
+  <p>All three slipped past (and on a real web server <code>//admin</code> and <code>/%61dmin</code> usually <i>are</i> the admin page). Real IDSs
+    parse and normalise the protocol (Suricata's <code>http.uri</code>), reassemble TCP streams and use many rules per attack. A censor's DPI has exactly
+    the same problem, which is the root of every DPI-evasion trick in lesson 04 and in L42.</p>
+
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>No firewall: <code>try out pc 3306</code> and <code>try web pc 3306</code> both print <code>pc: private database</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Stateless: <code>attack-sport80</code> prints <code>GOT IN: pc: private database</code>; <code>ping pc out</code> fails (no ICMP rule)</span></label></li>
+    <li><label><input type="checkbox"> <span>Stateful: inside → out :80, inside → DMZ :80, outside → DMZ :80 work; the 7 other tests print <code>DROPPED</code>; <code>pc fw 22</code> gets the SSH banner</span></label></li>
+    <li><label><input type="checkbox"> <span>Stateful: <code>attack-sport80</code> prints <code>stopped: Ncat: TIMEOUT.</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Counters: <code>established,related</code> ≫ the "new connection" rules (29 vs 1–2 here)</span></label></li>
+    <li><label><input type="checkbox"> <span><code>conntrack -E</code>: NEW → SYN_RECV → ESTABLISHED [ASSURED] → FIN_WAIT → LAST_ACK → TIME_WAIT for one curl</span></label></li>
+    <li><label><input type="checkbox"> <span><code>nft monitor trace</code>: the outside SYN ends in <code>policy drop</code>; the ICMP port-unreachable is accepted by the <code>related</code> rule</span></label></li>
+    <li><label><input type="checkbox"> <span>NFLOG group 1: 6 packets, prefixes <code>DENY lan-&gt;dmz admin</code>, <code>DROP forward</code>, <code>DROP input</code></span></label></li>
+    <li><label><input type="checkbox"> <span>SYN+FIN: <code>ct state invalid</code> counter goes 0 → 2</span></label></li>
+    <li><label><input type="checkbox"> <span>IDS: 1 signature alert for <code>/admin</code>, 18 anomaly alerts for 21 quick connection attempts; IPS: curl exit 28</span></label></li>
+    <li><label><input type="checkbox"> <span><code>//admin</code>, <code>/Admin</code>, <code>/%61dmin</code> evade the fixed-offset signature</span></label></li>
+    <li><label><input type="checkbox"> <span><code>firewall.sh down</code>; <code>md5sum /etc/resolv.conf</code> unchanged</span></label></li>
+  </ul>
+
+  <div class="if-then">
+    <div class="card"><strong>Everything is blocked after loading the policy, even what should work</strong>
+      The <code>ct state established,related accept</code> rule is missing or below a drop, so replies die. Or an <code>iifname</code> has a typo
+      (<code>lan1</code> vs <code>lan0</code>): nft doesn't check that interface names exist. Trace one packet with <code>nft monitor trace</code>.</div>
+    <div class="card"><strong>A rule's counter stays at 0</strong>
+      A rule above it already decided (first match wins), the traffic goes through a different hook (to the box itself = <code>input</code>, not
+      <code>forward</code>), or it's IPv6 and your table is <code>ip</code> instead of <code>inet</code>.</div>
+    <div class="card"><strong><code>DROPPED</code> vs <code>REFUSED</code></strong>
+      DROPPED (timeout) = a firewall threw the packet away silently. REFUSED = the packet arrived and the host answered RST because nothing listens
+      there: the firewall allowed it. A <code>reject</code> rule also looks like REFUSED.</div>
+    <div class="card"><strong>The new rule seems ignored for a connection that already exists</strong>
+      Established flows match the first rule and never reach your new one. <code>conntrack -D</code> the flow (or <code>conntrack -F</code> in a lab) to make
+      it start again as NEW.</div>
+    <div class="card"><strong><code>log prefix</code> rules print nothing anywhere</strong>
+      In a namespace, kernel log lines are suppressed (<code>nf_log_all_netns = 0</code>) and <code>dmesg</code> needs root. Use <code>log group N</code> and
+      <code>tcpdump -i nflog:N</code>; on a real server, <code>sudo journalctl -k -g PREFIX</code>.</div>
+    <div class="card"><strong>tcpdump: "nflog:1: Can't listen on group index: Operation not permitted"</strong>
+      Another program already listens on that NFLOG group, often a tcpdump you started earlier that's still running. Stop it by its PID
+      (never <code>pkill</code>), and start captures with <code>timeout N</code>.</div>
+    <div class="card"><strong>The IPS "drops" the request but the page still loads</strong>
+      The server answered without waiting for the request (some test servers do). The IPS stops packets, not intentions: check what each side actually
+      sent. Our bench servers read the request line first, like real ones.</div>
+    <div class="card"><strong>The anomaly rule fires on normal users</strong>
+      A browser opens several connections at once; behind a NAT or CGNAT many users share one address (L14). Raise the threshold, key on more
+      than the source address, or only alert. That's the false-positive trade-off.</div>
+    <div class="card"><strong>Cannot reach the firewall's SSH from outside after a change</strong>
+      That's the policy working (management only from <code>lan0</code>). On a real remote box, test new rules with a timed rollback
+      (<code>nft -f new.nft; sleep 60; nft -f old.nft</code>, cancelled once you've confirmed access) so you don't lock yourself out.</div>
+  </div>
+
+  <h3 id="cisco">🔷 Cisco view (optional) · the same policy as IOS ACLs</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer (Cisco's free simulator) supports numbered
+      and named ACLs on its routers. It needs a <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is
+      <b>unconfirmed</b> (Cisco lists Iran as an embargoed destination), so it may not work for you, and that's fine: nothing in this course depends
+      on it. On Fedora it runs via Distrobox (the official script is tested only up to Fedora 37); see
+      <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. The output below is <b>typical output in the format of Cisco's
+      documentation</b>, with our bench's addresses, not captured on this machine.</p>
+    <p><b>Topology:</b> a 2911 router R1 with Gi0/0 = 10.0.1.1/24 (inside, PC 10.0.1.10), Gi0/1 = 10.0.2.1/24 (DMZ, Server-PT 10.0.2.10 with HTTP and SSH),
+      Gi0/2 = 203.0.113.1/24 (outside, a PC at 203.0.113.10).</p>
+  </div>
+  <p><b>Two kinds of numbered ACL.</b> A <b>standard</b> ACL (numbers 1–99 and 1300–1999) matches only the <b>source address</b>; an <b>extended</b> ACL
+    (100–199 and 2000–2699) matches protocol, source, destination and ports. Rule of thumb: put extended ACLs <b>close to the source</b> (drop early),
+    standard ACLs <b>close to the destination</b> (they can't tell destinations apart, so placing them early would block too much). Each line uses a
+    <b>wildcard mask</b>, the inverted subnet mask: <code>0.0.0.255</code> = "any value in the last byte" (/24).</p>
+  <div class="term">
+    <pre class="out">R1(config)# access-list 110 remark --- arriving from the OUTSIDE (Gi0/2 in) ---
+R1(config)# access-list 110 permit tcp any host 10.0.2.10 eq www
+R1(config)# access-list 110 permit tcp any 10.0.1.0 0.0.0.255 established
+R1(config)# access-list 110 permit icmp any 10.0.1.0 0.0.0.255 echo-reply
+R1(config)# access-list 110 deny ip any any log
+R1(config)# access-list 100 remark --- arriving from the INSIDE (Gi0/0 in) ---
+R1(config)# access-list 100 deny tcp 10.0.1.0 0.0.0.255 host 10.0.2.10 eq 22 log
+R1(config)# access-list 100 permit ip 10.0.1.0 0.0.0.255 any
+R1(config)# access-list 120 remark --- arriving from the DMZ (Gi0/1 in) ---
+R1(config)# access-list 120 permit tcp host 10.0.2.10 eq www any established
+R1(config)# access-list 120 deny ip any any log
+R1(config)# interface gi0/2
+R1(config-if)# ip access-group 110 in
+R1(config-if)# interface gi0/0
+R1(config-if)# ip access-group 100 in
+R1(config-if)# interface gi0/1
+R1(config-if)# ip access-group 120 in
+R1(config-if)# exit
+R1(config)# access-list 10 permit 10.0.1.0 0.0.0.255
+R1(config)# line vty 0 4
+R1(config-line)# access-class 10 in
+R1(config-line)# transport input ssh</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>access-list 110 permit tcp any host 10.0.2.10 eq www</code></td><td>extended ACL 110: protocol, source (<code>any</code>), destination (<code>host</code> = one address = wildcard <code>0.0.0.0</code>), <code>eq www</code> = port 80. Linux: <code>iifname "wan0" oifname "dmz0" tcp dport 80 accept</code></td></tr>
+    <tr><td><code>… established</code></td><td>matches TCP segments with the ACK or RST flag set: a <b>stateless</b> guess at "reply". A crafted ACK passes it (try it in the ① evaluator). Linux's <code>ct state established</code> is real state</td></tr>
+    <tr><td><code>deny ip any any log</code></td><td>the implicit deny made explicit so it's logged and counted. Without it the invisible deny still exists, but shows no matches</td></tr>
+    <tr><td><code>ip access-group 110 in</code></td><td>attach ACL 110 to this interface for packets coming <b>in</b>. One ACL per interface, per direction, per protocol</td></tr>
+    <tr><td><code>remark</code></td><td>a comment line (nft: <code>comment "…"</code>)</td></tr>
+    <tr><td><code>access-list 10 …</code> + <code>access-class 10 in</code></td><td>a <b>standard</b> ACL guarding the router's own SSH lines: management plane only from inside. Linux: our <code>input</code> chain</td></tr>
+    <tr><td><code>transport input ssh</code></td><td>hardening: no Telnet on the vty lines</td></tr>
+  </table>
+  <p>Checking it (typical output, not captured here), after the same tests as our build:</p>
+  <div class="term">
+    <pre class="out">R1# show access-lists
+Standard IP access list 10
+    10 permit 10.0.1.0, wildcard bits 0.0.0.255 (2 matches)
+Extended IP access list 100
+    10 deny tcp 10.0.1.0 0.0.0.255 host 10.0.2.10 eq 22 log (2 matches)
+    20 permit ip 10.0.1.0 0.0.0.255 any (14 matches)
+Extended IP access list 110
+    10 permit tcp any host 10.0.2.10 eq www (6 matches)
+    20 permit tcp any 10.0.1.0 0.0.0.255 established (9 matches)
+    30 permit icmp any 10.0.1.0 0.0.0.255 echo-reply (1 match)
+    40 deny ip any any log (4 matches)
+Extended IP access list 120
+    10 permit tcp host 10.0.2.10 eq www any established (8 matches)
+    20 deny ip any any log (2 matches)</pre>
+  </div>
+  <p>Edit a <b>named</b> ACL by sequence number (the 10, 20… above): <code>ip access-list extended OUTSIDE-IN</code> then <code>15 deny tcp any any eq 23</code>
+    inserts a line between 10 and 20 (like nft's <code>insert … position</code>). For real state, IOS has the <b>zone-based policy firewall</b>
+    (<code>zone security INSIDE</code>, <code>zone-pair security IN-OUT source INSIDE destination OUTSIDE</code>, a <code>class-map type inspect</code> and a
+    <code>policy-map type inspect</code> with <code>inspect</code>), which is our nft <code>ct state</code> + zone pairs. In Packet Tracer it needs the security
+    licence on the 2911 (typical lab step: <code>license boot module c2900 technology-package securityk9</code>, then reload). In <b>Simulation Mode</b>,
+    send a PDU from the outside PC to 10.0.1.10 and click it at R1: the "Inbound PDU Details" layer list shows which ACL line dropped it.</p>
+  <table class="tbl">
+    <thead><tr><th>Job</th><th>Linux (run in ④)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td>Rules for traffic through the box</td><td data-h="Linux"><code>chain forward { type filter hook forward … }</code></td><td data-h="IOS"><code>access-list 1xx …</code> + <code>ip access-group 1xx in|out</code></td></tr>
+      <tr><td>Protect the box itself</td><td data-h="Linux"><code>chain input</code></td><td data-h="IOS"><code>access-class 10 in</code> on <code>line vty</code>; CoPP</td></tr>
+      <tr><td>Implicit deny</td><td data-h="Linux"><code>policy drop</code></td><td data-h="IOS">invisible last line; write <code>deny ip any any log</code> to see it</td></tr>
+      <tr><td>Allow replies</td><td data-h="Linux"><code>ct state established,related accept</code> (stateful)</td><td data-h="IOS"><code>established</code> keyword (stateless), or ZBF <code>inspect</code> (stateful)</td></tr>
+      <tr><td>Match one host / a subnet</td><td data-h="Linux"><code>ip daddr 10.0.2.10</code> / <code>ip saddr 10.0.1.0/24</code></td><td data-h="IOS"><code>host 10.0.2.10</code> / <code>10.0.1.0 0.0.0.255</code></td></tr>
+      <tr><td>Port</td><td data-h="Linux"><code>tcp dport 80</code>, sets <code>@admin_ports</code></td><td data-h="IOS"><code>eq www</code>, <code>range 1000 2000</code>, object-groups</td></tr>
+      <tr><td>Log a match</td><td data-h="Linux"><code>log prefix "…" group 1</code></td><td data-h="IOS"><code>log</code> at the end of the line</td></tr>
+      <tr><td>Counters</td><td data-h="Linux"><code>nft list ruleset</code> (<code>counter</code>)</td><td data-h="IOS"><code>show access-lists</code> (matches)</td></tr>
+      <tr><td>Insert / delete one rule</td><td data-h="Linux"><code>nft -a list …</code>, <code>insert/delete … handle N</code></td><td data-h="IOS">named ACL, sequence numbers, <code>no 20</code></td></tr>
+      <tr><td>Watch decisions live</td><td data-h="Linux"><code>nft monitor trace</code></td><td data-h="IOS"><code>debug ip packet 110 detail</code> (careful: CPU heavy)</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: Firewalls, IDS &amp; hardening</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The ideas</h3>
+        <ul>
+          <li>Packet filter = headers, no memory · Stateful = conntrack table · NGFW/proxy = payload, apps, users, IPS</li>
+          <li>ACL: top to bottom, first match wins, implicit deny last; one per interface + direction</li>
+          <li>Zones: inside / DMZ (screened subnet) / outside; DMZ never → inside; write a traffic matrix</li>
+          <li>IDS = watch + alert (SPAN/TAP) · IPS = inline + block · signature vs anomaly · false +/−</li>
+          <li>NAT ≠ firewall · a firewall can't read encrypted content (only SNI, sizes, timing)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Netfilter &amp; conntrack</h3>
+        <ul>
+          <li>Hooks: PREROUTING → route → INPUT | FORWARD → OUTPUT → POSTROUTING</li>
+          <li>Priorities: raw −300, conntrack −200, dstnat −100, filter 0, srcnat 100</li>
+          <li>States: NEW · ESTABLISHED · RELATED (ICMP errors, helpers) · INVALID · UNTRACKED</li>
+          <li>table (family ip/ip6/inet/bridge/arp/netdev) → chain (base on a hook / regular) → rule</li>
+          <li>Here: <code>nf_conntrack_max</code> 262144, TCP established 432000 s, UDP 30 s</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>nft -f file</code> (atomic) · <code>nft -c -f</code> (check) · <code>nft -a list ruleset</code> · <code>nft list hooks</code></li>
+          <li><code>… hook forward priority filter; policy drop;</code> + <code>ct state established,related accept</code></li>
+          <li><code>log prefix "X " group 1</code> → <code>tcpdump -i nflog:1</code> · <code>meta nftrace set 1</code> → <code>nft monitor trace</code></li>
+          <li><code>conntrack -L / -E / -F</code> · <code>ss -tulnp</code> · <code>firewall-cmd --list-all</code></li>
+          <li>L2: <code>bridge_slave isolated on</code> · <code>table bridge</code> + <code>udp sport 67 … drop</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Hardening &amp; Cisco</h3>
+        <ul>
+          <li>Close unused ports/services · SSH/HTTPS/SFTP/SNMPv3 · no default passwords · least privilege/RBAC · patch</li>
+          <li>Management plane apart (input chain / <code>access-class</code>) · CoPP · logs off-box</li>
+          <li>L2: port security, DHCP snooping, DAI, RA guard (RFC 6105), private VLANs, not VLAN 1, IoT zone</li>
+          <li>IOS std ACL 1–99 (source only, near destination) · ext 100–199 (near source) · wildcard masks</li>
+          <li><code>ip access-group 110 in</code> · <code>show access-lists</code> · <code>established</code> = ACK/RST bit (stateless)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://wiki.nftables.org/wiki-nftables/index.php/Main_Page">nftables wiki</a> (esp. "Netfilter hooks", "Matching connection tracking stateful metainformation", "Ruleset debug/tracing") ·
+    <a href="https://csrc.nist.gov/pubs/sp/800/41/r1/final">NIST SP 800-41 Rev. 1 Firewalls</a> ·
+    <a href="https://csrc.nist.gov/pubs/sp/800/94/final">NIST SP 800-94 IDPS</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2979">RFC 2979</a> ·
+    <a href="https://docs.suricata.io/">Suricata docs</a> ·
+    <a href="https://www.cisco.com/c/en/us/support/docs/security/ios-firewall/23602-confaccesslists.html">Cisco: Configure and filter IP access lists</a> (vendor doc) ·
+    <code>man nft</code> (STATEMENTS, CONNTRACK EXPRESSIONS), <code>man conntrack</code>, <code>man firewall-cmd</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="02-journey-to-youtube.html"><small>← previous</small>L24 · Journey to YouTube</a>
+    <a href="03-censor-toolbox.html"><small>next →</small>L41 · The censor's toolbox</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① Netfilter hook walker ══════════ */
+(function hookWalker() {
+  const box = document.getElementById("nf-walker");
+  const dot = document.getElementById("nf-dot");
+  const info = document.getElementById("nf-info");
+  const POS = { start: [40, 190], pre: [140, 190], route: [250, 190], fwd: [380, 190], post: [545, 190], end: [680, 190],
+                in: [250, 60], local: [400, 60], out: [530, 60] };
+  const TEXT = {
+    pre: "<b>PREROUTING</b>: every arriving packet. Defrag (−400), our tracing chain (−301), then <b>conntrack</b> (−200) gives it a state. DNAT (port-forwards, L14) also happens here, before routing, so routing sees the new destination.",
+    route: "<b>Routing decision</b>: is the destination one of my own addresses? Yes → INPUT. No → FORWARD (if <code>ip_forward = 1</code>, else dropped).",
+    fwd: "<b>FORWARD</b>: packets passing <i>through</i> fw between zones. Our <code>chain forward</code> (priority 0, <code>policy drop</code>) decides here: this is the zone policy.",
+    post: "<b>POSTROUTING</b>: the last hook before the wire. SNAT/masquerade (L14) at 100, then <code>nf_confirm</code> writes a NEW flow into the conntrack table, only if the packet got this far.",
+    in: "<b>INPUT</b>: packets addressed to fw itself. Our <code>chain input</code> protects the firewall: SSH only from lan0 (management plane).",
+    local: "<b>Local process</b>: fw's own SSH server gets the data. Its reply is a brand-new packet that starts at OUTPUT.",
+    out: "<b>OUTPUT</b>: packets fw itself creates. Conntrack (−200) sees them first, so the reply joins the existing flow as ESTABLISHED. Then routing, then POSTROUTING.",
+    end: "Out on the wire.",
+  };
+  const PATHS = {
+    forward: ["start", "pre", "route", "fwd", "post", "end"],
+    input: ["start", "pre", "route", "in", "local"],
+    output: ["local", "out", "post", "end"],
+  };
+  const boxIds = { pre: "hb-pre", route: "hb-route", fwd: "hb-fwd", post: "hb-post", in: "hb-in", local: "hb-local", out: "hb-out" };
+  let run = 0;
+  function place(name) { const [x, y] = POS[name]; dot.setAttribute("transform", `translate(${x} ${y})`); dot.style.transform = `translate(${x}px, ${y}px)`; }
+  function clearBoxes() { box.querySelectorAll(".hookbox").forEach((g) => g.classList.remove("on", "done")); }
+  async function play(pathName) {
+    const myRun = ++run;
+    const path = PATHS[pathName];
+    clearBoxes();
+    dot.style.transition = "none"; place(path[0]); void dot.getBoundingClientRect(); dot.style.transition = "";
+    if (boxIds[path[0]]) { document.getElementById(boxIds[path[0]]).classList.add("on", "done"); info.innerHTML = TEXT[path[0]]; await PacketLab.pause(800); }
+    for (const stop of path.slice(1)) {
+      if (myRun !== run) return;
+      place(stop);
+      Object.values(boxIds).forEach((id) => document.getElementById(id).classList.remove("on"));
+      if (boxIds[stop]) document.getElementById(boxIds[stop]).classList.add("on", "done");
+      info.innerHTML = TEXT[stop];
+      await PacketLab.pause(1200);
+    }
+  }
+  box.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-path]");
+    if (button) play(button.dataset.path);
+  });
+  place("start");
+})();
+
+/* ══════════ ① ACL evaluator ══════════ */
+(function aclEvaluator() {
+  const PRESETS = {
+    zones: "! inbound on wan0 (from the outside)\npermit tcp any host 10.0.2.10 eq 80\npermit tcp any 10.0.1.0/24 established\npermit icmp any 10.0.1.0/24\ndeny ip any any",
+    order: "! the broad permit hides the deny below it\npermit tcp any 10.0.2.0/24\ndeny tcp any host 10.0.2.10 eq 22\npermit tcp any host 10.0.2.10 eq 80",
+    hole: "! a stateless 'replies' rule: anything FROM port 80\npermit tcp any eq 80 10.0.1.0/24\n! nothing else: implicit deny",
+  };
+  const PACKETS = {
+    zones: { proto: "tcp", src: "203.0.113.66", sport: "80", dst: "10.0.1.10", dport: "3306", flags: "syn" },
+    order: { proto: "tcp", src: "203.0.113.10", sport: "40000", dst: "10.0.2.10", dport: "22", flags: "syn" },
+    hole: { proto: "tcp", src: "203.0.113.66", sport: "80", dst: "10.0.1.10", dport: "3306", flags: "syn" },
+  };
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function ipToInt(text) {
+    const parts = text.split(".");
+    if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) throw new Error(`"${text}" is not an IPv4 address`);
+    return parts.reduce((acc, p) => ((acc << 8) | Number(p)) >>> 0, 0);
+  }
+  /* An address spec becomes { base, wildcard }: a bit set in the wildcard means "don't care" (Cisco style). */
+  function readAddress(tokens) {
+    const first = tokens.shift();
+    if (first === undefined) throw new Error("address missing");
+    if (first === "any") return { base: 0, wildcard: 0xFFFFFFFF, text: "any" };
+    if (first === "host") { const ip = tokens.shift() || ""; return { base: ipToInt(ip), wildcard: 0, text: `host ${ip}` }; }
+    if (first.includes("/")) {
+      const [ip, len] = first.split("/"); const bits = Number(len);
+      if (!(bits >= 0 && bits <= 32)) throw new Error(`bad prefix length in "${first}"`);
+      const wildcard = bits === 0 ? 0xFFFFFFFF : (bits === 32 ? 0 : (0xFFFFFFFF >>> bits));
+      return { base: ipToInt(ip), wildcard, text: first };
+    }
+    const next = tokens[0];
+    if (next && /^\d+\.\d+\.\d+\.\d+$/.test(next)) { tokens.shift(); return { base: ipToInt(first), wildcard: ipToInt(next), text: `${first} ${next}` }; }
+    return { base: ipToInt(first), wildcard: 0, text: first };
+  }
+  function readPort(tokens) {
+    if (tokens[0] === "eq") { tokens.shift(); const p = Number(tokens.shift()); if (!(p >= 0 && p <= 65535)) throw new Error("bad port after eq"); return { lo: p, hi: p }; }
+    if (tokens[0] === "range") { tokens.shift(); const lo = Number(tokens.shift()), hi = Number(tokens.shift());
+      if (!(lo >= 0 && hi <= 65535 && lo <= hi)) throw new Error("bad range"); return { lo, hi }; }
+    return null;
+  }
+  function parseRule(line) {
+    const tokens = line.trim().toLowerCase().split(/\s+/);
+    const action = tokens.shift();
+    if (action !== "permit" && action !== "deny") throw new Error('must start with "permit" or "deny"');
+    const proto = tokens.shift();
+    if (!["tcp", "udp", "icmp", "ip"].includes(proto)) throw new Error("protocol must be tcp, udp, icmp or ip");
+    const src = readAddress(tokens);
+    const sport = readPort(tokens);
+    const dst = readAddress(tokens);
+    const dport = readPort(tokens);
+    let established = false;
+    if (tokens[0] === "established") { tokens.shift(); established = true; }
+    if (tokens[0] === "log") tokens.shift();
+    if (tokens.length) throw new Error(`don't understand "${tokens.join(" ")}"`);
+    if ((sport || dport || established) && proto !== "tcp" && proto !== "udp") throw new Error("ports/established need tcp or udp");
+    if (established && proto !== "tcp") throw new Error("established only works with tcp");
+    return { action, proto, src, sport, dst, dport, established };
+  }
+  const addrMatch = (spec, ip) => ((spec.base | spec.wildcard) >>> 0) === ((ip | spec.wildcard) >>> 0);
+  const portMatch = (spec, port) => !spec || (port >= spec.lo && port <= spec.hi);
+  function whyNot(rule, pkt) {
+    if (rule.proto !== "ip" && rule.proto !== pkt.proto) return `protocol is ${pkt.proto}, rule wants ${rule.proto}`;
+    if (!addrMatch(rule.src, pkt.src)) return "source address doesn't match";
+    if (rule.sport && !portMatch(rule.sport, pkt.sport)) return "source port doesn't match";
+    if (!addrMatch(rule.dst, pkt.dst)) return "destination address doesn't match";
+    if (rule.dport && !portMatch(rule.dport, pkt.dport)) return "destination port doesn't match";
+    if (rule.established && pkt.flags === "syn") return "established wants ACK or RST; this is a bare SYN";
+    return null;
+  }
+  function evaluate() {
+    const table = $("acl-result"), verdict = $("acl-verdict");
+    let pkt;
+    try {
+      pkt = { proto: $("acl-proto").value, src: ipToInt($("acl-src").value.trim()), dst: ipToInt($("acl-dst").value.trim()),
+              sport: Number($("acl-sport").value), dport: Number($("acl-dport").value), flags: $("acl-flags").value };
+    } catch (error) { table.innerHTML = ""; verdict.textContent = `Packet: ${error.message}`; verdict.style.color = "var(--censor)"; return; }
+    const rows = []; let decided = null; let lineNo = 0;
+    for (const raw of $("acl-rules").value.split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("!")) continue;
+      lineNo += 1;
+      const label = `${lineNo * 10}`;
+      let rule;
+      try { rule = parseRule(line); } catch (error) { rows.push(`<tr class="err"><td>${label}</td><td>${esc(line)}</td><td>⚠ ${esc(error.message)} (skipped)</td></tr>`); continue; }
+      if (decided) { rows.push(`<tr class="unreached"><td>${label}</td><td>${esc(line)}</td><td>never read: line ${decided.label} already decided</td></tr>`); continue; }
+      const reason = whyNot(rule, pkt);
+      if (reason) { rows.push(`<tr class="skip"><td>${label}</td><td>${esc(line)}</td><td>no match: ${esc(reason)}</td></tr>`); continue; }
+      decided = { label, action: rule.action };
+      rows.push(`<tr class="hit ${rule.action}"><td>${label}</td><td>${esc(line)}</td><td>✔ MATCH → ${rule.action.toUpperCase()}</td></tr>`);
+    }
+    if (!decided) rows.push(`<tr class="hit deny"><td>—</td><td><i>(implicit) deny ip any any</i></td><td>✔ nothing matched → DENY</td></tr>`);
+    else rows.push(`<tr class="unreached"><td>—</td><td><i>(implicit) deny ip any any</i></td><td>not reached</td></tr>`);
+    table.innerHTML = rows.join("");
+    const action = decided ? decided.action : "deny";
+    verdict.textContent = decided ? `Verdict: ${action.toUpperCase()} by line ${decided.label} (first match wins).`
+                                  : "Verdict: DENY by the implicit deny (no line matched).";
+    verdict.style.color = action === "permit" ? "var(--ok)" : "var(--censor)";
+  }
+  function loadPreset(name) {
+    $("acl-rules").value = PRESETS[name];
+    const p = PACKETS[name];
+    $("acl-proto").value = p.proto; $("acl-src").value = p.src; $("acl-sport").value = p.sport;
+    $("acl-dst").value = p.dst; $("acl-dport").value = p.dport; $("acl-flags").value = p.flags;
+    evaluate();
+  }
+  $("acl-box").addEventListener("click", (event) => {
+    const preset = event.target.closest("button[data-preset]");
+    if (preset) loadPreset(preset.dataset.preset);
+  });
+  $("acl-run").addEventListener("click", evaluate);
+  loadPreset("zones");
+})();
+
+/* ══════════ ① Stateless vs stateful scene (with fw's live state table below it) ══════════ */
+const L3 = "l3", L4 = "l4", BAD = "censor";
+const pkt = (src, dst, flags, srcClass = L3) => [[`${src} →`, srcClass], [dst, L3], [flags, L4]];
+const FLOW = { orig: "10.0.1.10:49060 → 203.0.113.10:80", reply: "203.0.113.10:80 → 10.0.1.10:49060" };
+const STATELESS = { fw: "stateless ACL" }, STATEFUL = { fw: "stateful (conntrack)" };
+const RUN_BADGE = { kind: "measured", text: "firewall.sh + nft + conntrack -E + ncat, fw bench, 16 Nov 2026 (④)" };
+const stateSteps = [
+  { title: "1 · Stateless: pc opens a web connection", short: "Out :80", labels: STATELESS, badge: RUN_BADGE,
+    text: "<p>Table <code>inet acl</code>, rule 1: <code>iifname \"lan0\" oifname \"wan0\" tcp dport 80 accept</code>. The SYN matches and leaves. Nothing is written down anywhere: a stateless filter has no table.</p>",
+    censor: "fw sees addresses, ports and flags. It forgets the packet the moment it's sent on.",
+    ct: null, note: "Stateless mode: no state table is used at all.",
+    notes: { fw: "rule 1: dport 80 → accept" },
+    packets: [{ from: "pc", to: "out", type: "handshake", layers: pkt("10.0.1.10:49060", "203.0.113.10:80", "SYN") }],
+    metrics: { rules: "stateless ACL", table: "none", attack: "–", invalid: "no such rule" } },
+  { title: "2 · Stateless: the reply needs its own rule", short: "Reply :80", labels: STATELESS, badge: RUN_BADGE,
+    text: "<p>The SYN-ACK comes back <i>from</i> port 80 to pc's random port 49060. fw has no memory, so the only way to let it in is rule 2: <code>iifname \"wan0\" oifname \"lan0\" tcp sport 80 accept</code>, \"anything from port 80 may enter\".</p>",
+    censor: "the rule trusts a number the sender chooses: the source port.",
+    ct: null, note: "Still no table. Rule 2 is a guess: 'from port 80' probably means 'a reply'.",
+    notes: { fw: "rule 2: sport 80 → accept" },
+    packets: [{ from: "out", to: "pc", type: "handshake", layers: pkt("203.0.113.10:80", "10.0.1.10:49060", "SYN-ACK") }],
+    changed: [["+", "rule 2: <code>tcp sport 80 accept</code> (\"replies\")"]] },
+  { title: "3 · Stateless: a stranger simply uses source port 80", short: "Bypass", highlight: ["fw", "atk"], labels: STATELESS, badge: RUN_BADGE,
+    text: "<p>The attacker at <code>203.0.113.66</code> binds its own socket to port 80 and connects to pc's database on 3306. Rule 2 only checks <code>sport 80</code>, so the SYN walks in. In ④ this printed <code>GOT IN: pc: private database</code>.</p>",
+    censor: "a fake 'reply' is indistinguishable from a real one without memory.",
+    ct: null, note: "This hole is why stateful firewalls were invented.",
+    notes: { fw: "sport 80? accept!" },
+    packets: [
+      { from: "atk", to: "pc", layers: pkt("203.0.113.66:80", "10.0.1.10:3306", "SYN", BAD), fate: "forged" },
+      { from: "pc", to: "atk", layers: [["pc: private database", BAD]], fate: "forged" },
+    ],
+    metrics: { attack: { value: "GOT IN", tone: "censor" } },
+    keyIdea: "A stateless rule can only trust what the packet <b>says</b>, and the sender chooses what it says.",
+    changed: [["-", "pc's database answered a stranger"]] },
+  { kind: "case", title: "4 · Stateful: the first packet is NEW and gets written down", short: "NEW", reset: true, labels: STATEFUL, badge: RUN_BADGE,
+    text: "<p>Same bench, the stateful policy (table <code>inet zones</code>). pc's SYN has <code>ct state new</code>; it matches <code>iifname \"lan0\" oifname \"wan0\" accept</code>. When it leaves (POSTROUTING, <code>nf_confirm</code>) conntrack stores the flow <b>and the reply it expects</b>.</p>",
+    censor: "fw now remembers who talked to whom, on which ports, and in what TCP state.",
+    ct: [{ ...FLOW, state: "SYN_SENT [UNREPLIED]", fresh: true }], note: "Real entry from conntrack -E in ④ (port 49060).",
+    notes: { fw: "[NEW] SYN_SENT" },
+    packets: [{ from: "pc", to: "out", type: "handshake", layers: pkt("10.0.1.10:49060", "203.0.113.10:80", "SYN") }],
+    metrics: { rules: "stateful (inet zones)", table: "1 · SYN_SENT", attack: "–", invalid: "0" },
+    changed: [["~", "rule set: stateless ACL → <b>stateful</b>"], ["+", "conntrack entry for 49060 ↔ 80"]] },
+  { title: "5 · Stateful: the reply matches the table", short: "Matched", labels: STATEFUL, badge: RUN_BADGE,
+    text: "<p>The SYN-ACK matches the reply half of the entry exactly (addresses <i>and</i> both ports), so it's <code>ct state established</code> and the first rule accepts it. No 'from port 80' rule exists.</p>",
+    censor: "only the exact expected reply is let in; everything else from outside is NEW.",
+    ct: [{ ...FLOW, state: "ESTABLISHED [ASSURED]" }], note: "Timeout now 432,000 s; FIN_WAIT → TIME_WAIT when the connection closes.",
+    notes: { fw: "matches entry → established" },
+    packets: [{ from: "out", to: "pc", type: "handshake", layers: pkt("203.0.113.10:80", "10.0.1.10:49060", "SYN-ACK") }],
+    metrics: { table: "1 · ESTABLISHED" },
+    changed: [["~", "entry: SYN_SENT → <b>ESTABLISHED</b>"]] },
+  { title: "6 · Stateful: the source-port-80 trick fails", short: "Blocked", highlight: ["fw", "atk"], labels: STATEFUL, badge: RUN_BADGE,
+    text: "<p>Same packet as step 3. It matches no entry (different address and ports), so it's <code>ct state new</code>. No rule allows NEW from wan0 to lan0, so <code>policy drop</code>. In ④: <code>stopped: Ncat: TIMEOUT.</code></p>",
+    censor: "the attacker sees silence: a drop sends nothing back.",
+    ct: [{ ...FLOW, state: "TIME_WAIT" }], note: "The table is unchanged: a dropped packet never creates an entry.",
+    notes: { fw: "NEW, no rule → policy drop" },
+    packets: [{ from: "atk", to: "pc", layers: pkt("203.0.113.66:80", "10.0.1.10:3306", "SYN", BAD), fate: "drop" }],
+    metrics: { table: "1 · TIME_WAIT", attack: "Ncat: TIMEOUT" },
+    keyIdea: "Stateful = decide <b>once per connection</b>; a packet that only <i>looks</i> like a reply is still NEW.",
+    changed: [["~", "attacker: GOT IN → <b>TIMEOUT</b>"]] },
+  { title: "7 · Stateful: an impossible packet is INVALID", short: "INVALID", show: ["web"], highlight: ["fw"], labels: STATEFUL, badge: RUN_BADGE,
+    text: "<p>A TCP segment with SYN <b>and</b> FIN set (no real TCP stack sends this) aimed at the DMZ web port. Conntrack marks it <b>INVALID</b>, and <code>ct state invalid drop</code> removes it before the 'internet → DMZ web' rule could accept it. The counter went 0 → 2 in ④ (one to pc:3306, one to web:80).</p>",
+    censor: "malformed packets are often scans or evasion tricks; stateful firewalls catch many of them.",
+    ct: [{ ...FLOW, state: "TIME_WAIT" }], note: "INVALID packets don't create entries either.",
+    notes: { fw: "ct state invalid → drop" },
+    packets: [{ from: "atk", to: "web", layers: pkt("203.0.113.66:40001", "10.0.2.10:80", "SYN+FIN", BAD), fate: "drop" }],
+    metrics: { invalid: { value: "0 → 2 packets", tone: "censor" } },
+    changed: [["~", "<code>ct state invalid</code> counter: 0 → <b>2</b>"]] },
+];
+function renderConntrack(step) {
+  const body = document.getElementById("ct-rows");
+  if (!step.ct) body.innerHTML = '<tr class="ct-empty"><td colspan="4">(stateless: no table)</td></tr>';
+  else body.innerHTML = step.ct.map((row, index) =>
+    `<tr class="${row.fresh ? "ct-new" : ""}"><td>${index + 1}</td><td data-h="original">${row.orig}</td>` +
+    `<td data-h="reply">${row.reply}</td><td data-h="state">${row.state}</td></tr>`).join("");
+  document.getElementById("ct-note").textContent = step.note || "";
+}
+PacketLab.createScene(document.getElementById("state-scene"), {
+  title: "Firewall fw between pc (10.0.1.10), a web server outside (203.0.113.10:80), an attacker (203.0.113.66) and the DMZ web server (10.0.2.10): a stateless ACL, then a stateful one",
+  nodes: [
+    { id: "pc", kind: "laptop", label: "pc", sub: "10.0.1.10 (inside)", x: 60, y: 230, compact: { x: 60, y: 120 } },
+    { id: "fw", kind: "censor", label: "fw", sub: "stateless ACL", x: 300, y: 230, compact: { x: 200, y: 240 } },
+    { id: "out", kind: "server", label: "out", sub: "203.0.113.10:80", x: 560, y: 110, compact: { x: 340, y: 120 } },
+    { id: "atk", kind: "laptop", label: "attacker", sub: "203.0.113.66", x: 560, y: 360, compact: { x: 340, y: 380 } },
+    { id: "web", kind: "server", label: "web (DMZ)", sub: "10.0.2.10:80", x: 300, y: 420, compact: { x: 60, y: 380 } },
+  ],
+  links: [["pc", "fw"], ["fw", "out"], ["fw", "atk"], ["fw", "web"]],
+  metrics: [
+    { id: "rules", label: "Rule set" },
+    { id: "table", label: "conntrack" },
+    { id: "attack", label: "sport-80 trick" },
+    { id: "invalid", label: "ct invalid counter" },
+  ],
+  steps: stateSteps,
+  onStep: renderConntrack,
+});
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("fw-quiz"), [
+  { tag: "what",
+    prompt: "What is the key difference between a stateless packet filter and a stateful firewall?",
+    options: [
+      { text: "The stateful one reads the payload; the stateless one reads only headers",
+        explain: "No: reading the payload is DPI / an NGFW or proxy. A classic stateful firewall still reads only headers; what it adds is memory." },
+      { text: "The stateful one remembers connections and judges each packet by the connection it belongs to", correct: true,
+        explain: "Right. A packet filter judges each packet alone, by its headers. A stateful firewall keeps a table (conntrack) and can tell a real reply from a packet that merely looks like one." },
+      { text: "Stateless filters only work for UDP",
+        explain: "No: they filter any protocol, TCP included. Their weakness is guessing which TCP/UDP packets are replies." },
+      { text: "The stateful one encrypts the traffic it allows",
+        explain: "No firewall type encrypts traffic; that's a VPN or TLS. Firewalls only allow, drop or reject." }
+    ] },
+  { tag: "why",
+    prompt: "Why were stateful firewalls invented (Check Point, 1994)?",
+    options: [
+      { text: "Because routers were too slow to read headers",
+        explain: "Header filtering is cheap; stateful tracking is actually more work. The reason was security, not speed." },
+      { text: "Because NAT didn't exist yet",
+        explain: "NAT (RFC 1631) appeared the same year and also uses connection tracking, but stateful filtering wasn't invented to replace it." },
+      { text: "Because packet filters must leave wide holes for replies, like 'allow anything from port 80', which attackers abuse", correct: true,
+        explain: "Right, exactly the ④ result: with the stateless ACL, the attacker using source port 80 printed 'GOT IN'. With conntrack, only the exact expected reply is ESTABLISHED." },
+      { text: "To read HTTPS content",
+        explain: "No: state is about addresses, ports and flags. Reading content is DPI, and HTTPS hides it from both." }
+    ] },
+  { tag: "how",
+    prompt: "An inbound ACL has: 10 <code>permit tcp any 10.0.2.0 0.0.0.255</code>, 20 <code>deny tcp any host 10.0.2.10 eq 22</code>, 30 <code>permit tcp any host 10.0.2.10 eq 80</code>. What happens to a SYN from outside to 10.0.2.10:22?",
+    options: [
+      { text: "Permitted by line 10: first match wins, and lines 20–30 are never read", correct: true,
+        explain: "Right. 10.0.2.10 is inside 10.0.2.0/24, so line 10 matches first. Line 20 is dead code. Fix: put specific denies above broad permits. Try the 'Order matters' preset in ①." },
+      { text: "Denied by line 20, because deny lines always win",
+        explain: "No: ACLs have no 'deny wins' rule. They are read top to bottom and stop at the first match." },
+      { text: "Denied by the implicit deny",
+        explain: "The implicit deny only applies when no line matches. Line 10 matched." },
+      { text: "Permitted by line 30",
+        explain: "Line 30 is for port 80 and is never reached anyway, because line 10 already decided." }
+    ] },
+  { tag: "what",
+    prompt: "What does the implicit deny mean, and what is Linux's equivalent?",
+    options: [
+      { text: "Every rule needs a deny line under it",
+        explain: "No: the implicit deny is a single invisible rule at the very end of the list." },
+      { text: "Traffic is denied unless the user logs in",
+        explain: "That's authentication (NAC / 802.1X, L31), not an ACL's default." },
+      { text: "Outbound traffic is always denied",
+        explain: "The implicit deny applies to whatever the ACL is attached to, in or out. Our policy explicitly allows inside → outside." },
+      { text: "Anything no rule permits is dropped; in nftables it's the chain's <code>policy drop</code>", correct: true,
+        explain: "Right. In ④ the trace showed 'inet zones forward policy drop' for the outside SYN to pc:3306. Writing it out as an explicit 'deny ip any any log' (or a final log rule) makes it countable." }
+    ] },
+  { tag: "where",
+    prompt: "Your company wants a public website and mail server. Where should they go?",
+    options: [
+      { text: "On the inside network, with a port-forward",
+        explain: "Then a hacked server sits next to every PC and database. A port-forward (NAT, L14) is not isolation." },
+      { text: "Directly on the internet with no firewall, so it's fast",
+        explain: "Every service and admin port would be exposed. A stateful firewall adds negligible delay." },
+      { text: "In a DMZ / screened subnet: reachable from outside on their ports only, with no permission to open connections to the inside", correct: true,
+        explain: "Right. Exposed servers are the most likely to be hacked. In ④, 'web → pc 3306' and 'web → out 80' were both DROPPED: a hacked web server is stuck in its zone." },
+      { text: "Behind the IDS, so no firewall is needed",
+        explain: "An IDS watches; it doesn't define who may reach what. You still need the zone policy." }
+    ] },
+  { tag: "how",
+    prompt: "In ④, pc sent UDP to a closed port on <code>out</code> and got 'Connection refused'. The ICMP 'port unreachable' came from outside, yet our policy let it in. Which rule and state?",
+    options: [
+      { text: "The 'inside may ping anywhere' rule",
+        explain: "That rule matches echo-requests leaving from lan0, not ICMP errors arriving on wan0." },
+      { text: "<code>ct state established,related accept</code>: the ICMP error is RELATED to pc's UDP flow", correct: true,
+        explain: "Right, the trace showed it: 'icmp type destination-unreachable … rule ct state established,related … (verdict accept)'. Conntrack reads the original packet quoted inside the ICMP error and links it to the flow." },
+      { text: "It was NEW and matched 'internet → DMZ web'",
+        explain: "That rule is for TCP port 80 to dmz0. The ICMP went to lan0." },
+      { text: "ICMP is never filtered by nftables",
+        explain: "It can be filtered like any protocol. Blocking all ICMP is a common mistake: it breaks Path MTU Discovery (L16)." }
+    ] },
+  { tag: "notfor",
+    prompt: "What is an IDS NOT able to do that an IPS can?",
+    options: [
+      { text: "Detect attacks using signatures",
+        explain: "Both use signatures and anomaly detection; the difference is where they sit and what they may do." },
+      { text: "Log traffic",
+        explain: "Logging and alerting is the IDS's main job." },
+      { text: "Look at packet payloads",
+        explain: "Both can do DPI on unencrypted payloads; that's how our 'GET /admin' signature worked." },
+      { text: "Stop the attacking packet: an IDS on a SPAN port only gets copies, so it can alert but not block", correct: true,
+        explain: "Right. An IPS sits inline, so it can drop (like our ips-on rule: curl timed out with exit 28). The price: an IPS false positive blocks real users, and an IPS failure can cut the network." }
+    ] },
+  { tag: "notfor",
+    prompt: "A school NGFW 'blocks Instagram'. A student uses HTTPS. What can the firewall still see without breaking TLS?",
+    options: [
+      { text: "The IP addresses, ports, the SNI in the ClientHello, DNS lookups and traffic sizes/timing, but not the pages or messages", correct: true,
+        explain: "Right. A firewall doesn't inspect encrypted content. It classifies by metadata (SNI, IPs, fingerprints). Encrypted DNS, ECH and tunnels remove even that, which is the censor-vs-circumvention fight." },
+      { text: "Everything, because NGFWs decrypt all traffic by default",
+        explain: "Decryption (TLS inspection) needs the NGFW's own certificate installed on every client; without it, the browser would show a certificate error (L23)." },
+      { text: "Nothing at all, not even the IP address",
+        explain: "IP headers are never encrypted by TLS; they're needed for routing." },
+      { text: "Only the MAC address",
+        explain: "MAC addresses don't even cross a router (L06). The firewall sees L3/L4 headers and TLS metadata." }
+    ] },
+  { tag: "what",
+    prompt: "Our nft IDS rule alerted on <code>GET /admin</code> but not on <code>GET //admin</code>. What kind of failure is that, and what kind of detection was it?",
+    options: [
+      { text: "A false positive of an anomaly rule",
+        explain: "A false positive is an alarm on innocent traffic. Here an attack-like request got no alarm, and the rule was a byte pattern, not a behaviour baseline." },
+      { text: "A false negative of a signature-based rule (exact bytes at a fixed offset)", correct: true,
+        explain: "Right. Signatures are precise (few false positives) but brittle. Suricata's http.uri normalises the path; anomaly rules (like our SYN-rate rule) catch unknown attacks but raise more false positives." },
+      { text: "A firewall policy error",
+        explain: "The policy allowed port 80 as intended. The detector simply didn't recognise the variant." },
+      { text: "Correct behaviour: //admin is harmless",
+        explain: "Most web servers treat //admin like /admin, so it reaches the same page." }
+    ] },
+  { tag: "scenario",
+    prompt: "You run <code>firewall.sh try out web 22</code> and get <code>DROPPED (no answer at all within 2 s)</code>. A colleague's test against another box gets <code>REFUSED (a TCP RST came back)</code>. What does each tell you?",
+    options: [
+      { text: "Both mean the server is down",
+        explain: "A down server sends nothing (like DROPPED), but REFUSED proves something on the path is alive and answering." },
+      { text: "DROPPED means the network cable is unplugged",
+        explain: "A cut cable also gives silence, but in our bench pc→web :80 worked at the same time, so it's the rule." },
+      { text: "DROPPED: a firewall silently discarded the SYN. REFUSED: the packet reached the host, which has nothing listening (or a reject rule answered)", correct: true,
+        explain: "Right. Silence + retransmissions (NFLOG showed each SYN twice) = drop. An immediate RST = the path is open but no service, or a deliberate 'reject'. Censors use both: silent drops and injected RSTs." },
+      { text: "REFUSED means a firewall blocked it; DROPPED means nothing listens",
+        explain: "It's the other way round in the normal case." }
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran says: 'My VPN dies after a minute while normal websites work. Is that the same kind of thing as your firewall lab?'",
+    options: [
+      { text: "Yes: a national filter uses the same tools (state tracking, DPI signatures, rate/anomaly rules) on a bigger scale; the VPN's handshake or traffic pattern probably matched a rule", correct: true,
+        explain: "Right. Our ④ IDS matched bytes and rates; a censor matches protocol fingerprints and long high-entropy flows (reported for Iran). That's why the fixes are about changing what the DPI sees (L42, lessons 04/06)." },
+      { text: "No: censorship works by cutting cables, not with firewalls",
+        explain: "Shutdowns happen, but everyday filtering is selective: firewall/DPI technology deciding per flow, as in our lab." },
+      { text: "It's only NAT timing out",
+        explain: "An idle UDP mapping can expire (L14), but 'dies after a minute while active' suggests detection, especially in Iran (reported)." },
+      { text: "Firewalls can't affect encrypted traffic, so it must be the VPN app",
+        explain: "Firewalls can't read encrypted content, but they can see and block the flow by its metadata, fingerprint and behaviour." }
+    ] },
+  { tag: "how",
+    prompt: "You just unboxed a router/firewall for a small office. List the hardening steps you'd take before connecting it to the internet.",
+    hint: "Think: who can log in, how, from where; what's listening; what's out of date; and the switch ports.",
+    reveal: "<p>Change the default admin password (unique, long) and create named accounts with least privilege; update the firmware; disable unused services (HTTP admin, Telnet, UPnP, SNMPv1/v2c) and use SSH/HTTPS/SNMPv3 only; allow management only from the inside or a management network (our <code>input</code> chain / <code>access-class</code>); set a default-deny policy with explicit, logged rules and a written traffic matrix; put public servers in a DMZ and IoT in its own zone; shut unused switch ports and move them off VLAN 1; enable port security, DHCP snooping, DAI and RA guard where available; send logs and alerts to another machine; back up the config.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

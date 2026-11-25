@@ -1,0 +1,1796 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hubs, bridges &amp; switches</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .two-col { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+    @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    /* MAC tables (lane steps and the switch simulator) */
+    .mac-table { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin: 6px 0; }
+    .mac-table th, .mac-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+    .mac-table th { color: var(--text-dim); font-weight: 600; }
+    .mac-table tr.new td { animation: row-flash 1.2s ease-out; }
+    .mac-table tr.gone td { color: var(--text-dim); text-decoration: line-through; }
+    @keyframes row-flash { from { background: color-mix(in srgb, var(--warn) 35%, transparent); } to { background: transparent; } }
+    .verdict { display: inline-block; padding: 1px 9px; border-radius: 99px; font: 700 12px var(--mono); color: #0d1117; }
+    .v-learn { background: #b083f0; } .v-flood { background: #f0883e; } .v-forward { background: #3fb950; }
+    .v-filter { background: #8b949e; } .v-age { background: #79c0ff; } .v-hub { background: #f85149; }
+    /* Switch simulator */
+    .sim { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .sim-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .sim-controls button[aria-pressed="true"] { border-color: var(--censor); background: #3d1c1c; }
+    .sim-log { font-size: 14px; min-height: 3em; margin: 6px 0; }
+    #sim-svg .wire { stroke: #3a4350; stroke-width: 3; }
+    #sim-svg .wire.lit { stroke: var(--c, #f0883e); stroke-width: 5; }
+    #sim-svg .host rect { fill: #1f2630; stroke: #3a4350; stroke-width: 2; }
+    #sim-svg .host.hit rect { stroke: #3fb950; stroke-width: 3; }
+    #sim-svg .host.miss rect { stroke: #f0883e; stroke-width: 3; }
+    #sim-svg text { fill: #e6edf3; font-family: sans-serif; }
+    /* Storm widget */
+    .storm { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .storm-count { font: 700 28px var(--mono); color: var(--censor); margin: 4px 0; overflow-wrap: anywhere; }
+    .storm-count.calm { color: var(--ok); }
+    #storm-svg .trunk { stroke: #5b6876; stroke-width: 4; }
+    #storm-svg .trunk.blocked { stroke: #f85149; stroke-dasharray: 8 6; }
+    #storm-svg .dot { fill: #f0883e; }
+    #storm-svg text { fill: #e6edf3; font-family: sans-serif; }
+    /* STP election diagram */
+    #stp-svg .trunk { stroke: #5b6876; stroke-width: 4; transition: stroke .3s; }
+    #stp-svg .trunk.blocked { stroke: #f85149; stroke-dasharray: 8 6; }
+    #stp-svg .trunk.tree { stroke: #3fb950; }
+    #stp-svg .sw rect { fill: #1f2630; stroke: #3a4350; stroke-width: 2; transition: fill .3s, stroke .3s; }
+    #stp-svg .sw.root rect { fill: #3b2e0a; stroke: #e3b341; stroke-width: 3; }
+    #stp-svg text { fill: #e6edf3; font-family: sans-serif; }
+    #stp-svg .role { font: 700 11px monospace; }
+    #stp-svg .bpdu { fill: #e3b341; opacity: 0; transition: opacity .3s; }
+    #stp-svg.show-bpdu .bpdu { opacity: 1; }
+    /* Field colours for the BPDU hex view */
+    .b-dst { --c: #b083f0; } .b-src { --c: #d2a8ff; } .b-len { --c: #f778ba; } .b-llc { --c: #8b949e; }
+    .b-hdr { --c: #d29922; } .b-root { --c: #e3b341; } .b-cost { --c: #3fb950; } .b-bid { --c: #58a6ff; }
+    .b-port { --c: #79c0ff; } .b-time { --c: #f0883e; }
+    .cmp { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .cmp th, .cmp td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .cmp th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .cmp thead { display: none; }
+      .cmp tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .cmp td { display: block; border: 0; padding: 3px 4px; }
+      .cmp td:first-child { font-weight: 700; }
+    }
+    .term.ios .cmd::before { content: ""; }
+    .cisco-tag { display: inline-block; font: 700 11px var(--mono); padding: 1px 7px; border-radius: 5px;
+      background: #0b3a5a; color: #9cd3ff; border: 1px solid #1f6fa8; vertical-align: middle; }
+    @media (prefers-reduced-motion: reduce) {
+      .mac-table tr.new td { animation: none; }
+      #stp-svg .trunk, #stp-svg .sw rect { transition: none; }
+    }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L08 · Ch 2 · Hubs, bridges &amp; switches · ~80 min (35 reading + 45 hands-on)</span>
+  <h1>Hubs, bridges &amp; switches</h1>
+  <p class="lede">A <b>hub</b> repeats every bit to every port. A <b>switch</b> learns which port each MAC address lives on and sends
+    each frame only where it needs to go. That learning is simple and powerful, but it has one deadly weakness: connect switches
+    in a ring and a single broadcast circles forever. In this lesson we build three virtual switches, watch them learn, melt
+    them with a real broadcast storm (one frame became more than a million in 3 seconds), and then let the <b>Spanning Tree
+    Protocol</b> elect a root and switch one port off. The question we keep asking: <b>where does this frame go, and why
+    there?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>tell</b> a repeater/hub, a bridge, a switch and a multilayer switch apart by the layer they work at</li>
+        <li><b>predict</b> what a switch does with any frame: learn, flood, forward or filter, and when a MAC entry ages out</li>
+        <li><b>explain</b> why a loop creates a broadcast storm and MAC flapping, and how STP prevents it (root election, bridge ID, port roles and states, BPDUs, timers)</li>
+        <li><b>use</b> <code>bridge fdb</code>, <code>bridge link</code>, <code>bridge monitor</code>, <code>ip -d link</code> and <code>tc … mirred</code> to inspect and mirror a Linux bridge</li>
+        <li><b>describe</b> RSTP, MSTP, PortFast, BPDU guard, root guard, SPAN/TAPs and distributed switching, and spot a duplicate MAC</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>bridge</code> (<code>fdb</code>, <code>link</code>, <code>monitor</code>) and <code>ip -d link</code> from iproute2 6.14</li>
+        <li><code>tc</code> with <code>clsact</code> + <code>matchall</code> + <code>mirred</code> (port mirroring)</li>
+        <li><code>tcpdump</code> 4.99 and <code>tshark</code> 4.6 (the <code>stp</code> filter), <code>arping</code>, <code>ping</code></li>
+        <li>a new bench, <code>labs/bench/loop.sh</code>: three switches in a triangle, no sudo</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L07-arp.html">L07 ARP</a> (broadcast "who has?" requests) and <a href="L06-ethernet-mac.html">L06 Ethernet &amp; MAC</a> (frames, broadcast/multicast MACs, collision domains)</li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces) and <a href="L02-what-is-a-network.html">L02</a> (the star bench)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">learn, flood, forward, filter… and the loop that breaks it all</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Port</b>: one socket on a switch (one cable). <b>Segment</b>: one stretch of network between two devices.
+    <b>Repeater</b>: a box that regenerates the electrical signal, bit by bit, with no idea what a frame is (layer 1).
+    <b>Hub</b>: a repeater with many ports: whatever comes in one port goes out all the others.
+    <b>Bridge</b>: a box that joins segments and decides per frame, by MAC address, whether to pass it on (layer 2).
+    <b>Switch</b>: a bridge with many ports, done in hardware. <b>Multilayer (layer 3) switch</b>: a switch that can also route IP.
+    <b>MAC table</b> (also <b>FDB</b>, forwarding database, or <b>CAM table</b>): the switch's list of "MAC → port".
+    <b>Learn</b>: note the <i>source</i> MAC of a frame and the port it came in on. <b>Forward</b>: send out the one port the table names.
+    <b>Flood</b>: send out every port except the one it came in on. <b>Filter</b>: drop it, because the destination lives on the port it came from.
+    <b>Aging</b>: forgetting an entry that hasn't been seen for a while (300 s by default).
+    <b>Collision domain</b>: devices whose frames can collide (L06). <b>Broadcast domain</b>: devices that all receive each other's broadcasts.
+    <b>Loop</b>: two or more paths between the same switches. <b>Broadcast storm</b>: broadcasts circling a loop forever.
+    <b>STP</b> (Spanning Tree Protocol): switches talk to each other and switch off just enough ports to remove every loop.
+    <b>BPDU</b> (Bridge Protocol Data Unit): the small frame STP switches send each other.
+  </div>
+
+  <h3 id="devices">1 · Four boxes, three layers</h3>
+  <p>All four boxes below have "lots of ports" and look the same from the outside. The difference is <b>how much of the frame they
+    read</b> before deciding where it goes.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 680 250" role="img" aria-label="Hub at layer 1 repeats bits to all ports. Bridge at layer 2 joins two segments and reads MAC addresses. Switch at layer 2 has a MAC table per port. Multilayer switch also reads IP addresses and routes between subnets.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <rect x="8" y="10" width="158" height="230" rx="10" fill="#1f2630" stroke="#3a4350"/>
+        <text x="87" y="32" text-anchor="middle" font-weight="700" font-size="14">🔁 Repeater / hub</text>
+        <text x="87" y="50" text-anchor="middle" fill="#8b949e">layer 1: bits</text>
+        <rect x="47" y="95" width="80" height="34" rx="6" fill="#30363d"/><text x="87" y="117" text-anchor="middle">hub</text>
+        <g stroke="#f0883e" stroke-width="2"><line x1="87" y1="95" x2="87" y2="66"/><line x1="47" y1="112" x2="22" y2="112"/><line x1="127" y1="112" x2="152" y2="112"/><line x1="87" y1="129" x2="87" y2="158"/></g>
+        <text x="87" y="185" text-anchor="middle" fill="#f0883e">in one port →</text>
+        <text x="87" y="200" text-anchor="middle" fill="#f0883e">out ALL others</text>
+        <text x="87" y="225" text-anchor="middle" fill="#8b949e" font-size="11">1 collision domain</text>
+
+        <rect x="178" y="10" width="158" height="230" rx="10" fill="#1f2630" stroke="#3a4350"/>
+        <text x="257" y="32" text-anchor="middle" font-weight="700" font-size="14">🌉 Bridge</text>
+        <text x="257" y="50" text-anchor="middle" fill="#b083f0">layer 2: MACs</text>
+        <rect x="217" y="95" width="80" height="34" rx="6" fill="#30363d"/><text x="257" y="117" text-anchor="middle">bridge</text>
+        <g stroke="#b083f0" stroke-width="2"><line x1="217" y1="112" x2="190" y2="112"/><line x1="297" y1="112" x2="324" y2="112"/></g>
+        <text x="257" y="160" text-anchor="middle">segment A | segment B</text>
+        <text x="257" y="185" text-anchor="middle" fill="#b083f0">pass only frames</text>
+        <text x="257" y="200" text-anchor="middle" fill="#b083f0">for the other side</text>
+        <text x="257" y="225" text-anchor="middle" fill="#8b949e" font-size="11">2–few ports, often software</text>
+
+        <rect x="348" y="10" width="158" height="230" rx="10" fill="#1f2630" stroke="#3a4350"/>
+        <text x="427" y="32" text-anchor="middle" font-weight="700" font-size="14">🔀 Switch</text>
+        <text x="427" y="50" text-anchor="middle" fill="#b083f0">layer 2: MACs</text>
+        <rect x="372" y="95" width="110" height="34" rx="6" fill="#30363d"/><text x="427" y="117" text-anchor="middle">switch</text>
+        <g stroke="#3fb950" stroke-width="2"><line x1="390" y1="95" x2="390" y2="66"/><line x1="464" y1="95" x2="464" y2="66"/><line x1="390" y1="129" x2="390" y2="158"/><line x1="464" y1="129" x2="464" y2="158"/></g>
+        <text x="427" y="185" text-anchor="middle" fill="#3fb950">a MAC table: send</text>
+        <text x="427" y="200" text-anchor="middle" fill="#3fb950">only to the right port</text>
+        <text x="427" y="225" text-anchor="middle" fill="#8b949e" font-size="11">1 collision domain per port</text>
+
+        <rect x="518" y="10" width="154" height="230" rx="10" fill="#1f2630" stroke="#3a4350"/>
+        <text x="595" y="32" text-anchor="middle" font-weight="700" font-size="14">🧭 Multilayer</text>
+        <text x="595" y="50" text-anchor="middle" fill="#58a6ff">layer 2 + layer 3</text>
+        <rect x="540" y="95" width="110" height="34" rx="6" fill="#30363d"/><text x="595" y="111" text-anchor="middle">switch +</text><text x="595" y="124" text-anchor="middle">router</text>
+        <g stroke="#58a6ff" stroke-width="2"><line x1="558" y1="95" x2="558" y2="66"/><line x1="632" y1="95" x2="632" y2="66"/><line x1="558" y1="129" x2="558" y2="158"/><line x1="632" y1="129" x2="632" y2="158"/></g>
+        <text x="595" y="185" text-anchor="middle" fill="#58a6ff">switches inside a VLAN,</text>
+        <text x="595" y="200" text-anchor="middle" fill="#58a6ff">routes between VLANs</text>
+        <text x="595" y="225" text-anchor="middle" fill="#8b949e" font-size="11">splits broadcast domains</text>
+      </g>
+    </svg>
+    <figcaption>Only the router part of a multilayer switch (or a router, L15) splits a <b>broadcast domain</b>. A plain switch splits
+      <b>collision domains</b> (one per port) but floods broadcasts to everyone, exactly like a hub.</figcaption>
+  </figure>
+  <table class="cmp">
+    <thead><tr><th>Box</th><th>Reads</th><th>Collision domains</th><th>Broadcast domains</th><th>Where you meet it today</th></tr></thead>
+    <tbody>
+      <tr><td>Repeater / hub</td><td>nothing (bits)</td><td>1 for all ports</td><td>1</td><td>almost gone; inside media converters and Wi-Fi (one shared radio channel behaves like a hub)</td></tr>
+      <tr><td>Bridge</td><td>dst/src MAC</td><td>1 per port</td><td>1</td><td>Linux <code>br0</code> under VMs/containers, Wi-Fi access points (bridge radio ↔ cable)</td></tr>
+      <tr><td>Switch</td><td>dst/src MAC (+ VLAN tag, L09)</td><td>1 per port</td><td>1 (per VLAN)</td><td>every office, home router's LAN ports, data centres</td></tr>
+      <tr><td>Multilayer switch</td><td>MAC + IP (sometimes ports)</td><td>1 per port</td><td>1 per VLAN/subnet</td><td>core/distribution of campus and data-centre networks</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="lane">2 · Watch it: a switch learning, flooding, forwarding and filtering</h3>
+  <p>Three hosts on one switch, empty MAC table. Each step shows the frame on the wire and the switch's table after it. The four
+    verbs are colour-coded: <span class="verdict v-learn">LEARN</span> <span class="verdict v-flood">FLOOD</span>
+    <span class="verdict v-forward">FORWARD</span> <span class="verdict v-filter">FILTER</span>, plus
+    <span class="verdict v-age">AGE</span> at the end. Two <b>cases</b> then plug in a loop of three switches: first with STP off
+    (the real storm counter from ④), then with STP on. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="sw-scene"></div>
+
+  <h3 id="sim">3 · Try it: you are the switch</h3>
+  <p>Send frames between four hosts and watch the table fill. Flip <b>hub mode</b> on to see what life was like before switches:
+    every frame reaches everyone. Press <b>⏩ +5 min</b> to age the table (300 s, the default on Linux and Cisco).</p>
+  <div class="sim" id="switch-sim">
+    <svg id="sim-svg" viewBox="0 0 520 230" role="img" aria-label="A switch with four ports; hosts A, B, C, D on ports 1 to 4. Wires light up for the ports a frame is sent out of.">
+      <g class="wires"></g>
+      <rect x="185" y="92" width="150" height="46" rx="8" fill="#30363d" stroke="#5b6876"/>
+      <text x="260" y="120" text-anchor="middle" font-weight="700" id="sim-box-label">🔀 switch</text>
+      <g class="hosts"></g>
+    </svg>
+    <div class="sim-controls" role="group" aria-label="Send a frame">
+      <button type="button" data-send="A>B">A → B</button>
+      <button type="button" data-send="B>A">B → A</button>
+      <button type="button" data-send="C>A">C → A</button>
+      <button type="button" data-send="D>BC">D → broadcast</button>
+      <button type="button" data-send="A>X">A → E (unknown MAC)</button>
+    </div>
+    <div class="sim-controls">
+      <button type="button" id="sim-age">⏩ +5 min (age the table)</button>
+      <button type="button" id="sim-hub" aria-pressed="false">Hub mode: off</button>
+      <button type="button" id="sim-reset">↻ Empty the table</button>
+    </div>
+    <p class="sim-log" id="sim-log" aria-live="polite">Pick a frame to send.</p>
+    <div style="overflow-x:auto"><table class="mac-table" id="sim-table"><thead><tr><th>MAC</th><th>port</th><th>age</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="censor-view">a switch sends your unicast frames only to your port, so other users on the same switch (a café, a dorm)
+    normally <b>can't</b> capture them. But every broadcast (ARP, DHCP) reaches them, the <b>switch owner</b> can copy your port to a
+    capture box at any time (§8), and a flooded switch (hub mode, a full MAC table, §9) leaks everything. Switching is
+    <b>not privacy</b>: only encryption is. Nothing a switch does is visible to your ISP or the national filter; switches never
+    leave the LAN.</div>
+
+  <h3 id="forwarding-modes">4 · Inside the box: store-and-forward, cut-through, CAM and TCAM</h3>
+  <div class="two-col">
+    <figure class="fig">
+      <svg viewBox="0 0 420 190" role="img" aria-label="A frame arriving byte by byte. Cut-through starts sending after the 6-byte destination MAC. Fragment-free waits 64 bytes. Store-and-forward waits for the whole frame and checks the FCS.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="10" y="20" width="40" height="30" fill="#b083f0"/><text x="30" y="40" text-anchor="middle" fill="#0d1117" font-size="10">dst 6</text>
+          <rect x="50" y="20" width="40" height="30" fill="#d2a8ff"/><text x="70" y="40" text-anchor="middle" fill="#0d1117" font-size="10">src 6</text>
+          <rect x="90" y="20" width="250" height="30" fill="#58a6ff"/><text x="215" y="40" text-anchor="middle" fill="#0d1117">type + payload (46–1500)</text>
+          <rect x="340" y="20" width="40" height="30" fill="#f778ba"/><text x="360" y="40" text-anchor="middle" fill="#0d1117" font-size="10">FCS 4</text>
+          <line x1="50" y1="58" x2="50" y2="80" stroke="#3fb950" stroke-width="2"/><text x="56" y="76" fill="#3fb950">cut-through: go after byte 6</text>
+          <line x1="130" y1="58" x2="130" y2="112" stroke="#e3b341" stroke-width="2"/><text x="136" y="108" fill="#e3b341">fragment-free: go after byte 64</text>
+          <line x1="380" y1="58" x2="380" y2="150" stroke="#f0883e" stroke-width="2"/><text x="374" y="146" text-anchor="end" fill="#f0883e">store-and-forward: whole frame,</text>
+          <text x="374" y="162" text-anchor="end" fill="#f0883e">check FCS, then send (drops bad frames)</text>
+        </g>
+      </svg>
+      <figcaption>Byte counts from the start of the Ethernet header (L06). Cut-through is faster but forwards corrupted frames too,
+        because the FCS arrives last.</figcaption>
+    </figure>
+    <div>
+      <p><b>Store-and-forward</b> receives the whole frame, checks the FCS (L06), then sends it: bad frames die here. Most
+        switches and every Linux bridge work this way. <b>Cut-through</b> starts sending as soon as it has read the destination
+        MAC: lower latency (finance, HPC), but a corrupt frame is passed on and only dropped later. <b>Fragment-free</b> waits 64
+        bytes, the minimum frame, so collision fragments on a half-duplex link never get through. Cut-through can't work when
+        the two ports run at different speeds; then the switch must buffer anyway.</p>
+      <p><b>CAM</b> (content-addressable memory) is the chip that holds the MAC table: give it a MAC, and in one clock tick it says
+        which port. <b>TCAM</b> (ternary CAM) also stores "don't care" bits, so it can match <i>prefixes and patterns</i>: routing
+        tables, ACLs and QoS rules in multilayer switches live there. Both are small and expensive, so tables have a fixed
+        maximum size (thousands to a few hundred thousand MACs).</p>
+    </div>
+  </div>
+
+  <h3 id="storm">5 · The loop: one broadcast, a million copies</h3>
+  <p>Switches forward broadcasts out of every port. Ethernet frames have <b>no TTL</b> (no hop counter that runs out, unlike IP
+    packets, L15). So if switches form a ring, a broadcast goes round and round forever, and every lap delivers another copy to
+    every host. The counter below plays back the <b>real counter</b> from the bench in ④: one ARP request from h1 into a triangle of
+    three Linux bridges with STP off.</p>
+  <div class="storm" id="storm-widget">
+    <div class="two-col">
+      <svg id="storm-svg" viewBox="0 0 300 230" role="img" aria-label="Three switches s1, s2, s3 in a triangle. Orange dots circle the triangle in both directions while the loop is plugged in. With STP on, the s2 to s1 link is blocked and the dots stop.">
+        <line class="trunk" id="t12" x1="150" y1="40" x2="60" y2="180"/>
+        <line class="trunk" id="t13" x1="150" y1="40" x2="240" y2="180"/>
+        <line class="trunk" id="t23" x1="60" y1="180" x2="240" y2="180"/>
+        <g font-size="13" font-weight="700">
+          <circle cx="150" cy="40" r="24" fill="#1f2630" stroke="#5b6876" stroke-width="2"/><text x="150" y="45" text-anchor="middle">s1</text>
+          <circle cx="60" cy="180" r="24" fill="#1f2630" stroke="#5b6876" stroke-width="2"/><text x="60" y="185" text-anchor="middle">s2</text>
+          <circle cx="240" cy="180" r="24" fill="#1f2630" stroke="#5b6876" stroke-width="2"/><text x="240" y="185" text-anchor="middle">s3</text>
+        </g>
+        <text x="150" y="12" text-anchor="middle" font-size="11" fill="#9aa7b4">h1 (sends one broadcast)</text>
+        <text x="60" y="222" text-anchor="middle" font-size="11" fill="#9aa7b4">h2</text>
+        <text x="240" y="222" text-anchor="middle" font-size="11" fill="#9aa7b4">h3 (counting)</text>
+        <g id="storm-dots"></g>
+        <text id="storm-x" x="94" y="120" font-size="22" fill="#f85149" opacity="0">✖</text>
+      </svg>
+      <div>
+        <p class="muted" style="margin:0">Copies of that <b>one</b> ARP request received by h3:</p>
+        <p class="storm-count" id="storm-count" aria-live="off">0</p>
+        <p id="storm-note" class="muted" style="font-size:14px">Press play. Time runs at real speed.</p>
+        <div class="btn-row">
+          <button type="button" class="primary" id="storm-play">▶ Plug in the loop, STP off</button>
+          <button type="button" id="storm-stp">▶ Same loop, STP on</button>
+          <button type="button" id="storm-cut">✂ Cut the loop</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p>Measured on the bench (④, Part B): after <b>3 s</b>, h3 had received <b>1,085,754</b> copies, h2 had answered
+    <b>1,094,637</b> times (every copy is a fresh "who has 10.0.8.2?"), and switch s2's MAC table changed its mind about where h1
+    lives <b>721,848</b> times: h1's MAC kept arriving from both directions. That last effect is <b>MAC flapping</b>: the table
+    is now wrong half the time, so even normal unicast goes the wrong way. On a real network, switch CPUs hit 100%, links fill up,
+    and everything on that LAN stops, including the management access you'd use to fix it.</p>
+  <p>In a pure triangle the number of circulating copies stays the same (two: one each way); they just never die. With more
+    redundant links, each switch that receives a copy sends out <i>several</i>, so the number <b>multiplies</b> every lap. Either
+    way the only cures are: cut a cable, or never let the loop forward in the first place. That's STP.</p>
+
+  <h3 id="stp">6 · STP: elect a root, build a tree, block the rest</h3>
+  <p>STP turns any mesh of switches into a <b>tree</b>: exactly one path between any two switches. Spare links stay plugged in but
+    <b>blocked</b>, ready to take over if a tree link fails. The rules fit on one card:</p>
+  <ol>
+    <li><b>Elect a root bridge.</b> Every switch has a <b>bridge ID</b> = <i>priority</i> (2 bytes, default 32768) + its <i>MAC</i>
+      (6 bytes). <b>Lowest ID wins.</b> Equal priorities? The lowest MAC wins, which is usually the oldest switch: a bad root.
+      Set the priority on purpose.</li>
+    <li><b>Every other switch picks one root port</b>: its port with the lowest total <b>path cost</b> to the root (each link adds a
+      cost by speed: 10 Mb/s = 100, 100 Mb/s = 19, 1 Gb/s = 4, 10 Gb/s = 2 in the classic table). Ties: lowest neighbour bridge
+      ID, then lowest port ID.</li>
+    <li><b>Every link elects one designated port</b>: the end closer to the root (ties: lower bridge ID). It's the one that
+      forwards onto that link. All the root's ports are designated.</li>
+    <li><b>Everything else blocks.</b> A blocked port drops data frames, still listens to BPDUs, and doesn't learn MACs.</li>
+  </ol>
+  <p>Step through the real election from the bench in ④ (same bridge IDs, same result):</p>
+  <figure class="fig">
+    <svg id="stp-svg" viewBox="0 0 520 270" role="img" aria-label="STP election on three switches. Labels show bridge IDs, root, root ports, designated ports and the blocked port.">
+      <line class="trunk" id="st12" x1="260" y1="55" x2="95" y2="210"/>
+      <line class="trunk" id="st13" x1="260" y1="55" x2="425" y2="210"/>
+      <line class="trunk" id="st23" x1="95" y1="210" x2="425" y2="210"/>
+      <g class="sw" id="sw-s1"><rect x="195" y="25" width="130" height="58" rx="10"/><text x="260" y="48" text-anchor="middle" font-weight="700">s1</text><text x="260" y="70" text-anchor="middle" font-size="11" font-family="monospace" class="bid">8000.02:..:0a:01</text></g>
+      <g class="sw" id="sw-s2"><rect x="20" y="182" width="150" height="58" rx="10"/><text x="95" y="205" text-anchor="middle" font-weight="700">s2</text><text x="95" y="227" text-anchor="middle" font-size="11" font-family="monospace" class="bid">8000.02:..:0a:02</text></g>
+      <g class="sw" id="sw-s3"><rect x="350" y="182" width="150" height="58" rx="10"/><text x="425" y="205" text-anchor="middle" font-weight="700">s3</text><text x="425" y="227" text-anchor="middle" font-size="11" font-family="monospace" class="bid">8000.02:..:00:03</text></g>
+      <!-- port role labels: near each end of each link -->
+      <text class="role" id="r-s1-s2" x="196" y="104"></text>
+      <text class="role" id="r-s2-s1" x="104" y="170"></text>
+      <text class="role" id="r-s1-s3" x="296" y="104"></text>
+      <text class="role" id="r-s3-s1" x="380" y="170"></text>
+      <text class="role" id="r-s2-s3" x="176" y="202"></text>
+      <text class="role" id="r-s3-s2" x="300" y="202"></text>
+      <text id="stp-x" x="168" y="138" font-size="24" fill="#f85149" opacity="0">✖</text>
+      <circle class="bpdu" cx="178" cy="132" r="6"/><circle class="bpdu" cx="342" cy="132" r="6"/><circle class="bpdu" cx="260" cy="210" r="6"/>
+      <text x="260" y="262" text-anchor="middle" font-size="11" fill="#9aa7b4">all links cost 2 (Linux's cost for a 10 Gb/s veth)</text>
+    </svg>
+  </figure>
+  <div id="stp-stepper"></div>
+
+  <h3 id="states">7 · Port states, timers and why classic STP is slow</h3>
+  <p>A port doesn't jump straight to forwarding: if it did, it might open a loop before the news of the new tree arrived. In
+    classic STP (IEEE 802.1D) a port walks through these states:</p>
+  <table class="cmp">
+    <thead><tr><th>State</th><th>Forwards data?</th><th>Learns MACs?</th><th>Handles BPDUs?</th><th>How long</th></tr></thead>
+    <tbody>
+      <tr><td>Disabled</td><td>no</td><td>no</td><td>no</td><td>admin down / cable out</td></tr>
+      <tr><td>Blocking</td><td>no</td><td>no</td><td>receives</td><td>until it's needed (or max age 20 s after the root goes quiet)</td></tr>
+      <tr><td>Listening</td><td>no</td><td>no</td><td>sends + receives</td><td>forward delay, 15 s</td></tr>
+      <tr><td>Learning</td><td>no</td><td><b>yes</b></td><td>sends + receives</td><td>forward delay, 15 s</td></tr>
+      <tr><td>Forwarding</td><td><b>yes</b></td><td>yes</td><td>sends + receives</td><td>normal state</td></tr>
+    </tbody>
+  </table>
+  <p>The three timers travel inside every BPDU, set by the root: <b>hello time</b> 2 s (how often the root sends BPDUs),
+    <b>max age</b> 20 s (how long a switch keeps the last BPDU before it decides the path is dead), <b>forward delay</b> 15 s
+    (each of listening and learning). So a newly plugged-in port waits <b>30 s</b>, and when an <i>indirect</i> link fails (one
+    you aren't plugged into), a blocked port waits max age + 2 × forward delay = <b>50 s</b>. On the bench, with timers shrunk
+    to 1/10/4 s, the real outage was 18.2 s (④, Part C).</p>
+  <p><b>Topology change</b>: when a port starts or stops forwarding, the switch sends a <b>TCN</b> (topology change notification)
+    BPDU towards the root; the root then sets the <i>TC</i> flag in its BPDUs for a while, and every switch shortens its MAC aging
+    to forward delay (15 s), so stale entries pointing the wrong way disappear quickly.</p>
+  <div class="grid">
+    <div class="card"><strong>⚡ RSTP (802.1w, 2001)</strong> Rapid STP: same idea, much faster (usually under a second). Only three
+      states: <b>discarding</b>, learning, forwarding. New roles: <b>alternate</b> (a ready-made backup root port) and
+      <b>backup</b>. Switches agree with a quick <b>proposal/agreement</b> handshake instead of waiting for timers, and
+      <b>edge ports</b> (to hosts) forward at once. Compatible with old STP. The default on modern switches.</div>
+    <div class="card"><strong>🌲 MSTP (802.1s, 2002)</strong> Multiple STP: one tree per <b>group of VLANs</b> (an instance), so
+      VLAN 10 can use link A while VLAN 20 uses link B, and neither link sits idle. Cisco's older alternative is
+      <b>PVST+ / Rapid PVST+</b>: one tree per VLAN. You meet VLANs in <a href="L09-vlans.html">L09</a>.</div>
+    <div class="card"><strong>🚪 PortFast / edge port</strong> A port facing a single host can't create a loop, so skip listening and
+      learning and forward at once. Without it, a PC waits 30 s after boot, and a DHCP client (L12) may give up before the
+      port opens. Measured on the bench: <b>8.1 s</b> of silence with 4 s timers.</div>
+    <div class="card"><strong>🛡 BPDU guard, root guard</strong> A host port should never receive a BPDU. <b>BPDU guard</b> shuts the port
+      the moment one arrives (someone plugged in a switch, or an attacker sends BPDUs). <b>Root guard</b> keeps the port from
+      ever becoming a root port, so a superior BPDU from outside can't steal the root. Both tested in ④.</div>
+  </div>
+
+  <h3 id="mirror">8 · Seeing other people's traffic on purpose: SPAN, RSPAN, TAPs</h3>
+  <p>Because a switch hides unicast, a capture on your own PC only sees your traffic and broadcasts (L04). To watch someone
+    else's port, the switch owner sets up <b>port mirroring</b>: Cisco calls it <b>SPAN</b> (Switched Port Analyzer). The
+    switch copies every frame in and/or out of a <i>source</i> port (or VLAN) to a <i>destination</i> port where a capture box
+    listens. <b>RSPAN</b> carries the copies over a special VLAN to another switch; <b>ERSPAN</b> wraps them in GRE over IP
+    to anywhere. A <b>TAP</b> (test access point) is a small passive box cut into the cable itself: it copies the light or
+    signal, never drops frames under load, and can't be reconfigured from the network.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 640 170" role="img" aria-label="Left: a switch copies port 1 traffic to port 8 where an analyzer listens (SPAN). Right: a TAP sits in the cable between a router and a switch and sends copies of both directions to a monitor.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <rect x="20" y="60" width="160" height="44" rx="8" fill="#30363d"/><text x="100" y="87" text-anchor="middle">🔀 switch</text>
+        <line x1="40" y1="60" x2="40" y2="25" stroke="#3fb950" stroke-width="3"/><text x="40" y="18" text-anchor="middle">p1: PC</text>
+        <line x1="100" y1="60" x2="100" y2="25" stroke="#5b6876" stroke-width="3"/><text x="100" y="18" text-anchor="middle">p2: server</text>
+        <line x1="160" y1="104" x2="160" y2="140" stroke="#f0883e" stroke-width="3" stroke-dasharray="6 4"/><text x="160" y="158" text-anchor="middle" fill="#f0883e">p8: analyzer</text>
+        <text x="56" y="130" fill="#f0883e" font-size="11">copy of p1 (rx+tx)</text>
+        <text x="100" y="125" text-anchor="middle" font-size="0">.</text>
+        <text x="230" y="87" fill="#9aa7b4">SPAN: configured in the switch</text>
+
+        <rect x="400" y="62" width="70" height="40" rx="8" fill="#30363d"/><text x="435" y="87" text-anchor="middle">router</text>
+        <rect x="550" y="62" width="70" height="40" rx="8" fill="#30363d"/><text x="585" y="87" text-anchor="middle">switch</text>
+        <line x1="470" y1="82" x2="550" y2="82" stroke="#5b6876" stroke-width="3"/>
+        <rect x="496" y="70" width="28" height="24" rx="4" fill="#e3b341"/><text x="510" y="87" text-anchor="middle" fill="#0d1117" font-weight="700">T</text>
+        <line x1="510" y1="94" x2="510" y2="140" stroke="#f0883e" stroke-width="3" stroke-dasharray="6 4"/><text x="510" y="158" text-anchor="middle" fill="#f0883e">monitor (both directions)</text>
+        <text x="510" y="50" text-anchor="middle" fill="#9aa7b4">TAP: a box in the cable</text>
+      </g>
+    </svg>
+  </figure>
+  <div class="censor-view">this is exactly how many <b>passive DPI</b> systems get their traffic: an ISP splits the fibre with optical
+    TAPs (or mirrors a port) and feeds a copy to the inspection box. A box that only sees a <i>copy</i> can't delay or drop your
+    packets; it can only <b>inject</b> (forged TCP resets, forged DNS answers) and hope to win the race. Research on China's firewall
+    showed exactly this pattern (<a href="https://www.cl.cam.ac.uk/~rnc1/ignoring.pdf">Clayton, Murdoch &amp; Watson, 2006</a>:
+    the original packets still arrived after the forged resets). An <b>in-path</b> box, by contrast, can drop. Which mode a given
+    Iranian filter uses is reported, not measured here. Lesson <a href="03-censor-toolbox.html">03</a> covers the censor's tools.</div>
+
+  <h3 id="more">9 · Three more things you'll meet</h3>
+  <div class="grid">
+    <div class="card"><strong>🧩 Distributed switching</strong> In virtualisation every server runs its own software switch
+      (Linux bridge, Open vSwitch) for its VMs and containers. A <b>distributed switch</b> (VMware vDS, OVS with a central controller)
+      makes dozens of those look like <i>one</i> big switch, configured once, so a VM keeps its settings when it moves to
+      another server. The hosts are usually joined by tunnels such as VXLAN (L29).</div>
+    <div class="card"><strong>👯 Duplicate MAC</strong> Two devices with the same MAC (cloned VMs, a misconfigured spoof, a bad
+      firmware) make the switch's entry jump between two ports. Whoever spoke last gets the traffic. Measured in ④: while only
+      h3 talked, h2 lost <b>100%</b> of its pings; when both talked, the entry moved 14 times in 2 s and both lost pings.</div>
+    <div class="card"><strong>🌊 MAC flooding</strong> The MAC table has a size limit. An attacker who sends frames from millions of fake
+      source MACs fills it; real hosts can't be learned and the switch floods everything, like a hub, so the attacker captures
+      it all. Defence: <b>port security</b> (max MACs per port, L09) and 802.1X.</div>
+  </div>
+
+  <div class="memory-hook">
+    <strong>🧠 Memory hook: the mail-room clerk and the one-way sign</strong>
+    <div class="two-col">
+      <svg viewBox="0 0 320 170" role="img" aria-label="A clerk at a desk with doors around; a notebook lists name and door. A ring road with one road marked closed.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="10" y="20" width="140" height="120" rx="10" fill="#1f2630" stroke="#3a4350"/>
+          <text x="80" y="42" text-anchor="middle" font-size="22">🧑‍💼📒</text>
+          <text x="80" y="66" text-anchor="middle" font-family="monospace" font-size="11">Ali → door 1</text>
+          <text x="80" y="82" text-anchor="middle" font-family="monospace" font-size="11">Sara → door 3</text>
+          <text x="80" y="98" text-anchor="middle" font-family="monospace" font-size="11">(erased if quiet 5 min)</text>
+          <text x="80" y="125" text-anchor="middle" fill="#9aa7b4">unknown? shout to all doors</text>
+          <circle cx="240" cy="80" r="55" fill="none" stroke="#5b6876" stroke-width="5"/>
+          <path d="M200 42 A55 55 0 0 1 280 42" fill="none" stroke="#f85149" stroke-width="5" stroke-dasharray="8 6"/>
+          <text x="240" y="30" text-anchor="middle" fill="#f85149">⛔ closed</text>
+          <text x="240" y="85" text-anchor="middle" font-size="22">🚗</text>
+          <text x="240" y="155" text-anchor="middle" fill="#9aa7b4">a ring with one road closed</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li>The <b>clerk</b> (switch) writes down which door each <b>sender</b> came through: <b>learn the source</b>.</li>
+        <li>A letter for a known name goes through that one door: <b>forward</b>. If that's the door it came in by: <b>filter</b>.</li>
+        <li>Unknown name, or "to everyone": shout it through every other door: <b>flood</b>.</li>
+        <li>Names nobody has heard from in 5 minutes are crossed out: <b>aging</b>.</li>
+        <li>Clerks connected in a <b>ring</b> pass a shout round forever, so they agree to close <b>one road</b> (STP), and
+          reopen it only if another road breaks.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from shouting on one cable to a tree that heals itself</span></h2>
+  <ul class="timeline">
+    <li class="l2">1980 Ethernet DIX spec (repeaters)</li>
+    <li class="l2">1983 IEEE 802.3 10BASE5</li>
+    <li class="l2">1985 Perlman's spanning tree (SIGCOMM)</li>
+    <li class="l2">1986 DEC LANBridge 100</li>
+    <li class="l2">1990 IEEE 802.1D · 10BASE-T hubs · Kalpana EtherSwitch</li>
+    <li class="l2">1998 802.1D revised</li>
+    <li class="l2">2001 RSTP 802.1w</li>
+    <li class="l2">2002 MSTP 802.1s</li>
+    <li class="l2">2004 802.1D-2004 (RSTP inside)</li>
+    <li class="l2">2011+ 802.1Q absorbs it all</li>
+  </ul>
+
+  <div class="card origin l2" id="why-hub">
+    <h3>🔁 Repeaters &amp; hubs <span class="year">1980 → 1990s</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Early Ethernet was one thick coax cable shared by everyone (L06). A signal fades with distance, so a
+        single segment was limited to 500 m.</dd>
+      <dt>🔧 Fix</dt><dd>A <b>repeater</b> regenerates the signal to join segments into one bigger network (the "5-4-3 rule" capped how
+        many). When 10BASE-T (IEEE 802.3i, 1990) moved Ethernet to twisted pair in a star, the centre of the star was a multi-port
+        repeater: the <b>hub</b>.</dd>
+      <dt>🌍 Used today</dt><dd>Almost nowhere as a product. The idea lives on in Wi-Fi (one shared channel, everyone hears
+        everyone) and in signal repeaters/extenders.</dd>
+      <dt>🚫 NOT for</dt><dd>Not for privacy or performance: every host receives every frame, all ports share one collision domain
+        and the bandwidth, and everything is half duplex. Captures on a hub see everyone's traffic, which is why old
+        networks were so easy to sniff.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.ieee802.org/3/">IEEE 802.3 working group</a> (repeaters are part of 802.3; 10BASE-T was the 802.3i amendment) · <a href="https://spectrum.ieee.org/how-dec-engineers-saved-ethernet">IEEE Spectrum: how DEC engineers saved Ethernet</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-bridge">
+    <h3>🌉 Learning bridges <span class="year">1983 → 1986</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Repeated networks grew until collisions ate the bandwidth and the length limits stopped growth. Ethernet's
+        rivals (token ring) argued it couldn't scale.</dd>
+      <dt>🔧 Fix</dt><dd>At Digital Equipment Corporation (DEC), Mark Kempf and colleagues built a box that <b>learns</b> which side each
+        source MAC is on and only passes frames for the other side, with no configuration at all. It shipped as the
+        <b>LANBridge 100</b> in 1986. Each side became its own collision domain.</dd>
+      <dt>🌍 Used today</dt><dd>Every Linux bridge (<code>br0</code> under Docker, libvirt, LXC, Proxmox), Wi-Fi access points
+        bridging radio to cable, and every switch, which is just a many-port bridge.</dd>
+      <dt>🚫 NOT for</dt><dd>A bridge does <b>not</b> stop broadcasts: the whole bridged network is one broadcast domain. And learning
+        alone can't cope with loops; that needed spanning tree.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://spectrum.ieee.org/how-dec-engineers-saved-ethernet">IEEE Spectrum</a> · <a href="https://hackaday.com/2024/08/27/decs-lan-bridge-100-the-invention-of-the-network-bridge">Hackaday: DEC's LAN Bridge 100</a> · <a href="https://www.computerhistory.org/collections/catalog/102756007">Computer History Museum catalogue</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-stp">
+    <h3>🌲 Spanning Tree Protocol <span class="year">1985 → 1990</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Customers would connect bridges in loops, by accident or for redundancy. Ethernet frames carry no hop count,
+        so a looped frame circles forever (a broadcast storm), and learning tables flap.</dd>
+      <dt>🔧 Fix</dt><dd><b>Radia Perlman</b> at DEC designed a distributed algorithm in which bridges exchange small messages, elect a root
+        and keep only a loop-free spanning tree: "An Algorithm for Distributed Computation of a Spanning Tree in an Extended LAN"
+        (ACM SIGCOMM, 1985). She summed it up in a poem, <i>Algorhyme</i> ("I think that I shall never see a graph more lovely than
+        a tree…"). The IEEE standardised it as <b>802.1D</b> in 1990.</dd>
+      <dt>🌍 Used today</dt><dd>Running by default (as RSTP or a per-VLAN variant) on nearly every managed switch, as a safety net in
+        case someone plugs a loop. Linux bridges have it off by default (<code>stp_state 0</code>).</dd>
+      <dt>🚫 NOT for</dt><dd>Not for load sharing: blocked links carry nothing. Not fast: 30–50 s outages (fixed by RSTP). Not secure:
+        any device can send BPDUs and claim the root (we do this in ④), which is why BPDU guard and root guard exist. Modern data
+        centres avoid it with routed (layer 3) fabrics, link aggregation (L09) and TRILL/SPB (Perlman's later answer).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://dl.acm.org/doi/10.1145/318951.319004">Perlman, SIGCOMM 1985 (ACM DL, doi 10.1145/318951.319004)</a> · <a href="https://prl.khoury.northeastern.edu/img/p-sigcomm-1985.pdf">scanned PDF</a> · <a href="https://en.wikipedia.org/wiki/IEEE_802.1D">IEEE 802.1D history (secondary)</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-switch">
+    <h3>🔀 Switches, cut-through &amp; multilayer switches <span class="year">1990 → 1990s</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Two-port software bridges were slow. Offices on 10BASE-T hubs still shared 10 Mb/s among everyone.</dd>
+      <dt>🔧 Fix</dt><dd><b>Kalpana</b> shipped the EtherSwitch in 1990: a bridge with many ports in hardware, each host on its own port,
+        forwarding <b>cut-through</b> and later in full duplex. Cisco bought Kalpana in 1994. ASICs with CAM/TCAM later let switches route
+        IP at the same speed: the <b>multilayer switch</b>.</dd>
+      <dt>🌍 Used today</dt><dd>Everywhere: access switches by the desks, multilayer switches in the core, top-of-rack switches in data
+        centres, the four LAN ports on your home router.</dd>
+      <dt>🚫 NOT for</dt><dd>A layer 2 switch is not a broadcast boundary (all ports in a VLAN hear every broadcast) and not a security
+        device: MAC flooding turns it into a hub, and the owner can mirror any port.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://newsroom.cisco.com/c/r/newsroom/en/us/a/y1994/m10/cisco-to-acquire-kalpana-leading-ethernet-switching-company.html">Cisco press release, 24 Oct 1994</a> ("pioneered cut-through switching and full-duplex Ethernet")</p>
+  </div>
+
+  <div class="card origin l2" id="why-rstp">
+    <h3>⚡ RSTP &amp; MSTP <span class="year">2001 → 2005</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>30–50 s of silence after every change was too long for voice and video, and one tree for all VLANs left
+        links idle.</dd>
+      <dt>🔧 Fix</dt><dd><b>802.1w (RSTP, 2001)</b>: proposal/agreement handshakes, alternate ports, edge ports; folded into 802.1D-2004.
+        <b>802.1s (MSTP, 2002)</b>: several trees, each for a set of VLANs; folded into 802.1Q (the 2003 or 2005 edition; sources differ). Since 802.1Q-2011, bridging and
+        all its spanning trees live in 802.1Q.</dd>
+      <dt>🌍 Used today</dt><dd>RSTP or MSTP on every enterprise switch; Cisco runs Rapid PVST+ (a tree per VLAN). On Linux, the
+        kernel only does classic STP; RSTP/MSTP come from the user-space daemon <code>mstpd</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Still a tree: still blocks links, still trusts BPDUs. Not a replacement for good design.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.cisco.com/en/US/tech/tk389/tk621/technologies_white_paper09186a0080094cfa.shtml">Cisco: Understanding RSTP (802.1w)</a> · <a href="https://en.wikipedia.org/wiki/IEEE_802.1D">IEEE 802.1D (secondary: 802.1w folded into 802.1D-2004)</a> · <a href="https://github.com/mstpd/mstpd">mstpd</a> · <a href="https://docs.kernel.org/networking/bridge.html">Linux kernel: Ethernet bridging</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-span">
+    <h3>👁 Port mirroring &amp; TAPs <span class="year">1990s → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Switches made sniffing hard: the network admin's analyzer only saw its own port.</dd>
+      <dt>🔧 Fix</dt><dd>Vendors added mirroring (Cisco SPAN, then RSPAN and ERSPAN); network TAPs copy a link in hardware.</dd>
+      <dt>🌍 Used today</dt><dd>Troubleshooting, intrusion detection (IDS), lawful interception, and passive DPI/censorship boxes at ISPs.
+        On Linux: <code>tc … mirred</code>, as in ④.</dd>
+      <dt>🚫 NOT for</dt><dd>Mirroring is <b>not a firewall</b>: it only copies, it can't block. It can drop copies when the destination
+        port is overloaded (a TAP doesn't). And the analyzer port doesn't join the network: on the bench it can't even ping.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.cisco.com/c/en/us/support/docs/switches/catalyst-6500-series-switches/10570-41.html">Cisco: Catalyst SPAN configuration example</a> · <code>man tc-mirred</code></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">three switches in a triangle, a real storm, real STP</span></h2>
+
+  <div class="callout warn">
+    <strong>Safety first</strong>
+    Everything here runs inside private network namespaces on your own machine; nothing touches your real network card. Never build a
+    loop on a real network you don't own: a storm takes down everyone on it, and on an office or ISP network it is sabotage. The
+    bench's storm command runs at most 5 s and cuts the loop with a trap even if you press Ctrl-C; it does use one or two CPU cores
+    while it runs. The outputs below were captured on this machine (Fedora 43, kernel 7.3.3, iproute2 6.14) on 2026-11-16.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? No</h3>
+  <p>The bench uses the same trick as L00: an <code>unshare -rnm</code> "holder" process owns a private user + network + mount namespace,
+    so you are root <i>inside it</i> only. Everything is created there: seven namespaces (<code>s1 s2 s3</code> switches,
+    <code>h1 h2 h3</code> hosts, <code>cap</code> for captures), three bridges and nine veth cables. <code>tcpdump</code> inside needs
+    <code>-Z root</code> (it can't switch to the <code>tcpdump</code> user in there) and <code>-w</code> files are written as you.
+    On a real machine, the same commands on real bridges need <code>sudo</code>.</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/loop.sh help</pre>
+    <pre class="out">                 h1 10.0.8.1   (MAC 02:00:00:00:11:11)
+                  │ eth0
+                  │ to-h1 ──(tc mirred copy)──▶ span0 ═══ eth0 [cap]
+             [ s1 / br0 ]
+        to-s2 ╱        ╲ to-s3
+       to-s1 ╱          ╲ to-s1
+   [ s2 / br0 ]══════════[ s3 / br0 ]     ← the cable s2/to-s3 ═ s3/to-s2 closes the loop
+       to-h2 │  to-s3  to-s2  │ to-h3        (it is unplugged after `up`)
+        eth0 │                │ eth0
+      h2 10.0.8.2          h3 10.0.8.3    (MACs …:22:22 and …:33:33)
+…
+  loop.sh storm [SECONDS]    send ONE broadcast from h1 and print packet counters every 0.5 s
+                             (max 5 s, default 3). STP off: plugs the loop first, unplugs it after.
+                             STP on: needs the loop already plugged in; shows that nothing storms</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(trimmed: the full help lists <code>up status fdb loop storm stp priority mirror exec down</code>.)
+    The bench gives switches and hosts fixed, easy MACs and turns IPv6 off inside, because an IPv6 interface sends a few multicast
+    frames by itself the moment it comes up, and in a loop each one would start a storm.</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/loop.sh up</pre>
+    <pre class="out">[loop] starting holder: unshare -rnm (user + network + mount namespaces)
+[loop] holder ready (pid 41150)
+[loop] namespace s1: ip netns add s1
+[loop] switch s1: ip link add br0 type bridge stp_state 0
+…
+[loop] cable: ip link add to-s2 netns s1 type veth peer name to-s1 netns s2
+[loop] cable: ip link add to-s3 netns s1 type veth peer name to-s1 netns s3
+[loop] cable: ip link add to-s3 netns s2 type veth peer name to-s2 netns s3
+[loop] ✂ unplug s2-s3: ip -n s2 link set to-s3 down
+…
+[loop] up: s1-s2 and s1-s3 plugged in, s2-s3 UNPLUGGED (no loop), STP off</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(trimmed: repeated lines for s2, s3, the hosts and <code>cap</code> removed.)</p>
+
+  <h3 id="tool-fdb">🛠 Tool tour 1 · <code>bridge fdb</code>: the MAC table</h3>
+  <p>A brand-new bridge already has entries: its own addresses, marked <code>permanent</code>, so frames <i>to</i> the bridge itself are
+    delivered locally, plus multicast groups the bridge joined.</p>
+  <div class="term">
+    <pre class="cmd">loop.sh exec s1 bridge fdb show br br0</pre>
+    <pre class="out">33:33:00:00:00:01 dev br0 self permanent
+01:00:5e:00:00:6a dev br0 self permanent
+33:33:00:00:00:6a dev br0 self permanent
+01:00:5e:00:00:01 dev br0 self permanent
+02:00:00:00:0a:01 dev br0 vlan 1 master br0 permanent
+02:00:00:00:0a:01 dev br0 master br0 permanent
+6a:a7:86:88:a3:fd dev to-s2 vlan 1 master br0 permanent
+6a:a7:86:88:a3:fd dev to-s2 master br0 permanent
+33:33:00:00:00:01 dev to-s2 self permanent
+01:00:5e:00:00:01 dev to-s2 self permanent
+…
+ae:3d:3b:a0:cc:88 dev to-h1 master br0 permanent
+33:33:00:00:00:01 dev to-h1 self permanent
+01:00:5e:00:00:01 dev to-h1 self permanent</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(trimmed: the to-s3 lines and duplicates removed.)</p>
+  <p>Now shorten aging to 10 s so we can watch it, send one ping, and read every switch's <b>learned</b> entries:</p>
+  <div class="term">
+    <pre class="cmd">loop.sh exec s1 ip link set br0 type bridge ageing_time 1000
+loop.sh exec h1 ping -c 1 10.0.8.2
+loop.sh exec s1 bridge -s fdb show br br0 dynamic</pre>
+    <pre class="out">64 bytes from 10.0.8.2: icmp_seq=1 ttl=64 time=0.053 ms
+<mark>02:00:00:00:22:22 dev to-s2 used 0/0 master br0</mark>
+02:00:00:00:00:03 dev to-s3 used 0/0 master br0
+<mark>02:00:00:00:11:11 dev to-h1 used 0/0 master br0</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">loop.sh exec s2 bridge -s fdb show br br0 dynamic; loop.sh exec s3 bridge -s fdb show br br0 dynamic</pre>
+    <pre class="out">02:00:00:00:11:11 dev to-s1 used 0/0 master br0
+02:00:00:00:22:22 dev to-h2 used 0/0 master br0
+--- s3 ---
+<mark>02:00:00:00:11:11 dev to-s1 used 0/0 master br0</mark>
+02:00:00:00:0a:01 dev to-s1 used 0/0 master br0</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(ping output trimmed to its reply line; the <code>--- s3 ---</code> separator was added.)</p>
+  <table class="parts">
+    <tr><td><code>ageing_time 1000</code></td><td>aging time in <b>centiseconds</b> on this interface: 1000 = 10 s. The default 30000 = 300 s.
+      (<code>man ip-link</code> says "seconds"; <code>ip -d link</code> shows the real unit.)</td></tr>
+    <tr><td><code>bridge fdb show</code></td><td>list the forwarding database</td></tr>
+    <tr><td><code>br br0</code></td><td>only entries of this bridge</td></tr>
+    <tr><td><code>dynamic</code></td><td>only learned entries (hide <code>permanent</code> and <code>self</code>)</td></tr>
+    <tr><td><code>-s</code></td><td>statistics: <code>used A/B</code> = seconds since the entry was last <b>used</b> to forward / last <b>updated</b> (refreshed by a frame from that MAC)</td></tr>
+    <tr><td><code>dev to-s2</code></td><td>the port the MAC was learned on: "send frames for this MAC out of here"</td></tr>
+    <tr><td><code>master br0</code></td><td>the entry lives in the bridge's software table (<code>self</code> = the port driver's own table, used by hardware NICs)</td></tr>
+  </table>
+  <p><b>Read it like the switch:</b> s3 knows h1 (it got h1's <i>broadcast</i> ARP request) but has <b>never heard of h2</b>: h2's reply
+    was unicast to h1, so s1 forwarded it only towards h1. <code>02:00:00:00:00:03</code> and <code>…:0a:01</code> are the other
+    bridges' own MACs, learned from a multicast report each bridge sent when it came up.</p>
+
+  <h3 id="tool-monitor">🛠 Tool tour 2 · <code>bridge monitor</code>: watch the table change live</h3>
+  <div class="term">
+    <pre class="cmd">loop.sh exec s1 timeout 22 bridge -t monitor fdb</pre>
+    <pre class="out">Timestamp: Mon Nov 16 12:42:20 2026 760677 usec
+02:00:00:00:11:11 dev to-h1 master br0
+Timestamp: Mon Nov 16 12:42:20 2026 760714 usec
+02:00:00:00:22:22 dev to-s2 master br0
+Timestamp: Mon Nov 16 12:42:30 2026 629711 usec
+Deleted 02:00:00:00:00:03 dev to-s3 master br0 stale
+Timestamp: Mon Nov 16 12:42:36 2026 259739 usec
+<mark>Deleted 02:00:00:00:22:22 dev to-s2 master br0 stale</mark>
+Timestamp: Mon Nov 16 12:42:36 2026 259812 usec
+<mark>Deleted 02:00:00:00:11:11 dev to-h1 master br0 stale</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>bridge monitor fdb</code></td><td>print every add/change/delete of an FDB entry as it happens (<code>link</code> instead of <code>fdb</code> prints port state changes; both if you omit it)</td></tr>
+    <tr><td><code>-t</code></td><td>print a timestamp line before each event</td></tr>
+    <tr><td><code>timeout 22</code></td><td>stop by itself after 22 s (so it can't outlive the experiment)</td></tr>
+    <tr><td><code>Deleted … stale</code></td><td>aged out: not refreshed within <code>ageing_time</code></td></tr>
+  </table>
+  <p>Both entries were learned 40 µs apart (request, then reply) and deleted 15.5 s later: 10 s aging plus the bridge's
+    cleanup timer, which only checks every few seconds. With the default 300 s, a host that stays silent for 5 minutes is forgotten
+    and its next incoming frame is <b>flooded</b> once, until it answers.</p>
+
+  <h3 id="tool-stp">🛠 Tool tour 3 · <code>ip -d link</code> and <code>bridge link</code>: STP settings and port states</h3>
+  <div class="term">
+    <pre class="cmd">loop.sh exec s1 ip -d link show br0 | grep -o 'forward_delay [0-9]*\|hello_time [0-9]*\|max_age [0-9]*\|ageing_time [0-9]*\|stp_state [0-9]\|priority [0-9]*\|group_address [^ ]*'</pre>
+    <pre class="out">forward_delay 1500
+hello_time 200
+max_age 2000
+ageing_time 30000
+stp_state 0
+priority 32768
+group_address 01:80:c2:00:00:00</pre>
+  </div>
+  <p>The defaults, in centiseconds: forward delay 15 s, hello 2 s, max age 20 s, aging 300 s, STP <b>off</b>, priority 32768. The group
+    address is where BPDUs are sent. <code>ip -d</code> means "details"; the full line is very long, so we grep the fields we want.</p>
+  <div class="term">
+    <pre class="cmd">loop.sh exec s2 bridge link show dev to-s3</pre>
+    <pre class="out">4: to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark>listening</mark> priority 32 cost 2</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(one second after plugging in the loop cable with STP on, Part C. <code>loop.sh status</code> prints this
+    line for every port of every switch; it removes the index number and any <code>@name</code> suffix, which for a veth names the
+    peer's interface number and so can point at an unrelated local port.)</p>
+  <table class="parts">
+    <tr><td><code>bridge link show</code></td><td>one line per bridge port</td></tr>
+    <tr><td><code>master br0</code></td><td>which bridge the port belongs to</td></tr>
+    <tr><td><code>state blocking</code></td><td>the STP port state: disabled, listening, learning, forwarding or blocking. With STP off, every up port is <code>forwarding</code></td></tr>
+    <tr><td><code>priority 32</code></td><td>port priority (tie-breaker between two ports of one switch). Linux counts in its own unit: 32 becomes <code>0x80</code> = 128 on the wire</td></tr>
+    <tr><td><code>cost 2</code></td><td>STP path cost: Linux picks it from the link speed (a veth says 10 Gb/s → 2)</td></tr>
+    <tr><td><code>bridge -d link</code></td><td>adds the per-port flags: <code>learning</code>, <code>flood</code>, <code>guard</code> (BPDU guard), <code>root_block</code> (root guard)…</td></tr>
+  </table>
+
+  <h3 id="tool-mirred">🛠 Tool tour 4 · <code>tc … mirred</code>: port mirroring (SPAN) on Linux</h3>
+  <div class="term">
+    <pre class="cmd">loop.sh exec s1 tc qdisc add dev to-h1 clsact
+loop.sh exec s1 tc filter add dev to-h1 ingress matchall action mirred egress mirror dev span0
+loop.sh exec s1 tc filter add dev to-h1 egress  matchall action mirred egress mirror dev span0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tc qdisc add dev to-h1 clsact</code></td><td>attach a "classifier-action" hook to the port: two attachment points, <code>ingress</code> (frames arriving) and <code>egress</code> (frames leaving)</td></tr>
+    <tr><td><code>filter add … ingress</code> / <code>egress</code></td><td>which direction to watch: SPAN's "rx" and "tx". Both = "both"</td></tr>
+    <tr><td><code>matchall</code></td><td>match every frame (you could match only some, e.g. with <code>flower</code>: an ACL-filtered SPAN)</td></tr>
+    <tr><td><code>action mirred egress mirror dev span0</code></td><td>"mirror/redirect": send a <b>copy</b> (<code>mirror</code>, not <code>redirect</code>, which would steal the frame) out of (<code>egress</code>) interface <code>span0</code>, the SPAN destination port</td></tr>
+    <tr><td><code>tc qdisc del dev to-h1 clsact</code></td><td>remove the hook and both filters (<code>loop.sh mirror off</code>)</td></tr>
+  </table>
+  <p><code>loop.sh mirror on</code> runs exactly these three commands. <code>span0</code> is <b>not</b> a bridge port: it is a plain veth
+    to the <code>cap</code> namespace, so nothing else ever comes out of it.</p>
+
+  <h3 id="build">🏗 Build scenario · Learn, melt, heal, attack, mirror</h3>
+  <p>Five parts on the same bench, in this order. Run each command from the <code>packet-lab</code> folder, prefixed with
+    <code>labs/bench/</code> (shortened to <code>loop.sh</code> below). Allow 45 minutes.</p>
+
+  <h4 id="part-a">Part A · A learning switch, a hub, and a duplicate MAC</h4>
+  <ol>
+    <li><span><b>Learning and aging:</b> run Tool tours 1 and 2 (<code>ageing_time 1000</code>, one ping, read three tables, watch them age).</span></li>
+    <li><span><b>Switch vs hub.</b> Capture on h3 while h1 pings h2 three times. A switch shows h3 only the ARP broadcast:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec h3 timeout 4 tcpdump -Z root -U -i eth0 -w h3-switch.pcap &amp;
+loop.sh exec h1 ip neigh flush dev eth0; loop.sh exec h1 ping -c 3 -i 0.5 10.0.8.2
+tshark -r h3-switch.pcap</pre>
+        <pre class="out">    1   0.000000 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1</pre>
+      </div>
+      <span>Now turn s1 into a hub: no learning, empty table, so every frame is "unknown" and flooded. Capture where the frames enter s3
+        <i>and</i> on h3:</span>
+      <div class="term">
+        <pre class="cmd">for p in to-h1 to-s2 to-s3; do loop.sh exec s1 bridge link set dev $p learning off; done
+loop.sh exec s1 bridge fdb flush dev br0 dynamic
+loop.sh exec s3 timeout 4 tcpdump -Z root -U -i to-s1 -w s3in-hub.pcap &amp;
+loop.sh exec h3 timeout 4 tcpdump -Z root -U -i eth0  -w h3-hub.pcap &amp;
+loop.sh exec h1 ping -c 3 -i 0.5 10.0.8.2</pre>
+        <pre class="out">--- arriving at s3 on to-s1 ---
+    1   0.000000     10.0.8.1 → 10.0.8.2     ICMP 98 Echo (ping) request  id=0xadf6, seq=1/256, ttl=64
+    2   0.000022     10.0.8.2 → 10.0.8.1     ICMP 98 Echo (ping) reply    id=0xadf6, seq=1/256, ttl=64 (request in 1)
+    3   0.503275     10.0.8.1 → 10.0.8.2     ICMP 98 Echo (ping) request  id=0xadf6, seq=2/512, ttl=64
+    4   0.503316     10.0.8.2 → 10.0.8.1     ICMP 98 Echo (ping) reply    id=0xadf6, seq=2/512, ttl=64 (request in 3)
+    5   1.007273     10.0.8.1 → 10.0.8.2     ICMP 98 Echo (ping) request  id=0xadf6, seq=3/768, ttl=64
+    6   1.007314     10.0.8.2 → 10.0.8.1     ICMP 98 Echo (ping) reply    id=0xadf6, seq=3/768, ttl=64 (request in 5)
+--- h3 ---
+    1   0.000000     10.0.8.1 → 10.0.8.2     ICMP 98 Echo (ping) request  id=0xadf6, seq=1/256, ttl=64
+--- s3's table ---
+<mark>02:00:00:00:22:22 dev to-s1 master br0</mark>
+<mark>02:00:00:00:11:11 dev to-s1 master br0</mark></pre>
+      </div>
+      <span class="muted" style="font-size:13.5px">(<code>tshark -r</code> of each file and <code>bridge fdb show br br0 dynamic</code> on s3; the <code>---</code> headings were
+        added. Ping output omitted: 3/3 received.)</span>
+      <span>The hub s1 sent <b>all six</b> frames towards s3. But s3 is still a learning switch: after the first request and reply
+        it knew that both h1 and h2 live behind its <code>to-s1</code> port, so it <b>filtered</b> the other five (destination is
+        on the port it came from). h3 saw only the very first, unknown one. Put learning back:
+        <code>… bridge link set dev $p learning on</code>.</span></li>
+    <li><span><b>Duplicate MAC.</b> Give h3 the same MAC as h2, then let h1 ping both:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec h3 ip link set eth0 address 02:00:00:00:22:22
+loop.sh exec h1 ping -n -q -i 0.2 -c 15 10.0.8.2 &amp;  loop.sh exec h1 ping -n -q -i 0.2 -c 15 10.0.8.3</pre>
+        <pre class="out">--- 10.0.8.2 ping statistics ---
+15 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 2905ms
+--- 10.0.8.3 ping statistics ---
+15 packets transmitted, 15 received, 0% packet loss, time 2905ms</pre>
+      </div>
+      <span>h3 answered ARP first, so s1 put <code>02:00:00:00:22:22</code> on <code>to-s3</code>; every frame for "h2" went to h3, which
+        dropped it (wrong IP). h2 never got a request, so it never spoke and never moved the entry back. Now let <b>both</b> talk
+        (h2 and h3 each ping h1) and watch s1:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec s1 timeout 4 bridge monitor fdb</pre>
+        <pre class="out">02:00:00:00:22:22 dev to-s3 master br0
+02:00:00:00:11:11 dev to-h1 master br0
+02:00:00:00:22:22 dev to-s2 master br0
+02:00:00:00:22:22 dev to-s3 master br0
+02:00:00:00:22:22 dev to-s2 master br0
+02:00:00:00:22:22 dev to-s3 master br0
+…  (14 moves of 02:00:00:00:22:22 in 2 s; h2 lost 10% and h3 30% of their pings)</pre>
+      </div>
+      <span>Undo: <code>loop.sh exec h3 ip link set eth0 address 02:00:00:00:33:33</code>.</span></li>
+  </ol>
+
+  <h4 id="part-b">Part B · Make a loop (STP off) and watch the storm</h4>
+  <ol>
+    <li><span>In a second terminal, start watchers (they stop by themselves):
+      <code>loop.sh exec s2 timeout 4 bridge monitor fdb &gt; s2-mon.txt &amp;</code> and
+      <code>loop.sh exec h3 timeout 3 tcpdump -Z root -U -i eth0 -c 8 -w h3-storm.pcap &amp;</code></span></li>
+    <li><span>Plug the loop in, send <b>one</b> broadcast, count, cut:</span>
+      <div class="term">
+        <pre class="cmd">labs/bench/loop.sh storm 3</pre>
+        <pre class="out">[loop] 🔌 plug in s2-s3: ip -n s2 link set to-s3 up; ip -n s3 link set to-s2 up
+[loop] h1 sends ONE broadcast: arping -c 1 -w 1 -I eth0 10.0.8.2
+time     frames into h3/eth0    frames into s1/to-s3
+0.5 s    368288                 558689
+1.0 s    505512                 764058
+1.5 s    640899                 967643
+2.0 s    782041                 1180935
+2.5 s    932649                 1409295
+3.0 s    <mark class="leak">1085754</mark>                1635117
+[loop] ✂ unplug s2-s3: ip -n s2 link set to-s3 down
+[loop] loop cut. Counters 0.3 s later (they stop growing):
+after    1094611                1641915</pre>
+      </div>
+      <span>The counters are the <code>RX packets</code> of <code>ip -s link</code> (read as JSON with <code>ip -s -j link show</code>),
+        minus their value before the broadcast. The first half second looks bigger only because reading the counters takes time.</span></li>
+    <li><span>What were those frames? The same one, again and again, 5 µs apart:</span>
+      <div class="term">
+        <pre class="cmd">tshark -r h3-storm.pcap</pre>
+        <pre class="out">    1   0.000000 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1
+    2   0.000024 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1
+    3   0.000033 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1
+    4   0.000038 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1
+    5   0.000042 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1
+    6   0.000047 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1
+    7   0.000050 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1
+    8   0.000055 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.2? Tell 10.0.8.1</pre>
+      </div></li>
+    <li><span>MAC flapping and the victims:</span>
+      <div class="term">
+        <pre class="cmd">sort s2-mon.txt | uniq -c; loop.sh exec h2 ip -s link show eth0</pre>
+        <pre class="out"> <mark class="leak">360924</mark> 02:00:00:00:11:11 dev to-s1 master br0
+ <mark class="leak">360924</mark> 02:00:00:00:11:11 dev to-s3 master br0
+2: eth0@if5: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000
+    link/ether 02:00:00:00:22:22 brd ff:ff:ff:ff:ff:ff link-netns s2
+    RX:  bytes packets errors dropped  missed   mcast
+      45976154 1094641      0       0       0       0
+    TX:  bytes packets errors dropped carrier collsns
+      45975874 <mark>1094637</mark>      0       0       0       0</pre>
+      </div>
+      <span>s2 changed its mind about h1's port 721,848 times in 3 s. h2 sent 1,094,637 frames: one ARP reply for every copy of the
+        request. In a real network those replies, plus every other broadcast in the meantime, pile on.</span></li>
+  </ol>
+  <p><b>The manual version</b> (no safety net, so keep a cut command ready): <code>loop.sh loop on</code>, then
+    <code>loop.sh exec h1 arping -c 1 -I eth0 10.0.8.2</code>, then <code>loop.sh loop off</code>. <code>storm</code> exists only so the
+    loop can't be left running.</p>
+
+  <h4 id="part-c">Part C · Turn on STP: election, blocking, failover, PortFast, BPDU guard</h4>
+  <ol>
+    <li><span><b>STP on first, loop second</b> (the order matters: turning STP on in a bridge that's already looped and forwarding
+      leaves a few seconds in which a broadcast would storm):</span>
+      <div class="term">
+        <pre class="cmd">loop.sh stp on</pre>
+        <pre class="out">[loop] s1: ip link set br0 type bridge stp_state 1 hello_time 100 forward_delay 400 max_age 1000
+[loop] s2: ip link set br0 type bridge stp_state 1 hello_time 100 forward_delay 400 max_age 1000
+[loop] s3: ip link set br0 type bridge stp_state 1 hello_time 100 forward_delay 400 max_age 1000
+[loop] ports now go listening (4 s) → learning (4 s) → forwarding/blocking; watch: loop.sh status</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>stp_state 1</code></td><td>turn on the kernel's 802.1D STP (0 = off; with <code>mstpd</code> installed in the host namespace the kernel would hand it to that daemon instead)</td></tr>
+        <tr><td><code>hello_time 100</code></td><td>1 s between BPDUs (centiseconds)</td></tr>
+        <tr><td><code>forward_delay 400</code></td><td>4 s each in listening and learning (allowed: 2–30 s)</td></tr>
+        <tr><td><code>max_age 1000</code></td><td>10 s before a silent path is declared dead (allowed: 6–40 s)</td></tr>
+      </table></li>
+    <li><span>Wait 10 s, then plug the loop in and watch the new ports in a second terminal with
+      <code>loop.sh exec s2 timeout 11 bridge -t monitor link</code>:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh loop on</pre>
+        <pre class="out">Timestamp: Mon Nov 16 12:44:47 2026 889164 usec
+4: to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark>listening</mark> priority 32 cost 2
+Timestamp: Mon Nov 16 12:44:48 2026 802816 usec
+3: to-s1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark class="leak">blocking</mark> priority 32 cost 2
+Timestamp: Mon Nov 16 12:44:51 2026 938701 usec
+4: to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark>learning</mark> priority 32 cost 2
+Timestamp: Mon Nov 16 12:44:55 2026 970698 usec
+4: to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark>forwarding</mark> priority 32 cost 2</pre>
+      </div>
+      <span class="muted" style="font-size:13.5px">(trimmed: duplicate events and the carrier-change lines removed.)</span>
+      <span>Listening at :47.9, learning 4.05 s later, forwarding 4.03 s after that: exactly forward delay twice. Within one second the
+        new, cheaper path to the root made s2's <i>old</i> root port <code>to-s1</code> block.</span></li>
+    <li><span><b>Read the election:</b></span>
+      <div class="term">
+        <pre class="cmd">loop.sh status</pre>
+        <pre class="out">== s1: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:a:1 designated_root 8000.2:0:0:0:0:3 root_port 2 root_path_cost 2
+to-s2: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+to-h1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+== s2: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:a:2 designated_root 8000.2:0:0:0:0:3 root_port 2 root_path_cost 2
+to-s1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark class="leak">blocking</mark> priority 32 cost 2
+to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+to-h2: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+== s3: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:0:3 <mark>designated_root 8000.2:0:0:0:0:3</mark> root_port 0 root_path_cost 0
+to-s1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+to-s2: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+to-h3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>bridge_id 8000.2:0:0:0:a:1</code></td><td>this switch's ID: priority <code>8000</code> hex (= 32768), then the MAC with leading zeros dropped (<code>02:00:00:00:0a:01</code>)</td></tr>
+        <tr><td><code>designated_root</code></td><td>the root this switch believes in. All three agree: s3, because with equal priorities its MAC <code>…:00:03</code> is lowest</td></tr>
+        <tr><td><code>root_port 2</code></td><td>the port number (not the name) of the root port; 0 = "I am the root"</td></tr>
+        <tr><td><code>root_path_cost 2</code></td><td>total cost from here to the root</td></tr>
+      </table>
+      <span>Why does s2's <code>to-s1</code> block and not s1's <code>to-s2</code>? On the s1–s2 link both ends are cost 2 from the root:
+        a tie, broken by bridge ID. s1 (<code>…:0a:01</code>) is lower than s2 (<code>…:0a:02</code>), so s1's end is designated and
+        s2's end blocks. Compare with the stepper in §6.</span></li>
+    <li><span><b>Capture BPDUs</b> on h1 (s1 sends them out of every designated port, including towards hosts):</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec h1 timeout 5 tcpdump -Z root -i eth0 -e -nn -vv -c 2 stp</pre>
+        <pre class="out">12:45:18.818685 ae:3d:3b:a0:cc:88 &gt; 01:80:c2:00:00:00, 802.3, length 38: LLC, dsap STP (0x42) Individual, ssap STP (0x42) Command, ctrl 0x03: STP 802.1d, Config, Flags [none], bridge-id 8000.02:00:00:00:0a:01.8003, length 35
+	message-age 0.00s, max-age 10.00s, hello-time 1.00s, forwarding-delay 4.00s
+	root-id 8000.02:00:00:00:00:03, root-pathcost 2
+12:45:19.842669 ae:3d:3b:a0:cc:88 &gt; 01:80:c2:00:00:00, 802.3, length 38: LLC, dsap STP (0x42) Individual, ssap STP (0x42) Command, ctrl 0x03: STP 802.1d, Config, Flags [none], bridge-id 8000.02:00:00:00:0a:01.8003, length 35
+	message-age 0.00s, max-age 10.00s, hello-time 1.00s, forwarding-delay 4.00s
+	root-id 8000.02:00:00:00:00:03, root-pathcost 2</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>-e</code></td><td>print the Ethernet header: source = the <b>port's</b> MAC, destination = the STP group address</td></tr>
+        <tr><td><code>-vv</code></td><td>decode every BPDU field</td></tr>
+        <tr><td><code>stp</code></td><td>capture filter: only STP frames. In Wireshark/tshark the display filter is also <code>stp</code> (fields <code>stp.root.hw</code>, <code>stp.flags.tc</code>…)</td></tr>
+        <tr><td><code>802.3, length 38</code></td><td>a BPDU uses the old 802.3 <b>length</b> field (38 bytes follow) and an LLC header, not an EtherType</td></tr>
+        <tr><td><code>bridge-id ….8003</code></td><td>the sender (s1) and its port ID: priority <code>0x80</code>, port 3</td></tr>
+      </table>
+      <span>One hello per second, as set. The bytes of the first BPDU, 52 in all:</span>
+      <div class="hex-wrap">
+        <div class="hex" id="bpdu-hex"></div>
+        <div class="hex-info" id="bpdu-info"><span class="muted">← hover or tap a byte</span></div>
+      </div></li>
+    <li><span><b>STP stops the storm.</b> Same single broadcast, loop plugged in, STP on:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh storm 2</pre>
+        <pre class="out">[loop] STP is ON and the loop is plugged in: one port is blocking, so expect NO storm
+[loop] h1 sends ONE broadcast: arping -c 1 -w 1 -I eth0 10.0.8.2
+time     frames into h3/eth0    frames into s1/to-s3
+0.5 s    <mark>2</mark>                      0
+1.0 s    2                      0
+1.5 s    3                      0
+2.0 s    3                      0</pre>
+      </div>
+      <span>h3 got the broadcast once, plus one BPDU per second. (This run was after step 6 made s1 the root; the root's ports
+        don't receive BPDUs, hence the zeros.)</span></li>
+    <li><span><b>Choose the root yourself</b>, as you would on a real network (the Cisco command is in the 🔷 section):</span>
+      <div class="term">
+        <pre class="cmd">loop.sh priority s1 4096; sleep 11; loop.sh status | grep -e == -e blocking</pre>
+        <pre class="out">[loop] s1: ip link set br0 type bridge priority 4096
+== s1: stp_state 1 priority 4096 bridge_id 1000.2:0:0:0:a:1 <mark>designated_root 1000.2:0:0:0:a:1</mark> root_port 0 root_path_cost 0
+== s2: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:a:2 designated_root 1000.2:0:0:0:a:1 root_port 1 root_path_cost 2
+to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark class="leak">blocking</mark> priority 32 cost 2
+== s3: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:0:3 designated_root 1000.2:0:0:0:a:1 root_port 1 root_path_cost 2</pre>
+      </div>
+      <span class="muted" style="font-size:13.5px">(filtered with grep from the full <code>loop.sh status</code>.)</span>
+      <span>s1 (<code>1000</code> = 4096) is root. Now the tie is on the s2–s3 link: s3's MAC is lower, so s2's <code>to-s3</code> blocks.
+        Priorities go in steps of 4096 because the low 12 bits of the priority field hold a VLAN number on modern switches (§ Cisco).</span></li>
+    <li><span><b>Failover:</b> ping h1 → h3 four times a second, then cut the s1–s3 cable (s3's root port):</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec h1 ping -n -D -O -i 0.25 -c 100 -W 0.25 10.0.8.3 &gt; ping.txt &amp;
+loop.sh exec s1 ip link set to-s3 down          # at 12:47:25.12</pre>
+        <pre class="out">--- s2 (bridge -t monitor link) ---
+Timestamp: Mon Nov 16 12:47:35 2026 266712 usec
+4: to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state listening priority 32 cost 2
+Timestamp: Mon Nov 16 12:47:39 2026 298666 usec
+4: to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state learning priority 32 cost 2
+Timestamp: Mon Nov 16 12:47:43 2026 330706 usec
+4: to-s3: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+--- ping.txt ---
+[1794851244.922694] 64 bytes from 10.0.8.3: icmp_seq=8 ttl=64 time=0.065 ms
+[1794851245.434631] no answer yet for icmp_seq=9
+…
+[1794851263.354625] no answer yet for icmp_seq=79
+[1794851263.354812] 64 bytes from 10.0.8.3: icmp_seq=80 ttl=64 time=0.141 ms
+100 packets transmitted, 29 received, <mark class="leak">71% packet loss</mark>, time 25343ms</pre>
+      </div>
+      <span class="muted" style="font-size:13.5px">(trimmed; headings added. <code>-D</code> prints Unix timestamps, <code>-O</code> reports each missing reply.)</span>
+      <span>s2's blocked port waited <b>10.1 s</b> (max age: the stored BPDU from s3 had to expire, because s3's new "I'm root"
+        claims are worse than what s2 already knew), then 4 + 4 s. Outage: <b>18.2 s</b>, 71 pings lost. With the default timers
+        (20 + 15 + 15) it would be ~50 s. RSTP would have used s2's alternate port in about a second.
+        Plug it back: <code>loop.sh exec s1 ip link set to-s3 up</code>.</span></li>
+    <li><span><b>Why PortFast exists:</b> h1 unplugs and replugs its cable, then pings h2:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec h1 ip link set eth0 down; loop.sh exec h1 ip link set eth0 up
+loop.sh exec h1 ping -n -D -O -i 0.25 -c 40 -W 0.25 10.0.8.2</pre>
+        <pre class="out">--- s1 (bridge -t monitor link) ---
+Timestamp: Mon Nov 16 12:48:08 2026 421754 usec
+5: to-h1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state listening priority 32 cost 2
+Timestamp: Mon Nov 16 12:48:12 2026 450703 usec
+5: to-h1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state learning priority 32 cost 2
+Timestamp: Mon Nov 16 12:48:16 2026 482667 usec
+5: to-h1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+--- ping ---
+[1794851288.707608] no answer yet for icmp_seq=1
+…  (32 unanswered)
+[1794851296.867063] 64 bytes from 10.0.8.2: icmp_seq=24 ttl=64 time=2038 ms</pre>
+      </div>
+      <span>8.1 s of nothing for a host that can't possibly make a loop. Can we force the port to forward? Not with the kernel's STP:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec s1 bridge link set dev to-h1 state 3</pre>
+        <pre class="out">RTNETLINK answers: Device or resource busy</pre>
+      </div>
+      <span>The kernel's built-in STP has <b>no PortFast/edge ports</b>; setting states by hand is only for a user-space STP daemon.
+        On real Linux switches you'd run <code>mstpd</code> (RSTP) and mark host ports as edge ports
+        (<code>mstpctl setportadminedge br0 eth1 yes</code>, not run here).</span></li>
+    <li><span><b>Steal the root:</b> h1 turns itself into a "switch" with priority 0 (anyone can do this; no password, no proof):</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec h1 ip link add rogue address 02:00:00:00:66:66 type bridge priority 0 hello_time 100 forward_delay 400 max_age 1000 stp_state 1
+loop.sh exec h1 ip link set eth0 master rogue; loop.sh exec h1 ip link set rogue up
+sleep 3; loop.sh status | grep ==</pre>
+        <pre class="out">== s1: stp_state 1 priority 4096 bridge_id 1000.2:0:0:0:a:1 designated_root <mark class="leak">0000.2:0:0:0:66:66</mark> root_port 3 root_path_cost 2
+== s2: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:a:2 designated_root <mark class="leak">0000.2:0:0:0:66:66</mark> root_port 1 root_path_cost 4
+== s3: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:0:3 designated_root <mark class="leak">0000.2:0:0:0:66:66</mark> root_port 1 root_path_cost 4</pre>
+      </div>
+      <span>In 3 s all three switches accepted h1's fake bridge as the root: the whole tree now points at a host. An attacker would now
+        sit in the middle of inter-switch traffic, or flap the root to cause outages. Remove it
+        (<code>loop.sh exec h1 ip link del rogue</code>), wait 12 s, and repeat with <b>BPDU guard</b> on s1's host port:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec s1 bridge link set dev to-h1 guard on
+# … the same three rogue commands …
+sleep 3; loop.sh status | grep -e == -e to-h1</pre>
+        <pre class="out">== s1: stp_state 1 priority 4096 bridge_id 1000.2:0:0:0:a:1 <mark>designated_root 1000.2:0:0:0:a:1</mark> root_port 0 root_path_cost 0
+to-h1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state <mark class="leak">disabled</mark> priority 32 cost 2
+== s2: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:a:2 designated_root 1000.2:0:0:0:a:1 root_port 1 root_path_cost 2
+== s3: stp_state 1 priority 32768 bridge_id 8000.2:0:0:0:0:3 designated_root 1000.2:0:0:0:a:1 root_port 1 root_path_cost 2</pre>
+      </div>
+      <span>The first BPDU disabled the port; the root never moved. Linux re-enables it when the link goes down and up
+        (<code>loop.sh exec s1 ip link set to-h1 down; … up</code>), the same idea as Cisco's <code>err-disabled</code> + <code>shutdown</code>/<code>no shutdown</code>.
+        The gentler <b>root guard</b> is <code>bridge link set dev to-h1 root_block on</code>: tested here, s1 stayed root and the port
+        sat in <code>listening</code> while the rogue was there.</span></li>
+  </ol>
+
+  <h4 id="part-d">Part D · Mirror a port to a capture box (SPAN)</h4>
+  <ol>
+    <li><span>Mirror s1's <code>to-h1</code> port, capture on <code>cap</code> and on a bystander (h2), and let h1 ping h3:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh mirror on
+loop.sh exec cap timeout 5 tcpdump -Z root -U -i eth0 -w span.pcap &amp;
+loop.sh exec h2  timeout 5 tcpdump -Z root -U -i eth0 -w h2.pcap not stp &amp;
+loop.sh exec h1 ip neigh flush dev eth0; loop.sh exec h1 ping -c 2 10.0.8.3
+tshark -r span.pcap</pre>
+        <pre class="out">    1   0.000000 ae:3d:3b:a0:cc:88 → Nearest-Customer-Bridge STP 52 Conf. TC + Root = 4096/0/02:00:00:00:0a:01  Cost = 0  Port = 0x8003
+    2   0.903249 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.3? Tell 10.0.8.1
+    3   0.903283 02:00:00:00:33:33 → 02:00:00:00:11:11 ARP 42 10.0.8.3 is at 02:00:00:00:33:33
+    4   0.903286     10.0.8.1 → 10.0.8.3     ICMP 98 Echo (ping) request  id=0x05ab, seq=1/256, ttl=64
+    5   0.903294     10.0.8.3 → 10.0.8.1     ICMP 98 Echo (ping) reply    id=0x05ab, seq=1/256, ttl=64 (request in 4)
+    6   1.022946 ae:3d:3b:a0:cc:88 → Nearest-Customer-Bridge STP 52 Conf. TC + Root = 4096/0/02:00:00:00:0a:01  Cost = 0  Port = 0x8003
+    7   1.919133     10.0.8.1 → 10.0.8.3     ICMP 98 Echo (ping) request  id=0x05ab, seq=2/512, ttl=64
+    8   1.919228     10.0.8.3 → 10.0.8.1     ICMP 98 Echo (ping) reply    id=0x05ab, seq=2/512, ttl=64 (request in 7)
+    9   1.983010 ae:3d:3b:a0:cc:88 → Nearest-Customer-Bridge STP 52 Conf. TC + Root = 4096/0/02:00:00:00:0a:01  Cost = 0  Port = 0x8003
+   10   3.008018 ae:3d:3b:a0:cc:88 → Nearest-Customer-Bridge STP 52 Conf. TC + Root = 4096/0/02:00:00:00:0a:01  Cost = 0  Port = 0x8003</pre>
+      </div>
+      <div class="term">
+        <pre class="cmd">tshark -r h2.pcap</pre>
+        <pre class="out">    1   0.000000 02:00:00:00:11:11 → Broadcast    ARP 42 Who has 10.0.8.3? Tell 10.0.8.1</pre>
+      </div>
+      <span>The capture box saw <b>everything</b> h1 sent and received, both directions, including the BPDUs s1 sends to h1 (the
+        <code>TC</code> flag is set because the port had just been bounced in Part C). The bystander saw one broadcast. Same switch, same
+        traffic: what you can see depends on whether someone mirrored your port.</span></li>
+    <li><span>The filter's counters, and the monitor port's isolation:</span>
+      <div class="term">
+        <pre class="cmd">loop.sh exec s1 tc -s filter show dev to-h1 ingress</pre>
+        <pre class="out">filter protocol all pref 1 matchall chain 0
+filter protocol all pref 1 matchall chain 0 handle 0x1
+  not_in_hw (rule hit 3)
+	action order 1: mirred (Egress Mirror to device span0) pipe
+	index 1 ref 1 bind 1 installed 6 sec used 4 sec firstused 5 sec
+	Action statistics:
+	Sent 196 bytes <mark>3 pkt</mark> (dropped 0, overlimits 0 requeues 0)
+	backlog 0b 0p requeues 0</pre>
+      </div>
+      <div class="term">
+        <pre class="cmd">loop.sh exec cap ping -c1 -W1 10.0.8.1</pre>
+        <pre class="out">ping: connect: Network is unreachable</pre>
+      </div>
+      <span>Ingress copied 3 frames (h1's ARP request and two echo requests); egress (not shown) copied 11: the replies plus BPDUs.
+        <code>not_in_hw</code> means the copying is done in software (a hardware NIC or switch ASIC could offload it). The capture box
+        has no IP address and isn't on the bridge: it can listen, not talk. Then <code>loop.sh mirror off</code>.</span></li>
+  </ol>
+
+  <h4 id="part-e">Part E · Clean up</h4>
+  <p><code>labs/bench/loop.sh down</code>: the kernel frees every namespace, bridge, cable and tc filter at once.</p>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>After one ping, s1 and s2 learned h1 and h2; s3 learned only h1 (from the broadcast) (<code>bridge -s fdb show br br0 dynamic</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>With <code>ageing_time 1000</code>, entries were deleted as <code>stale</code> ~15.5 s after their last frame (<code>bridge -t monitor fdb</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>Switch: h3 saw 1 ARP broadcast; hub (<code>learning off</code>): all 6 frames reached s3, which filtered 5 of them</span></label></li>
+    <li><label><input type="checkbox"> <span>Duplicate MAC: 100% loss to the silent twin; 14 entry moves in 2 s when both talked</span></label></li>
+    <li><label><input type="checkbox"> <span>Storm: one ARP request → 1,085,754 copies at h3 in 3 s; 721,848 FDB changes on s2; counters stop when the loop is cut</span></label></li>
+    <li><label><input type="checkbox"> <span>STP: root s3 (lowest MAC), s2/to-s1 blocking; after <code>priority s1 4096</code>: root s1, s2/to-s3 blocking</span></label></li>
+    <li><label><input type="checkbox"> <span>BPDU: dst <code>01:80:c2:00:00:00</code>, 802.3 length 38, LLC <code>42 42 03</code>, 35-byte config BPDU, timers 1/10/4 s</span></label></li>
+    <li><label><input type="checkbox"> <span>Failover outage 18.2 s (10 s max age + 4 + 4); host port reconnect 8.1 s (no PortFast in kernel STP)</span></label></li>
+    <li><label><input type="checkbox"> <span>Rogue priority-0 bridge became root in 3 s; with <code>guard on</code> the port went <code>disabled</code> and the root stayed</span></label></li>
+    <li><label><input type="checkbox"> <span>SPAN: <code>cap</code> saw h1's whole conversation; h2 saw only the broadcast; <code>cap</code> can't ping</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Everything on the LAN stops; switch CPU and link LEDs at 100%</strong>
+      A loop with STP off (or a port that ignores BPDUs). Unplug the most recently added cable first. On Linux, <code>ip -s link</code>
+      shows RX/TX counters racing upward and <code>bridge monitor fdb</code> scrolls the same MACs flipping between ports.</div>
+    <div class="card"><strong>A MAC keeps moving between two ports in <code>bridge monitor fdb</code> / a "MAC flap" log on Cisco</strong>
+      Either a loop (the same frame arrives from both directions) or two devices sharing one MAC (cloned VM, spoofing). If the moves
+      stop when you cut one link, it's a loop.</div>
+    <div class="card"><strong>A port stays in <code>listening</code>/<code>learning</code> for 30 s after plugging in</strong>
+      Classic STP doing its job. On host ports use PortFast/edge (Cisco, mstpd); on Linux kernel STP you can only lower
+      <code>forward_delay</code> (min 2 s) or turn STP off on bridges that can't loop.</div>
+    <div class="card"><strong>A port goes <code>disabled</code> by itself (Cisco: <code>err-disabled</code>)</strong>
+      BPDU guard saw a BPDU on that port: someone plugged in a switch or a VM bridge with STP on. Remove it, then bounce the port.</div>
+    <div class="card"><strong>The root bridge is an old switch in a cupboard</strong>
+      Nobody set priorities, so the lowest (oldest) MAC won. Set your core switch to priority 4096 (or <code>root primary</code>) and a backup to 8192.</div>
+    <div class="card"><strong>The STP-on storm test shows big numbers anyway</strong>
+      The loop was plugged in before STP finished (ports were still forwarding from before). Turn STP on first, wait 10 s, then plug the loop.</div>
+    <div class="card"><strong><code>tcpdump: Couldn't change to 'tcpdump' uid=72</code></strong>
+      Inside a user namespace tcpdump can't drop to its own user. Add <code>-Z root</code> (you are only root inside the namespace).</div>
+    <div class="card"><strong><code>bridge link set … state 3</code> → <code>Device or resource busy</code></strong>
+      Kernel STP owns the port states. States can be set by hand only with STP off, or by a user-space STP daemon.</div>
+    <div class="card"><strong>Your capture on a switched network shows only your own traffic and broadcasts</strong>
+      Normal (L04). To see other ports you need SPAN, a TAP, or a hub; in Wi-Fi, monitor mode. Seeing others' unicast traffic on a
+      switch means flooding: an aged/full MAC table, hub mode, or an attack.</div>
+    <div class="card"><strong>The MAC table is empty though hosts are up</strong>
+      Entries age out after 300 s of silence (or 15 s during a topology change). The next frame for that host is flooded once and
+      the table fills again: harmless.</div>
+  </div>
+
+  <!-- ═════════════════════════════ 🔷 CISCO VIEW ═════════════════════════════ -->
+  <h3 id="cisco">🔷 Optional · Cisco view: the same triangle in Packet Tracer</h3>
+  <div class="callout why">
+    <strong>Read this first</strong>
+    The main track is Linux; nothing here is required. <b>Cisco Packet Tracer</b> is a free simulator, but it needs a Cisco
+    Networking Academy (NetAcad) account to download and to sign in, and <b>access from Iran is unconfirmed</b> (Cisco lists Iran as
+    embargoed), so it may simply not work. That's fine. On Fedora it runs inside Distrobox; the official installer script was only
+    tested up to Fedora 37. Install notes: <a href="L00-lab-bench.html#install-emulators">L00 · installing a simulator</a>.
+    <b>Packet Tracer was not run here</b>: the IOS output below is typical output adapted from Cisco's documentation, not captured on
+    this machine. Every command is <span class="cisco-tag">Cisco IOS</span> syntax.
+  </div>
+  <p><b>Build the same topology:</b> three <b>2960</b> switches (S1, S2, S3) joined in a triangle with copper cross-over cables
+    (S1 Gi0/1 – S2 Gi0/1, S1 Gi0/2 – S3 Gi0/1, S2 Gi0/2 – S3 Gi0/2), and one PC on Fa0/1 of each (10.0.8.1–3/24). Packet Tracer
+    switches run STP (Cisco's <b>PVST+</b>, one tree per VLAN) from the start, so the link lights go amber (blocking/listening) and
+    one stays amber.</p>
+  <div class="term ios">
+    <p class="term-label"><span class="cisco-tag">Cisco IOS</span> typical output, not captured here</p>
+    <pre class="cmd">S2# show mac address-table dynamic</pre>
+    <pre class="out">          Mac Address Table
+-------------------------------------------
+Vlan    Mac Address       Type        Ports
+----    -----------       --------    -----
+   1    0001.6411.1111    DYNAMIC     Gi0/1
+   1    0002.1722.2222    DYNAMIC     Fa0/1
+Total Mac Addresses for this criterion: 2</pre>
+  </div>
+  <div class="term ios">
+    <p class="term-label"><span class="cisco-tag">Cisco IOS</span> typical output, not captured here (MACs and costs are illustrative)</p>
+    <pre class="cmd">S2# show spanning-tree vlan 1</pre>
+    <pre class="out">VLAN0001
+  Spanning tree enabled protocol ieee
+  Root ID    Priority    32769
+             Address     0001.4200.0003
+             Cost        4
+             Port        26 (GigabitEthernet0/2)
+             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec
+
+  Bridge ID  Priority    32769  (priority 32768 sys-id-ext 1)
+             Address     0001.4200.0a02
+             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec
+             Aging Time  300
+
+Interface        Role Sts Cost      Prio.Nbr Type
+---------------- ---- --- --------- -------- --------------------------------
+Fa0/1            Desg FWD 19        128.1    P2p
+Gi0/1            Altn BLK 4         128.25   P2p
+Gi0/2            Root FWD 4         128.26   P2p</pre>
+  </div>
+  <p>Read it like <code>loop.sh status</code>: <b>Root ID</b> = <code>designated_root</code>; <b>Bridge ID</b> = <code>bridge_id</code>;
+    priority <b>32769</b> is 32768 + the <b>sys-id-ext</b> (the VLAN number, 1), the reason priorities move in steps of 4096;
+    <b>Role</b> Root/Desg/Altn = root port, designated port, alternate (blocked); <b>Sts</b> FWD/BLK = state; <b>Prio.Nbr</b> 128.25 =
+    port priority 128, port number 25 (Linux's <code>0x8003</code>).</p>
+  <table class="cmp">
+    <thead><tr><th>Job</th><th>Linux (run in ④)</th><th><span class="cisco-tag">Cisco IOS</span> (not run here)</th></tr></thead>
+    <tbody>
+      <tr><td>Show the MAC table</td><td><code>bridge fdb show br br0 dynamic</code></td><td><code>show mac address-table [dynamic]</code></td></tr>
+      <tr><td>Clear learned MACs</td><td><code>bridge fdb flush dev br0 dynamic</code></td><td><code>clear mac address-table dynamic</code></td></tr>
+      <tr><td>Aging time</td><td><code>ip link set br0 type bridge ageing_time 30000</code> (cs)</td><td><code>mac address-table aging-time 300</code> (s)</td></tr>
+      <tr><td>Turn STP on / pick mode</td><td><code>ip link set br0 type bridge stp_state 1</code></td><td>on by default; <code>spanning-tree mode rapid-pvst</code></td></tr>
+      <tr><td>Show STP</td><td><code>ip -d link show br0</code>, <code>bridge link</code></td><td><code>show spanning-tree [vlan 1]</code>, <code>show spanning-tree summary</code></td></tr>
+      <tr><td>Make a switch root</td><td><code>ip link set br0 type bridge priority 4096</code></td><td><code>spanning-tree vlan 1 priority 4096</code> (or <code>spanning-tree vlan 1 root primary</code>)</td></tr>
+      <tr><td>Timers</td><td><code>… hello_time 100 forward_delay 400 max_age 1000</code></td><td><code>spanning-tree vlan 1 hello-time 1</code> / <code>forward-time 4</code> / <code>max-age 10</code></td></tr>
+      <tr><td>Port cost / priority</td><td><code>bridge link set dev X cost 4 priority 16</code></td><td><code>spanning-tree cost 4</code> / <code>spanning-tree port-priority 64</code> (interface)</td></tr>
+      <tr><td>Host port forwards at once</td><td>no kernel equivalent (mstpd: <code>mstpctl setportadminedge</code>)</td><td><code>spanning-tree portfast</code> (interface)</td></tr>
+      <tr><td>BPDU guard</td><td><code>bridge link set dev X guard on</code></td><td><code>spanning-tree bpduguard enable</code> (interface) or <code>spanning-tree portfast bpduguard default</code></td></tr>
+      <tr><td>Root guard</td><td><code>bridge link set dev X root_block on</code></td><td><code>spanning-tree guard root</code> (interface)</td></tr>
+      <tr><td>Port mirror (SPAN)</td><td><code>tc filter add dev X ingress matchall action mirred egress mirror dev Y</code></td><td><code>monitor session 1 source interface fa0/1 both</code><br><code>monitor session 1 destination interface fa0/24</code></td></tr>
+      <tr><td>Watch events</td><td><code>bridge monitor</code></td><td><code>debug spanning-tree events</code></td></tr>
+    </tbody>
+  </table>
+  <table class="parts">
+    <tr><td><code>spanning-tree vlan 1 priority 4096</code></td><td>global config: this switch's priority for VLAN 1's tree; must be a multiple of 4096 (0–61440)</td></tr>
+    <tr><td><code>spanning-tree vlan 1 root primary</code></td><td>a macro: sets 24576, or lower than the current root if needed</td></tr>
+    <tr><td><code>interface fa0/1</code> → <code>spanning-tree portfast</code></td><td>edge port: skip listening/learning. IOS warns you to use it only towards hosts</td></tr>
+    <tr><td><code>spanning-tree bpduguard enable</code></td><td>a BPDU on this port → <code>err-disabled</code>; recover with <code>shutdown</code> then <code>no shutdown</code> (or <code>errdisable recovery</code>)</td></tr>
+    <tr><td><code>monitor session 1 source interface fa0/1 both</code></td><td>SPAN session 1 copies fa0/1, received + transmitted (<code>rx</code>/<code>tx</code> for one direction)</td></tr>
+    <tr><td><code>monitor session 1 destination interface fa0/24</code></td><td>copies go out of fa0/24, where the sniffer PC sits. The destination port stops being a normal port. <code>show monitor session 1</code> checks it</td></tr>
+  </table>
+  <div class="grid">
+    <div class="card"><strong>🎬 Simulation Mode tips</strong>
+      <ul>
+        <li>Press <b>Simulation</b> (bottom right), then <b>Edit Filters</b> and keep only <b>STP</b>, <b>ARP</b> and <b>ICMP</b>.</li>
+        <li>Step with <b>Capture/Forward</b>: watch BPDU envelopes leave only designated ports, and see that nothing crosses the blocked port.</li>
+        <li>Click a PDU envelope → <b>OSI Model</b> and <b>Inbound/Outbound PDU Details</b>: the BPDU fields match the hex view in Part C.</li>
+        <li>Ping PC1 → PC2 with an empty table: the first ARP is flooded (envelopes to every port), the reply is forwarded only to PC1.</li>
+        <li>Delete a triangle link and step: the blocked port goes listening → learning → forwarding (Realtime: ~30 s with PVST+).</li>
+      </ul></div>
+    <div class="card"><strong>💥 Make the storm (safe in a simulator)</strong>
+      <ul>
+        <li>On each switch: <code>no spanning-tree vlan 1</code>. Then ping from a PC in Simulation Mode: the event list fills with copies.</li>
+        <li>Put STP back (<code>spanning-tree vlan 1</code>) and set <code>spanning-tree vlan 1 priority 4096</code> on S1; <code>show spanning-tree</code> shows S1 as "This bridge is the root".</li>
+        <li>SPAN: <code>monitor session</code> is reported to work on Packet Tracer 2960s in recent versions (community tutorials); if it's refused, your version doesn't simulate it.</li>
+      </ul></div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: hubs, bridges &amp; switches</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Devices</h3>
+        <ul>
+          <li>Hub/repeater L1: all ports, 1 collision domain</li>
+          <li>Bridge/switch L2: MAC table, 1 collision domain per port, 1 broadcast domain (per VLAN)</li>
+          <li>Multilayer: + routing (TCAM), splits broadcast domains</li>
+          <li>Store-and-forward (FCS check) · cut-through (after dst MAC) · fragment-free (64 B)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The switch's 5 verbs</h3>
+        <ul>
+          <li><b>Learn</b> source MAC → ingress port</li>
+          <li><b>Forward</b> known unicast to its port · <b>Filter</b> if that's the ingress port</li>
+          <li><b>Flood</b> broadcast, multicast*, unknown unicast to all other ports</li>
+          <li><b>Age</b> out after 300 s idle (15 s during a topology change)</li>
+          <li>* unless IGMP/MLD snooping</li>
+        </ul>
+      </div>
+      <div>
+        <h3>STP</h3>
+        <ul>
+          <li>Bridge ID = priority (32768, steps of 4096) + MAC; <b>lowest = root</b></li>
+          <li>Root port per switch (lowest cost) · designated port per link · rest blocks</li>
+          <li>Cost: 10M 100 · 100M 19 · 1G 4 · 10G 2 (short table)</li>
+          <li>States: blocking → listening (15) → learning (15) → forwarding · hello 2 · max age 20 · 30–50 s</li>
+          <li>RSTP: discarding/learning/forwarding, alternate/backup/edge, ~1 s · MSTP: tree per VLAN group</li>
+          <li>BPDU → <code>01:80:c2:00:00:00</code>, LLC 42/42, every hello · guard: PortFast, BPDU guard, root guard</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Linux commands</h3>
+        <ul>
+          <li><code>bridge [-s] fdb show br br0 dynamic</code> · <code>bridge fdb flush dev br0 dynamic</code></li>
+          <li><code>bridge -t monitor fdb|link</code> · <code>bridge [-d] link show</code></li>
+          <li><code>ip link set br0 type bridge stp_state 1 priority 4096 ageing_time 30000</code> (cs)</li>
+          <li><code>bridge link set dev X learning off | guard on | root_block on | cost N</code></li>
+          <li><code>tc qdisc add dev X clsact</code> + <code>tc filter add dev X ingress matchall action mirred egress mirror dev Y</code></li>
+          <li><code>tcpdump -e -vv stp</code> · Wireshark <code>stp</code>, <code>stp.root.hw</code>, <code>stp.flags.tc</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://dl.acm.org/doi/10.1145/318951.319004">Perlman 1985, the spanning tree paper</a> ·
+    <a href="https://docs.kernel.org/networking/bridge.html">Linux kernel: Ethernet bridging</a> ·
+    <code>man bridge</code>, <code>man ip-link</code> (bridge section), <code>man tc-mirred</code>, <code>man tc-matchall</code> ·
+    <a href="https://www.wireshark.org/docs/dfref/s/stp.html">Wireshark <code>stp</code> field reference</a> ·
+    <a href="https://github.com/mstpd/mstpd">mstpd</a> (RSTP/MSTP for Linux) ·
+    Radia Perlman, <i>Interconnections</i> (2nd ed., 1999), the book on bridges and routers by the inventor of STP
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L07-arp.html"><small>← previous</small>L07 · ARP: finding your neighbours</a>
+    <a href="L09-vlans.html"><small>next →</small>L09 · VLANs, trunks &amp; bonding</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① Scene: one switch learning, then a loop (storm numbers from the ④ bench) ══════════ */
+(function switchScene() {
+  function macTable(rows) {
+    if (!rows.length) return '<table class="mac-table"><tr><td class="muted">(MAC table empty)</td></tr></table>';
+    return '<table class="mac-table"><thead><tr><th>MAC</th><th>port</th><th>age</th></tr></thead><tbody>' +
+      rows.map(([mac, port, age, cls]) => `<tr class="${cls || ""}"><td>${mac}</td><td>${port}</td><td>${age}</td></tr>`).join("") +
+      "</tbody></table>";
+  }
+  const ARP_REQ = [["dst ff:ff:ff:ff:ff:ff", "l2"], ["src …:11:11", "l2"], ["ARP who has 10.0.8.2?", "l7"]];
+  const ARP_REP = [["dst …:11:11", "l2"], ["src …:22:22", "l2"], ["ARP reply", "l7"]];
+  const PING_12 = [["dst …:22:22", "l2"], ["src …:11:11", "l2"], ["ping", "l3"]];
+  const STORM = [["dst ff:ff…ff", "l2"], ["src …:11:11", "l2"], ["who has 10.0.8.2?", "l7"]];
+  /* Labels persist between steps, so every step sets all of them. */
+  const ONE_SWITCH = { sw: "one switch, 3 ports", h1: "…:11:11 · port 1", h2: "…:22:22 · port 2", h3: "…:33:33 · port 3" };
+  const TRIANGLE = { sw: "s1 (h1's switch)", h1: "…:11:11 · on s1", h2: "…:22:22 · answers", h3: "…:33:33 · counting", s2: "STP off", s3: "STP off" };
+  const DRAWN = { kind: "illustrative", text: "the bench's MACs (02:00:00:00:…), table drawn by hand" };
+  const storm = (round) => [
+    { from: "sw", to: "s2", type: "request", label: `copy ${round}a`, layers: STORM },
+    { from: "sw", to: "s3", type: "request", label: `copy ${round}b`, layers: STORM, parallel: true },
+    { from: "s2", to: "s3", type: "request", label: "round and round", layers: STORM },
+    { from: "s3", to: "s2", type: "request", label: "round and round", layers: STORM, parallel: true },
+    { from: "s3", to: "sw", type: "request", label: "back to s1", layers: STORM },
+    { from: "s2", to: "sw", type: "request", label: "back to s1", layers: STORM, parallel: true },
+    { from: "sw", to: "h2", type: "request", label: "another copy for h2", layers: STORM },
+    { from: "sw", to: "h3", type: "request", label: "another copy for h3", layers: STORM, parallel: true },
+  ];
+  PacketLab.createScene(document.getElementById("sw-scene"), {
+    title: "One switch with hosts h1, h2, h3 learning its MAC table; then three switches s1, s2, s3 in a triangle, with STP off and on",
+    nodes: [
+      { id: "h1", kind: "laptop", label: "h1", sub: ONE_SWITCH.h1, x: 60, y: 120, compact: { x: 40, y: 110 } },
+      { id: "sw", kind: "switch", glyph: "SW", label: "switch", sub: ONE_SWITCH.sw, x: 330, y: 120, compact: { x: 200, y: 110 } },
+      { id: "h2", kind: "laptop", label: "h2", sub: ONE_SWITCH.h2, x: 600, y: 20, compact: { x: 370, y: 20 } },
+      { id: "h3", kind: "laptop", label: "h3", sub: ONE_SWITCH.h3, x: 600, y: 220, compact: { x: 370, y: 220 } },
+      { id: "s2", kind: "switch", glyph: "SW", label: "s2", sub: "STP off", x: 220, y: 340, compact: { x: 100, y: 320 }, ghostUntil: 7 },
+      { id: "s3", kind: "switch", glyph: "SW", label: "s3", sub: "STP off", x: 440, y: 340, compact: { x: 280, y: 320 }, ghostUntil: 7 },
+    ],
+    links: [["h1", "sw"], ["sw", "h2"], ["sw", "h3"], ["sw", "s2"], ["sw", "s3"], ["s2", "s3"]],
+    legend: ["request", "response"],
+    metrics: [
+      { id: "table", label: "MAC table" },
+      { id: "verb", label: "Decision" },
+      { id: "copies", label: "Delivered" },
+    ],
+    steps: [
+      { title: "Empty table", short: "Empty", highlight: ["sw"], labels: ONE_SWITCH, badge: DRAWN,
+        text: "<p>The switch has just been switched on. It knows nothing about who lives where.</p>" + macTable([]),
+        censor: "nothing: no frame has been sent.",
+        metrics: { table: "0 entries", verb: "—", copies: "—" },
+        keyIdea: "A switch starts <b>empty</b> and fills its table only from the <b>source</b> MACs of frames it receives." },
+      { title: "Broadcast in: LEARN the source, FLOOD the frame", short: "Learn + flood", highlight: ["sw"], labels: ONE_SWITCH, badge: DRAWN,
+        text: '<p>h1 broadcasts an ARP request (L07). <span class="verdict v-learn">LEARN</span> the switch notes the <b>source</b> MAC: …:11:11 lives on port 1. <span class="verdict v-flood">FLOOD</span> the destination is broadcast, so it goes out of <b>every other port</b>.</p>' +
+          macTable([["02:00:00:00:11:11", "1", "0 s", "new"]]),
+        censor: "every host on this switch (h2 and h3) receives the request, with h1's MAC and IP.",
+        notes: { sw: "learn …:11:11 = port 1" },
+        packets: [
+          { from: "h1", to: "sw", type: "request", label: "ARP broadcast", layers: ARP_REQ },
+          { from: "sw", to: "h2", type: "request", label: "flood to port 2", layers: ARP_REQ },
+          { from: "sw", to: "h3", type: "request", label: "flood to port 3", layers: ARP_REQ, parallel: true },
+        ],
+        metrics: { table: "1 entry", verb: "LEARN + FLOOD", copies: "h2 + h3" },
+        keyIdea: "Learn from the <b>source</b>, decide by the <b>destination</b>. Broadcast destination = every port except the one it came in on.",
+        changed: [["+", "<code>…:11:11 → port 1</code>"]] },
+      { title: "Known unicast: FORWARD to one port", short: "Forward", highlight: ["sw", "h1"], labels: ONE_SWITCH, badge: DRAWN,
+        text: '<p>h2 replies to …:11:11. <span class="verdict v-learn">LEARN</span> …:22:22 = port 2. <span class="verdict v-forward">FORWARD</span> the table says …:11:11 is on port 1, so the frame goes <b>only</b> there. h3 sees nothing.</p>' +
+          macTable([["02:00:00:00:11:11", "1", "0 s"], ["02:00:00:00:22:22", "2", "0 s", "new"]]),
+        censor: "only h1 receives the reply. A bystander on port 3 can't capture it (unless the port is mirrored, §8).",
+        notes: { sw: "…:11:11 is on port 1" },
+        packets: [
+          { from: "h2", to: "sw", type: "response", label: "ARP reply", layers: ARP_REP },
+          { from: "sw", to: "h1", type: "response", label: "forward to port 1 only", layers: ARP_REP },
+        ],
+        metrics: { table: "2 entries", verb: "LEARN + FORWARD", copies: "h1 only" },
+        keyIdea: "Once the destination is in the table, a frame leaves by <b>one</b> port. That's the whole speed and privacy gain over a hub.",
+        changed: [["+", "<code>…:22:22 → port 2</code>"]] },
+      { title: "Now both are known: every ping is forwarded", short: "Ping", highlight: ["h1", "h2"], labels: ONE_SWITCH, badge: DRAWN,
+        text: '<p>h1 pings h2. Both MACs are in the table: <span class="verdict v-forward">FORWARD</span> both ways. Each frame <b>refreshes</b> its source entry (age back to 0).</p>' +
+          macTable([["02:00:00:00:11:11", "1", "0 s"], ["02:00:00:00:22:22", "2", "0 s"]]),
+        censor: "port 3 sees none of this conversation.",
+        packets: [
+          { from: "h1", to: "h2", type: "request", label: "ping → port 2", layers: PING_12 },
+          { from: "h2", to: "h1", type: "response", label: "reply → port 1", layers: [["dst …:11:11", "l2"], ["src …:22:22", "l2"], ["pong", "l3"]] },
+        ],
+        metrics: { table: "2 entries", verb: "FORWARD", copies: "h2, then h1" },
+        keyIdea: "Every frame you send resets your own entry's age: talkers stay in the table.",
+        changed: [["~", "both ages back to 0 s"]] },
+      { title: "Unknown unicast: FLOOD (h3 has never spoken)", short: "Unknown", highlight: ["h3"], labels: ONE_SWITCH, badge: DRAWN,
+        text: '<p>h1 sends a frame to …:33:33. The switch has never seen that MAC as a <i>source</i>, so it has no entry: <span class="verdict v-flood">FLOOD</span> to ports 2 and 3. h2 drops it (not its MAC); h3 takes it. The moment h3 answers, the switch learns port 3.</p>' +
+          macTable([["02:00:00:00:11:11", "1", "0 s"], ["02:00:00:00:22:22", "2", "3 s"], ["02:00:00:00:33:33", "3", "0 s", "new"]]),
+        censor: "unknown unicast leaks to everyone once. That's why a <b>full</b> MAC table (MAC flooding attack) turns a switch into a hub.",
+        notes: { h2: "not me: drop" },
+        packets: [
+          { from: "h1", to: "sw", type: "request", label: "dst …:33:33: not in the table", layers: [["dst …:33:33", "l2"], ["?", "l3"]] },
+          { from: "sw", to: "h2", type: "request", label: "flood: not me", layers: [["dst …:33:33", "l2"], ["not me: drop", "l3"]] },
+          { from: "sw", to: "h3", type: "request", label: "flood: for me", layers: [["dst …:33:33", "l2"], ["for me", "l3"]], parallel: true },
+          { from: "h3", to: "h1", type: "response", label: "h3 answers → learn port 3", layers: [["dst …:11:11", "l2"], ["src …:33:33", "l2"]] },
+        ],
+        metrics: { table: "3 entries", verb: "FLOOD, then LEARN", copies: "h2 + h3, then h1" },
+        keyIdea: "Unknown destination = treat it like a broadcast, once. The answer teaches the switch.",
+        changed: [["+", "<code>…:33:33 → port 3</code>"], ["~", "…:22:22 age 0 → 3 s"]] },
+      { title: "FILTER: the destination is behind the port it came from", short: "Filter", highlight: ["sw"], labels: ONE_SWITCH,
+        badge: { kind: "illustrative", text: "imagined hub; ④ measured the same rule on s3" },
+        text: '<p>Imagine an old hub on port 2 with h2 <i>and</i> a printer behind it. When h2 sends to the printer, the frame reaches the switch on port 2, and the table says the printer is <b>also</b> on port 2: <span class="verdict v-filter">FILTER</span> (drop). The hub already delivered it; sending it back would duplicate it. Measured in ④: s3 filtered 5 of 6 frames this way.</p>',
+        censor: "nothing new on the other ports.",
+        notes: { sw: "printer is on port 2 = in-port" },
+        packets: [{ from: "h2", to: "sw", type: "request", label: "to the printer, also on port 2", fate: "drop", until: "sw",
+          layers: [["dst printer", "l2"], ["src …:22:22", "l2"]] }],
+        metrics: { table: "3 entries + printer", verb: "FILTER", copies: "nobody (hub did it)" },
+        keyIdea: "Never send a frame back out of the port it arrived on.",
+        changed: [["~", "the frame dies inside the switch: no port out"]] },
+      { title: "AGE: forget the silent", short: "Age", highlight: ["sw", "h2"], labels: ONE_SWITCH, badge: DRAWN,
+        text: '<p>Nothing is heard from h2 for 300 s. <span class="verdict v-age">AGE</span> its entry is deleted. The next frame for h2 is flooded once, h2 answers, and the entry comes back. Measured in ④ with 10 s aging: deleted ~15.5 s after the last frame.</p>' +
+          macTable([["02:00:00:00:11:11", "1", "12 s"], ["02:00:00:00:22:22", "2", "300 s", "gone"], ["02:00:00:00:33:33", "3", "40 s"]]),
+        censor: "nothing: aging is internal to the switch.",
+        notes: { sw: "300 s idle → …:22:22 removed" },
+        metrics: { table: "2 entries", verb: "AGE", copies: "—" },
+        keyIdea: "Aging lets a host move ports (or leave) without the table staying wrong forever. Default 300 s on Linux and Cisco.",
+        changed: [["-", "<code>…:22:22 → port 2</code> (silent for 300 s)"]] },
+      { kind: "case", title: "Case · a loop without STP: one ARP, a million copies", short: "Case: loop", reset: true,
+        show: ["s2", "s3"], highlight: ["s2", "s3"], labels: TRIANGLE,
+        badge: { kind: "measured", text: "loop.sh storm 3 + bridge monitor, ④ bench, 16 Nov 2026" },
+        text: "<p>Now the bench from ④: our switch becomes <b>s1</b>, and two more switches, s2 and s3, close a triangle. STP is off. h1 sends <b>one</b> ARP broadcast. (On the bench h2 hangs off s2 and h3 off s3; here they stay on s1 to keep the picture small. In a loop every host on any of the switches gets the same flood.)</p><p>Every switch floods it to every other port, including the links of the triangle. Ethernet has <b>no TTL</b>, so the copies go round forever and each lap hands h2 and h3 another one. After <b>3 s</b>: h3 had <b>1,085,754</b> copies, h2 had answered <b>1,094,637</b> times, and s2 moved h1's MAC between its two ports <b>721,848</b> times (MAC flapping).</p>",
+        censor: "the same 42-byte frame, 5 µs apart, as fast as the links allow: everyone on the LAN drowns, including you.",
+        notes: { s2: "h1 is on to-s1 ⇄ to-s3" },
+        packets: [{ from: "h1", to: "sw", type: "request", label: "ONE ARP broadcast", layers: STORM }, ...storm(1), ...storm(2)],
+        metrics: { table: { value: "flapping", tone: "censor", note: "721,848 moves at s2" }, verb: { value: "FLOOD forever", tone: "censor" },
+                   copies: { value: "1,085,754 at h3", tone: "censor", note: "in 3 s (tcpdump/ip -s link)" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "The <b>same</b> broadcast seen over and over, RX counters racing up, and the MAC table flipping a host between ports: that's a loop.",
+        changed: [["+", "switches s2, s3 and the s2–s3 cable: a triangle"], ["~", "copies at h3: 1 → <b>1,085,754</b> in 3 s"], ["~", "h1's MAC at s2: moved <b>721,848</b> times"]] },
+      { kind: "case", title: "Case · same loop, STP on: one port blocks", short: "Case: STP", reset: true,
+        highlight: ["s2"], labels: { ...TRIANGLE, sw: "s1 · root bridge", s2: "STP on", s3: "STP on" },
+        badge: { kind: "measured", text: "loop.sh storm 2 + status, ④ bench, 16 Nov 2026" },
+        text: "<p>Same cables, same single broadcast, but now the switches run <b>STP</b>. They elected s1 as the root, and s2 put its port <code>to-s3</code> in <b>blocking</b>: it neither sends nor accepts normal frames there.</p><p>The broadcast reaches every host once along the tree. The copy that s3 sends towards s2 dies at the blocked port. h3's counter: <b>2</b> after 0.5 s, <b>3</b> after 2 s (the broadcast plus one BPDU per second).</p>",
+        censor: "one broadcast, delivered once. STP's own BPDUs (one per second per port) are the only extra traffic.",
+        notes: { s2: "to-s3: blocking" },
+        packets: [
+          { from: "h1", to: "sw", type: "request", label: "ONE ARP broadcast", layers: STORM },
+          { from: "sw", to: "s2", type: "request", label: "flood", layers: STORM },
+          { from: "sw", to: "s3", type: "request", label: "flood", layers: STORM, parallel: true },
+          { from: "sw", to: "h2", type: "request", label: "h2: once", layers: STORM, parallel: true },
+          { from: "sw", to: "h3", type: "request", label: "h3: once", layers: STORM, parallel: true },
+          { from: "s3", to: "s2", type: "request", label: "blocked at s2", layers: STORM, fate: "drop", until: "s2", parallel: true },
+        ],
+        metrics: { table: "stable", verb: "FLOOD along the tree", copies: { value: "1 at h3", note: "counter 3 after 2 s, with BPDUs" } },
+        keyIdea: "STP keeps the spare cable plugged in but <b>blocked</b>: a tree has no loop, and if a link fails the blocked port takes over.",
+        changed: [["~", "STP: off → <b>on</b> (s1 root)"], ["-", "s2 port <code>to-s3</code>: forwarding → <b>blocking</b>"], ["~", "copies at h3: 1,085,754 → <b>1</b>"]] },
+    ],
+  });
+})();
+
+/* ══════════ ① Switch simulator ══════════ */
+(function switchSimulator() {
+  const HOSTS = { A: { port: 1, x: 70, y: 40, mac: "aa:aa" }, B: { port: 2, x: 450, y: 40, mac: "bb:bb" },
+                  C: { port: 3, x: 70, y: 190, mac: "cc:cc" }, D: { port: 4, x: 450, y: 190, mac: "dd:dd" } };
+  const svg = document.getElementById("sim-svg");
+  const wires = svg.querySelector(".wires");
+  const hostLayer = svg.querySelector(".hosts");
+  const NS = "http://www.w3.org/2000/svg";
+  const wireByHost = {}, hostNode = {};
+  Object.entries(HOSTS).forEach(([name, h]) => {
+    const line = document.createElementNS(NS, "line");
+    line.setAttribute("class", "wire");
+    line.setAttribute("x1", h.x); line.setAttribute("y1", h.y);
+    line.setAttribute("x2", h.x < 260 ? 185 : 335); line.setAttribute("y2", h.y < 115 ? 100 : 130);
+    wires.append(line); wireByHost[name] = line;
+    const g = document.createElementNS(NS, "g");
+    g.setAttribute("class", "host");
+    g.innerHTML = `<rect x="${h.x - 58}" y="${h.y - 28}" width="116" height="56" rx="8"/>` +
+      `<text x="${h.x}" y="${h.y - 4}" text-anchor="middle" font-weight="700" font-size="17">💻 ${name}</text>` +
+      `<text x="${h.x}" y="${h.y + 17}" text-anchor="middle" font-size="14" font-family="monospace">p${h.port} · ${h.mac}</text>`;
+    hostLayer.append(g); hostNode[name] = g;
+  });
+  const table = new Map(); // mac -> { port, age }
+  let hubMode = false;
+  const log = document.getElementById("sim-log");
+  const tbody = document.querySelector("#sim-table tbody");
+  let freshMac = null;
+  function render() {
+    tbody.innerHTML = table.size ? [...table].map(([mac, e]) =>
+      `<tr class="${mac === freshMac ? "new" : ""}"><td>${mac}</td><td>${e.port}</td><td>${e.age} s</td></tr>`).join("")
+      : '<tr><td colspan="3" class="muted">(empty)</td></tr>';
+  }
+  function light(names, colour) {
+    Object.entries(wireByHost).forEach(([n, w]) => { w.classList.toggle("lit", names.includes(n)); w.style.setProperty("--c", colour); });
+  }
+  function send(src, dst) {
+    const s = HOSTS[src];
+    Object.values(hostNode).forEach((g) => g.classList.remove("hit", "miss"));
+    const others = Object.keys(HOSTS).filter((n) => n !== src);
+    const dstMac = dst === "BC" ? "ff:ff (broadcast)" : dst === "X" ? "ee:ee" : HOSTS[dst].mac;
+    let verdicts = [];
+    freshMac = null;
+    if (!hubMode) {
+      const known = table.get(s.mac);
+      if (!known || known.port !== s.port) { freshMac = s.mac; verdicts.push('<span class="verdict v-learn">LEARN</span> ' + s.mac + " = port " + s.port); }
+      table.set(s.mac, { port: s.port, age: 0 });
+    }
+    let out;
+    if (hubMode) {
+      out = others; verdicts.push('<span class="verdict v-hub">HUB</span> repeat out of every other port: no table, no choice');
+    } else if (dst === "BC") {
+      out = others; verdicts.push('<span class="verdict v-flood">FLOOD</span> broadcast goes out of every other port');
+    } else {
+      const entry = table.get(dstMac);
+      if (!entry) { out = others; verdicts.push('<span class="verdict v-flood">FLOOD</span> ' + dstMac + " not in the table (unknown unicast)"); }
+      else if (entry.port === s.port) { out = []; verdicts.push('<span class="verdict v-filter">FILTER</span> destination is on the ingress port'); }
+      else { out = [Object.keys(HOSTS).find((n) => HOSTS[n].port === entry.port)]; verdicts.push('<span class="verdict v-forward">FORWARD</span> ' + dstMac + " is on port " + entry.port + " only"); }
+    }
+    light([src, ...out], hubMode ? "#f85149" : (out.length > 1 ? "#f0883e" : "#3fb950"));
+    out.forEach((n) => hostNode[n].classList.add(dst === "BC" || n === dst ? "hit" : "miss"));
+    const extra = out.filter((n) => dst !== "BC" && n !== dst);
+    log.innerHTML = `<b>${src} → ${dst === "BC" ? "everyone" : dst === "X" ? "E" : dst}</b> (dst MAC ${dstMac}): ` + verdicts.join(" · ") +
+      (extra.length ? ` · <span class="muted">${extra.join(", ")} received a frame that wasn't for them (orange box)</span>` : "");
+    render();
+  }
+  document.querySelectorAll("#switch-sim [data-send]").forEach((button) => button.addEventListener("click", () => {
+    const [src, dst] = button.dataset.send.split(">");
+    send(src, dst);
+  }));
+  document.getElementById("sim-age").addEventListener("click", () => {
+    const gone = [];
+    table.forEach((e, mac) => { e.age += 300; if (e.age >= 300) gone.push(mac); });
+    gone.forEach((mac) => table.delete(mac));
+    freshMac = null; light([], "#f0883e");
+    log.innerHTML = gone.length ? `<span class="verdict v-age">AGE</span> 5 minutes of silence: ${gone.join(", ")} forgotten. The next frame to them will be flooded.`
+      : "Nothing to age: the table is empty.";
+    render();
+  });
+  const hubButton = document.getElementById("sim-hub");
+  hubButton.addEventListener("click", () => {
+    hubMode = !hubMode;
+    hubButton.setAttribute("aria-pressed", String(hubMode));
+    hubButton.textContent = "Hub mode: " + (hubMode ? "on" : "off");
+    document.getElementById("sim-box-label").textContent = hubMode ? "🔁 hub" : "🔀 switch";
+    table.clear(); freshMac = null; light([], "#f0883e"); render();
+    log.textContent = hubMode ? "Hub mode: no MAC table. Every frame goes everywhere." : "Switch mode: table empty, ready to learn.";
+  });
+  document.getElementById("sim-reset").addEventListener("click", () => {
+    table.clear(); freshMac = null; light([], "#f0883e"); render(); log.textContent = "Table emptied.";
+  });
+  render();
+})();
+
+/* ══════════ ① Storm widget (plays back the real counter from ④ Part B) ══════════ */
+(function stormWidget() {
+  // Real samples: copies received by h3, at t = 0 … 3 s (loop.sh storm 3, 2026-11-16).
+  const SAMPLES = [[0, 0], [0.5, 368288], [1, 505512], [1.5, 640899], [2, 782041], [2.5, 932649], [3, 1085754]];
+  const MAX_T = 3;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const countEl = document.getElementById("storm-count");
+  const note = document.getElementById("storm-note");
+  const dots = document.getElementById("storm-dots");
+  const blockedTrunk = document.getElementById("t12"); // s2's end of s1-s2 is the port STP blocks on the bench
+  const cross = document.getElementById("storm-x");
+  const NS = "http://www.w3.org/2000/svg";
+  const corners = [[150, 40], [240, 180], [60, 180]];
+  let frame = null;
+  function countAt(t) {
+    for (let i = 1; i < SAMPLES.length; i += 1) {
+      const [t1, c1] = SAMPLES[i], [t0, c0] = SAMPLES[i - 1];
+      if (t <= t1) return Math.round(c0 + (c1 - c0) * (t - t0) / (t1 - t0));
+    }
+    return SAMPLES[SAMPLES.length - 1][1];
+  }
+  function stop(message) {
+    if (frame) cancelAnimationFrame(frame);
+    frame = null;
+    dots.innerHTML = "";
+    if (message) note.innerHTML = message;
+  }
+  function pointOnTriangle(f) { // f in [0,1): position along the triangle s1→s3→s2→s1
+    f = ((f % 1) + 1) % 1;
+    const seg = Math.floor(f * 3) % 3, local = f * 3 - Math.floor(f * 3);
+    const [a, b] = [corners[seg], corners[(seg + 1) % 3]];
+    return [a[0] + (b[0] - a[0]) * local, a[1] + (b[1] - a[1]) * local];
+  }
+  function makeDot() { const c = document.createElementNS(NS, "circle"); c.setAttribute("r", "7"); c.setAttribute("class", "dot"); dots.append(c); return c; }
+  document.getElementById("storm-play").addEventListener("click", () => {
+    stop();
+    blockedTrunk.classList.remove("blocked"); cross.setAttribute("opacity", "0");
+    countEl.classList.remove("calm");
+    const cw = makeDot(), ccw = makeDot();
+    const start = performance.now();
+    note.innerHTML = "Loop plugged in, STP off. One ARP request from h1 enters the triangle…";
+    function tick(now) {
+      const t = Math.max(0, (now - start) / 1000); // rAF time can be a hair earlier than performance.now()
+      countEl.textContent = countAt(Math.min(t, MAX_T)).toLocaleString("en-US");
+      if (!reduce) {
+        const f = (t * 0.8) % 1;
+        const [x1, y1] = pointOnTriangle(f), [x2, y2] = pointOnTriangle((1 - f) % 1);
+        cw.setAttribute("cx", x1); cw.setAttribute("cy", y1); ccw.setAttribute("cx", x2); ccw.setAttribute("cy", y2);
+      }
+      if (t >= MAX_T) {
+        stop("After 3 s the bench's safety trap cut the loop: <b>1,085,754</b> copies at h3 from <b>one</b> frame. " +
+          "Two copies circled the triangle (one each way) about 180,000 times a second each.");
+        return;
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
+  });
+  document.getElementById("storm-stp").addEventListener("click", () => {
+    stop();
+    blockedTrunk.classList.add("blocked"); cross.setAttribute("opacity", "1");
+    countEl.textContent = "1"; countEl.classList.add("calm");
+    note.innerHTML = "STP on: one port is blocking (✖). The broadcast reaches every host <b>once</b> and stops. Measured: h3 counted 1 ARP request (plus 1 BPDU per second).";
+  });
+  document.getElementById("storm-cut").addEventListener("click", () => {
+    stop("✂ Loop cut: the copies in flight die at the cut, the counter stops.");
+  });
+})();
+
+/* ══════════ ① STP election stepper ══════════ */
+(function stpElection() {
+  const svg = document.getElementById("stp-svg");
+  const setText = (id, text, colour) => { const el = document.getElementById(id); el.textContent = text; el.setAttribute("fill", colour || "#e6edf3"); };
+  const clearRoles = () => ["r-s1-s2", "r-s2-s1", "r-s1-s3", "r-s3-s1", "r-s2-s3", "r-s3-s2"].forEach((id) => setText(id, ""));
+  const trunks = { "12": document.getElementById("st12"), "13": document.getElementById("st13"), "23": document.getElementById("st23") };
+  const cross = document.getElementById("stp-x");
+  const ROLE = { R: ["RP", "#3fb950"], D: ["DP", "#58a6ff"], B: ["BLK", "#f85149"] };
+  function draw({ root, roles = {}, blocked, bpdu, bids }) {
+    ["s1", "s2", "s3"].forEach((s) => document.getElementById("sw-" + s).classList.toggle("root", s === root));
+    if (bids) ["s1", "s2", "s3"].forEach((s) => { document.querySelector(`#sw-${s} .bid`).textContent = bids[s]; });
+    clearRoles();
+    Object.entries(roles).forEach(([id, r]) => setText(id, ROLE[r][0], ROLE[r][1]));
+    Object.entries(trunks).forEach(([k, line]) => {
+      line.classList.toggle("blocked", k === blocked);
+      line.classList.toggle("tree", Boolean(root) && k !== blocked);
+    });
+    const crossAt = { "12": [168, 138], "23": [262, 220], "13": [342, 138] }[blocked];
+    if (crossAt) { cross.setAttribute("x", crossAt[0] - 8); cross.setAttribute("y", crossAt[1] + 8); }
+    cross.setAttribute("opacity", blocked ? "1" : "0");
+    svg.classList.toggle("show-bpdu", Boolean(bpdu));
+  }
+  const BIDS_A = { s1: "8000.02:..:0a:01", s2: "8000.02:..:0a:02", s3: "8000.02:..:00:03" };
+  const BIDS_B = { s1: "1000.02:..:0a:01", s2: "8000.02:..:0a:02", s3: "8000.02:..:00:03" };
+  const steps = [
+    { title: "1 · Everyone claims to be root", draw: { bpdu: true, bids: BIDS_A },
+      html: "<p>When STP starts, every switch believes <i>it</i> is the root and sends BPDUs saying so (yellow dots), out of every port, every hello time. Ports are listening: nothing forwards yet.</p>" },
+    { title: "2 · Lowest bridge ID wins: s3", draw: { root: "s3", bpdu: true, bids: BIDS_A },
+      html: "<p>All three priorities are 32768 (<code>8000</code>), so the MAC decides. <code>02:00:00:00:00:03</code> &lt; <code>…:0a:01</code> &lt; <code>…:0a:02</code>. As soon as a switch hears a better root ID, it stops claiming and relays the better one, adding its own cost. Within a few hellos everyone agrees: <b>s3 is root</b>.</p>" },
+    { title: "3 · Each non-root switch picks a root port (RP)", draw: { root: "s3", roles: { "r-s1-s3": "R", "r-s2-s3": "R" }, bids: BIDS_A },
+      html: "<p>s1 can reach s3 directly (cost 2) or via s2 (cost 4): root port = <code>to-s3</code>. Same for s2: root port = <code>to-s3</code>. (Matches <code>root_port</code> and <code>root_path_cost 2</code> in ④.)</p>" },
+    { title: "4 · Each link gets a designated port (DP)", draw: { root: "s3", roles: { "r-s1-s3": "R", "r-s2-s3": "R", "r-s3-s1": "D", "r-s3-s2": "D", "r-s1-s2": "D" }, bids: BIDS_A },
+      html: "<p>Both of the root's ports are designated. On the s1–s2 link both ends are cost 2 from the root: a tie. The lower bridge ID wins: s1 (<code>…:0a:01</code>) beats s2 (<code>…:0a:02</code>), so <b>s1's</b> <code>to-s2</code> is designated.</p>" },
+    { title: "5 · Everything else blocks", draw: { root: "s3", roles: { "r-s1-s3": "R", "r-s2-s3": "R", "r-s3-s1": "D", "r-s3-s2": "D", "r-s1-s2": "D", "r-s2-s1": "B" }, blocked: "12", bids: BIDS_A },
+      html: "<p>s2's <code>to-s1</code> is neither root nor designated: <b>blocking</b>. The green links form a tree; the loop is gone. In ④: <code>to-s1 … state blocking</code> on s2. The blocked port still hears s1's BPDUs every second, so it can take over if the tree breaks.</p>" },
+    { title: "6 · Set priority 4096 on s1: the tree moves", draw: { root: "s1", roles: { "r-s2-s1": "R", "r-s3-s1": "R", "r-s1-s2": "D", "r-s1-s3": "D", "r-s3-s2": "D", "r-s2-s3": "B" }, blocked: "23", bids: BIDS_B },
+      html: "<p><code>loop.sh priority s1 4096</code>: s1's ID becomes <code>1000.…</code>, lower than any <code>8000.…</code>, so s1 is root. Now the tie is on the s2–s3 link, and s3's MAC is lower, so <b>s2's</b> <code>to-s3</code> blocks. Exactly what ④ shows. On Cisco: <code>spanning-tree vlan 1 priority 4096</code>.</p>" },
+  ];
+  PacketLab.createStepper(document.getElementById("stp-stepper"), steps, async (step) => { draw(step.draw); });
+})();
+
+/* ══════════ ④ Hex view: a real BPDU (captured on h1, 2026-11-16) ══════════ */
+PacketLab.createHexView(document.getElementById("bpdu-hex"), document.getElementById("bpdu-info"), [
+  { name: "Destination MAC", start: 0, end: 6, cls: "b-dst", meaning: "<code>01:80:c2:00:00:00</code>: the STP group address. Bridges never forward frames to <code>01:80:c2:00:00:0X</code>; they consume them. Wireshark calls it Nearest-Customer-Bridge." },
+  { name: "Source MAC", start: 6, end: 12, cls: "b-src", meaning: "<code>ae:3d:3b:a0:cc:88</code>: the MAC of s1's <b>port</b> <code>to-h1</code>, not the bridge's own MAC." },
+  { name: "Length (802.3)", start: 12, end: 14, cls: "b-len", meaning: "<code>00 26</code> = 38. Below 0x0600 this field is a <b>length</b>, not an EtherType (L06): an old-style 802.3 frame with an LLC header." },
+  { name: "LLC DSAP / SSAP / control", start: 14, end: 17, cls: "b-llc", meaning: "<code>42 42 03</code>: service access point 0x42 = spanning tree, control 3 = unnumbered information (no connection)." },
+  { name: "Protocol ID", start: 17, end: 19, cls: "b-hdr", meaning: "<code>00 00</code> = spanning tree." },
+  { name: "Version", start: 19, end: 20, cls: "b-hdr", meaning: "<code>00</code> = classic STP (802.1D). RSTP sends 2, MSTP 3." },
+  { name: "BPDU type", start: 20, end: 21, cls: "b-hdr", meaning: "<code>00</code> = Configuration BPDU (the hello). <code>80</code> = TCN, <code>02</code> = RST/MST BPDU." },
+  { name: "Flags", start: 21, end: 22, cls: "b-hdr", big: true, meaning: "<code>00</code>: no flags. Bit 0 = Topology Change (seen as <code>TC</code> in Part D), bit 7 = TC Acknowledgment. RSTP uses the bits in between for port role, proposal, agreement…" },
+  { name: "Root identifier", start: 22, end: 30, cls: "b-root", big: true, meaning: "<code>80 00</code> priority 32768 (top 4 bits) + system ID extension 0 (low 12 bits, the VLAN on Cisco), then MAC <code>02:00:00:00:00:03</code>: <b>s3 is root</b>." },
+  { name: "Root path cost", start: 30, end: 34, cls: "b-cost", meaning: "<code>00 00 00 02</code>: s1 is 2 away from the root (one 10 Gb/s hop)." },
+  { name: "Bridge identifier", start: 34, end: 42, cls: "b-bid", meaning: "<code>80 00 02 00 00 00 0a 01</code>: the sender, s1, priority 32768." },
+  { name: "Port identifier", start: 42, end: 44, cls: "b-port", meaning: "<code>80 03</code>: port priority 0x80 = 128 (top 4 bits × 16; Linux shows 32 in its own unit) and port number 3 (<code>to-h1</code>)." },
+  { name: "Message age", start: 44, end: 46, cls: "b-time", meaning: "<code>00 01</code> = 1/256 s. Times are in units of 1/256 second. Each bridge adds to it when relaying; when it reaches max age the info is thrown away." },
+  { name: "Max age", start: 46, end: 48, cls: "b-time", meaning: "<code>0a 00</code> = 2560/256 = <b>10 s</b> (we set 1000 cs; default 20 s)." },
+  { name: "Hello time", start: 48, end: 50, cls: "b-time", meaning: "<code>01 00</code> = 256/256 = <b>1 s</b> (default 2 s)." },
+  { name: "Forward delay", start: 50, end: 52, cls: "b-time", meaning: "<code>04 00</code> = <b>4 s</b> (default 15 s). The root's timers win: every switch uses what it hears from the root." },
+], "0180c2000000ae3d3ba0cc8800264242" + "03000000000080000200000000030000" + "00028000020000000a01800300010a00" + "01000400", 16);
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "A switch receives a frame on port 3 from MAC <code>…:33:33</code> to MAC <code>…:11:11</code>. Its table says <code>…:11:11 → port 1</code>. What does it do <b>first</b>, and then?",
+    options: [
+      { text: "Learns …:33:33 = port 3, then forwards the frame out of port 1 only", correct: true,
+        explain: "Right. Learning always uses the <b>source</b> MAC and the ingress port; forwarding uses the <b>destination</b> MAC and the table." },
+      { text: "Learns …:11:11 = port 3, then floods", explain: "It never learns the destination: it has no idea where the destination is from this frame. Flooding is only for broadcast, multicast or unknown destinations." },
+      { text: "Floods to all ports because it's the first frame from …:33:33", explain: "A new <i>source</i> just gets learned. Whether to flood depends on the <i>destination</i>, which is known here." },
+      { text: "Drops it, because port 3 isn't in the table yet", explain: "Switches never drop a frame for having an unknown source; that's how they learn. (Port security can, L09.)" },
+    ] },
+  { tag: "what",
+    prompt: "Which statement about domains is true?",
+    options: [
+      { text: "A hub: one collision domain and one broadcast domain. A switch: one collision domain per port, still one broadcast domain.", correct: true,
+        explain: "Right. Only a router (or the routing part of a multilayer switch) or VLANs split a broadcast domain." },
+      { text: "A switch splits broadcast domains, one per port", explain: "No: switches flood broadcasts out of every port. You saw ARP requests reach every host in ④." },
+      { text: "A bridge creates one broadcast domain per segment", explain: "A bridge also forwards broadcasts between its segments; that's why one looped broadcast reached every switch." },
+      { text: "Hubs and switches are the same; switches are just faster", explain: "Hubs repeat bits with no addresses at all (layer 1). Switches read MACs and keep a table (layer 2): different devices." },
+    ] },
+  { tag: "why",
+    prompt: "Why does a switching loop cause a storm, while a routing loop (L15) eventually stops?",
+    options: [
+      { text: "Ethernet frames have no TTL/hop count, so nothing ever kills a looping frame; IP packets lose 1 TTL per router and die", correct: true,
+        explain: "Right. That missing field is why STP had to be invented: the only way to stop a looping frame is to never let it loop." },
+      { text: "Switches are slower than routers", explain: "Speed isn't the issue; on the bench one frame looped 180,000 times a second per direction." },
+      { text: "Broadcasts are bigger than normal frames", explain: "The storm frames were 42-byte ARP requests. Size doesn't matter; immortality does." },
+      { text: "Routers run STP, switches don't", explain: "Routers don't run STP at all. Switches do (or should); with STP off the triangle stormed." },
+    ] },
+  { tag: "why",
+    prompt: "Why did Radia Perlman's STP need to be <b>distributed</b> (switches talking), instead of an admin simply configuring which links to block?",
+    hint: "Think about what happens at 3 a.m. when a cable breaks, or when someone adds a switch.",
+    reveal: "<p>Bridges were sold as <b>plug-and-play</b>: no configuration. Networks also change by themselves: cables break, switches reboot, someone plugs in a new one. A static list of blocked links would either leave a loop or leave part of the network cut off after any change. With BPDUs every hello time, the switches notice a dead path (max age) and recompute the tree on their own, which you measured: 18.2 s and h3 was reachable again without anyone touching anything.</p>" },
+  { tag: "where",
+    prompt: "Where are you most likely to be running a Linux bridge right now without having set one up yourself?",
+    options: [
+      { text: "Under Docker, Podman, libvirt/KVM or LXC: <code>docker0</code>, <code>virbr0</code>, <code>lxcbr0</code> connect containers/VMs to each other", correct: true,
+        explain: "Right. Each of those is a learning bridge; <code>bridge fdb show br docker0</code> would show your containers' MACs. They run with STP off, since nothing can loop." },
+      { text: "Inside your Wi-Fi card driver", explain: "A Wi-Fi card is one interface. Bridging happens in the access point (radio ↔ cable), not in a client." },
+      { text: "In your browser", explain: "Browsers work at layer 7. Bridging is layer 2 in the kernel." },
+      { text: "Nowhere: Linux bridges are only used in labs", explain: "They're everywhere in virtualisation and in many home routers (their LAN ports and Wi-Fi are one Linux bridge)." },
+    ] },
+  { tag: "where",
+    prompt: "An ISP wants its passive DPI box to see a copy of all customer traffic on a 100 Gb/s fibre without risking dropping anything. What do they most likely use?",
+    options: [
+      { text: "An optical TAP that splits a little of the light to the DPI box", correct: true,
+        explain: "Right. A passive TAP can't be overloaded or misconfigured and never drops frames. SPAN works too, but a busy switch may silently drop mirrored copies." },
+      { text: "A hub", explain: "There are no 100 Gb/s hubs; hubs died with half-duplex 10/100 Mb/s Ethernet." },
+      { text: "STP", explain: "STP decides which links forward; it doesn't copy traffic anywhere." },
+      { text: "A MAC-flooding attack on their own router", explain: "That would be self-sabotage, and a router doesn't flood like a switch anyway." },
+    ] },
+  { tag: "how",
+    prompt: "Three switches all have priority 32768. MACs: A <code>00:1a:…:05</code>, B <code>00:0c:…:99</code>, C <code>00:1a:…:01</code>. Who becomes root, and how do you make A root instead?",
+    options: [
+      { text: "B (lowest MAC). Give A a lower priority, e.g. 4096", correct: true,
+        explain: "Right. Priority is compared first; only on a tie does the MAC decide. <code>00:0c</code> &lt; <code>00:1a</code>. On Linux: <code>ip link set br0 type bridge priority 4096</code>; Cisco: <code>spanning-tree vlan 1 priority 4096</code>." },
+      { text: "C (lowest last byte). Give A a higher priority", explain: "MACs are compared from the first byte, like numbers. And a <i>higher</i> priority makes a switch <i>less</i> likely to be root." },
+      { text: "A (it was configured first). Nothing to do", explain: "STP has no idea of configuration order. Lowest bridge ID wins." },
+      { text: "The switch with the most ports", explain: "Port count plays no part. Only priority + MAC." },
+    ] },
+  { tag: "how",
+    prompt: "In classic STP a port goes through listening and learning before forwarding. What is learning for?",
+    options: [
+      { text: "Filling the MAC table first, so that when the port starts forwarding it doesn't have to flood everything", correct: true,
+        explain: "Right. Listening makes sure the new tree is agreed (no loops); learning pre-fills the table; then forwarding. 15 s each by default, 4 s on the bench." },
+      { text: "Learning which switch is root", explain: "That happens through BPDUs in blocking/listening. Learning is about MAC addresses." },
+      { text: "Downloading the switch's configuration", explain: "Nothing is downloaded; it's a timer-based state." },
+      { text: "Testing the cable for errors", explain: "Cable checks are layer 1 (link negotiation, L05). STP states are about loops and tables." },
+    ] },
+  { tag: "notfor",
+    prompt: "A manager says: \"We bought managed switches, so users can't see each other's traffic, and port mirroring will block attacks.\" What's wrong?",
+    options: [
+      { text: "Switches still flood broadcasts and unknown/overflowed traffic, the switch owner can mirror any port, and mirroring only copies: it can't block anything", correct: true,
+        explain: "Right. A switch is a forwarding device, not a security boundary, and SPAN is a sensor, not a firewall. Use VLANs + ACLs/firewalls (L09), port security/802.1X and encryption." },
+      { text: "Nothing: managed switches encrypt traffic between ports", explain: "Switches don't encrypt anything (MACsec, 802.1AE, exists but must be configured and is rare on access ports)." },
+      { text: "Only the part about mirroring is wrong; switches fully isolate users", explain: "In ④ every host saw every ARP broadcast, and hub mode/MAC flooding leak unicast too." },
+      { text: "Only the part about switches is wrong; mirroring does block attacks", explain: "A mirror port receives copies. Dropping the copy does nothing to the original frame." },
+    ] },
+  { tag: "notfor",
+    prompt: "Which of these is STP <b>not</b> designed to do?",
+    options: [
+      { text: "Share traffic across all redundant links at once", correct: true,
+        explain: "Right. Classic STP leaves spare links completely idle. Load sharing comes from MSTP (different trees per VLAN group), link aggregation (L09) or routed designs with ECMP." },
+      { text: "Prevent broadcast storms in a redundant layer 2 network", explain: "That's exactly its job; you watched it stop the storm." },
+      { text: "Bring a backup link into service when a tree link fails", explain: "It does that too: 18.2 s on the bench, about 50 s with default timers, about 1 s with RSTP." },
+      { text: "Choose one root bridge everyone agrees on", explain: "That's step one of the algorithm." },
+    ] },
+  { tag: "scenario",
+    prompt: "In a dorm in Tehran, the whole floor's network dies every evening around 9 p.m. The admin sees the switch's CPU at 100% and the same MACs flapping between ports. A student just bought a cheap 5-port switch and plugged <b>two</b> cables from it into wall sockets \"for more speed\". Most likely cause and fix?",
+    options: [
+      { text: "A loop through the cheap switch (it doesn't run STP or drops BPDUs). Remove one cable; enable BPDU guard on access ports", correct: true,
+        explain: "Right. Two cables from one switch into the same network = a loop. Unmanaged switches often don't run STP. BPDU guard (or loop detection) on wall ports would shut one port instead of letting the floor melt." },
+      { text: "Too many users online at 9 p.m.; buy a faster internet line", explain: "Busy links don't make MACs flap between ports or pin the switch CPU; that's a loop signature." },
+      { text: "The national filter is throttling the dorm", explain: "Throttling happens far upstream and can't cause MAC flapping inside a LAN." },
+      { text: "A duplicate IP address", explain: "A duplicate IP breaks one or two hosts (ARP conflicts, L07), not the whole floor." },
+    ] },
+  { tag: "scenario",
+    prompt: "You run <code>bridge -s fdb show br br0 dynamic</code> on your home server and see <code>3c:22:fb:… dev eth1 used 0/0</code> and the same MAC a second later on <code>eth2</code>, back and forth. STP is off. Only one device has that MAC. What does it tell you?",
+    hint: "Two ports, one MAC, changing every second… and no STP.",
+    reveal: "<p>Frames from that one device are arriving on <b>both</b> eth1 and eth2: there's a <b>second path</b> between them, a loop (for example, both ports go to the same home router or Wi-Fi access point). The table flaps and, once a broadcast enters, a storm starts. Fix: unplug one path, or turn on STP: <code>ip link set br0 type bridge stp_state 1</code>, then check <code>bridge link</code> shows one port <code>blocking</code>. If the moves continue with one cable unplugged, look instead for a duplicate MAC (cloned VM).</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

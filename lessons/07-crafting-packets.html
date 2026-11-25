@@ -1,0 +1,1326 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Splitting packets</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── Stream diagram: the same bytes cut three ways ── */
+    .stream-rows { display: grid; gap: 14px; }
+    .stream-row h4 { margin: 0 0 6px; font-size: 14px; }
+    .stream-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: stretch; font: 12px var(--mono); }
+    .seg-box { border: 2px solid var(--l4); border-radius: 8px; padding: 4px; display: flex; gap: 3px;
+      flex-wrap: wrap; align-items: stretch; background: color-mix(in srgb, var(--l4) 8%, transparent); min-width: 0; }
+    .seg-box > .seg-label { width: 100%; color: var(--l4); font-weight: 700; font-size: 11px; }
+    .piece { padding: 3px 6px; border-radius: 4px; background: color-mix(in srgb, var(--l7) 18%, transparent);
+      border: 1px solid var(--l7); overflow-wrap: anywhere; min-width: 0; }
+    .piece.hdr { background: var(--l7); color: #0d1117; font-weight: 700; }
+    .piece.new { background: var(--censor); border-color: var(--censor); color: #0d1117; font-weight: 700; }
+    .piece mark { background: none; color: var(--l7); font-weight: 700; }
+
+    /* ── Record header table ── */
+    .hdr-bytes { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+    .hdr-byte { font: 700 15px var(--mono); padding: 6px 8px; border-radius: 6px; text-align: center;
+      border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+    .hdr-byte small { display: block; font: 11px var(--sans); color: var(--text-dim); }
+
+    /* ── Byte stepper ── */
+    .byte-stage { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 14px; margin: 12px 0; overflow: hidden; }
+    .byte-stage .stage-label { font: 600 12px var(--mono); color: var(--text-dim); margin: 4px 0 6px; }
+    .byte-strip { display: flex; flex-wrap: wrap; gap: 4px 3px; align-items: flex-end; }
+    .byte-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-right: 8px; }
+    .byte-group .grp-bytes { display: flex; flex-wrap: wrap; gap: 3px; }
+    .byte-group .grp-name { font: 10.5px var(--sans); color: var(--text-dim); max-width: 22ch; line-height: 1.2; }
+    .hb { font: 600 13px/1 var(--mono); padding: 5px 3px; width: 3.1ch; text-align: center; border-radius: 4px;
+      color: var(--c, var(--text-dim)); background: color-mix(in srgb, var(--c, #888) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--c, #888) 40%, transparent); }
+    .hb.ascii::after { content: attr(data-ch); display: block; font-size: 10px; color: var(--text-dim); margin-top: 3px; }
+    .hb.hot { background: var(--l7); color: #0d1117; }
+    .hb.inserted { --c: var(--censor); background: var(--censor); color: #0d1117; }
+    .hb.changed { --c: var(--warn); background: var(--warn); color: #0d1117; }
+    .cut-gap { width: 3px; align-self: stretch; background: var(--censor); border-radius: 2px; margin: 0 4px; }
+    .cut-gap.open { margin: 0 18px; }
+    .slide-in { animation: slide-in .9s cubic-bezier(.2,.9,.3,1.2) both; }
+    @keyframes slide-in { from { transform: translateY(-34px); opacity: 0; } to { transform: none; opacity: 1; } }
+    .flip { animation: flip .7s ease both; }
+    @keyframes flip { 0% { transform: rotateX(90deg); } 100% { transform: none; } }
+    .pop { animation: pop .6s ease both; }
+    @keyframes pop { 0% { transform: scaleX(.2); opacity: 0; } 100% { transform: none; opacity: 1; } }
+    .readout { font: 13px var(--mono); margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+      background: var(--bg-raised); border: 1px solid var(--line); overflow-wrap: anywhere; }
+    .readout .ins { color: var(--censor); font-weight: 700; }
+    .readout .host { color: var(--l7); font-weight: 700; }
+
+    /* ── Ladder ── */
+    .ladder { display: grid; gap: 10px; }
+    .rung { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 12px; align-items: start;
+      border: 1px solid var(--line); border-left: 6px solid var(--c); border-radius: var(--radius);
+      padding: 12px 14px; background: var(--bg-raised); }
+    .rung .n { font: 700 26px var(--mono); color: var(--c); text-align: center; }
+    .rung h4 { margin: 0 0 4px; font-size: 1rem; }
+    .rung p { margin: 4px 0; font-size: 14.5px; }
+    .cost-bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 6px 0 2px; }
+    .cost-bar span { display: block; height: 100%; background: var(--c); }
+    .rung .beats { font-size: 13px; color: var(--text-dim); }
+
+    /* ── Matrix ── */
+    td.cell-pass, td.cell-block { font: 700 13px var(--mono); text-align: center; }
+    td.cell-pass { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+    td.cell-block { color: var(--censor); background: color-mix(in srgb, var(--censor) 13%, transparent); }
+    .matrix th:not(:first-child) { text-align: center; }
+    .matrix td:first-child { font-family: var(--mono); white-space: nowrap; }
+
+
+    /* ── Interactive judge ── */
+    .judge-out { margin-top: 12px; }
+    .judge-out .facts { display: grid; gap: 6px; margin-top: 10px; font-size: 14.5px; }
+    .judge-out .facts div b { color: var(--text-dim); font-weight: 600; }
+
+    /* ── Template additions (L47 retrofit) ── */
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    .tbl code { font-size: 12.5px; }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .wire-pane { white-space: pre; overflow-x: auto; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L47 · Ch 12 · Splitting packets · ~55 min (30 reading + 25 hands-on)</span>
+  <h1>Splitting packets and the reassembly arms race</h1>
+  <p class="lede">The censor finds <code>youtube.com</code> by reading your ClientHello. But a ClientHello is not one thing on the wire:
+    TCP may carry it in several <b>segments</b>, and TLS may carry it in several <b>records</b>. The server always glues the pieces back
+    together. Does the censor? This lesson cuts a ClientHello <b>byte by byte</b>, with the real bytes from lab 05, watches three censor
+    "brains" try to read it, and then opens real captures in Wireshark to see the gluing happen. The question we keep asking:
+    <b>what did the censor have to glue together before it could read the name, and what does that gluing cost it?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> the difference between a TCP segment and a TLS record, and why only one of them adds bytes</li>
+        <li><b>read</b> a TLS record header and a handshake header byte by byte, and recompute the lengths after a cut</li>
+        <li><b>predict</b> which of three censor brains (naive, TCP-reassembling, full-reassembling) reads the SNI for each way of cutting</li>
+        <li><b>find</b> reassembly in Wireshark/tshark: "Reassembled TCP Segments", <code>tcp.reassembled.length</code>, reassembled handshake fragments</li>
+        <li><b>explain</b> why today's post-quantum ClientHello is split by TCP anyway, and why that forces censors to reassemble</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li>lab 05, <code>python3 labs/05_split_and_decoy.py</code> (<code>--matrix</code>, <code>--show-bytes</code>, <code>--trick</code>, <code>--brain</code>): real sockets on 127.0.0.1</li>
+        <li><code>tshark</code> / Wireshark 4.6.9 (<code>-2</code>, <code>-Y</code>, <code>-T fields</code>, <code>-O</code>, <code>-o tcp.desegment_tcp_streams:FALSE</code>)</li>
+        <li><code>pasta</code> (no-sudo capture of one real HTTPS visit) and <code>unshare -rn</code> + <code>tcpdump</code> (capture the lab's own loopback)</li>
+        <li><code>curl</code> 8.15 with OpenSSL 3.5.9 (it sends a post-quantum key share)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="04-evasion-ideas.html">L46 Evasion map</a> (this lesson is its "✂️ break the parser" column, for the SNI)</li>
+        <li><a href="L16-icmp-mtu.html#mtu">L16 MTU</a> and <a href="L16-icmp-mtu.html#why-mss">MSS clamping</a>: why a packet holds at most ~1460 bytes of TCP data</li>
+        <li><a href="L20-tcp-udp.html#arith">L20 TCP</a>: sequence numbers, segments, the byte stream</li>
+        <li><a href="L23-tls-certificates.html#dh">L23 TLS</a> and <a href="02-journey-to-youtube.html">L24 Journey to YouTube</a>: the ClientHello, its SNI and its key share</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">two knives, six byte steps, three censor brains, one ladder</span></h2>
+
+  <div class="callout why" id="new-words">
+    <strong>New words</strong>
+    <b>Byte stream</b>: what TCP gives an application: one long, ordered line of bytes, with no built-in "message" boundaries.
+    <b>Segment</b>: one TCP packet's piece of that stream (the TCP header + some payload bytes). <b>Segmentation</b> = cutting the stream into segments.
+    <b>Sequence number</b>: the number in every TCP header that says where in the stream this segment's first byte belongs (L20).
+    <b>MTU</b> (maximum transmission unit): the biggest IP packet a link carries, 1500 bytes on Ethernet (L16).
+    <b>MSS</b> (maximum segment size): the most payload bytes one TCP segment may carry; on a 1500-byte link 1500 − 20 (IPv4) − 20 (TCP) = <b>1460</b>.
+    <b>TLS record</b>: TLS's own chunk of data, inside the byte stream, starting with a <b>5-byte record header</b> (type, version label, length). At most 2<sup>14</sup> = 16,384 bytes of content.
+    <b>Handshake message</b>: one TLS handshake step, such as the ClientHello, with its own 4-byte <b>handshake header</b> (type, length).
+    <b>Fragment</b>: one piece of a handshake message, when the message is carried in more than one record.
+    <b>Reassembly</b>: gluing the pieces back into the original, segments by sequence number, record bodies by the handshake header's length.
+    <b>Flow</b>: one connection, identified by its two IPs and two ports. <b>Per-flow state</b>: memory a box keeps for each flow.
+    <b>Brain</b>: in this lesson, the censor's inspection logic (lab 05 has three).
+  </div>
+
+  <h3 id="knives">1 · Two different knives</h3>
+  <p>You can cut a ClientHello at two different layers. They sound alike but change very different bytes.</p>
+  <ul>
+    <li><b>TCP segment</b> (layer 4): the receiver's operating system glues all segments back into one continuous line of bytes, in
+      sequence-number order. Where one segment ends and the next begins is <b>not</b> part of the message. It's like mailing a letter in two
+      envelopes: the letter is the same.</li>
+    <li><b>TLS record</b> (layer 7): every record starts with its <b>5-byte header</b> saying "a chunk of type X, N bytes long, follows". This
+      header is <b>inside</b> the byte stream, so adding a record really adds bytes. It's like adding a new chapter heading in the middle of the letter.</li>
+  </ul>
+  <p>Here's the 1579-byte ClientHello from lab 05 (SNI <code>www.youtube.com</code>), cut three ways. The cut is always in the
+    middle of the hostname, between <code>www.you</code> and <code>tube.com</code>:</p>
+
+  <div class="card stream-rows" id="stream-rows">
+    <div class="stream-row">
+      <h4>none: 1 TCP segment, 1 TLS record (1579 bytes)</h4>
+      <div class="stream-bar">
+        <div class="seg-box"><span class="seg-label">TCP segment 1 · 1579 B</span>
+          <span class="piece hdr">16 03 01 06 26</span><span class="piece">01 00 06 22 … SNI <mark>www.youtube.com</mark> … key_share</span></div>
+      </div>
+    </div>
+    <div class="stream-row">
+      <h4>tcp-split: 2 TCP segments, still 1 TLS record (1579 bytes)</h4>
+      <div class="stream-bar">
+        <div class="seg-box"><span class="seg-label">TCP segment 1 · 173 B</span>
+          <span class="piece hdr">16 03 01 06 26</span><span class="piece">01 00 06 22 … SNI <mark>www.you</mark></span></div>
+        <div class="seg-box"><span class="seg-label">TCP segment 2 · 1406 B</span>
+          <span class="piece"><mark>tube.com</mark> … key_share</span></div>
+      </div>
+    </div>
+    <div class="stream-row">
+      <h4>tls-record-split: 1 TCP segment, 2 TLS records (1584 bytes: +5)</h4>
+      <div class="stream-bar">
+        <div class="seg-box"><span class="seg-label">TCP segment 1 · 1584 B</span>
+          <span class="piece hdr">16 03 01 00 a8</span><span class="piece">01 00 06 22 … SNI <mark>www.you</mark></span>
+          <span class="piece new">16 03 01 05 7e</span><span class="piece"><mark>tube.com</mark> … key_share</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="muted">Orange = a record header that was already there. Red = a record header we <b>added</b>. Green
+    boxes = TCP segments. The lab also has a 4th shape, <code>both</code>: 2 records, each in its own TCP segment (173 + 1411 bytes).</p>
+  <div class="censor-view">packets, not streams. A tcp-split gives it two packets, each with half a name. A record split gives it one packet in
+    which the name is interrupted by 5 header bytes. To read <code>www.youtube.com</code> in either case it has to <b>reassemble</b> first.</div>
+
+  <h3 id="header">2 · The 5-byte record header</h3>
+  <p>Every TLS record starts like this. These are the first five bytes of the unsplit ClientHello:</p>
+  <div class="hdr-bytes">
+    <div class="hdr-byte l7">16<small>type 0x16 = handshake</small></div>
+    <div class="hdr-byte l3">03 01<small>version label (legacy)</small></div>
+    <div class="hdr-byte l4">06 26<small>length = 1574 bytes follow</small></div>
+  </div>
+  <p>Right after it come 4 more bytes, the <b>handshake header</b>: <code>01</code> (message type: ClientHello) and
+    <code>00 06 22</code> (the ClientHello is 1570 bytes long). Notice the two different lengths: the <i>record</i>
+    says "1574 bytes in this chunk", the <i>handshake message</i> says "I am 1570 bytes long" (1570 + its own
+    4-byte header = 1574). When we split, only record lengths change. The handshake header is part of the message, so it
+    stays untouched, in record 1.</p>
+  <div class="callout why">
+    <strong>Why the censor cares about these 5 bytes</strong>
+    After the split below, record 1 says 168 bytes, even though the ClientHello is 1570 bytes long.
+    To find the SNI, a DPI box must parse the ClientHello, and to parse it, it reads the record length to know where the
+    message ends. If the record says "168 bytes", a lazy parser reads 168 bytes, hits the end in the middle of the hostname,
+    and gives up.
+  </div>
+
+  <h3 id="bytes">3 · 🔬 Byte by byte: cutting the ClientHello into 2 records</h3>
+  <p>These are the real bytes around the SNI, from <code>--show-bytes</code>. Offsets are positions in the stream,
+    counting from the first <code>16</code>. Step through and watch exactly what changes.</p>
+  <div class="byte-stage" id="byte-stage"></div>
+  <div id="byte-stepper"></div>
+
+  <h3 id="legal">4 · Is that allowed? Yes, and the server never notices</h3>
+  <p><b>TCP split is legal</b> because TCP never promised to keep your <code>send()</code> calls as separate packets. RFC 9293 §3.7:
+    <i>"TCP guarantees no correlation between the boundaries of TCP segments sent and received and the boundaries of the read or write
+    buffers of user application data."</i> Operating systems split and merge segments all the time. The server's kernel reassembles the
+    stream before the TLS library even sees it.</p>
+  <p><b>TLS record split is legal</b> because the TLS 1.3 standard says so. RFC 8446 §5.1 (the same words are in its 2026 successor,
+    RFC 9846): handshake messages <i>"MAY be coalesced into a single TLSPlaintext record or fragmented across several records"</i>.
+    The server's TLS library reads record 1 (168 body bytes), sees the handshake header promise 1570 + 4 bytes, keeps reading, takes the
+    1406 body bytes of record 2, and glues them: 168 + 1406 = 1574. The result is byte-for-byte the original ClientHello.</p>
+  <p>In lab 05 the backend server <i>proves</i> this: after every trick that gets through it replies
+    <code>2 record(s) -&gt; valid ClientHello, SNI=www.youtube.com</code>.</p>
+  <div class="callout warn">
+    <strong>Legal is not the same as universal</strong>
+    In a 2023 scan, Niere et al. found that about 92% of the sites they could scan from the Tranco top-1M list
+    (92.36% of 830,357 domains) and 96% of a Citizen Lab test list (1,092 of 1,135 domains) accepted a
+    record-fragmented ClientHello. Most servers glue records correctly, but a few badly written ones don't, and with those
+    the trick breaks the connection even without a censor.
+  </div>
+
+  <h3 id="cross">5 · ▶ Watch it cross the firewall, one censor brain at a time</h3>
+  <p>A <b>brain</b> is the censor's inspection logic (same three as lab 05, <code>labs/packet_tools/toy_censor.py</code>).
+    Each step sends the three shapes of ClientHello through one brain; the two cases swap in the next brain. The red box
+    tells you what that brain glued together before deciding, and the strip on top is that brain's row of the lab 05 matrix (§7).</p>
+  <div id="cross-scene"></div>
+
+  <h3 id="ladder">6 · 🪜 The arms race is a ladder</h3>
+  <p>Each time users find a trick, the censor can climb one rung to defeat it. But every rung costs the censor more,
+    and it pays that cost for <b>every connection in the country</b>, not just yours.</p>
+  <div class="ladder">
+    <div class="rung censor" style="--c: var(--warn)">
+      <div class="n">1</div>
+      <div>
+        <h4>Naive: search each packet alone</h4>
+        <p>Look for the bytes <code>youtube.com</code> inside one packet, then forget it.</p>
+        <div class="cost-bar"><span style="width:12%"></span></div>
+        <p class="beats"><b>Cost:</b> no memory per connection; a fast byte search, can run at full line speed in hardware.
+          <b>Beaten by:</b> any split (TCP or TLS) that cuts the name.</p>
+      </div>
+    </div>
+    <div class="rung" style="--c: var(--l3)">
+      <div class="n">2</div>
+      <div>
+        <h4>TCP reassembly: glue segments, parse the first record</h4>
+        <p>Keep a buffer for each new connection, add segments in sequence-number order until the first TLS record is
+          complete, then parse it.</p>
+        <div class="cost-bar"><span style="width:50%"></span></div>
+        <p class="beats"><b>Cost:</b> per-flow memory, plus logic for out-of-order and retransmitted segments, and timers to give up on
+          flows that stall. Rough feel (our arithmetic, not a measured figure): 1 million handshakes in progress × 2 KB each ≈ 2 GB of
+          buffers, and a lookup per packet at tens of millions of packets per second.
+          <b>Beats:</b> TCP split. <b>Beaten by:</b> TLS record split.</p>
+      </div>
+    </div>
+    <div class="rung" style="--c: var(--censor)">
+      <div class="n">3</div>
+      <div>
+        <h4>Full reassembly: glue segments AND records, like the server</h4>
+        <p>Understand the TLS record layer: keep joining record bodies until the handshake message is as long as its own
+          header says.</p>
+        <div class="cost-bar"><span style="width:85%"></span></div>
+        <p class="beats"><b>Cost:</b> the same per-flow memory, held longer (a client can spread the hello over many
+          tiny records and segments), more parsing CPU per flow, and more code to get wrong.
+          <b>Beats:</b> every split in this lesson. It sees exactly what the server sees.</p>
+      </div>
+    </div>
+    <div class="rung" style="--c: var(--l4)">
+      <div class="n">4</div>
+      <div>
+        <h4>Your move: stop relying on the parser being lazy</h4>
+        <p>Against rung 3, rearranging the bytes is useless, because the bytes still say <code>youtube.com</code>.
+          You must <b>hide</b> them (ECH, a tunnel) or <b>disguise</b> them (REALITY): the other columns of L46's map.</p>
+      </div>
+    </div>
+  </div>
+  <p id="pq-twist"><b>A real-world twist: nobody needs a trick to get a split any more.</b> Since Chrome 124 (2024), browsers send a
+    <b>post-quantum key share</b> in the ClientHello (today <code>X25519MLKEM768</code>: 1216 bytes on its own, L23). That pushes the
+    ClientHello past the 1460-byte MSS, so <i>ordinary</i> traffic now arrives in 2 TCP segments. You'll capture exactly that in ④: curl's
+    1575-byte ClientHello leaves as 1460 + 115 bytes. Google's own announcement says the bigger key share
+    <i>"causes the TLS ClientHello to be split into two packets"</i> and that the rollout <i>"revealed a number of previously-existing bugs
+    in several TLS middlebox products"</i>. A censor whose parser needs the whole record in one packet now fails on normal users, which
+    pushes it to rung 2 whether it likes it or not.</p>
+  <div class="censor-view">in a natural post-quantum split the SNI sits near the start (stream offset 166 in our capture), so it lands whole in
+    segment 1. A plain byte search (rung 1) still finds it there. A <b>parser</b> does not: the record header says 1570 bytes and only 1455
+    arrived, so it must wait for segment 2 and glue. You'll see Wireshark do both in ④.</div>
+
+  <h3 id="matrix">7 · The real results from lab 05</h3>
+  <p>This is the actual <code>--matrix</code> output: real sockets on 127.0.0.1, a censor relay running each brain,
+    and a server behind it. Rows are tricks, columns are brains.</p>
+  <div class="table-scroll"><table class="matrix">
+    <thead><tr><th>trick / brain</th><th>naive</th><th>tcp-reassembling</th><th>full-reassembling</th></tr></thead>
+    <tbody id="matrix-body"></tbody>
+  </table></div>
+  <p class="muted">Read it diagonally: each rung moves the BLOCKED line one trick further down, until the last column is all red.</p>
+
+  <h3 id="judge">8 · 🎛 You be the judge</h3>
+  <p>Pick a brain and a trick. The verdict comes from the real matrix above; the explanation tells you what that
+    brain had in memory when it decided.</p>
+  <div class="card">
+    <div class="sim-controls">
+      <div><label for="judge-brain">Censor brain</label>
+        <select id="judge-brain">
+          <option value="naive">1 · naive</option>
+          <option value="tcp-reassembling">2 · tcp-reassembling</option>
+          <option value="full-reassembling">3 · full-reassembling</option>
+        </select></div>
+      <div><label for="judge-trick">Your trick</label>
+        <select id="judge-trick">
+          <option value="none">none</option>
+          <option value="tcp-split">tcp-split</option>
+          <option value="tls-record-split">tls-record-split</option>
+          <option value="both">both</option>
+        </select></div>
+    </div>
+    <div class="segments" id="judge-segments"></div>
+    <div class="judge-out" id="judge-out"></div>
+  </div>
+
+  <h3 id="conclusion">9 · The honest conclusion</h3>
+  <p>Splitting attacks the censor's <b>laziness</b>, not its <b>knowledge</b>. As long as it doesn't reassemble, the name stays hidden from
+    it. Once it fully reassembles, it sees what the server sees, and no amount of rearranging helps. Then the only moves left are:</p>
+  <ul>
+    <li><b>Hide</b> the name: ECH encrypts the real SNI (L49); a tunnel puts your whole connection inside another one
+      (<a href="08-tiny-tunnel.html">L51 Tiny tunnel</a> builds one).</li>
+    <li><b>Disguise</b> the connection: REALITY shows the censor a real, allowed site (<a href="L53-proxy-protocols.html">L53</a>; the idea is on <a href="04-evasion-ideas.html#reality">L46's map</a>).</li>
+  </ul>
+  <p>The censor has one more option against splitting: block every ClientHello whose first record is suspiciously short.
+    But some legitimate software sends small records too, so that rule causes collateral damage, the cost censors dislike most.</p>
+  <p class="muted">Decoy packets are a different way to confuse a lazy parser and sit in the same column of L46's map (<a href="04-evasion-ideas.html#categories">✂️ break the parser</a>); this lesson stays with splitting.</p>
+
+  <h3 id="hook">🧠 Memory hook: one letter, two envelopes, a new chapter heading, three clerks</h3>
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 The letter is the ClientHello. Envelopes are TCP segments. Chapter headings are TLS records.</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 240" role="img" aria-label="A letter that says www.youtube.com is cut in the middle of the name. Top: the two halves go in two envelopes, the letter itself is unchanged. Middle: the letter gets a new chapter heading in the middle of the name, adding five characters. Bottom: three mail clerks. Clerk 1 reads one envelope at a time. Clerk 2 glues envelopes but stops at the first chapter heading. Clerk 3 glues envelopes and chapters, like the recipient.">
+        <rect x="0" y="0" width="420" height="240" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11" fill="#e6edf3">
+          <text x="12" y="20" fill="#3fb950" font-weight="700">✉ envelopes (TCP segments): the letter is unchanged</text>
+          <rect x="12" y="28" width="150" height="34" rx="5" fill="none" stroke="#3fb950" stroke-width="2"/>
+          <text x="20" y="50" font-family="monospace">…www.you</text>
+          <rect x="172" y="28" width="150" height="34" rx="5" fill="none" stroke="#3fb950" stroke-width="2"/>
+          <text x="180" y="50" font-family="monospace">tube.com…</text>
+          <text x="330" y="50" fill="#9aa7b4">+0 bytes</text>
+
+          <text x="12" y="86" fill="#e8892e" font-weight="700">📑 a new chapter heading (TLS record): 5 new bytes</text>
+          <rect x="12" y="94" width="310" height="34" rx="5" fill="none" stroke="#3fb950" stroke-width="2"/>
+          <text x="20" y="116" font-family="monospace">…www.you</text>
+          <rect x="96" y="100" width="104" height="22" rx="3" fill="#f85149"/>
+          <text x="148" y="115" text-anchor="middle" font-family="monospace" fill="#0d1117" font-weight="700">16 03 01 05 7e</text>
+          <text x="206" y="116" font-family="monospace">tube.com…</text>
+          <text x="330" y="116" fill="#9aa7b4">+5 bytes</text>
+
+          <text x="12" y="152" fill="#f85149" font-weight="700">🛂 three clerks at the post office (the censor)</text>
+          <text x="12" y="172">1 reads one envelope at a time → misses both cuts</text>
+          <text x="12" y="190">2 glues envelopes, reads only to the first heading → misses the heading cut</text>
+          <text x="12" y="208">3 glues envelopes and chapters, like the reader → misses nothing</text>
+          <text x="12" y="230" fill="#9aa7b4">more gluing = a bigger desk (memory) for every letter in the country</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>The letter</b> = the ClientHello; the name in it = the SNI</li>
+        <li><b>Envelopes</b> = TCP segments: change the envelopes and the letter stays byte-for-byte the same (+0 bytes). The kernel throws the envelopes away.</li>
+        <li><b>A new chapter heading</b> = a new TLS record header in the middle of the name (+5 bytes). The reader's TLS library skips headings and joins the text.</li>
+        <li><b>Clerk 1</b> = naive brain; <b>clerk 2</b> = TCP-reassembling; <b>clerk 3</b> = full-reassembling, who reads exactly what the recipient reads</li>
+        <li><b>The desk</b> = per-flow memory: the price of gluing, paid for every letter</li>
+        <li><b>Today's fat letters</b> (post-quantum) need two envelopes anyway, so every clerk must at least glue envelopes</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">two layers that cut data for their own reasons, and a box in the middle that has to guess</span></h2>
+  <p>Neither segments nor records were invented to fool anyone. TCP cuts because links have a maximum packet size; TLS cuts because it
+    encrypts and checks data in bounded chunks. The trouble starts when a third party in the middle has to understand the data without
+    being either end: the 1998 intrusion-detection research below is the theory behind this whole lesson.</p>
+  <ul class="timeline">
+    <li class="l4">1981 TCP (RFC 793)</li>
+    <li class="l4">1983 MSS (RFC 879)</li>
+    <li class="censor">1998 Ptacek &amp; Newsham: IDS evasion</li>
+    <li class="l7">1999 TLS 1.0 records (RFC 2246)</li>
+    <li class="l7">2018 TLS 1.3 (RFC 8446)</li>
+    <li class="l4">2022 TCP restated (RFC 9293)</li>
+    <li class="censor">2023 record fragmentation measured (Niere et al.)</li>
+    <li class="l7">2024 post-quantum ClientHello (Chrome 124)</li>
+    <li class="l7">2026 TLS 1.3 restated (RFC 9846)</li>
+  </ul>
+
+  <div class="card origin l4" id="why-segments">
+    <h3>📖 TCP segmentation and the MSS <span class="year">1981 → 1983 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Applications want to send "a file" or "a message" of any size, but every link has an MTU (1500 bytes on
+        Ethernet, less on PPPoE or tunnels, L16). Something has to cut the data into packet-sized pieces and put them back in order at the other end.</dd>
+      <dt>🔧 Fix</dt><dd>TCP (RFC 793, 1981) offers a <b>byte stream</b> and cuts it into segments itself, numbering every byte. RFC 879 (1983)
+        added the <b>MSS</b> option: each side says in its SYN how big a segment it can take (here <code>MSS=1460</code> in both SYNs). RFC 9293
+        (August 2022, which obsoletes both) states the rule this lesson relies on: segments <i>"often do not correspond one-for-one to individual
+        send (or socket write) calls"</i>. If no MSS is announced, a sender must assume 536 bytes for IPv4 and 1220 for IPv6.</dd>
+      <dt>🌍 Used today</dt><dd>Every TCP connection. Kernels merge small writes (Nagle) and split big ones; NICs re-cut segments in hardware
+        (TSO/GRO, which is why captures on your own machine sometimes show "segments" far bigger than 1460). Routers on PPPoE links rewrite the
+        MSS down (MSS clamping, <a href="L16-icmp-mtu.html#why-mss">L16</a>).</dd>
+      <dt>🚫 NOT for</dt><dd>Segment boundaries are <b>not</b> message boundaries: an application that assumes "one <code>recv()</code> = one
+        message" is buggy, and so is a middlebox that assumes "one packet = one ClientHello". TCP gives no help to anyone in the middle: to
+        read the stream a box must keep per-flow state and reassemble, just like the receiver.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9293#section-3.7">RFC 9293 §3.7 Segmentation</a> and
+      <a href="https://www.rfc-editor.org/rfc/rfc9293#section-3.7.1">§3.7.1 MSS option</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc879">RFC 879</a> · <a href="https://www.rfc-editor.org/rfc/rfc793">RFC 793</a> ·
+      <a href="L16-icmp-mtu.html#mtu">L16 MTU</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-records">
+    <h3>📖 The TLS record layer <span class="year">1999 → 2018 → 2026</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>TLS encrypts and authenticates data, and a receiver can only check a chunk once the whole chunk has arrived.
+        So TLS needs its own framing on top of TCP's byte stream: chunks of bounded size, each saying what it is and how long it is.</dd>
+      <dt>🔧 Fix</dt><dd>The <b>record</b>: a 5-byte header (content type, legacy version, length) and at most 2<sup>14</sup> bytes of content,
+        since TLS 1.0 (RFC 2246, 1999, from SSL 3.0) and kept in TLS 1.3 (RFC 8446, August 2018). RFC 8446 §5.1 lets handshake messages
+        <i>"be coalesced into a single TLSPlaintext record or fragmented across several records"</i>, provided they aren't interleaved with other
+        record types and don't span key changes. The <code>03 01</code> "version" in a ClientHello's record is a frozen label kept for old
+        middleboxes; the real version is negotiated in an extension (L23). RFC 9846 (July 2026) obsoletes RFC 8446 and keeps the same sentence.</dd>
+      <dt>🌍 Used today</dt><dd>Every HTTPS, IMAPS, DoT connection. Big certificate chains from servers routinely span several records;
+        applications' data is sent in records of up to 16 KB. Wireshark shows every record as its own "TLSv1.3 Record Layer" line.</dd>
+      <dt>🚫 NOT for</dt><dd>Records are <b>not</b> a privacy feature: the ClientHello's records are plaintext, so record boundaries move the name
+        around but never hide it from a box that joins them. Record lengths themselves leak information (traffic analysis). Hiding the name needs
+        ECH, which encrypts the inner ClientHello (L49).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc8446#section-5.1">RFC 8446 §5.1 Record Layer</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9846#section-5.1">RFC 9846 §5.1</a> · <a href="https://www.rfc-editor.org/rfc/rfc2246">RFC 2246</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-ids">
+    <h3>📖 Why the middle and the end can disagree: IDS evasion <span class="year">1998</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Network intrusion-detection systems (IDS) watched traffic from the side and searched it for attack patterns.
+        But the IDS isn't the destination: it doesn't know exactly which packets the destination will accept, or how it will glue them.</dd>
+      <dt>🔧 Fix (of the theory)</dt><dd>Thomas Ptacek and Timothy Newsham (Secure Networks, January 1998), "Insertion, Evasion, and Denial of
+        Service: Eluding Network Intrusion Detection". They named the two failure modes: <b>insertion</b> (the middlebox accepts bytes the end
+        rejects) and <b>evasion</b> (the end accepts bytes the middlebox drops or fails to glue), showed that IP fragments and TCP segments are
+        where these disagreements live, and tested four commercial IDS products: all four were vulnerable. Their lesson: a box in the middle must
+        model each endpoint's reassembly exactly, or it can be fooled. Every split in this lesson is an "evasion" case: the server glues, a
+        lazy censor doesn't.</dd>
+      <dt>🌍 Used today</dt><dd>The reason IDS/IPS engines (Snort, Suricata, Zeek) and firewalls do full stream reassembly and "normalize"
+        traffic; the vocabulary of censorship research (L42's censor and the GFW are on-path IDSes with a block button); Wireshark's own
+        reassembly settings, which you'll switch off in ④.</dd>
+      <dt>🚫 NOT for</dt><dd>The paper was written to make intrusion detection <b>better</b>, not as a bypass manual. And it shows the limit of
+        this whole family: once the middlebox reassembles like the end, there is nothing left to disagree about.</dd>
+    </dl>
+    <p class="source">Source: <a href="https://insecure.org/stf/secnet_ids/secnet_ids.html">Ptacek &amp; Newsham 1998 (full text, insecure.org)</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-niere">
+    <h3>📖 Record fragmentation, measured <span class="year">2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Splitting tricks circulated among users for years, but how many servers really accept a ClientHello in several
+        records, and does a big national censor glue them?</dd>
+      <dt>🔧 Fix</dt><dd>Niklas Niere and colleagues (Paderborn University; a poster at ACM CCS 2023) scanned servers and tested against the
+        Great Firewall. Results: 92.36% of the 830,357 Tranco top-1M domains they could scan and 96.21% (1,092 of 1,135) of a Citizen Lab test
+        list accepted record fragmentation. In their words, <i>"the GFW handles TCP fragmentation partially but is overchallenged with any kind of
+        TLS record fragmentation"</i>, and they expected <i>"the GFW and other censors to require some time until they can reassemble TLS
+        records as well"</i>.</dd>
+      <dt>🌍 Used today</dt><dd>As the evidence behind lab 05's ladder: real censors sat between rung 2 and rung 3 in 2023 (reported, for
+        China). Discussion of how this changes over time continues on net4people (reported, for China and Iran).</dd>
+      <dt>🚫 NOT for</dt><dd>A 2023 measurement is <b>not</b> a promise about today, nor about Iran: censors upgrade, and networks differ. And
+        ~8% of servers break on it even without a censor.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://upb-syssec.github.io/blog/2023/record-fragmentation">Niere et al., "Circumventing the GFW with
+      TLS Record Fragmentation" (blog of the CCS 2023 poster)</a> · <a href="https://github.com/net4people/bbs/issues/308">net4people #308</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-pq">
+    <h3>📖 The post-quantum ClientHello <span class="year">2024 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Traffic recorded today could be decrypted by a future quantum computer ("harvest now, decrypt later", L23). The
+        fix, a post-quantum key exchange, has much bigger public keys than X25519's 32 bytes.</dd>
+      <dt>🔧 Fix</dt><dd>Hybrid key shares: X25519 plus Kyber, then ML-KEM-768 (NIST FIPS 203, August 2024). Chrome enabled it by default on
+        desktop in Chrome 124 (announced May 2024) and moved to the final <code>X25519MLKEM768</code> (group <code>0x11EC</code> = 4588) in
+        Chrome 131. Its share is 1216 bytes (1184 ML-KEM + 32 X25519). Our curl + OpenSSL 3.5.9 sends it too: the ClientHello in ④ is 1575
+        bytes, and its <code>key_share</code> extension alone is 1258.</dd>
+      <dt>🌍 Used today</dt><dd>Chrome, Firefox, curl with OpenSSL 3.5+, Cloudflare and Google servers (L24 saw it in the journey). Result for
+        this lesson: on a 1500-byte link, <b>normal</b> ClientHellos now need two TCP segments.</dd>
+      <dt>🚫 NOT for</dt><dd>The bigger hello was built for <b>future secrecy</b>, not for evading anyone; the natural split usually keeps the SNI
+        whole in segment 1, so it hides nothing from a byte search. What it does do is break middleboxes that assumed "the ClientHello fits in
+        one packet", which Google reported during the rollout.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://blog.google/chromium/advancing-our-amazing-bet-on-asymmetric/">Chromium blog, May 2024</a> ·
+      <a href="https://security.googleblog.com/2024/09/a-new-path-for-kyber-on-web.html">Google Security blog, Sept 2024 (ML-KEM in Chrome 131)</a> ·
+      <a href="https://csrc.nist.gov/pubs/fips/203/final">NIST FIPS 203</a> · <a href="L23-tls-certificates.html#dh">L23 key exchange</a> ·
+      <a href="02-journey-to-youtube.html">L24</a></p>
+  </div>
+
+  <div class="callout censor" id="iran">
+    <strong>Why it matters for censorship (reported, not measured here)</strong>
+    Splitting is cheap for you (a few extra bytes, no server needed) and expensive for the censor (memory for every flow
+    in the country). That asymmetry is why splitting the ClientHello helped many people for years. In 2023, researchers
+    reported that the Great Firewall handled TCP splitting only partly and was beaten by any TLS record split (Niere et al.).
+    Users in Iran <b>report</b> on net4people that splitting works on some networks and not on others, and that this changes over time.
+    Nothing on this page measured an Iranian network: treat it as a lever to test (L43, L45), not a guarantee.
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions; every option explains itself</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">split it yourself on 127.0.0.1, then watch Wireshark glue a real ClientHello</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Lab 05 runs entirely on <b>127.0.0.1</b>: client, toy censor and server are three parts of one Python process on your laptop. The loopback
+    capture runs in a private network namespace. The only real-network step is <b>one</b> ordinary <code>curl</code> to <code>example.com</code>, a
+    normal, unblocked site, to capture your own ClientHello. Don't point experiments at blocked sites from inside Iran: repeated probing stands out
+    (L45 covers measuring safely). This lesson shows how splitting and reassembly work; it deliberately contains no recipe for any bypass tool.
+    All output below was captured on this machine on 2026-11-16 (Fedora 43, Python 3.14, tshark 4.6.9, curl 8.15.0 + OpenSSL 3.5.9).
+  </div>
+
+  <h3 id="perms">🔑 Permissions: none needed</h3>
+  <p>Lab 05 uses ordinary sockets. For captures, live capture with Wireshark needs the <code>wireshark</code> group (it lets you run
+    <code>dumpcap</code>, which has the capture capabilities). This account isn't in it, so we use the no-sudo routes from L24 and L42:</p>
+  <div class="term">
+    <pre class="cmd">groups; getcap /usr/bin/dumpcap; ls -l /usr/bin/dumpcap; unshare -rn true &amp;&amp; echo "unshare ok"</pre>
+    <pre class="out">user wheel
+/usr/bin/dumpcap cap_net_admin,cap_net_raw=ep
+-rwxr-x---. 1 root wireshark 161464 Sep 23 20:00 /usr/bin/dumpcap
+unshare ok</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>groups</code></td><td>your groups: no <code>wireshark</code>, so live capture in Wireshark won't list interfaces</td></tr>
+    <tr><td><code>getcap</code> / <code>ls -l</code></td><td><code>dumpcap</code> has raw-capture rights, but only <code>root</code> and the <code>wireshark</code> group may run it (<code>rwxr-x---</code>)</td></tr>
+    <tr><td><code>unshare -rn true</code></td><td>rootless namespaces work, so <code>tcpdump</code> can capture inside one</td></tr>
+  </table>
+  <p>The fix for live Wireshark is <code>sudo usermod -aG wireshark $USER</code>, then log out and in. Plan B, used below: capture into a file
+    with <code>pasta</code> or <code>unshare</code> + <code>tcpdump</code>, then open it with <code>tshark -r</code> or <code>wireshark FILE</code>, which need no rights.</p>
+
+  <h3 id="tool-matrix">🛠 Tool tour 1 · <code>lab 05 --matrix</code>: every trick against every brain</h3>
+  <div class="term">
+    <pre class="cmd">cd ~/Desktop/learning/learning/packet-lab
+python3 labs/05_split_and_decoy.py --matrix</pre>
+    <pre class="out">16:50:43 level=INFO logger=toy_censor event=censor_saw_segment brain=naive segment=1 bytes=1579 verdict=BLOCK
+…
+16:50:43 level=INFO logger=toy_censor event=censor_saw_segment brain=tcp-reassembling segment=1 bytes=173 verdict=PASS
+16:50:43 level=INFO logger=toy_censor event=censor_saw_segment brain=tcp-reassembling <mark class="leak">segment=2 bytes=1406 verdict=BLOCK</mark>
+…
+16:50:43 level=INFO logger=toy_censor event=censor_saw_segment brain=tcp-reassembling segment=1 bytes=173 verdict=PASS
+16:50:43 level=INFO logger=toy_censor event=censor_saw_segment brain=tcp-reassembling <mark>segment=2 bytes=1411 verdict=PASS</mark>
+16:50:43 level=INFO logger=toy_censor event=censor_saw_segment brain=full-reassembling segment=1 bytes=173 verdict=PASS
+16:50:44 level=INFO logger=toy_censor event=censor_saw_segment brain=full-reassembling <mark class="leak">segment=2 bytes=1411 verdict=BLOCK</mark>
+
+Hostname: www.youtube.com   Blocklist: youtube.com, instagram.com
+
+trick / brain     naive               tcp-reassembling    full-reassembling
+------------------------------------------------------------------------------
+none              BLOCKED             BLOCKED             BLOCKED
+tcp-split         PASS                BLOCKED             BLOCKED
+tls-record-split  PASS                PASS                BLOCKED
+both              PASS                PASS                BLOCKED
+
+What the server said for each trick that got through:
+  tcp-split          server: 1 record(s) -&gt; valid ClientHello, SNI=www.youtube.com
+  tls-record-split   server: 2 record(s) -&gt; valid ClientHello, SNI=www.youtube.com
+  both               server: 2 record(s) -&gt; valid ClientHello, SNI=www.youtube.com</pre>
+  </div>
+  <p class="muted">Trimmed: 18 log lines in the real output, 7 shown (<code>…</code> marks the cuts); the table and server lines are complete.</p>
+  <table class="parts">
+    <tr><td><code>labs/05_split_and_decoy.py</code></td><td>lab 05: a client, a censor relay and a server, all on 127.0.0.1, stdlib Python</td></tr>
+    <tr><td><code>--matrix</code></td><td>run all 4 tricks × 3 brains = 12 real connections and print the verdict table</td></tr>
+    <tr><td><code>event=censor_saw_segment … verdict=</code></td><td>one structured log line per TCP segment the censor saw, and what it decided on that segment</td></tr>
+  </table>
+  <p>What to look at: the log lines show <b>when</b> a brain decides. The TCP-reassembling brain lets segment 1 (173 B) of a tcp-split pass while
+    it waits, then blocks on segment 2: in a real censor that is "the hello's tail never arrives". With <code>both</code>, it already decided PASS
+    on record 1 and never looks again; the full-reassembling brain keeps gluing and blocks on segment 2.</p>
+
+  <h3 id="tool-bytes">🛠 Tool tour 2 · <code>--show-bytes</code>: see the inserted header</h3>
+  <div class="term">
+    <pre class="cmd">python3 labs/05_split_and_decoy.py --show-bytes --trick tls-record-split</pre>
+    <pre class="out">Trick tls-record-split: 1579 bytes become 1584 bytes in 1 TCP segment(s)
+  record at stream offset   0: header 16 03 01 00 a8  (type 0x16, version 0x0301, length 168)
+  record at stream offset 173: header <mark class="leak">16 03 01 05 7e</mark>  (type 0x16, version 0x0301, length 1406)
+
+TCP segment 1: 1584 bytes (inserted record header at offset 173)
+0000  16 03 01 00 a8 01 00 06 22 03 03 d3 6f f7 01 43  |........"...o..C|
+…
+00a0  14 00 12 00 00 0f 77 77 77 2e 79 6f 75 <mark class="leak">16 03 01</mark>  |......www.you...|
+00b0  <mark class="leak">05 7e</mark> 74 75 62 65 2e 63 6f 6d 00 0b 00 04 03 00  |.~tube.com......|</pre>
+  </div>
+  <p class="muted">Trimmed: the first row and the two rows around the cut; the rest of the 1584-byte dump is omitted. The random bytes after
+    <code>03 03</code> (the ClientHello's random field) differ on every run; the headers and the SNI bytes don't. In a terminal the inserted
+    header is highlighted in color.</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/05_split_and_decoy.py --show-bytes --trick both | grep -E "Trick|record at|TCP segment"</pre>
+    <pre class="out">Trick both: 1579 bytes become 1584 bytes in 2 TCP segment(s)
+  record at stream offset   0: header 16 03 01 00 a8  (type 0x16, version 0x0301, length 168)
+  record at stream offset 173: header 16 03 01 05 7e  (type 0x16, version 0x0301, length 1406)
+TCP segment 1: 173 bytes (no inserted header)
+TCP segment 2: 1411 bytes (inserted record header at offset 0)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--show-bytes</code></td><td>don't connect; build the ClientHello, apply the trick and print the records and a hex dump per TCP segment</td></tr>
+    <tr><td><code>--trick NAME</code></td><td><code>none</code>, <code>tcp-split</code>, <code>tls-record-split</code> or <code>both</code></td></tr>
+    <tr><td><code>| grep -E "…"</code></td><td>keep only the summary lines (the alternatives are separated by <code>|</code>)</td></tr>
+  </table>
+  <p>Try also <code>--show-bytes --trick none</code> (one header, <code>16 03 01 06 26</code>) and a single run with logs:
+    <code>python3 labs/05_split_and_decoy.py --trick tls-record-split --brain tcp-reassembling -v</code>.</p>
+
+  <h3 id="tool-loopback">🛠 Tool tour 3 · Wireshark on the lab's own traffic: watch it glue</h3>
+  <p>Lab 05 sends real TCP on loopback, so we can record it. Inside a private namespace (<code>unshare -rn</code>) you are "root" of your own
+    loopback, and <code>tcpdump</code> may capture there:</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn sh -c 'ip link set lo up
+  tcpdump -i lo -U -Z root -w lab05-tcp-split.pcap &amp; TP=$!; sleep 1
+  python3 labs/05_split_and_decoy.py --trick tcp-split --brain naive
+  sleep 1; kill $TP; wait $TP'
+tshark -r lab05-tcp-split.pcap -2 -Y 'tcp.len&gt;0'</pre>
+    <pre class="out">    4   0.000040    127.0.0.1 → 127.0.0.1    TCP 239 56892 → 33501 [PSH, ACK] Seq=1 Ack=1 Win=65536 Len=173 … <mark>[TCP PDU reassembled in 11]</mark>
+    9   0.000707    127.0.0.1 → 127.0.0.1    TCP 239 49748 → 45473 [PSH, ACK] Seq=1 Ack=1 Win=65536 Len=173 … [TCP PDU reassembled in 13]
+   11   0.050253    127.0.0.1 → 127.0.0.1    TLSv1.2 1472 <mark>Client Hello (SNI=www.youtube.com)</mark>
+   13   0.050774    127.0.0.1 → 127.0.0.1    TLSv1.2 1472 Client Hello (SNI=www.youtube.com)
+   15   0.051174    127.0.0.1 → 127.0.0.1    TCP 127 45473 → 49748 [PSH, ACK] Seq=1 Ack=1580 Win=76800 Len=61 …
+   18   0.051263    127.0.0.1 → 127.0.0.1    TCP 127 33501 → 56892 [PSH, ACK] Seq=1 Ack=1580 Win=76800 Len=61 …</pre>
+  </div>
+  <p class="muted">Trimmed: the <code>TSval/TSecr</code> timestamps at the end of each line are replaced by <code>…</code>. tcpdump also printed
+    <code>25 packets captured</code>.</p>
+  <table class="parts">
+    <tr><td><code>unshare -rn sh -c '…'</code></td><td>a new user + network namespace (<code>-r</code> = be root inside, <code>-n</code> = own network) running the script; its loopback is yours alone</td></tr>
+    <tr><td><code>ip link set lo up</code></td><td>a new namespace's loopback starts down</td></tr>
+    <tr><td><code>tcpdump -i lo -U -w FILE</code></td><td>record loopback into a file, writing each packet at once (<code>-U</code>)</td></tr>
+    <tr><td><code>-Z root</code></td><td>don't switch to the <code>tcpdump</code> user after opening the interface (inside the namespace that user can't own the file: without it you get <code>Couldn't change ownership of savefile</code>)</td></tr>
+    <tr><td><code>&amp; TP=$! … kill $TP; wait $TP</code></td><td>run tcpdump in the background, remember its PID, stop exactly that process at the end</td></tr>
+    <tr><td><code>tshark -r FILE -2</code></td><td>read the file in two passes, so early frames can say where they were reassembled ("reassembled in 11")</td></tr>
+    <tr><td><code>-Y 'tcp.len&gt;0'</code></td><td>display filter: only segments that carry data</td></tr>
+  </table>
+  <p>Read it: each ClientHello appears <b>twice</b>, because the toy censor is a relay: frames 4 + 11 are client → censor (port 33501), frames 9 + 13
+    are censor → server. Frame 4 carries 173 bytes and Wireshark marks it as a piece of a PDU (protocol data unit) finished in frame 11; frame 11 (1406
+    bytes, 50 ms later because the lab pauses between sends so the kernel can't merge them) is where Wireshark shows the Client Hello. Ask for the
+    glue details:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r lab05-tcp-split.pcap -Y 'frame.number==11' -T fields -e tcp.len -e tcp.segment.count -e tcp.reassembled.length -e tls.record.length
+tshark -r lab05-tcp-split.pcap -Y 'frame.number==11' -O tcp | grep "Reassembled TCP"</pre>
+    <pre class="out">1406	2	1579	1574
+[2 Reassembled TCP Segments (1579 bytes): #4(173), #11(1406)]</pre>
+  </div>
+  <p>Now the record split. One TCP segment, two TLS records, and Wireshark joins the <b>handshake fragments</b> instead of TCP segments:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r lab05-tls-record-split.pcap -2 -Y 'tcp.len&gt;0' | head -1
+tshark -r lab05-tls-record-split.pcap -Y 'frame.number==4' -T fields -e tcp.len -e tls.record.length -e tls.handshake.fragment.count
+tshark -r lab05-tls-record-split.pcap -Y 'frame.number==4' -O tls | sed -n '/Record Layer/,/Length: 1570/p'</pre>
+    <pre class="out">    4   0.000183    127.0.0.1 → 127.0.0.1    TLSv1.2 1650 <mark>[Client Hello Fragment], Client Hello (SNI=www.youtube.com)</mark>
+1584	168,1406	2
+    TLSv1 Record Layer: Handshake Protocol: Client Hello (fragment)
+        Content Type: Handshake (22)
+        Version: TLS 1.0 (0x0301)
+        Length: 168
+        Handshake Protocol: Client Hello (fragment)
+    TLSv1 Record Layer: Handshake Protocol: Client Hello
+        Content Type: Handshake (22)
+        Version: TLS 1.0 (0x0301)
+        Length: 1406
+        Handshake Protocol: Client Hello (last fragment)
+        <mark>[2 Reassembled Handshake Fragments (1574 bytes): #4(168), #4(1406)]</mark>
+            [Frame: 4, payload: 0-167 (168 bytes)]
+            [Frame: 4, payload: 168-1573 (1406 bytes)]
+            [Handshake Fragment count: 2]
+        Handshake Protocol: Client Hello
+            Handshake Type: Client Hello (1)
+            Length: 1570</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-T fields -e F …</code></td><td>print only these fields, tab-separated; a field that occurs twice prints as <code>168,1406</code></td></tr>
+    <tr><td><code>tcp.segment.count</code> / <code>tcp.reassembled.length</code></td><td>how many TCP segments Wireshark glued, and how long the result is</td></tr>
+    <tr><td><code>tls.handshake.fragment.count</code></td><td>how many record bodies it glued into one handshake message</td></tr>
+    <tr><td><code>-O tls</code></td><td>print the full detail tree, but only for TLS (all other layers stay one line)</td></tr>
+    <tr><td><code>sed -n '/A/,/B/p'</code></td><td>print the lines from the first match of A to the next match of B</td></tr>
+  </table>
+  <p>Wireshark is a <b>full-reassembling</b> brain: 168 + 1406 = 1574 = the original record body, then the ClientHello's own <code>Length: 1570</code>.
+    The frame is 1650 bytes because loopback has a 65536-byte MTU: no MSS limit forced a TCP split here.</p>
+
+  <h3 id="tool-real">🛠 Tool tour 4 · A real ClientHello as it travels: the natural 2-segment split</h3>
+  <p>Now one real HTTPS visit, captured with <code>pasta</code> (no sudo, from L24). One catch: pasta's private network card defaults to a
+    65520-byte MTU, and then the whole ClientHello leaves in one giant frame (L24's capture shows exactly that). <code>-m 1500</code> gives it a
+    normal Ethernet MTU, so TCP has to cut like it does on your real card:</p>
+  <div class="term">
+    <pre class="cmd">pasta --config-net -m 1500 --pcap hello.pcap -- curl -4 -s -o /dev/null -w "%{http_code} %{remote_ip}\n" https://example.com
+tshark -r hello.pcap -2 -Y "frame.number &gt;= 3 &amp;&amp; frame.number &lt;= 10 &amp;&amp; tcp"</pre>
+    <pre class="out">200 104.20.23.154
+    3   0.142706 192.168.1.153 → 104.20.23.154 TCP 74 54510 → 443 [SYN] Seq=0 Win=64240 Len=0 <mark>MSS=1460</mark> SACK_PERM TSval=3129450074 TSecr=0 WS=1024
+    7   0.274033 104.20.23.154 → 192.168.1.153 TCP 62 443 → 54510 [SYN, ACK] Seq=0 Ack=1 Win=65535 Len=0 <mark>MSS=1460</mark> WS=256
+    8   0.274058 192.168.1.153 → 104.20.23.154 TCP 54 54510 → 443 [ACK] Seq=1 Ack=1 Win=64512 Len=0
+    9   0.277403 192.168.1.153 → 104.20.23.154 TCP 1514 54510 → 443 [ACK] Seq=1 Ack=1 Win=64512 <mark>Len=1460 [TCP PDU reassembled in 10]</mark>
+   10   0.277407 192.168.1.153 → 104.20.23.154 TLSv1.3 169 <mark>Client Hello (SNI=example.com)</mark></pre>
+  </div>
+  <p class="muted">The first line is curl's own output. The capture was taken with this command plus an <code>ip -br link show</code> before curl (to check the card). pasta also printed three notes (<code>No interfaces with usable IPv6 routes</code>, …,
+    <code>Saving packet capture to …</code>); the ICMPv6/ARP frames 1, 2, 4–6 are filtered out by <code>&amp;&amp; tcp</code>.</p>
+  <table class="parts">
+    <tr><td><code>pasta --config-net</code></td><td>run the command in a private network namespace that copies your real addresses and routes, with internet through pasta</td></tr>
+    <tr><td><code>-m 1500</code></td><td>give that namespace's card an MTU of 1500, so the kernel announces <code>MSS=1460</code> and cuts at 1460</td></tr>
+    <tr><td><code>--pcap hello.pcap</code></td><td>record every packet the namespace sends and receives (no capture rights needed: pasta sees them itself)</td></tr>
+    <tr><td><code>curl -4 -s -o /dev/null -w "…"</code></td><td>IPv4 only, silent, throw the page away, print the HTTP status and the server IP</td></tr>
+    <tr><td><code>-2 -Y "… &amp;&amp; tcp"</code></td><td>two passes (for "reassembled in"), show frames 3–10 that are TCP</td></tr>
+  </table>
+  <p>Nobody split anything on purpose: curl wrote one ClientHello and the kernel cut it at the MSS. Frame 9 = 14 (Ethernet) + 20 (IP) + 20 (TCP) +
+    <b>1460</b> payload = 1514 bytes; frame 10 carries the last <b>115</b>. Why so big? Ask the fields:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r hello.pcap -Y "tls.handshake.type == 1" -T fields -e frame.number -e tcp.len -e tcp.reassembled.length \
+  -e tls.record.length -e tls.handshake.length -e tls.handshake.extensions_server_name \
+  -e tls.handshake.extensions_key_share_group -e tls.handshake.extensions_key_share_key_exchange_length
+tshark -r hello.pcap -Y "tls.handshake.type == 1" -O tcp,tls | grep -E "Reassembled TCP|Key Share Entry|Extension: key_share"</pre>
+    <pre class="out">10	115	<mark>1575</mark>	1570	1566	example.com	4588,29	<mark>1216</mark>,32
+[2 Reassembled TCP Segments (1575 bytes): #9(1460), #10(115)]
+            Extension: key_share (len=1258) X25519MLKEM768, x25519
+                    Key Share Entry: Group: <mark>X25519MLKEM768</mark>, Key Exchange length: 1216
+                    Key Share Entry: Group: x25519, Key Exchange length: 32</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tls.handshake.type == 1</code></td><td>only the ClientHello (handshake type 1); it is attached to the frame where reassembly finished, 10</td></tr>
+    <tr><td><code>tcp.reassembled.length</code></td><td>1575 = 1460 + 115, the glued TLS bytes: record header (5) + record body 1570</td></tr>
+    <tr><td><code>tls.handshake.length</code></td><td>1566 = the ClientHello itself (1570 − its 4-byte header)</td></tr>
+    <tr><td><code>…key_share_group</code> / <code>…key_exchange_length</code></td><td>groups 4588 (<code>0x11EC</code>, X25519MLKEM768) and 29 (x25519), with 1216- and 32-byte keys</td></tr>
+  </table>
+  <p>The 1216-byte post-quantum key alone is almost a full segment. Without it this hello would be a few hundred bytes and fit easily in one packet.</p>
+
+  <h4 id="naive-wireshark">Make Wireshark a naive brain for a minute</h4>
+  <p>Wireshark lets you switch reassembly off (GUI: <i>Edit → Preferences → Protocols → TCP → "Allow subdissectors to reassemble TCP streams"</i>).
+    tshark takes the same preference with <code>-o</code>. Then compare a <b>parser</b> with a plain <b>byte search</b>:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r hello.pcap -o tcp.desegment_tcp_streams:FALSE -Y "frame.number &gt;= 9 &amp;&amp; frame.number &lt;= 10"
+tshark -r hello.pcap -o tcp.desegment_tcp_streams:FALSE -Y 'tls.handshake.extensions_server_name' | wc -l
+tshark -r hello.pcap -o tcp.desegment_tcp_streams:FALSE -Y 'frame contains "example.com"'</pre>
+    <pre class="out">    9   0.277403 192.168.1.153 → 104.20.23.154 <mark class="leak">SSL 1514</mark>
+   10   0.277407 192.168.1.153 → 104.20.23.154 <mark class="leak">SSL 169 Continuation Data</mark>
+<mark class="leak">0</mark>
+    9   0.277403 192.168.1.153 → 104.20.23.154 <mark>SSL 1514</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-o tcp.desegment_tcp_streams:FALSE</code></td><td>set a Wireshark preference for this run: don't glue TCP segments for the protocols above TCP</td></tr>
+    <tr><td><code>… | wc -l</code></td><td>count matching lines: how many packets the parser found an SNI in</td></tr>
+    <tr><td><code>frame contains "example.com"</code></td><td>a raw byte search in each frame, like L42's <code>iptables -m string</code> rule</td></tr>
+  </table>
+  <p>Without reassembly, the TLS <b>parser</b> is lost: frame 9 has a record header promising 1570 bytes but holds only 1455 of them, so it shows
+    plain "SSL" and finds <b>0</b> SNIs; frame 10 is "Continuation Data" with no header at all. The <b>byte search</b> still finds the name in frame 9,
+    because the SNI sits at stream offset 166, deep inside segment 1:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r hello.pcap -Y 'frame.number==9' -x | sed -n '4p;/exam/,+1p'</pre>
+    <pre class="out">0030  00 3f d0 2a 00 00 <mark>16 03 01 06 22</mark> 01 00 06 1e 03   .?.*......".....
+00d0  00 01 00 00 00 00 10 00 0e 00 00 0b <mark>65 78 61 6d</mark>   ............exam
+00e0  <mark>70 6c 65 2e 63 6f 6d</mark> 00 0b 00 04 03 00 01 02 00   ple.com.........</pre>
+  </div>
+  <p>(<code>-x</code> prints the hex dump; <code>sed -n '4p;/exam/,+1p'</code> keeps line 4 and the line matching "exam" plus the next one. The record
+    header <code>16 03 01 06 22</code> starts at frame byte 54 = 14 + 20 + 20.) That's the difference between rung 1 and a lazy rung 2 in one capture: a
+    string matcher sees the name in the first packet; a record parser needs the second. In <a href="05-hands-on.html#tool-tcpdump">L43 tool tour 5</a> you
+    watched L42's SNI rule (an <code>iptables -m string</code> search) act per packet on exactly this shape: it dropped the head segment that held the
+    name (<code>seq 1:1449</code>, retransmitted again and again) while the tail (<code>1449:1581</code>) got through and was SACKed.</p>
+
+  <h3 id="build">🏗 Build scenario · Predict, then prove: who reads the name?</h3>
+  <p>Goal: for every shape of ClientHello, predict which brain reads the SNI <b>before</b> running anything, then prove it with the lab and a capture.</p>
+  <ol>
+    <li><span><b>Predict.</b> Copy the empty 4 × 3 table (tricks × brains) onto paper and fill in PASS/BLOCKED from the ladder in ① only.</span></li>
+    <li><span><b>Prove the verdicts.</b> <code>python3 labs/05_split_and_decoy.py --matrix</code> and compare cell by cell. For every cell you got wrong,
+      run that one pair with logs: <code>python3 labs/05_split_and_decoy.py --trick T --brain B -v</code>, and find the segment where the verdict was made.</span></li>
+    <li><span><b>Prove the bytes.</b> <code>--show-bytes --trick both</code>: check record 1 = 5 + 168 = 173 bytes = TCP segment 1, and segment 2 = 5 + 1406 = 1411.</span></li>
+    <li><span><b>Watch the glue.</b> Capture <code>tcp-split</code> and <code>tls-record-split</code> on loopback (tour 3) and find "Reassembled TCP Segments" in one and
+      "Reassembled Handshake Fragments" in the other.</span></li>
+    <li><span><b>A real hello.</b> Capture one <code>curl https://example.com</code> with <code>pasta -m 1500</code> (tour 4). Write down your
+      <code>tcp.reassembled.length</code> and the two segment sizes. Then repeat <b>without</b> <code>-m 1500</code> and see the split disappear.</span></li>
+    <li><span><b>Be the naive brain.</b> Open <code>hello.pcap</code> in Wireshark, untick "Allow subdissectors to reassemble TCP streams", and watch the Client
+      Hello row turn into "SSL" + "Continuation Data". Tick it again.</span></li>
+  </ol>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Matrix: <b>7 BLOCKED, 5 PASS</b>; the only BLOCKED in the <code>naive</code> column is <code>none</code></span></label></li>
+    <li><label><input type="checkbox"> <span>tcp-reassembling × tcp-split: <code>segment=1 bytes=173 verdict=PASS</code>, then <code>segment=2 bytes=1406 verdict=BLOCK</code></span></label></li>
+    <li><label><input type="checkbox"> <span>tls-record-split: <b>1579 → 1584</b> bytes; headers <code>16 03 01 00 a8</code> (168) and <code>16 03 01 05 7e</code> (1406)</span></label></li>
+    <li><label><input type="checkbox"> <span><code>both</code>: TCP segments of <b>173</b> and <b>1411</b> bytes</span></label></li>
+    <li><label><input type="checkbox"> <span>Loopback tcp-split: <code>[2 Reassembled TCP Segments (1579 bytes): #4(173), #11(1406)]</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Loopback record split: <code>[2 Reassembled Handshake Fragments (1574 bytes)]</code>, <code>tls.record.length</code> = <code>168,1406</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Real hello: <code>MSS=1460</code> in both SYNs, segments <b>1460 + 115</b>, <code>tcp.reassembled.length</code> <b>1575</b>, key share <b>1216</b> bytes</span></label></li>
+    <li><label><input type="checkbox"> <span>Reassembly off: SNI found in <b>0</b> packets by the parser, <b>1</b> packet (frame 9) by <code>frame contains</code></span></label></li>
+  </ul>
+  <div class="if-then">
+    <div class="card"><strong>The real ClientHello is one big frame (1600+ bytes), not two</strong>
+      You captured where the MTU is huge: pasta without <code>-m 1500</code> (MTU 65520), loopback (65536), or your own card with
+      TSO/GRO offload, where Wireshark sees the data before the NIC cuts it. On the wire it's still split. Use <code>-m 1500</code>, or capture on another box.</div>
+    <div class="card"><strong>The ClientHello fits in one 1500-byte packet</strong>
+      Your client sent no post-quantum key share (an older OpenSSL, <code>--curves X25519</code>, or a server-specific setting). Check
+      <code>tls.handshake.extensions_key_share_group</code>: without <code>4588</code> the hello is a few hundred bytes.</div>
+    <div class="card"><strong>Frame 9 says "SSL" or "[TCP segment of a reassembled PDU]"</strong>
+      Not a broken packet: it's the first piece of a record that isn't complete yet. In one pass tshark labels it "SSL"; with <code>-2</code> it says
+      "TCP PDU reassembled in 10". The Client Hello row is the frame where gluing <b>finished</b>.</div>
+    <div class="card"><strong>Three segments, or 1448 instead of 1460</strong>
+      The MSS was smaller: TCP timestamps take 12 bytes (1460 − 12 = 1448, as in L42/L43's bench), or PPPoE (1492 MTU) and tunnels lower the MTU and routers
+      clamp the MSS (L16). A smaller MSS means more segments; the gluing is the same.</div>
+    <div class="card"><strong>tcpdump says "Couldn't change ownership of savefile"</strong>
+      Inside <code>unshare -r</code> the <code>tcpdump</code> user doesn't exist as an owner. Add <code>-Z root</code>.</div>
+    <div class="card"><strong>Each ClientHello appears twice in the loopback capture</strong>
+      Normal: lab 05's censor is a relay with two connections (client → censor, censor → server). Use <code>tcp.port == …</code> or the
+      Conversations window to look at one.</div>
+    <div class="card"><strong>A record-split hello is rejected by a real server</strong>
+      Some servers (about 8% in the 2023 scan) don't glue records. That's the server, not a censor: the same connection fails from an uncensored network too (the control idea from L43).</div>
+    <div class="card"><strong>Every capture suddenly shows "SSL" and "Continuation Data" instead of Client Hellos</strong>
+      You left <code>tcp.desegment_tcp_streams</code> or <code>tls.desegment_ssl_records</code> off. Turn them back on (Edit → Preferences, or remove
+      the <code>-o</code>).</div>
+  </div>
+
+  <h3 id="tests">🧪 Optional: lab 05's own tests</h3>
+  <p>The splitting and record code of lab 05 (<code>labs/packet_tools/tls_records.py</code>, <code>toy_censor.py</code>) is covered by the lab test suite:</p>
+  <div class="term">
+    <pre class="cmd">python3 -m unittest discover -s labs/tests -p 'test_tls_records.py' -v</pre>
+    <pre class="out" id="test-output">…
+test_offline_matrix_matches_expected (test_tls_records.MatrixTests.test_offline_matrix_matches_expected) ... ok
+test_real_sockets_matrix_on_localhost (test_tls_records.MatrixTests.test_real_sockets_matrix_on_localhost) ... ok
+test_cut_inside_header_is_rejected (test_tls_records.SplitIntoRecordsTests.test_cut_inside_header_is_rejected) ... ok
+test_each_record_header_has_the_right_length (test_tls_records.SplitIntoRecordsTests.test_each_record_header_has_the_right_length) ... ok
+test_handshake_header_stays_in_record_one (test_tls_records.SplitIntoRecordsTests.test_handshake_header_stays_in_record_one) ... ok
+test_parse_client_hello_works_only_after_reassembly (test_tls_records.SplitIntoRecordsTests.test_parse_client_hello_works_only_after_reassembly) ... ok
+test_reassembly_waits_for_missing_bytes (test_tls_records.SplitIntoRecordsTests.test_reassembly_waits_for_missing_bytes) ... ok
+test_round_trip_gives_back_the_original_record (test_tls_records.SplitIntoRecordsTests.test_round_trip_gives_back_the_original_record) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 1.127s
+
+OK</pre>
+  </div>
+  <p class="muted">Trimmed: the first 4 of the 12 lines (checksum and decoy tests for lab 05's <code>--decoy-demo</code> part, which this lesson doesn't use) are replaced by <code>…</code>.
+    The test names read like a summary of ①: the handshake header stays in record 1, parsing works only after reassembly, reassembly waits for missing bytes.
+    The whole suite (<code>python3 -m unittest discover -s labs/tests</code>) ran 144 tests in 308 s here: <code>OK</code>.</p>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: splitting and reassembly</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The idea</h3>
+        <ul>
+          <li>TCP = a byte stream; <b>segments</b> are envelopes (+0 bytes), the kernel glues them by sequence number</li>
+          <li>TLS <b>records</b> = chapter headings inside the stream (+5 bytes each), the TLS library glues record bodies</li>
+          <li>Both are legal: RFC 9293 §3.7 (no link between writes and segments), RFC 8446/9846 §5.1 (handshake messages MAY be fragmented across records)</li>
+          <li>To read the SNI a censor must glue what the server glues; a lazy one doesn't (Ptacek &amp; Newsham 1998: evasion)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Bytes to know</h3>
+        <ul>
+          <li>Record header: <code>16</code> handshake · <code>03 01</code> legacy label · 2-byte length (max 2<sup>14</sup>)</li>
+          <li>Handshake header: <code>01</code> ClientHello · 3-byte length (record body − 4)</li>
+          <li>Lab cut: <code>06 26</code> → <code>00 a8</code> (168) + new <code>16 03 01 05 7e</code> (1406); 1579 → 1584</li>
+          <li>MSS = MTU − 40 (IPv4) = 1460; − 12 with TCP timestamps = 1448</li>
+          <li>Post-quantum hello: X25519MLKEM768 key 1216 B → ~1575 B → 1460 + 115</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The ladder</h3>
+        <ul>
+          <li>1 naive (per packet): beaten by any cut through the name</li>
+          <li>2 TCP-reassembling (first record only): beaten by a record split</li>
+          <li>3 full-reassembling (like the server): beats every split</li>
+          <li>4 then only <b>hide</b> (ECH, tunnel) or <b>disguise</b> (REALITY) help</li>
+          <li>Every rung = more per-flow memory, for every flow in the country</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>python3 labs/05_split_and_decoy.py --matrix</code> · <code>--show-bytes --trick T</code> · <code>--trick T --brain B -v</code></li>
+          <li><code>pasta --config-net -m 1500 --pcap f.pcap -- curl -4 -s -o /dev/null https://example.com</code></li>
+          <li><code>unshare -rn sh -c 'ip link set lo up; tcpdump -i lo -U -Z root -w f.pcap &amp; …'</code></li>
+          <li><code>tshark -r f.pcap -2 -Y 'tcp.len&gt;0'</code> · <code>-T fields -e tcp.reassembled.length -e tls.record.length</code></li>
+          <li>Wireshark: "Reassembled TCP Segments", "Reassembled Handshake Fragments"; reassembly off: <code>-o tcp.desegment_tcp_streams:FALSE</code></li>
+          <li>Byte search vs parser: <code>frame contains "NAME"</code> vs <code>tls.handshake.extensions_server_name</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc8446#section-5.1">RFC 8446 §5.1, Record Layer</a> (and <a href="https://www.rfc-editor.org/rfc/rfc9846#section-5.1">RFC 9846 §5.1</a>) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9293#section-3.7">RFC 9293 §3.7, Segmentation</a> ·
+    <a href="https://insecure.org/stf/secnet_ids/secnet_ids.html">Ptacek &amp; Newsham, Insertion, Evasion, and Denial of Service (1998)</a> ·
+    <a href="https://upb-syssec.github.io/blog/2023/record-fragmentation">"Circumventing the GFW with TLS Record Fragmentation"</a> (Niere et al., the researchers' blog post on their CCS 2023 poster) ·
+    <a href="https://github.com/net4people/bbs/issues/308">net4people #308: TLS record fragmentation</a> ·
+    <a href="https://blog.google/chromium/advancing-our-amazing-bet-on-asymmetric/">Chromium: post-quantum in Chrome 124</a> ·
+    <a href="04-evasion-ideas.html#toy-dpi">L46's toy-DPI simulator</a> (the same brains, with your own hostname) ·
+    <a href="05-hands-on.html#toy-dpi">L43 lab 03</a> · search <a href="https://github.com/net4people/bbs/issues">net4people/bbs</a> for "fragment" to read
+    current reports from Iran and China. Next: <a href="09-quic-and-udp.html">L48</a>: QUIC carries the ClientHello in CRYPTO frames, and the same gluing question returns.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="04-evasion-ideas.html"><small>← previous</small>L46 · Evasion map</a>
+    <a class="next" href="09-quic-and-udp.html"><small>next →</small>L48 · QUIC &amp; UDP</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+
+  /* ── Real data from `python3 labs/05_split_and_decoy.py --matrix` ── */
+  const BRAINS = ["naive", "tcp-reassembling", "full-reassembling"];
+  const TRICKS = ["none", "tcp-split", "tls-record-split", "both"];
+  const MATRIX = {
+    "none":             { "naive": "BLOCKED", "tcp-reassembling": "BLOCKED", "full-reassembling": "BLOCKED" },
+    "tcp-split":        { "naive": "PASS",    "tcp-reassembling": "BLOCKED", "full-reassembling": "BLOCKED" },
+    "tls-record-split": { "naive": "PASS",    "tcp-reassembling": "PASS",    "full-reassembling": "BLOCKED" },
+    "both":             { "naive": "PASS",    "tcp-reassembling": "PASS",    "full-reassembling": "BLOCKED" },
+  };
+
+  function renderMatrix() {
+    document.getElementById("matrix-body").innerHTML = TRICKS.map((trick) =>
+      `<tr><td>${trick}</td>${BRAINS.map((brain) => {
+        const passed = MATRIX[trick][brain] === "PASS";
+        return `<td class="${passed ? "cell-pass" : "cell-block"}">${passed ? "PASS ✅" : "BLOCKED 🛑"}</td>`;
+      }).join("")}</tr>`).join("");
+  }
+  renderMatrix();
+
+  /* ── Real bytes from `--show-bytes` (stream offsets 157..183) ──
+   * Each group: [name, first offset, hex bytes, layer class]. The hostname is split at offset 173. */
+  const HEAD_GROUPS = [
+    ["type", 0, ["16"], "l7"],
+    ["version", 1, ["03", "01"], "l3"],
+    ["length", 3, ["06", "26"], "l4"],
+    ["handshake hdr", 5, ["01", "00", "06", "22"], "l2"],
+  ];
+  const SNI_BEFORE = [
+    ["server_name ext", 157, ["00", "00"], "l3"],
+    ["ext len 20", 159, ["00", "14"], "l4"],
+    ["list len 18", 161, ["00", "12"], "l4"],
+    ["name type, len 15", 163, ["00", "00", "0f"], "l4"],
+    ["www.you", 166, ["77", "77", "77", "2e", "79", "6f", "75"], "l7"],
+  ];
+  const SNI_AFTER = [
+    ["tube.com", 173, ["74", "75", "62", "65", "2e", "63", "6f", "6d"], "l7"],
+    ["next ext", 181, ["00", "0b"], "l3"],
+  ];
+  const NEW_HEADER = ["NEW header", 173, ["16", "03", "01", "05", "7e"], "censor"];
+
+  const asText = (hex) => { const code = parseInt(hex, 16); return code >= 0x20 && code < 0x7f ? String.fromCharCode(code) : ""; };
+
+  /* Render one labelled group of bytes. opts: { hot, inserted, changed:[indexes], animate, ascii } */
+  function byteGroup([name, offset, bytes, layer], opts = {}) {
+    const cells = bytes.map((hex, i) => {
+      const ch = asText(hex);
+      const classes = ["hb", layer];
+      if (opts.ascii && ch) classes.push("ascii");
+      if (opts.hot) classes.push("hot");
+      if (opts.inserted) classes.push("inserted");
+      if (opts.changed && opts.changed.includes(i)) classes.push("changed", "flip");
+      return `<span class="${classes.join(" ")}" data-ch="${ch}">${hex}</span>`;
+    }).join("");
+    return `<div class="byte-group${opts.animate ? " " + opts.animate : ""}">
+      <div class="grp-bytes">${cells}</div><div class="grp-name">${offset} · ${name}</div></div>`;
+  }
+
+  /* One visual state of the byte stage, built from flags so each step is declarative. */
+  function renderByteStage(state) {
+    const stage = document.getElementById("byte-stage");
+    const head = state.rewritten
+      ? [HEAD_GROUPS[0], HEAD_GROUPS[1], ["length 168", 3, ["00", "a8"], "l4"], HEAD_GROUPS[3]]
+      : HEAD_GROUPS;
+    const headHtml = head.map((group, i) => byteGroup(group,
+      { changed: state.rewritten && i === 2 ? [0, 1] : null })).join("");
+    const hostHot = Boolean(state.hostHot);
+    const before = SNI_BEFORE.map((group, i) => byteGroup(group, { ascii: true, hot: hostHot && i === 4 })).join("");
+    const after = SNI_AFTER.map((group, i) => {
+      const shifted = state.inserted ? [group[0], group[1] + 5, group[2], group[3]] : group;
+      return byteGroup(shifted, { ascii: true, hot: hostHot && i === 0 });
+    }).join("");
+    let middle = "";
+    if (state.cut) middle = `<span class="cut-gap${state.open ? " open pop" : " pop"}" title="cut at offset 173"></span>`;
+    if (state.inserted) middle = byteGroup(NEW_HEADER, { inserted: true, animate: state.animateInsert ? "slide-in" : "" });
+    stage.innerHTML = `
+      <div class="stage-label">stream offsets 0–8 (start of the ClientHello)</div>
+      <div class="byte-strip">${headHtml}</div>
+      <div class="stage-label" style="margin-top:14px">stream offsets 157–${state.inserted ? 187 : 182} (the SNI extension)</div>
+      <div class="byte-strip">${before}${middle}${after}</div>
+      ${state.readout ? `<div class="readout">${state.readout}</div>` : ""}`;
+  }
+
+  const byteSteps = [
+    { title: "1 · The original: one record",
+      html: "<p>One record header <code>16 03 01 06 26</code> (length 0x626 = 1574). Then the handshake header and, 166 bytes in, the SNI extension: type, lengths, then the 15 hostname bytes <code>www.youtube.com</code> (orange).</p>",
+      censor: "the full bytes <code>77 77 77 2e 79 6f 75 74 75 62 65 2e 63 6f 6d</code> = www.youtube.com in one run. Any censor finds it.",
+      state: { hostHot: true, readout: "bytes read: …00 0f <span class='host'>www.youtube.com</span> 00 0b…   total 1579 bytes" } },
+    { title: "2 · Choose the cut: the middle of the hostname",
+      html: "<p>The lab cuts at stream offset <b>173</b> = 166 (hostname start) + 15 ÷ 2. That's between <code>you</code> and <code>tube</code>, the most damaging place: neither half contains <code>youtube.com</code>.</p>",
+      censor: "nothing has changed on the wire yet.",
+      state: { hostHot: true, cut: true } },
+    { title: "3 · Pull the stream apart",
+      html: "<p>Everything before offset 173 becomes the body of record 1; everything after becomes the body of record 2. No byte of the ClientHello itself is edited.</p>",
+      censor: "still nothing; this happens inside your client before sending.",
+      state: { cut: true, open: true } },
+    { title: "4 · A new 5-byte header slides in",
+      html: "<p>Record 2 needs its own header: <code>16</code> (handshake), <code>03 01</code> (same version label), <code>05 7e</code> = 1406, the number of bytes after the cut (1574 − 168). Everything after it moves 5 bytes to the right: <code>tube.com</code> now starts at 178.</p>",
+      censor: "<code>www.you</code>, then <code>16 03 01 05 7e</code>, then <code>tube.com</code>. A plain search for youtube.com fails.",
+      state: { inserted: true, animateInsert: true,
+               readout: "bytes read: …<span class='host'>www.you</span><span class='ins'>|16 03 01 05 7e|</span><span class='host'>tube.com</span>…" } },
+    { title: "5 · Record 1's length is recomputed",
+      html: "<p>Record 1 now ends at the cut, so its length changes from <code>06 26</code> (1574) to <code>00 a8</code> (168 = 173 − 5). The handshake header <code>01 00 06 22</code> does <b>not</b> change: the ClientHello is still 1570 bytes, it just arrives in two chunks.</p>",
+      censor: "a lazy parser reads record 1, gets 168 bytes, and finds a ClientHello that claims 1570 bytes but stops mid-hostname: truncated.",
+      state: { inserted: true, rewritten: true } },
+    { title: "6 · The result, and how the server undoes it",
+      html: "<p>Total: 1579 + 5 = <b>1584 bytes</b>, still sent in one TCP segment. The server's TLS library reads record 1, sees the handshake isn't complete, reads record 2, and glues the bodies: 168 + 1406 = 1574 bytes, identical to the original. Only a censor that does the same gluing (rung 3) reads the SNI.</p>",
+      censor: "depends on its brain. Naive and TCP-reassembling: no SNI, PASS. Full-reassembling: glues the records, finds www.youtube.com, BLOCKED.",
+      state: { inserted: true, rewritten: true,
+               readout: "record 1: <b>16 03 01 00 a8</b> + 168 B &nbsp;|&nbsp; record 2: <span class='ins'>16 03 01 05 7e</span> + 1406 B &nbsp;=&nbsp; 1584 B on the wire" } },
+  ];
+  PacketLab.createStepper(document.getElementById("byte-stepper"), byteSteps, (step) => renderByteStage(step.state));
+
+  /* ── Scene: three shapes of ClientHello against each of the three brains (verdicts = MATRIX from lab 05) ── */
+  const WHOLE = [["TCP · 1579 B", "l4"], ["16 03 01 06 26", "l7"], ["SNI www.youtube.com", "l7"]];
+  const SEG1 = [["TCP 1/2 · 173 B", "l4"], ["16 03 01 06 26", "l7"], ["…www.you", "l7"]];
+  const SEG2 = [["TCP 2/2 · 1406 B", "l4"], ["tube.com…", "l7"]];
+  const RECS = [["TCP · 1584 B", "l4"], ["16 03 01 00 a8 …www.you", "l7"], ["16 03 01 05 7e", "censor"], ["tube.com…", "l7"]];
+  const RST = { from: "fw", to: "you", type: "forged", layers: [["TCP RST", "censor"]] };
+  const hello = (layers, fate) => (fate === "drop"
+    ? { from: "you", to: "srv", type: "handshake", layers, fate: "drop", duration: 1400 }
+    : { from: "you", to: "srv", type: "handshake", layers, duration: 1400 });
+  const verdict = (trick, brain) => (MATRIX[trick][brain] === "PASS"
+    ? { value: "PASS", note: "server got a valid ClientHello" }
+    : { value: "BLOCKED", tone: "censor", note: "forged RST" });
+  const verdicts = (brain) => ({ whole: verdict("none", brain), tcp: verdict("tcp-split", brain), tls: verdict("tls-record-split", brain) });
+  const LAB_BADGE = { kind: "measured", text: "lab 05 --matrix, real sockets on 127.0.0.1, 16 Nov 2026" };
+  const SHAPES_HTML = (lines) => `<ol style="margin:.3em 0 0;padding-left:1.3em">${lines.map((line) => `<li>${line}</li>`).join("")}</ol>`;
+
+  PacketLab.createScene(document.getElementById("cross-scene"), {
+    title: "You, a censoring firewall (one of three brains) and the server; three shapes of the same ClientHello cross it",
+    nodes: [
+      { id: "you", kind: "laptop", label: "You", sub: "lab 05 client", x: 60, y: 300, compact: { x: 50, y: 330 } },
+      { id: "fw", kind: "censor", label: "Firewall", sub: "naive", x: 300, y: 190, compact: { x: 190, y: 190 } },
+      { id: "srv", kind: "server", label: "Server", sub: "glues everything", x: 540, y: 300, compact: { x: 330, y: 330 } },
+    ],
+    links: [["you", "fw"], ["fw", "srv"]],
+    metrics: [
+      { id: "whole", label: "1 packet, 1 record" },
+      { id: "tcp", label: "2 TCP segments" },
+      { id: "tls", label: "2 TLS records" },
+    ],
+    steps: [
+      { title: "Brain 1 · naive: searches each packet alone", short: "Naive", highlight: ["fw"], badge: LAB_BADGE,
+        labels: { fw: "naive" },
+        text: "<p>Rung 1: searches each packet alone for the bytes <code>youtube.com</code>, keeps no memory between packets. The same ClientHello is sent three times, in three shapes:</p>" +
+          SHAPES_HTML(["One packet holding the whole name: blocked, the censor forges a reset.",
+                       "Segment 1 holds only <code>www.you</code>…, segment 2 holds <code>tube.com</code>. The server glues them. ✅",
+                       "One packet, two records: the name is interrupted by a header. ✅"]),
+        censor: SHAPES_HTML(["reassembled <b>nothing</b> (it never does). This one packet contains <code>youtube.com</code> → BLOCK.",
+                             "packet 1: <code>…www.you</code>. Packet 2: <code>tube.com…</code>. Each searched alone, neither matches, and it never glued them → PASS.",
+                             "one packet, but its bytes read <code>www.you|16 03 01 05 7e|tube.com</code>. The search for <code>youtube.com</code> fails → PASS."]),
+        notes: { fw: "searches each packet alone" },
+        packets: [hello(WHOLE, "drop"), RST, { wait: 400 }, hello(SEG1), hello(SEG2), { wait: 400 }, hello(RECS)],
+        metrics: verdicts("naive"),
+        changed: [["+", "lab verdicts: BLOCKED · PASS · PASS"]] },
+      { kind: "case", title: "Case · brain 2: TCP-reassembling", short: "TCP-reassembling", reset: true, highlight: ["fw"], badge: LAB_BADGE,
+        labels: { fw: "TCP-reassembling" },
+        text: "<p>Change one thing: the brain. Rung 2 glues TCP segments per flow until the <b>first</b> TLS record is complete, parses only that record, decides once.</p>" +
+          SHAPES_HTML(["One packet holding the whole name: blocked.",
+                       "Segment 1 passes: the censor is still waiting for the rest of the record. Segment 2 completes the record… and a reset.",
+                       "The first record is complete after only 173 bytes. ✅"]),
+        censor: SHAPES_HTML(["first record complete (1574 B), parsed, SNI <code>www.youtube.com</code> → BLOCK.",
+                             "buffered 173 B (record says 1574, so: wait, PASS), then glued 173 + 1406 = 1579 B. Record complete, SNI <code>www.youtube.com</code> → BLOCK on segment 2.",
+                             "glued TCP fine, but record 1 says 168 B, so it parsed only those: a ClientHello that stops at <code>www.you</code>. Unparsable → lazily PASS, and it never looks again."]),
+        notes: { fw: "glues segments, parses record 1" },
+        packets: [hello(WHOLE, "drop"), RST, { wait: 400 }, hello(SEG1), hello(SEG2, "drop"), RST, { wait: 400 }, hello(RECS)],
+        metrics: verdicts("tcp-reassembling"),
+        changed: [["~", "brain: naive → TCP-reassembling"], ["~", "2 TCP segments: PASS → <b>BLOCKED</b>"], ["+", "2 TLS records: still PASS"]] },
+      { kind: "case", title: "Case · brain 3: full-reassembling", short: "Full", reset: true, highlight: ["fw"], badge: LAB_BADGE,
+        labels: { fw: "full-reassembling" },
+        text: "<p>Change the brain again. Rung 3 glues TCP segments <b>and</b> TLS record bodies until the handshake message is complete, exactly like the server.</p>" +
+          SHAPES_HTML(["One packet holding the whole name: blocked.",
+                       "Segment 1 passes while the censor waits. Segment 2 completes the message… and a reset.",
+                       "Two records in one packet… and a reset."]),
+        censor: SHAPES_HTML(["one record, one message, SNI <code>www.youtube.com</code> → BLOCK.",
+                             "glued 173 + 1406 B of TCP, one complete record, SNI found → BLOCK.",
+                             "glued record bodies 168 + 1406 = 1574 B = the whole ClientHello (<code>01 00 06 22</code>). Same view as the server: SNI <code>www.youtube.com</code> → BLOCK."]),
+        notes: { fw: "glues segments and records" },
+        packets: [hello(WHOLE, "drop"), RST, { wait: 400 }, hello(SEG1), hello(SEG2, "drop"), RST, { wait: 400 }, hello(RECS, "drop"), RST],
+        metrics: verdicts("full-reassembling"),
+        changed: [["~", "brain: TCP-reassembling → full-reassembling"], ["~", "2 TLS records: PASS → <b>BLOCKED</b>"], ["-", "no shape gets through: the censor reads what the server reads"]] },
+    ],
+  });
+
+  /* ── Interactive judge (verdicts from MATRIX) ── */
+  const TRICK_SHAPES = {
+    "none": [["TCP 1 · 1579 B", ["<b>16 03 01 06 26</b> 01 00 06 22 … <mark>www.youtube.com</mark> …"]]],
+    "tcp-split": [["TCP 1 · 173 B", ["<b>16 03 01 06 26</b> 01 00 06 22 … <mark>www.you</mark>"]],
+                  ["TCP 2 · 1406 B", ["<mark>tube.com</mark> …"]]],
+    "tls-record-split": [["TCP 1 · 1584 B", ["<b>16 03 01 00 a8</b> 01 00 06 22 … <mark>www.you</mark>", "<b>16 03 01 05 7e</b> <mark>tube.com</mark> …"]]],
+    "both": [["TCP 1 · 173 B", ["<b>16 03 01 00 a8</b> 01 00 06 22 … <mark>www.you</mark>"]],
+             ["TCP 2 · 1411 B", ["<b>16 03 01 05 7e</b> <mark>tube.com</mark> …"]]],
+  };
+
+  const MEMORY = {
+    "naive": "nothing: one packet at a time, forgotten right after.",
+    "tcp-reassembling": "a per-flow buffer of TCP bytes, kept until the first TLS record is complete.",
+    "full-reassembling": "a per-flow buffer of TCP bytes plus the joined record bodies, kept until the whole ClientHello is there.",
+  };
+
+  const EXPLAIN = {
+    "naive": {
+      "none": "The whole hostname is inside one packet, so a plain byte search finds youtube.com.",
+      "tcp-split": "Packet 1 ends with www.you, packet 2 starts with tube.com. Searched separately, neither contains youtube.com.",
+      "tls-record-split": "One packet, but the 5 inserted header bytes sit between www.you and tube.com, so the byte search fails.",
+      "both": "Each packet holds only half of the name (and the second half is behind a new record header).",
+    },
+    "tcp-reassembling": {
+      "none": "One complete record, parsed, SNI found.",
+      "tcp-split": "It glues the two segments into the one 1574-byte record, parses it, finds the SNI. It let segment 1 through while waiting, then blocked on segment 2.",
+      "tls-record-split": "TCP reassembly is not enough: the first record is complete at 168 body bytes, so it parses a ClientHello cut off at www.you, can't parse it, and lazily lets the flow go.",
+      "both": "Same as tls-record-split: segment 1 is exactly record 1 (173 B), complete on its own, truncated mid-hostname. It decides PASS and stops looking before segment 2 arrives.",
+    },
+    "full-reassembling": {
+      "none": "One record, one message, SNI found.",
+      "tcp-split": "It glues the segments; the single record holds the whole ClientHello.",
+      "tls-record-split": "It joins the record bodies (168 + 1406) exactly like the server, so it reads www.youtube.com.",
+      "both": "It glues both segments and both records. Nothing you rearrange can hide bytes from a censor that does the same work as the server.",
+    },
+  };
+
+  function renderJudge() {
+    const brain = document.getElementById("judge-brain").value;
+    const trick = document.getElementById("judge-trick").value;
+    document.getElementById("judge-segments").innerHTML = TRICK_SHAPES[trick].map(([label, records]) =>
+      `<div class="segment"><b>${label}</b>${records.map((record) =>
+        `<span style="display:block;border:2px dashed var(--l7);border-radius:6px;padding:2px 6px;margin:3px 0">${record}</span>`).join("")}</div>`).join("");
+    const passed = MATRIX[trick][brain] === "PASS";
+    document.getElementById("judge-out").innerHTML = `
+      ${passed ? '<span class="verdict pass">PASS ✅ reaches server</span>' : '<span class="verdict block">BLOCKED 🛑 RST</span>'}
+      <div class="facts">
+        <div><b>Why:</b> ${EXPLAIN[brain][trick]}</div>
+        <div><b>Held in memory:</b> ${MEMORY[brain]}</div>
+        <div><b>The server:</b> ${passed
+          ? `received a valid ClientHello, SNI=www.youtube.com (${trick === "tcp-split" ? "1 record" : trick === "none" ? "1 record" : "2 records"}).`
+          : "never got the full ClientHello."}</div>
+      </div>`;
+  }
+  ["judge-brain", "judge-trick"].forEach((id) => document.getElementById(id).addEventListener("input", renderJudge));
+  renderJudge();
+
+  /* ── ③ Check it ── */
+  PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+    { tag: "what",
+      prompt: "A TCP split of the ClientHello adds 0 bytes; a TLS record split adds exactly 5. Why the difference?",
+      options: [
+        { text: "TCP compresses the extra header away; TLS can't",
+          explain: "TCP doesn't compress anything. The TCP header of the second segment is real (20+ bytes), but it's outside the byte stream and the receiver's kernel throws it away." },
+        { text: "Segment boundaries are outside the byte stream; a record boundary is a 5-byte header <i>inside</i> it", correct: true,
+          explain: "Right. The receiver keeps only the stream, so segment cuts vanish. A new record needs its own header (<code>16 03 01 05 7e</code>), which is part of the stream: 1579 + 5 = 1584." },
+        { text: "The TLS split duplicates the hostname so both records contain it",
+          explain: "No byte of the ClientHello is copied or edited: <code>www.you</code> ends record 1, <code>tube.com</code> starts record 2. Only the new header is added." },
+        { text: "Because TLS records must be padded to a multiple of 5 bytes",
+          explain: "There's no such padding rule. 5 is simply the size of one record header: type (1) + legacy version (2) + length (2)." },
+      ] },
+    { tag: "what",
+      prompt: "In the real capture, both SYNs carry <code>MSS=1460</code>. What is the MSS, and where does 1460 come from?",
+      options: [
+        { text: "The maximum IP packet size of the link, set by the Ethernet card",
+          explain: "That's the MTU (1500 here). The MSS is smaller: it counts only the TCP payload." },
+        { text: "The maximum TCP payload per segment: the 1500-byte MTU minus 20 bytes of IPv4 header and 20 of TCP header", correct: true,
+          explain: "Right. Each side announces it in its SYN (RFC 879, now RFC 9293 §3.7.1). That's why curl's 1575-byte TLS data left as 1460 + 115." },
+        { text: "The maximum size of a TLS record",
+          explain: "A TLS record can hold up to 2<sup>14</sup> = 16,384 bytes of content, far more than one segment. That's exactly why one record often spans several segments." },
+        { text: "The number of segments a sender may have in flight",
+          explain: "That's governed by the congestion and receive windows (L20), not the MSS." },
+      ] },
+    { tag: "why",
+      prompt: "Why does the server accept a ClientHello cut into two TLS records at all? Isn't that a malformed message?",
+      options: [
+        { text: "It isn't accepted; the server only works because the censor glues it back first",
+          explain: "In lab 05 the censor relay forwards the bytes unchanged, and the server itself replies <code>2 record(s) -&gt; valid ClientHello</code>. The server does the gluing." },
+        { text: "Servers accept it only for very old TLS versions, because of the <code>03 01</code> label",
+          explain: "<code>03 01</code> is a frozen legacy label kept for old middleboxes. The real version (TLS 1.3) is negotiated in an extension." },
+        { text: "The TLS standard explicitly allows it: handshake messages \"MAY be … fragmented across several records\" (RFC 8446 §5.1)", correct: true,
+          explain: "Right. Records exist so TLS can process data in bounded chunks; a handshake message larger or smaller than a record was always allowed, as long as it isn't interleaved with other record types or spans a key change." },
+        { text: "Because TCP reassembles the records before TLS sees them",
+          explain: "TCP glues <i>segments</i> into a stream; it knows nothing about records. Gluing record bodies is the TLS library's job." },
+      ] },
+    { tag: "why",
+      prompt: "Ptacek and Newsham's 1998 paper on intrusion detection is called the theory behind this lesson. What was its key insight?",
+      options: [
+        { text: "A box in the middle must reassemble exactly like the endpoint; wherever the two disagree, traffic can slip past (evasion) or be faked (insertion)", correct: true,
+          explain: "Right. They showed four commercial IDS products all failed on IP fragments and TCP segments. A lazy censor that doesn't glue what the server glues is a textbook evasion case." },
+        { text: "Encrypting traffic makes intrusion detection impossible",
+          explain: "The paper is about plaintext attacks on TCP/IP reassembly, years before TLS was everywhere. The ClientHello here isn't encrypted either." },
+        { text: "TCP should be replaced with a message-based protocol",
+          explain: "They didn't propose changing TCP; they argued IDS designs must model the endpoints. TCP's byte stream is the reason that's hard." },
+        { text: "Intrusion detection should be done only on the endpoints, never in the network",
+          explain: "They warned that passive network IDS can be fooled, but the field's answer was better reassembly and traffic normalization, which modern IDS/IPS and censors use." },
+      ] },
+    { tag: "how",
+      prompt: "After the lab's record split, record 1's header says length <code>00 a8</code>. Why 168, and why is the cut at stream offset 173?",
+      options: [
+        { text: "168 is the ClientHello's real length; 173 is chosen at random",
+          explain: "The ClientHello is 1570 bytes (<code>00 06 22</code>), and it doesn't change. The cut isn't random: it's in the middle of the hostname." },
+        { text: "The hostname starts at offset 166; 166 + 7 letters of <code>www.you</code> = 173; record 1's body = 173 − 5 header bytes = 168 = 0xa8", correct: true,
+          explain: "Right. Record 2 gets the remaining 1574 − 168 = 1406 = 0x57e body bytes, and the handshake header <code>01 00 06 22</code> stays unchanged at the start of record 1." },
+        { text: "168 = 173 − 5 because the new header was inserted before record 1",
+          explain: "The arithmetic is right but the reason isn't: the new header goes in at the cut (offset 173), in front of record 2. Record 1 keeps its original header, with a new length." },
+        { text: "The TLS library always cuts records at 168 bytes",
+          explain: "There's no fixed cut. A client may cut anywhere outside the 5-byte header (lab 05 rejects a cut inside it, see its tests)." },
+      ] },
+    { tag: "how",
+      prompt: "Against the <b>TCP-reassembling</b> brain, <code>tcp-split</code> is BLOCKED but <code>tls-record-split</code> PASSES. Why?",
+      options: [
+        { text: "It glues TCP segments until the first record is complete, then parses only that record; after a record split, record 1 is complete at 168 bytes and ends mid-hostname", correct: true,
+          explain: "Right. With tcp-split the single record (1574 B) is complete after segment 2, so it finds the SNI. With a record split it parses a truncated hello, can't read the name, lazily passes and never looks again." },
+        { text: "It can't see packets larger than 1460 bytes",
+          explain: "The record-split segment is 1584 bytes on loopback, and the brain does read it. Size isn't the issue; record boundaries are." },
+        { text: "The record split encrypts the second half of the hostname",
+          explain: "Nothing is encrypted: <code>tube.com</code> is in plain text right after the new header." },
+        { text: "It only blocks on the first segment of a flow",
+          explain: "It blocked tcp-split on segment <b>2</b> (<code>segment=2 bytes=1406 verdict=BLOCK</code>), after gluing." },
+      ] },
+    { tag: "where",
+      prompt: "Where do you meet a ClientHello split across TCP segments <b>without</b> anyone splitting it on purpose?",
+      options: [
+        { text: "Nowhere: a ClientHello always fits in one packet",
+          explain: "That stopped being true in 2024. Our curl hello was 1575 bytes: more than one 1460-byte segment." },
+        { text: "Only on loopback, which has a tiny MTU",
+          explain: "Loopback has a <b>huge</b> MTU (65536): lab 05's 1584-byte record split went in one frame. Splits come from small MTUs." },
+        { text: "On every normal 1500-byte link today, because post-quantum key shares (X25519MLKEM768, 1216 bytes) push the ClientHello past the MSS", correct: true,
+          explain: "Right. Chrome since 124, Firefox and curl + OpenSSL 3.5 send it. Our capture: 1460 + 115 bytes. Censors must reassemble just to parse ordinary users." },
+        { text: "Only when a VPN is used",
+          explain: "A tunnel lowers the MTU and makes splits more likely, but you saw a natural split on a plain 1500-byte path with no VPN." },
+      ] },
+    { tag: "where",
+      prompt: "In a Wireshark capture of a real HTTPS visit, where do you see the reassembly happen?",
+      options: [
+        { text: "Only in the Statistics → Conversations window",
+          explain: "Conversations counts bytes per flow; it doesn't show how a message was glued." },
+        { text: "On the frame where gluing finished: \"[2 Reassembled TCP Segments (1575 bytes): #9(1460), #10(115)]\", and in the field <code>tcp.reassembled.length</code>; the first piece says \"TCP PDU reassembled in 10\"", correct: true,
+          explain: "Right. Wireshark attaches the Client Hello to the <b>last</b> segment. For record splits it shows \"Reassembled Handshake Fragments\" (<code>tls.handshake.fragment.count</code>)." },
+        { text: "Nowhere: Wireshark shows packets exactly as they are and never glues",
+          explain: "It glues by default (\"Allow subdissectors to reassemble TCP streams\"). Switch that off and the Client Hello row turns into \"SSL\" + \"Continuation Data\"." },
+        { text: "In the Ethernet layer, which records the original message size",
+          explain: "Ethernet only knows its own frame. The original message size is in the TLS record and handshake headers." },
+      ] },
+    { tag: "notfor",
+      prompt: "What can splitting <b>not</b> do, however clever the cut?",
+      options: [
+        { text: "Get past a censor that only searches each packet alone",
+          explain: "That's exactly what it does do: any cut through the name beats the naive brain." },
+        { text: "Hide the name from a censor that glues segments and record bodies like the server does", correct: true,
+          explain: "Right. Splitting attacks laziness, not knowledge: a full-reassembling censor sees what the server sees. Only hiding (ECH, a tunnel) or disguising (REALITY) helps then." },
+        { text: "Keep the server working: servers reject split hellos",
+          explain: "Most accept it (TCP always, records in ~92% of the scanned top sites), because both are legal." },
+        { text: "Change the SNI the server receives",
+          explain: "It never changes it: the server's reply is <code>SNI=www.youtube.com</code> every time. That's the point: only the censor's view changes." },
+      ] },
+    { tag: "notfor",
+      prompt: "What were TCP segment boundaries never meant for?",
+      options: [
+        { text: "Carrying data across links with a limited MTU",
+          explain: "That's precisely what segments are for: pieces that fit the path." },
+        { text: "Retransmitting lost data",
+          explain: "Retransmission works per segment and sequence range; that is a real job of segments." },
+        { text: "Marking message boundaries: one <code>send()</code> or one ClientHello is not guaranteed to be one packet", correct: true,
+          explain: "Right. RFC 9293 §3.7: TCP \"guarantees no correlation\" between segment and write boundaries. A middlebox that assumes \"one packet = one hello\" is relying on something TCP never promised." },
+        { text: "Letting the receiver put bytes in order",
+          explain: "Sequence numbers in each segment are exactly how the receiver orders the stream." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran says a split that worked for weeks stopped working today, while unblocked sites still load normally. What most likely changed?",
+      options: [
+        { text: "Their internet is broken",
+          explain: "Unblocked sites still load, so the network itself is fine. Only the trick stopped working." },
+        { text: "The censor most likely moved up the ladder (towards full reassembly): it now glues like the server, so it reads the real SNI however it's cut", correct: true,
+          explain: "Right, as a hypothesis to test (L43: one variable at a time, with a control). If confirmed, rearranging bytes can't help any more: hide the name or disguise the connection (L46's other columns). Iran reports say this varies by network and over time." },
+        { text: "The server stopped accepting record splits",
+          explain: "Possible but unlikely for a site that worked yesterday. Check it from an uncensored network (a control): if it works there, the server is fine." },
+        { text: "Post-quantum key shares made the ClientHello too big to split",
+          explain: "A bigger hello is <i>easier</i> to split, not harder. It does push censors to reassemble TCP, though." },
+      ] },
+    { tag: "scenario",
+      prompt: "You open your own capture with TCP reassembly switched off. The SNI filter <code>tls.handshake.extensions_server_name</code> matches <b>0</b> packets, but <code>frame contains \"example.com\"</code> matches frame 9. What does that teach you about censors?",
+      options: [
+        { text: "The capture is broken; one of the filters is wrong",
+          explain: "Both are right. They're two different kinds of reader looking at the same bytes." },
+        { text: "The SNI was in segment 2, so only the byte search could find it",
+          explain: "The opposite: the SNI is at stream offset 166, whole in segment 1 (frame 9). The byte search found it there." },
+        { text: "A byte search (like <code>iptables -m string</code>) still sees a name that sits whole in one packet, while a record parser without reassembly sees nothing, because the record header promises 1570 bytes and only 1455 arrived", correct: true,
+          explain: "Right. A natural post-quantum split doesn't hide the SNI from a string matcher (L43 saw L42's rule drop exactly that head segment), but it does force a parser-based censor to glue segments." },
+        { text: "Wireshark can't decode TLS 1.3",
+          explain: "With reassembly on, the same capture shows \"Client Hello (SNI=example.com)\" in frame 10. The difference is only the gluing." },
+      ] },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

@@ -1,0 +1,1488 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ICMP, ping, traceroute &amp; MTU</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .fig .scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .fig .scroll svg { min-width: 640px; } }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    /* traceroute output that fills in as the stepper advances */
+    .tr-out { font: 13px/1.55 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px;
+      padding: 8px 12px; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 7.5em; }
+    .tr-out .new { color: var(--warn); font-weight: 700; }
+    .tr-out .dim { color: var(--text-dim); }
+    /* ICMP type tables */
+    .icmp-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 10px 0; }
+    .icmp-table th, .icmp-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .icmp-table td:first-child, .icmp-table td.mono { font-family: var(--mono); white-space: nowrap; }
+    .icmp-table tr.err td:first-child { color: var(--censor); }
+    .icmp-table tr.info td:first-child { color: var(--l4); }
+    .icmp-table tr.old td { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .icmp-table thead { display: none; }
+      .icmp-table tr { display: block; border-bottom: 1px solid var(--line); padding: 4px 0; }
+      .icmp-table td, .icmp-table td:first-child, .icmp-table td.mono { display: block; border: 0; padding: 2px 6px; white-space: normal; overflow-wrap: anywhere; }
+      .icmp-table td[data-label]::before { content: attr(data-label) ": "; color: var(--text-dim); font-family: var(--sans); font-size: 12px; }
+    }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .mtu-bar { display: flex; width: 100%; height: 40px; border-radius: 6px; overflow: hidden; font: 12px var(--mono); margin: 6px 0 2px; }
+    .mtu-bar span { display: flex; align-items: center; justify-content: center; color: #0d1117; font-weight: 700; min-width: 0;
+      overflow: hidden; white-space: nowrap; }
+    .mtu-legend { font-size: 13px; color: var(--text-dim); margin-bottom: 10px; }
+    .num { font-family: var(--mono); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L16 · Ch 4 · ICMP, ping, traceroute &amp; MTU · ~95 min (35 reading + 60 hands-on)</span>
+  <h1>ICMP, ping, traceroute &amp; MTU</h1>
+  <p class="lede">IP has no way to complain. When a router can't deliver your packet, it sends back a small note in another protocol:
+    <b>ICMP</b>. Those notes are what <code>ping</code> and <code>traceroute</code> read, and they are also how your computer learns the
+    largest packet a path can carry (the <b>MTU</b>). We watch traceroute "abuse" the TTL to make every router introduce itself, then
+    build the L15 router chain again, shrink one link, and throw away the one ICMP note that matters: small packets still work but big
+    downloads freeze, a <b>PMTU black hole</b>, the classic "VPN connects but websites hang". Then we fix it with MSS clamping.
+    The question we keep asking: <b>who sent this ICMP note, and what happens if it never arrives?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> the ICMP messages (echo, destination unreachable and its codes, time exceeded, redirect, parameter problem) and their ICMPv6 equivalents</li>
+        <li><b>read</b> <code>ping</code>, <code>traceroute</code>, <code>tracepath</code> and <code>mtr</code> output: TTLs, <code>*</code>, <code>!N</code> <code>!H</code> <code>!X</code>, <code>pmtu</code></li>
+        <li><b>explain</b> MTU, fragmentation, the DF bit and Path MTU Discovery, and find a path's MTU with <code>ping -M do -s</code></li>
+        <li><b>reproduce and fix</b> a PMTU black hole with <code>nft</code>: MSS clamping, allowing the ICMP, or TCP MTU probing</li>
+        <li><b>use</b> traceroute to see where traffic dies, and explain how researchers locate a censor's box by TTL</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ping</code> (iputils 20250605), <code>traceroute</code> 2.1.6 (UDP, <code>-I</code>, <code>-T</code>, <code>--mtu</code>), <code>tcptraceroute</code>, <code>tracepath</code>, <code>mtr</code> 0.96</li>
+        <li><code>nft</code> 1.1.3 (block ICMP, MSS clamping), <code>ip link … mtu</code>, <code>ip route get</code>, <code>ss -ti</code>, <code>sysctl</code></li>
+        <li><code>tcpdump</code> / <code>tshark</code>, <code>curl</code>, <code>python3 -m http.server</code></li>
+        <li>the rootless bench from L15, <code>labs/bench/chain.sh</code> (3 routers, 2 LANs, no sudo)</li>
+        <li>optional: 🔷 Cisco Packet Tracer (the same chain in IOS)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L15-routing.html">L15 How a router decides</a>: the chain, TTL − 1 per hop, <code>ip route get</code></li>
+        <li><a href="01-packets-and-layers.html#tunnel-layers">L03 Packets &amp; layers</a>: headers, and "a VPN is encapsulation done twice"</li>
+        <li><a href="L04-wireshark-basics.html">L04 Wireshark basics</a>: reading a capture · <a href="L00-lab-bench.html">L00 Lab bench</a>: the holder pattern</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">the notes routers send back</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>ICMP</b> (Internet Control Message Protocol): a small protocol that travels <i>inside</i> IP (IP protocol number 1) and carries
+    error reports and tests. <b>ICMPv6</b>: the IPv6 version (next-header 58), which also does IPv6's neighbour discovery.
+    <b>Type / code</b>: the two numbers at the start of every ICMP message: the type says what kind of note it is, the code gives the detail.
+    <b>Echo request / echo reply</b>: "are you there?" / "yes": what <code>ping</code> sends and receives.
+    <b>TTL</b> (Time To Live, L15): the hop counter in each IP packet; each router subtracts 1 and drops the packet at 0.
+    <b>Time exceeded</b>: the note a router sends when it drops a packet because its TTL ran out.
+    <b>Destination unreachable</b>: "I can't deliver this", with a code for why (no route, no host, port closed, blocked, too big…).
+    <b>Probe</b>: a packet sent only to see what comes back.
+    <b>RTT</b> (round-trip time): how long from sending a probe to getting the answer.
+    <b>MTU</b> (Maximum Transmission Unit): the biggest IP packet a link can carry in one piece; 1500 bytes on Ethernet.
+    <b>Fragmentation</b>: cutting one IP packet into smaller pieces (fragments) that the receiver glues back together.
+    <b>DF bit</b> (Don't Fragment): a flag in the IPv4 header that says "never cut me up; drop me and tell my sender instead".
+    <b>Path MTU (PMTU)</b>: the smallest MTU of all the links on a path. <b>PMTUD</b> (Path MTU Discovery): how a sender learns it,
+    from "fragmentation needed" (IPv4) or "packet too big" (IPv6) notes.
+    <b>PMTU black hole</b>: a path where those notes get dropped, so big packets vanish without any error.
+    <b>MSS</b> (Maximum Segment Size): the largest TCP payload a side is willing to receive, announced in the SYN.
+    <b>MSS clamping</b>: a router rewriting the MSS inside passing SYNs to a smaller value.
+    <b>Rate limiting</b>: a router answering only a few ICMP notes per second, ignoring the rest.
+    <b>Middlebox</b>: any box on the path that does more than route: firewall, NAT, a censor's filter.
+  </div>
+
+  <h3 id="icmp-shape">1 · What an ICMP note looks like</h3>
+  <p>An ICMP error is a tiny IP packet <b>from the router</b> back <b>to the sender</b>. After the 4-byte type/code/checksum it
+    <b>quotes the start of the packet that failed</b> (its IP header plus at least 8 bytes), so the sender can tell which of its
+    packets (and which program's socket) the note is about. Below is a real one, captured on this machine in ④: h1 sent a ping
+    with TTL 2, and router r2 (10.0.12.2) threw it away and said so. Hover or tap the bytes.</p>
+  <div class="hex-legend"><span class="chip l2">Ethernet</span><span class="chip l3">IP (from r2)</span><span class="chip censor">ICMP</span><span class="chip l4">quoted original header</span><span class="chip secret">quoted data</span></div>
+  <div class="hex-wrap">
+    <div class="hex" id="te-hex"></div>
+    <div class="hex-info" id="te-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p class="muted" style="font-size:13.5px">126 bytes: Ethernet (14) · IP header from r2 (20) · ICMP type 11 code 0 (8) · the quoted
+    original packet: IP header with <b>TTL 1</b>, then the ping's ICMP header and data (84). The quoted payload is <code>L16L16…</code>
+    because we sent <code>ping -p 4c3136</code> (hex for "L16"). Linux quotes as much of the original as fits in 576 bytes, as RFC 1812 asks.</p>
+  <div class="censor-view">
+    ICMP is never encrypted. Anyone on the path reads the type, code and the quoted header: who you were trying to reach, which
+    protocol and which ports. A censor can also <b>forge</b> ICMP (for example a fake "unreachable") or simply drop all ICMP, which
+    breaks the tools in this lesson and, as we'll see, big downloads.
+  </div>
+
+  <h3 id="types">2 · The message types you'll meet</h3>
+  <p>Two families: <span style="color:var(--censor)">errors</span> (sent by a router or host about a packet it dropped) and
+    <span style="color:var(--l4)">queries</span> (asked and answered on purpose). Rule: an ICMP error is never sent about another ICMP
+    error, a broadcast, or a non-first fragment, so errors can't snowball.</p>
+  <table class="icmp-table">
+    <thead><tr><th>Type</th><th>Name</th><th>Codes / what it means</th><th>Who sends it · what reads it</th></tr></thead>
+    <tbody>
+      <tr class="info"><td>8 → 0</td><td data-label="Name">Echo request → echo reply</td><td data-label="Codes">code 0. "Are you there?" with any data; the reply copies the data back</td><td data-label="Who">any host · <code>ping</code>, <code>traceroute -I</code>, Windows <code>tracert</code></td></tr>
+      <tr class="err"><td>3</td><td data-label="Name">Destination unreachable</td><td data-label="Codes">0 net · 1 host · 2 protocol · 3 port · <b>4 fragmentation needed and DF set</b> (carries the next-hop MTU) · 5 source route failed · 6/7 net/host unknown · 9/10 net/host administratively prohibited · 11/12 net/host for this TOS · <b>13 communication administratively prohibited</b> (a filter) · 14 host precedence violation · 15 precedence cutoff</td><td data-label="Who">routers (0, 1, 4, 13…), the destination host (2, 3) · ping "Destination … Unreachable", traceroute <code>!N !H !P !F !X</code>, PMTUD</td></tr>
+      <tr class="err"><td>11</td><td data-label="Name">Time exceeded</td><td data-label="Codes">0 TTL exceeded in transit · 1 fragment reassembly time exceeded</td><td data-label="Who">the router where TTL hit 0 · <b>traceroute</b>, loop detection</td></tr>
+      <tr class="err"><td>5</td><td data-label="Name">Redirect</td><td data-label="Codes">0 for network · 1 for host · 2/3 for TOS+network/host. "Use that other router on your LAN, it's a better next hop"</td><td data-label="Who">a router, to a host on the same LAN · the host's routing cache (often ignored or disabled: easy to abuse)</td></tr>
+      <tr class="err"><td>12</td><td data-label="Name">Parameter problem</td><td data-label="Codes">0 pointer to the bad byte · 1 missing required option · 2 bad length</td><td data-label="Who">whoever found a broken header</td></tr>
+      <tr class="old"><td>4</td><td data-label="Name">Source quench</td><td data-label="Codes">"slow down". Deprecated in 2012 (RFC 6633); congestion control replaced it</td><td data-label="Who">nobody, today</td></tr>
+      <tr class="old"><td>13/14, 15/16, 17/18</td><td data-label="Name">Timestamp, information, address mask</td><td data-label="Codes">old queries; info and mask deprecated (RFC 6918), timestamp still answered by some hosts</td><td data-label="Who">rarely used; scanners</td></tr>
+    </tbody>
+  </table>
+  <p><b>ICMPv6 differences</b> (RFC 4443). Same ideas, new numbers, and far more important:</p>
+  <table class="icmp-table">
+    <thead><tr><th>Type</th><th>Name</th><th>Notes</th><th>IPv4 cousin</th></tr></thead>
+    <tbody>
+      <tr class="err"><td>1</td><td data-label="Name">Destination unreachable</td><td data-label="Notes">0 no route · 1 administratively prohibited · 3 address unreachable · 4 port unreachable · 5/6 policy failures</td><td data-label="IPv4">type 3 (minus "frag needed")</td></tr>
+      <tr class="err"><td>2</td><td data-label="Name"><b>Packet too big</b></td><td data-label="Notes">its own type, with the MTU. IPv6 routers <b>never</b> fragment, so this note is the only way a sender learns the path MTU</td><td data-label="IPv4">type 3 code 4</td></tr>
+      <tr class="err"><td>3</td><td data-label="Name">Time exceeded</td><td data-label="Notes">0 hop limit exceeded (IPv6 calls TTL the "hop limit") · 1 reassembly</td><td data-label="IPv4">type 11</td></tr>
+      <tr class="err"><td>4</td><td data-label="Name">Parameter problem</td><td data-label="Notes">bad header field, unknown next header, unknown option</td><td data-label="IPv4">type 12</td></tr>
+      <tr class="info"><td>128 / 129</td><td data-label="Name">Echo request / reply</td><td data-label="Notes"><code>ping -6</code></td><td data-label="IPv4">8 / 0</td></tr>
+      <tr class="info"><td>133–137</td><td data-label="Name">Neighbour discovery (RFC 4861)</td><td data-label="Notes">router solicit/advert, neighbour solicit/advert, redirect: <b>replaces ARP</b> and gives SLAAC (L13)</td><td data-label="IPv4">ARP (not ICMP at all)</td></tr>
+      <tr class="info"><td>130–132, 143</td><td data-label="Name">Multicast listener discovery</td><td data-label="Notes">who wants which multicast group</td><td data-label="IPv4">IGMP</td></tr>
+    </tbody>
+  </table>
+  <p>Error types are 0–127, informational 128–255. The big lesson: in IPv4 you can (badly) live without ICMP; in IPv6, blocking ICMPv6 breaks
+    neighbour discovery and Packet Too Big, so the network simply stops working. RFC 4890 lists what a firewall must let through.</p>
+
+  <h3 id="trace-anim">3 · Watch it: traceroute makes every router introduce itself</h3>
+  <p>No router ever says "I'm hop 3". Traceroute <b>tricks</b> them: it sends a probe with TTL 1 (the first router drops it and sends
+    back "time exceeded" from its own address), then TTL 2, TTL 3… until the destination itself answers. Each "time exceeded" note
+    reveals one router. Our real bench from ④ (four namespaces in a chain): press <b>Next ▶</b> and watch each probe die one hop
+    further. The metrics strip shows the probe's TTL, who answered and the round trip; the real output (④ step 3) fills in below
+    the scene, line by line. The last step is a case: one router that stays silent.</p>
+  <div id="trace-scene"></div>
+  <div id="trace-out" class="tr-out" aria-live="polite"></div>
+
+  <h3 id="reading">4 · Reading traceroute: modes, stars and <code>!</code> marks</h3>
+  <div class="side">
+    <div class="card">
+      <h4 style="margin-top:0">Three kinds of probe</h4>
+      <ul>
+        <li><b>UDP</b> (Linux/macOS default): to "unlikely" ports 33434, 33435… The destination answers <b>port unreachable</b> (type 3 code 3): that's how traceroute knows it arrived. <code>-U</code> uses one fixed port (53).</li>
+        <li><b>ICMP echo</b> (<code>-I</code>; Windows <code>tracert</code> always): the destination answers with an echo reply.</li>
+        <li><b>TCP SYN</b> (<code>-T</code>, <code>tcptraceroute</code>): to a real port, default 80. The destination answers SYN-ACK or RST. Gets through firewalls that only allow web traffic.</li>
+      </ul>
+      <p style="margin-bottom:0">In all three, the routers <b>in the middle</b> answer the same way: ICMP time exceeded. The probe type only changes
+        what firewalls let through and how the end answers.</p>
+    </div>
+    <div class="card">
+      <h4 style="margin-top:0">What the marks mean (all reproduced in ④)</h4>
+      <ul>
+        <li><code>*</code>: no answer within the wait (5 s). The probe or the note was lost, filtered, or <b>rate limited</b>. Not proof of anything.</li>
+        <li><code>!N</code>: network unreachable (code 0): that router has no route.</li>
+        <li><code>!H</code>: host unreachable (code 1): last router can't reach the host (or a firewall said so).</li>
+        <li><code>!X</code>: communication administratively prohibited (code 13): a filter said no, politely.</li>
+        <li><code>!P</code> protocol, <code>!F</code> frag needed, <code>!S</code> source route failed, <code>!&lt;n&gt;</code> any other code.</li>
+        <li><code>* * *</code> to the end: traffic dies after the last router that answered.</li>
+      </ul>
+    </div>
+  </div>
+  <figure class="fig">
+    <div class="scroll"><svg viewBox="0 0 900 200" role="img" aria-label="Three traceroute patterns. A: hop 2 shows stars but hops 3 and 4 answer: hop 2 just doesn't send time exceeded. B: hops 1 to 3 answer, then stars to the end: traffic dies after hop 3. C: the destination appears one hop early with a TCP RST: something between hop 2 and hop 3 answers for the destination, an injector.">
+      <g font-family="monospace" font-size="12.5" fill="#e6edf3">
+        <text x="20" y="26" font-family="sans-serif" font-weight="700" fill="#d29922">A · a silent router</text>
+        <text x="20" y="48"> 1  10.1.0.1</text><text x="20" y="66" fill="#f85149"> 2  * * *</text><text x="20" y="84"> 3  10.0.23.3</text><text x="20" y="102"> 4  10.2.0.10</text>
+        <text x="20" y="132" font-family="sans-serif" font-size="12" fill="#9aa7b4">hop 2 forwards fine but won't</text>
+        <text x="20" y="148" font-family="sans-serif" font-size="12" fill="#9aa7b4">send "time exceeded" (filter or</text>
+        <text x="20" y="164" font-family="sans-serif" font-size="12" fill="#9aa7b4">rate limit). Later hops answer.</text>
+        <text x="320" y="26" font-family="sans-serif" font-weight="700" fill="#d29922">B · where traffic dies</text>
+        <text x="320" y="48"> 1  10.1.0.1</text><text x="320" y="66"> 2  10.0.12.2</text><text x="320" y="84" fill="#3fb950"> 3  10.0.23.3  ← last answer</text><text x="320" y="102" fill="#f85149"> 4  * * *</text><text x="320" y="120" fill="#f85149"> 5  * * * …</text>
+        <text x="320" y="148" font-family="sans-serif" font-size="12" fill="#9aa7b4">dropped at or just after hop 3,</text>
+        <text x="320" y="164" font-family="sans-serif" font-size="12" fill="#9aa7b4">silently (no unreachable sent).</text>
+        <text x="620" y="26" font-family="sans-serif" font-weight="700" fill="#d29922">C · an injector (TCP mode)</text>
+        <text x="620" y="48"> 1  10.1.0.1</text><text x="620" y="66"> 2  10.0.12.2</text><text x="620" y="84" fill="#f85149"> 3  10.2.0.10 ← too early!</text>
+        <text x="620" y="114" font-family="sans-serif" font-size="12" fill="#9aa7b4">port 443 trace: h2 is hop 4.</text>
+        <text x="620" y="130" font-family="sans-serif" font-size="12" fill="#9aa7b4">port 80 trace: "h2" answers at hop 3:</text>
+        <text x="620" y="146" font-family="sans-serif" font-size="12" fill="#9aa7b4">a box after hop 2 forges its RST.</text>
+        <text x="620" y="164" font-family="sans-serif" font-size="12" fill="#9aa7b4">This is how censors get located.</text>
+      </g>
+    </svg></div>
+    <figcaption>All three are real outputs from our own bench in ④ (step 5 and step 9).</figcaption>
+  </figure>
+  <p><b>Two traps.</b> (1) Each line is the address the router used to <i>answer</i>, and only shows the path <b>towards</b> the target; the
+    way back may differ (L15 asymmetric routing). (2) RTT on a line includes the router's own slowness at making ICMP (a low-priority job), so a
+    "slow hop" followed by fast hops is not a slow link. <b>mtr</b> (Linux) and <b>pathping</b> (Windows) run traceroute continuously and add
+    loss % per hop: loss that starts at one hop <i>and continues to the end</i> is real; loss at one hop only is that router ignoring probes.</p>
+
+  <h3 id="mtu">5 · MTU, fragmentation and the DF bit</h3>
+  <p>Every link has an MTU. Ethernet's is 1500 bytes of IP packet. A full-size TCP packet on it looks like this:</p>
+  <div class="mtu-bar" role="img" aria-label="1500 bytes: 20 IP header, 20 TCP header, 1460 data">
+    <span style="flex:20;background:var(--l3)">IP</span><span style="flex:20;background:var(--l4)">TCP</span><span style="flex:1460;background:var(--l7)">data (MSS) 1460</span>
+  </div>
+  <p class="mtu-legend">20 + 20 + 1460 = 1500. Linux also adds 12 bytes of TCP timestamps, so its real segments carry 1448 data bytes
+    (you'll see <code>Len=1448</code> and <code>mss:1448</code> in ④). A ping: 20 IP + 8 ICMP + 1472 data = 1500, which is why the magic number is
+    <code>ping -s 1472</code>.</p>
+  <p>Now the packet reaches a link with MTU 1400 (a tunnel, a PPPoE DSL line, a mobile network). The router has two choices, set by the
+    <b>DF bit</b> in the packet:</p>
+  <figure class="fig">
+    <div class="scroll"><svg viewBox="0 0 900 260" role="img" aria-label="Top: a 1500-byte packet without DF reaches a 1400 link; the router cuts it into a 1396-byte fragment (offset 0, more-fragments flag) and a 124-byte fragment (offset 1376). Bottom: a 1500-byte packet with DF set; the router drops it and sends ICMP type 3 code 4, fragmentation needed, mtu 1400, back to the sender.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <text x="20" y="28" font-weight="700" fill="#d29922">DF = 0 → the router fragments</text>
+        <rect x="20" y="44" width="240" height="34" rx="5" fill="#2d2a1f" stroke="#d29922"/><text x="140" y="66" text-anchor="middle" font-family="monospace">1500 bytes, DF 0</text>
+        <text x="300" y="66" font-size="22">→</text>
+        <rect x="340" y="40" width="120" height="42" rx="21" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/><text x="400" y="66" text-anchor="middle" font-weight="700">r2</text>
+        <text x="476" y="38" fill="#f85149" font-size="12">link MTU 1400</text>
+        <line x1="460" y1="61" x2="530" y2="61" stroke="#f85149" stroke-width="3"/>
+        <rect x="540" y="30" width="224" height="28" rx="5" fill="#1c2128" stroke="#58a6ff"/><text x="652" y="49" text-anchor="middle" font-family="monospace" font-size="12">1396 · offset 0 · MF=1</text>
+        <rect x="540" y="64" width="90" height="28" rx="5" fill="#1c2128" stroke="#58a6ff"/><text x="585" y="83" text-anchor="middle" font-family="monospace" font-size="12">124 · off 1376</text>
+        <text x="640" y="84" fill="#9aa7b4" font-size="12">h2 glues them back together</text>
+        <text x="20" y="104" fill="#9aa7b4" font-size="12">Costs: extra work, lose one fragment = lose the whole packet; firewalls can't see ports in later fragments.</text>
+        <text x="20" y="150" font-weight="700" fill="#d29922">DF = 1 → the router drops it and says why</text>
+        <rect x="20" y="166" width="240" height="34" rx="5" fill="#2d2a1f" stroke="#d29922"/><text x="140" y="188" text-anchor="middle" font-family="monospace">1500 bytes, DF 1</text>
+        <text x="300" y="188" font-size="22">→</text>
+        <rect x="340" y="162" width="120" height="42" rx="21" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/><text x="400" y="188" text-anchor="middle" font-weight="700">r2 ✗</text>
+        <line x1="460" y1="183" x2="530" y2="183" stroke="#f85149" stroke-width="3"/>
+        <path d="M340 214 Q190 250 60 210" fill="none" stroke="#f85149" stroke-width="2" marker-end="url(#arrowRed)"/>
+        <defs><marker id="arrowRed" markerWidth="10" markerHeight="10" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#f85149"/></marker></defs>
+        <text x="200" y="250" text-anchor="middle" fill="#f85149" font-family="monospace" font-size="12">ICMP 3/4 "Frag needed and DF set (mtu = 1400)"</text>
+        <text x="550" y="192" fill="#9aa7b4" font-size="12">the sender re-sends smaller and</text>
+        <text x="550" y="208" fill="#9aa7b4" font-size="12">remembers "mtu 1400" for 10 min</text>
+      </g>
+    </svg></div>
+    <figcaption>Both sides are real: the fragment sizes (1396 + 124) and the ICMP text are from ④ step 3. Fragment offsets count in
+      8-byte units, so a fragment's data must be a multiple of 8: 1376, not 1380.</figcaption>
+  </figure>
+  <p>Modern TCP sets DF on <b>every</b> packet and lets the network tell it the right size: that is <b>Path MTU Discovery</b>. IPv6 goes
+    further: routers can't fragment at all; only the sender can, with a Fragment extension header.</p>
+
+  <h3 id="blackhole-anim">6 · Watch it: Path MTU Discovery, then the black hole</h3>
+  <p>h1 is a web server, h2 downloads a 2 MB file over the same chain. The r2 → r3 link has MTU 1400. The scene plays the working
+    case first, then two <b>cases</b> that change one thing each: an ICMP filter that "drops all ICMP for security" (the black hole),
+    then MSS clamping on r2 (the fix). Every number in the strip is from our bench run (④ steps 4, 6 and 7).</p>
+  <div id="bh-scene"></div>
+  <div class="callout warn">
+    <strong>👁 What the user sees</strong>
+    The TCP handshake, the HTTP request and the first small reply are all under 1400 bytes, so they work. The page "starts loading", then
+    hangs forever. Ping works. DNS works. Small sites work. Nothing prints an error. That's why black holes waste so many hours.
+  </div>
+
+  <h3 id="clamp">7 · MSS clamping, and why VPNs hit this every day</h3>
+  <p>A tunnel wraps your whole packet inside another one (<a href="01-packets-and-layers.html#tunnel-layers">L03: a VPN is encapsulation
+    done twice</a>). The outer headers eat space, so the tunnel's MTU is smaller than the cable's. Real defaults on this machine (④ step 10):</p>
+  <table class="icmp-table">
+    <thead><tr><th>Interface</th><th>MTU</th><th>Why that number</th></tr></thead>
+    <tbody>
+      <tr><td>Ethernet</td><td data-label="MTU" class="mono">1500</td><td data-label="Why">the cable's limit</td></tr>
+      <tr><td>PPPoE (DSL)</td><td data-label="MTU" class="mono">1492</td><td data-label="Why">8-byte PPPoE + PPP header (RFC 2516); the classic home case where MSS clamping started</td></tr>
+      <tr><td>ipip</td><td data-label="MTU" class="mono">1480</td><td data-label="Why">+ 20-byte outer IPv4 header</td></tr>
+      <tr><td>gre</td><td data-label="MTU" class="mono">1476</td><td data-label="Why">+ 20 IPv4 + 4 GRE</td></tr>
+      <tr><td>vxlan / geneve</td><td data-label="MTU" class="mono">1450</td><td data-label="Why">+ 20 IPv4 + 8 UDP + 8 VXLAN + 14 inner Ethernet</td></tr>
+      <tr><td>wireguard</td><td data-label="MTU" class="mono">1420</td><td data-label="Why">+ 40 IPv6 (worst case) + 8 UDP + 32 WireGuard header and tag</td></tr>
+      <tr><td>VPN over a 1492 PPPoE line, or over a mobile network</td><td data-label="MTU" class="mono">less</td><td data-label="Why">overheads add up; some mobile paths are reported to carry less than 1500</td></tr>
+    </tbody>
+  </table>
+  <p><b>MSS clamping</b> sidesteps PMTUD for TCP: the router at the narrow spot edits the MSS number inside every passing SYN
+    (<code>1460 → 1360</code>), so both ends agree from the very first packet to send segments that fit. No ICMP needed. It's on by default in
+    most home routers (PPPoE) and is a standard line in VPN server configs (<code>wg-quick</code> PostUp, OpenVPN <code>mssfix</code>, nft
+    <code>tcp option maxseg size set rt mtu</code>). It only helps TCP: UDP-based things (QUIC, DNS over UDP, a WireGuard tunnel inside
+    another tunnel) still need PMTUD or a smaller MTU.</p>
+
+  <h3 id="beyond">8 · Beyond the book: filtered ICMP, and finding a censor with TTL</h3>
+  <div class="side">
+    <div class="card">
+      <h4 style="margin-top:0">Why networks filter ICMP, and what breaks</h4>
+      <p>Admins block ICMP because ping sweeps map networks, old bugs (1990s "ping of death", Smurf floods) used it, and redirects can
+        hijack routes. Blocking echo is mostly harmless. Blocking <b>everything</b> breaks:</p>
+      <ul>
+        <li>PMTUD → black holes (type 3 code 4, ICMPv6 type 2)</li>
+        <li>IPv6 itself (neighbour discovery, router adverts)</li>
+        <li>traceroute (time exceeded) and fast failure (without unreachable, apps wait for a timeout)</li>
+      </ul>
+      <p style="margin-bottom:0">Routers also <b>rate-limit</b> ICMP: Linux sends at most about one error per second per destination after a
+        small burst (<code>icmp_ratelimit = 1000</code> ms). That alone makes <code>* * *</code> appear on a perfectly healthy path (④ step 2).</p>
+    </div>
+    <div class="card">
+      <h4 style="margin-top:0">Locating a censor's box by TTL (concept)</h4>
+      <p>A censor's filter that injects a fake RST or block page must answer <b>before</b> your packet reaches the server. Researchers send
+        the "forbidden" request (say, a TLS ClientHello with a blocked name) with TTL 1, 2, 3… Probes that die before the filter get only
+        "time exceeded"; the first TTL that <b>triggers the block</b> tells which hop it sits after. Xu, Mao and Halderman did this in China
+        (PAM 2011); CenTrace (Raman et al., CoNEXT 2022) automated it and found filters often sit in upstream ISPs, sometimes in another country.</p>
+      <p style="margin-bottom:0">A second clue is the <b>TTL of the injected packet</b>: our lab's fake RST arrived with TTL 63, the real one with 61. Real
+        censors know this and fake the TTL, so the increasing-TTL method is the reliable one. In ④ step 9 we do it against <b>our own</b>
+        injector in the bench. Don't run such probes against real networks from Iran: they're noisy and can be logged.</p>
+    </div>
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: the returned-mail desk</h3>
+  <div class="memory-hook">
+    <strong>Punched out · no such street · too fat for the tunnel · shredded note</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 210" role="img" aria-label="A post office returned-mail desk. Notes going back to the sender: 'ticket fully punched' (time exceeded), 'no such street' (unreachable), 'too fat for the tunnel, max 1400' (fragmentation needed). A guard shreds the 'too fat' note, so the sender keeps sending fat envelopes that vanish.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="10" y="10" width="210" height="30" rx="5" fill="#1c2128" stroke="#d29922"/><text x="20" y="30">🎫 "ticket punched out at desk 3"</text>
+          <rect x="10" y="48" width="210" height="30" rx="5" fill="#1c2128" stroke="#f85149"/><text x="20" y="68">🚫 "no such street / closed door"</text>
+          <rect x="10" y="86" width="210" height="30" rx="5" fill="#1c2128" stroke="#58a6ff"/><text x="20" y="106">📏 "too fat for the tunnel: max 1400"</text>
+          <rect x="10" y="124" width="210" height="30" rx="5" fill="#1c2128" stroke="#3fb950"/><text x="20" y="144">🔁 "use the other post office"</text>
+          <rect x="260" y="70" width="170" height="70" rx="8" fill="#2d2a1f" stroke="#f85149"/>
+          <text x="345" y="96" text-anchor="middle" font-weight="700">💂 guard: "no notes!"</text>
+          <text x="345" y="116" text-anchor="middle" fill="#f85149">🗑 shreds the 📏 note</text>
+          <text x="345" y="132" text-anchor="middle" fill="#9aa7b4" font-size="11">sender keeps mailing fat envelopes</text>
+          <line x1="220" y1="101" x2="258" y2="101" stroke="#f85149" stroke-width="2" stroke-dasharray="4 3"/>
+          <text x="10" y="186" fill="#d29922" font-size="12" font-weight="700">Read the note · who wrote it · what if it never comes?</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Punched out</b>: every desk punches the ticket (TTL − 1); the desk that punches the last hole sends "time exceeded". Traceroute buys tickets with 1, 2, 3 holes to meet every desk.</li>
+        <li><b>No such street</b>: destination unreachable, with the reason (no route, no host, closed door, "not allowed").</li>
+        <li><b>Too fat for the tunnel</b>: "fragmentation needed, max 1400". The sender re-mails thinner envelopes.</li>
+        <li><b>Shredded note</b>: a guard who destroys all notes "for security" = the black hole. The cure: tell senders the size up front (MSS clamping).</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">IP needed a way to complain</span></h2>
+  <ul class="timeline">
+    <li class="l3">1981 ICMP (RFC 792), fragmentation + DF (RFC 791)</li>
+    <li class="l7">Dec 1983 ping (Mike Muuss)</li>
+    <li class="l3">1987 "Fragmentation considered harmful"</li>
+    <li class="l7">Dec 1988 traceroute (Van Jacobson)</li>
+    <li class="l3">1990 Path MTU Discovery (RFC 1191)</li>
+    <li class="l3">1995 router ICMP rules (RFC 1812)</li>
+    <li class="l4">1999 PPPoE 1492 → MSS clamping</li>
+    <li class="censor">2000 black holes documented (RFC 2923)</li>
+    <li class="l3">2006 ICMPv6 (RFC 4443)</li>
+    <li class="l4">2007 PLPMTUD (RFC 4821) · ICMPv6 filtering (RFC 4890)</li>
+    <li class="l3">2017 IPv6 PMTUD (RFC 8201)</li>
+    <li class="censor">2011 · 2022 locating censors by TTL</li>
+  </ul>
+
+  <div class="card origin l3" id="why-icmp">
+    <h3>📨 ICMP <span class="year">September 1981 → 2006</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IP is "best effort": a router that can't deliver a packet just drops it. Without feedback, the sender can't tell
+        "no route" from "slow" from "host gone", and nobody can debug the network.</dd>
+      <dt>🔧 Fix</dt><dd>Jon Postel's RFC 792 (September 1981) adds a control protocol that every IP implementation must include. Its own
+        words: messages "to provide feedback about problems in the communication environment, not to make IP reliable". RFC 1122 (1989) and
+        RFC 1812 (June 1995) set the host and router rules (quote as much as fits in 576 bytes, rate-limit, never answer an error with an
+        error). ICMPv6 is RFC 4443 (March 2006).</dd>
+      <dt>🌍 Used today</dt><dd>ping, traceroute and mtr; PMTUD on every TCP connection; IPv6 neighbour discovery; monitoring systems
+        (Nagios/Zabbix "host alive" checks); load balancers' health checks.</dd>
+      <dt>🚫 NOT for</dt><dd>Reliability (it's a hint; it can be lost or rate-limited) or trust: ICMP has no authentication, so it can be
+        forged (fake redirects, fake unreachables used to tear down connections, RFC 5927). Not a proof of life either: many hosts and
+        firewalls drop echo requests.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc792">RFC 792</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122</a> §3.2.2 · <a href="https://www.rfc-editor.org/rfc/rfc1812">RFC 1812</a> §4.3 ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4443">RFC 4443</a> · <a href="https://www.rfc-editor.org/rfc/rfc5927">RFC 5927</a> (ICMP attacks on TCP) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6633">RFC 6633</a> (source quench deprecated)</p>
+  </div>
+
+  <div class="card origin l7" id="why-ping">
+    <h3>🏓 ping <span class="year">December 1983</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>At the US Army's Ballistic Research Lab the network was misbehaving and there was no simple way to ask "can I reach
+        that host, and how long does it take?"</dd>
+      <dt>🔧 Fix</dt><dd>Mike Muuss wrote ping in one evening in December 1983, using ICMP echo (named after the sound of sonar; "Packet InterNet
+        Groper" was invented later). On Linux today it's iputils' <code>ping</code>; it works without root through "ping sockets"
+        (<code>net.ipv4.ping_group_range</code>, which on this Fedora is <code>0 2147483647</code> = everyone).</dd>
+      <dt>🌍 Used today</dt><dd>First step of every network check; latency and jitter measurement; <code>ping -M do -s</code> to measure path MTU;
+        watching packet loss over time.</dd>
+      <dt>🚫 NOT for</dt><dd>Telling whether a <i>service</i> is up (ping answers come from the kernel; a dead web server still pings), or whether a
+        host is down (echo is often filtered). ICMP also often gets different treatment from TCP: throttling that hits your VPN may not touch ping.</dd>
+    </dl>
+    <p class="source">Sources: Mike Muuss, <a href="https://wpollock.com/Networking/ping.html">"The Story of the PING Program"</a> (copy of his
+      original page) · <code>man ping</code> (iputils) · <code>man 7 icmp</code></p>
+  </div>
+
+  <div class="card origin l7" id="why-traceroute">
+    <h3>🗺 traceroute <span class="year">December 1988</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>When a remote host was unreachable or slow, nobody could see <i>which</i> of the many routers on the path was at fault.
+        An IP "record route" option existed but holds only 9 addresses and many routers ignored it.</dd>
+      <dt>🔧 Fix</dt><dd>Van Jacobson at Lawrence Berkeley Lab (from a suggestion by Steve Deering) noticed that RFC 792/1812 routers must send
+        "time exceeded" when TTL hits zero, and sent UDP probes with TTL 1, 2, 3… The source is dated 20 December 1988. (Some histories say 1987;
+        the code header says 1988.) Linux's modern <code>traceroute</code> 2.x adds ICMP, TCP and MTU modes; Windows has <code>tracert</code>
+        (ICMP) and <code>pathping</code>; <code>mtr</code> ("Matt's traceroute", Matt Kimball) combines ping and traceroute.</dd>
+      <dt>🌍 Used today</dt><dd>ISP troubleshooting, finding where traffic dies, checking which route a VPN takes, censorship measurement
+        (OONI, Censored Planet's CenTrace).</dd>
+      <dt>🚫 NOT for</dt><dd>Seeing the return path, or exact per-hop latency. It needs routers to cooperate (send ICMP); MPLS tunnels and
+        routers that don't decrement TTL hide hops. Each line is a different probe, so with load balancing, consecutive hops may be on different paths.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://stuff.mit.edu/afs/net.mit.edu/tools/src/traceroute/traceroute.c">LBL traceroute.c</a> (header
+      comment, Dec 1988) · <a href="https://wiki.geant.org/x/EoI7Bw">GÉANT wiki: traceroute</a> · <code>man traceroute</code> (2.1.6) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1393">RFC 1393</a> (an IP-option traceroute that never caught on, now obsolete per RFC 6814)</p>
+  </div>
+
+  <div class="card origin l3" id="why-frag">
+    <h3>✂ MTU, fragmentation and DF <span class="year">1981 → 1987</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IP runs over every kind of link, each with its own maximum frame size (Ethernet 1500, old X.25 links 576, some much
+        less). A packet that fits the first link may not fit the next.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 791 (September 1981) lets any router cut a packet into fragments (Identification, More-Fragments flag, offset in
+        8-byte units), and adds the DF flag to forbid it. Every host must accept 576-byte packets; the IPv4 minimum link MTU is 68. In 1987
+        Kent and Mogul's "Fragmentation Considered Harmful" showed the cost: lose one fragment and the whole packet is lost, routers waste
+        effort, and reassembly can be abused. IPv6 (RFC 8200) removed router fragmentation and set the minimum MTU to 1280.</dd>
+      <dt>🌍 Used today</dt><dd>Big UDP packets (DNS with DNSSEC, some games and VPNs) still fragment at the sender. Jumbo frames (MTU 9000) in
+        data centers. MTU settings on every tunnel interface.</dd>
+      <dt>🚫 NOT for</dt><dd>Security: fragments hide ports from simple filters, and overlapping fragments were a classic IDS-evasion trick (later
+        lessons on splitting packets, <a href="07-crafting-packets.html">L47</a>). Censors' DPI must reassemble to see inside, and some don't.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> §2.3, §3.1 ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8200">RFC 8200</a> §5 · C. Kent, J. Mogul,
+      <a href="https://www.hpl.hp.com/techreports/Compaq-DEC/WRL-87-3.pdf">"Fragmentation Considered Harmful"</a> (DEC WRL 87/3, 1987)</p>
+  </div>
+
+  <div class="card origin l3" id="why-pmtud">
+    <h3>📏 Path MTU Discovery <span class="year">November 1990 → 2017</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Fragmentation is costly, but sending only small (576-byte) packets everywhere wastes bandwidth. Senders needed to learn
+        the real path MTU.</dd>
+      <dt>🔧 Fix</dt><dd>Mogul and Deering, RFC 1191 (November 1990): set DF on everything; a router that can't forward sends "fragmentation needed"
+        and RFC 1191 makes it include the next-hop MTU. The sender caches it (Linux: 600 s, <code>net.ipv4.route.mtu_expires</code>) and periodically
+        tries bigger again. IPv6: RFC 1981 (1996) → RFC 8201 (July 2017) with "packet too big".</dd>
+      <dt>🌍 Used today</dt><dd>Every Linux, Windows and macOS TCP connection (you'll see <code>DF</code> on every TCP packet in Wireshark), tracepath.</dd>
+      <dt>🚫 NOT for</dt><dd>Hostile networks: it depends on an ICMP note getting back. RFC 2923 (September 2000) documented the resulting <b>black
+        holes</b>. The fixes came later: TCP-only <b>PLPMTUD</b> (RFC 4821, March 2007; Linux <code>tcp_mtu_probing</code>) which probes without
+        ICMP, and DPLPMTUD (RFC 8899, 2020) for QUIC and other datagram protocols. Forged "frag needed" notes with tiny MTUs were an attack too.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1191">RFC 1191</a> · <a href="https://www.rfc-editor.org/rfc/rfc8201">RFC 8201</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2923">RFC 2923</a> · <a href="https://www.rfc-editor.org/rfc/rfc4821">RFC 4821</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8899">RFC 8899</a> · <a href="https://docs.kernel.org/networking/ip-sysctl.html">kernel ip-sysctl</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-mss">
+    <h3>🗜 MSS clamping <span class="year">~1999 (PPPoE)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>When DSL moved to PPPoE (RFC 2516, February 1999), home links got MTU 1492. Many websites sat behind firewalls dropping
+        ICMP, so PMTUD failed and pages hung: the black hole, at mass scale.</dd>
+      <dt>🔧 Fix</dt><dd>The home router rewrites the MSS option in every TCP SYN it forwards, so the server sends small enough segments from the
+        start. It's a hack (a router editing TCP headers), but it works without any ICMP. Linux: iptables <code>TCPMSS --clamp-mss-to-pmtu</code>,
+        nftables <code>tcp option maxseg size set rt mtu</code>; Cisco <code>ip tcp adjust-mss</code>. RFC 4459 (April 2006) discusses it for tunnels.</dd>
+      <dt>🌍 Used today</dt><dd>Nearly every home router; VPN servers and clients (WireGuard setups, OpenVPN <code>mssfix</code>, IPsec gateways);
+        Kubernetes overlay networks.</dd>
+      <dt>🚫 NOT for</dt><dd>Non-TCP traffic (QUIC/HTTP3, UDP games, DNS) and encrypted tunnels where the router can't see the inner SYN. It only
+        helps connections that pass through the clamping box.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2516">RFC 2516</a> · <a href="https://www.rfc-editor.org/rfc/rfc4459">RFC 4459</a> ·
+      <a href="https://wiki.nftables.org/wiki-nftables/index.php/Mangling_packet_headers">nftables wiki: mangling packet headers</a> ·
+      Linux <a href="https://github.com/torvalds/linux/blob/master/net/netfilter/nft_rt.c">nft_rt.c</a> (<code>get_tcpmss</code>)</p>
+  </div>
+
+  <div class="card origin censor" id="why-locate">
+    <h3>🔎 TTL and ICMP in censorship research <span class="year">2011 · 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>When a site is blocked, where is the blocking box: in your ISP, at the national border, abroad? Users only see "connection reset".</dd>
+      <dt>🔧 Fix</dt><dd>Send the triggering request with increasing TTL (the traceroute trick, but with forbidden content). Xu, Mao and Halderman,
+        "Internet Censorship in China: Where Does the Filtering Occur?" (PAM 2011) found most filtering at border networks, with some inside
+        provinces. Raman, Wang, Dalek, Mayer and Ensafi built CenTrace (CoNEXT 2022) and studied filters in Azerbaijan, Belarus, Kazakhstan and Russia.</dd>
+      <dt>🌍 Used today</dt><dd>Censored Planet, OONI and academic measurement; network operators finding a misbehaving firewall.</dd>
+      <dt>🚫 NOT for</dt><dd>Casual use from inside a censored country: TTL-limited forbidden requests look unusual and may be logged. Censors also fake
+        the TTL of injected packets and can rate-limit or hide ICMP, so results need care. In this course we do it only in our own namespaces.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://web.eecs.umich.edu/~zmao/Papers/china-censorship-pam11.pdf">Xu, Mao, Halderman, PAM 2011</a> ·
+      <a href="https://censorbib.nymity.ch/pdf/Raman2022a.pdf">Raman et al., CoNEXT 2022 (CenTrace)</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">eleven questions, every answer explained</span></h2>
+  <p>Click an answer: every option then shows why it's right or wrong. Nothing is scored or saved.</p>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">measure the path, shrink a link, make a black hole, fix it</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs in rootless namespaces with no internet, except the privilege check in tool tour 1, which only talks to
+    <code>127.0.0.1</code>. Don't point traceroute or mtr at many hosts, and from inside Iran keep real-network traces to one target, now and
+    then. Nothing here needs <code>sudo</code>. All output was captured on this machine (Fedora 43, kernel 7.3.3, iputils 20250605,
+    traceroute 2.1.6, mtr 0.96, nftables 1.1.3) on 2026-11-16. Long outputs are trimmed where marked.
+  </div>
+
+  <h3 id="tool-priv">🛠 Tool tour 1 · Which tools need root?</h3>
+  <div class="term">
+    <pre class="cmd">sysctl net.ipv4.ping_group_range</pre>
+    <pre class="out">net.ipv4.ping_group_range = 0	2147483647</pre>
+    <pre class="cmd">getcap /usr/sbin/mtr-packet</pre>
+    <pre class="out">/usr/sbin/mtr-packet cap_net_raw=ep</pre>
+    <pre class="cmd">traceroute -I -n -m 2 127.0.0.1</pre>
+    <pre class="out">traceroute to 127.0.0.1 (127.0.0.1), 2 hops max, 60 byte packets
+ 1  127.0.0.1  0.052 ms  0.006 ms  0.004 ms</pre>
+    <pre class="cmd">traceroute -T -n -m 2 127.0.0.1</pre>
+    <pre class="out"><mark class="leak">You do not have enough privileges to use this traceroute method.</mark>
+socket: Operation not permitted</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ping_group_range 0 2147483647</code></td><td>every group may open "ping sockets" (ICMP echo without raw sockets): <code>ping</code> and <code>traceroute -I</code> work as a normal user</td></tr>
+    <tr><td><code>cap_net_raw=ep</code></td><td>mtr's helper has the raw-socket capability, so <code>mtr</code> works as a normal user</td></tr>
+    <tr><td><code>traceroute -T</code></td><td>TCP probes need a raw socket. On the real network: <code>sudo traceroute -T …</code>. <b>Plan B (no sudo):</b> inside the bench you are root of your own namespace, so everything below just works</td></tr>
+    <tr><td>missing tools?</td><td><code>sudo dnf install traceroute mtr iputils tcptraceroute</code> (all already installed here)</td></tr>
+  </table>
+
+  <h3 id="build">🏗 Build scenario · measure, shrink, break, fix</h3>
+  <p>We reuse L15's chain, untouched. <code>chain.sh</code> is short for <code>labs/bench/chain.sh</code>; run from the <code>packet-lab</code> folder.</p>
+  <figure class="fig">
+    <div class="scroll"><svg viewBox="0 0 900 150" role="img" aria-label="h1 10.1.0.10 (web server) - r1 - r2 - r3 - h2 10.2.0.10 (client). The r2 to r3 link, 10.0.23.0/24, is shrunk to MTU 1400 in step 3. r2's nft rules: drop frag-needed (step 6) and MSS clamp (step 7).">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <rect x="10" y="40" width="130" height="62" rx="10" fill="#1c2128" stroke="#3fb950"/><text x="75" y="66" text-anchor="middle" font-weight="700">💻 h1 server</text><text x="75" y="86" text-anchor="middle" font-family="monospace" font-size="12">10.1.0.10</text>
+        <line x1="140" y1="71" x2="205" y2="71" stroke="#3fb950" stroke-width="3"/>
+        <rect x="205" y="46" width="100" height="50" rx="25" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/><text x="255" y="76" text-anchor="middle" font-weight="700">r1</text>
+        <line x1="305" y1="71" x2="385" y2="71" stroke="#58a6ff" stroke-width="3"/><text x="345" y="60" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">10.0.12.0/24</text>
+        <rect x="385" y="46" width="100" height="50" rx="25" fill="#1c2128" stroke="#d29922" stroke-width="2.5"/><text x="435" y="76" text-anchor="middle" font-weight="700">r2 🧱</text>
+        <line x1="485" y1="71" x2="580" y2="71" stroke="#f85149" stroke-width="5"/><text x="532" y="60" text-anchor="middle" font-family="monospace" font-size="11" fill="#f85149">MTU 1400</text>
+        <rect x="580" y="46" width="100" height="50" rx="25" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/><text x="630" y="76" text-anchor="middle" font-weight="700">r3</text>
+        <line x1="680" y1="71" x2="750" y2="71" stroke="#3fb950" stroke-width="3"/>
+        <rect x="750" y="40" width="140" height="62" rx="10" fill="#1c2128" stroke="#3fb950"/><text x="820" y="66" text-anchor="middle" font-weight="700">💻 h2 client</text><text x="820" y="86" text-anchor="middle" font-family="monospace" font-size="12">10.2.0.10</text>
+        <text x="435" y="124" text-anchor="middle" fill="#d29922" font-size="12">r2 nft: drop ICMP 3/4 (step 6) · clamp MSS (step 7)</text>
+        <text x="450" y="22" text-anchor="middle" fill="#9aa7b4" font-size="12">download direction: h1 → r1 → r2 → (narrow) → r3 → h2</text>
+      </g>
+    </svg></div>
+  </figure>
+  <ol>
+    <li><b>Build it, with your own state folder</b> (so it never collides with other benches):
+      <div class="term">
+        <pre class="cmd">export BENCH_STATE_DIR=$HOME/.cache/pl-L16
+labs/bench/chain.sh up</pre>
+        <pre class="out">…   (holder, namespaces, cables, addresses, routes: trimmed, same as L15)
+[chain] r3: ip route replace default via 10.0.23.2 proto static
+[chain] chain is up: h1 10.1.0.10 -&gt; r1 -&gt; r2 -&gt; r3 -&gt; h2 10.2.0.10
+[chain] try: chain.sh exec h1 traceroute -n 10.2.0.10</pre>
+      </div>
+    </li>
+
+    <li id="step-ping"><b>ping: reachability, TTL and the biggest packet that fits.</b>
+      <div class="term">
+        <pre class="cmd">chain.sh exec h1 ping -c 3 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+64 bytes from 10.2.0.10: icmp_seq=1 <mark>ttl=61</mark> time=0.071 ms
+64 bytes from 10.2.0.10: icmp_seq=2 ttl=61 time=0.065 ms
+64 bytes from 10.2.0.10: icmp_seq=3 ttl=61 time=0.102 ms
+
+--- 10.2.0.10 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2085ms
+rtt min/avg/max/mdev = 0.065/0.079/0.102/0.016 ms</pre>
+        <pre class="cmd">chain.sh exec h1 ping -c 1 -t 2 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+<mark>From 10.0.12.2 icmp_seq=1 Time to live exceeded</mark>
+
+--- 10.2.0.10 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms</pre>
+        <pre class="cmd">chain.sh exec h1 ping -c 2 -M do -s 1472 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 1472(1500) bytes of data.
+1480 bytes from 10.2.0.10: icmp_seq=1 ttl=61 time=0.090 ms
+1480 bytes from 10.2.0.10: icmp_seq=2 ttl=61 time=0.076 ms
+…</pre>
+        <pre class="cmd">chain.sh exec h1 ping -c 1 -M do -s 1473 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 1473(1501) bytes of data.
+<mark class="leak">ping: sendmsg: Message too long</mark></pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>-c 3</code></td><td>send 3 probes then stop (default: forever, Ctrl-C to stop; Windows sends 4)</td></tr>
+        <tr><td><code>ttl=61</code></td><td>the reply's remaining TTL: h2 started at 64, three routers took one each. A reply with 117 probably started at 128 (Windows)</td></tr>
+        <tr><td><code>time=</code>, <code>rtt min/avg/max/mdev</code></td><td>round-trip times; <code>mdev</code> is how much they vary (jitter)</td></tr>
+        <tr><td><code>-t 2</code></td><td>set the TTL of my probe to 2: it dies at the second router, which answers "Time to live exceeded". Traceroute by hand</td></tr>
+        <tr><td><code>-s 1472</code></td><td>ICMP data bytes. <code>1472(1500)</code> = data (+ 8 ICMP + 20 IP = 1500, the full IP packet). The reply line counts ICMP header + data (1480)</td></tr>
+        <tr><td><code>-M do</code></td><td>set DF and never fragment, even locally. <code>dont</code> = no DF; <code>want</code> = DF but fragment locally if needed; <code>probe</code> = DF and ignore the cached path MTU</td></tr>
+        <tr><td><code>Message too long</code></td><td>my own kernel refused: 1501 bytes don't fit my own interface (MTU 1500). The packet never left</td></tr>
+        <tr><td>also useful</td><td><code>-i 0.2</code> interval · <code>-W 1</code> wait 1 s per reply · <code>-D</code> timestamps · <code>-n</code> no names · <code>-q</code> summary only · <code>-p 4c3136</code> fill pattern · <code>-I eth0</code> source interface · <code>-f</code> flood (root only) · <code>-6</code> IPv6</td></tr>
+      </table>
+    </li>
+
+    <li id="step-trace"><b>traceroute in its modes, plus tracepath and mtr.</b> Note the gap between commands: run them back to back and you'll meet rate limiting (below).
+      <div class="term">
+        <pre class="cmd">chain.sh exec h1 traceroute -n 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.039 ms  0.007 ms  0.006 ms
+ 2  10.0.12.2  0.017 ms  0.008 ms  0.007 ms
+ 3  10.0.23.3  0.021 ms  0.010 ms  0.009 ms
+ 4  10.2.0.10  0.019 ms  0.011 ms  0.012 ms</pre>
+        <pre class="cmd">chain.sh exec h1 traceroute -n -I 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.048 ms  0.010 ms  0.008 ms
+ 2  10.0.12.2  0.023 ms  0.012 ms  0.011 ms
+ 3  10.0.23.3  0.024 ms  0.013 ms  0.013 ms
+ 4  10.2.0.10  0.023 ms  0.015 ms  0.015 ms</pre>
+        <pre class="cmd">chain.sh exec h1 tcptraceroute -n 10.2.0.10 80</pre>
+        <pre class="out">Running:
+	traceroute -T -O info -n -p 80 10.2.0.10
+traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.021 ms  0.003 ms  0.002 ms
+ 2  10.0.12.2  0.008 ms  0.004 ms  0.003 ms
+ 3  10.0.23.3  0.009 ms  0.004 ms  0.003 ms
+ 4  10.2.0.10 <mark>&lt;rst,ack&gt;</mark>  0.009 ms  0.004 ms  0.004 ms</pre>
+        <pre class="cmd">chain.sh exec h1 tracepath -n 10.2.0.10</pre>
+        <pre class="out"> 1?: [LOCALHOST]                      pmtu 1500
+ 1:  10.1.0.1                                              0.080ms
+ 1:  10.1.0.1                                              0.019ms
+ 2:  10.0.12.2                                             0.031ms
+ 3:  10.0.23.3                                             0.035ms
+ 4:  10.2.0.10                                             0.042ms reached
+     Resume: <mark>pmtu 1500</mark> hops 4 back 4 </pre>
+        <pre class="cmd">chain.sh exec h1 mtr -n --report -c 5 10.2.0.10</pre>
+        <pre class="out">Start: 2026-11-16T18:39:46+0000
+HOST: fedora                      Loss%   Snt   Last   Avg  Best  Wrst StDev
+  1.|-- 10.1.0.1                   0.0%     5    0.1   0.1   0.0   0.1   0.0
+  2.|-- 10.0.12.2                  0.0%     5    0.1   0.1   0.1   0.1   0.0
+  3.|-- 10.0.23.3                  0.0%     5    0.1   0.1   0.1   0.1   0.0
+  4.|-- 10.2.0.10                  0.0%     5    0.1   0.1   0.1   0.2   0.0</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>traceroute</code> (no option)</td><td>UDP probes to ports 33434 and up; the end answers "port unreachable". 3 probes per hop (<code>-q</code>), 30 hops max (<code>-m</code>), wait up to 5 s (<code>-w</code>)</td></tr>
+        <tr><td><code>-I</code> · <code>-T</code> · <code>-U</code></td><td>ICMP echo · TCP SYN (port 80, or <code>-p 443</code>) · UDP to one fixed port (53)</td></tr>
+        <tr><td><code>&lt;rst,ack&gt;</code></td><td>(<code>-O info</code>) h2 has nothing on port 80, so it answered RST: still proof the probe arrived. A SYN-ACK would mean "open"</td></tr>
+        <tr><td><code>60 byte packets</code></td><td>probe size. Add a size at the end (<code>traceroute -F host 1500</code>) to test big packets with DF</td></tr>
+        <tr><td><code>tracepath</code></td><td>no root, UDP, and it discovers the <b>path MTU</b> as it goes (<code>pmtu</code>). <code>back 4</code> = the reply's TTL suggests the way back is 4 hops too</td></tr>
+        <tr><td><code>1?:</code> and the doubled hop 1</td><td>tracepath's first line is your own machine's MTU guess; the hop is printed again after the first real answer</td></tr>
+        <tr><td><code>mtr --report -c 5</code></td><td>5 rounds of probes, then a table: <code>Loss%</code> per hop, sent count, last/avg/best/worst RTT and spread. Without <code>--report</code> it's a live screen. <code>-T -P 443</code> TCP, <code>-u</code> UDP</td></tr>
+        <tr><td>Windows</td><td><code>tracert -d host</code> (ICMP) · <code>pathping -n host</code> (traces, then measures loss per hop for ~25 s per hop) · <code>ping -f -l 1472 host</code> (= <code>-M do -s 1472</code>)</td></tr>
+      </table>
+      <p><b>Rate limiting, for real.</b> The very first time, the runs above went back to back with no pause, and this is what came out:</p>
+      <div class="term">
+        <pre class="cmd">chain.sh exec h1 traceroute -n -T 10.2.0.10      # right after the UDP and -I traces, no pause</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  <mark class="leak">* * *</mark>
+ 2  * * *
+ 3  * * *
+ 4  10.2.0.10  0.036 ms  0.020 ms  0.019 ms</pre>
+        <pre class="cmd">chain.sh exec h1 traceroute -n -U 10.2.0.10      # immediately after</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  * * *
+ 2  * * *
+ 3  * * *
+ 4  * * *
+ 5  * * *
+ 6  * 10.2.0.10  0.138 ms  0.039 ms</pre>
+        <pre class="cmd">chain.sh exec r2 sysctl net.ipv4.icmp_ratelimit net.ipv4.icmp_ratemask</pre>
+        <pre class="out">net.ipv4.icmp_ratelimit = 1000
+net.ipv4.icmp_ratemask = 6168</pre>
+      </div>
+      <p>Nothing was broken: each router had used up its ICMP allowance for h1 (a small burst, then about one error per 1000 ms). 6168 is a bit
+        mask: types 3, 4, 11 and 12 are limited, echo replies are not. traceroute sends 16 probes at once (<code>-N 16</code>), which drains it fast.
+        h2 even shows up as "hop 6": probes with TTL 4, 5 and 6 all reach h2, and only the TTL-6 ones got an
+        answer through its limit. After an 8-second pause every mode gave all four hops. <b>Lesson: a <code>*</code> is a missing answer, not a missing router.</b></p>
+    </li>
+
+    <li id="step-shrink"><b>Shrink the middle link and find the path MTU.</b> Set MTU 1400 on both ends of the r2–r3 cable:
+      <div class="term">
+        <pre class="cmd">chain.sh exec r2 ip link set to-r3 mtu 1400
+chain.sh exec r3 ip link set to-r2 mtu 1400
+chain.sh exec r2 ip link show to-r3</pre>
+        <pre class="out">8: to-r3@if7: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; <mark>mtu 1400</mark> qdisc noqueue state UP mode DEFAULT group default qlen 1000
+    link/ether 02:15:00:23:00:02 brd ff:ff:ff:ff:ff:ff link-netns r3</pre>
+        <pre class="cmd">chain.sh exec h1 ping -c 2 -M do -s 1472 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 1472(1500) bytes of data.
+<mark>From 10.0.12.2 icmp_seq=1 Frag needed and DF set (mtu = 1400)</mark>
+ping: sendmsg: Message too long
+
+--- 10.2.0.10 ping statistics ---
+2 packets transmitted, 0 received, +2 errors, 100% packet loss, time 1059ms</pre>
+        <pre class="cmd">chain.sh exec h1 ip route get 10.2.0.10</pre>
+        <pre class="out">10.2.0.10 via 10.1.0.1 dev eth0 src 10.1.0.10 uid 0
+    cache <mark>expires 596sec mtu 1400</mark> </pre>
+        <pre class="cmd">chain.sh exec h1 ping -c 2 -M do -s 1372 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 1372(1400) bytes of data.
+1380 bytes from 10.2.0.10: icmp_seq=1 ttl=61 time=0.097 ms
+1380 bytes from 10.2.0.10: icmp_seq=2 ttl=61 time=0.125 ms
+…</pre>
+        <pre class="cmd">chain.sh exec h1 ping -c 1 -M do -s 1373 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 1373(1401) bytes of data.
+ping: sendmsg: Message too long</pre>
+      </div>
+      <p>Read it slowly: probe 1 left at 1500 bytes; <b>r2</b> (10.0.12.2) dropped it and sent "frag needed, mtu 1400". h1's kernel stored that
+        in its route cache for 600 s, so probe 2 was refused <b>locally</b> ("Message too long"). 1372 + 28 = 1400 fits; 1373 doesn't: the path
+        MTU is <b>1400</b>. That's the manual method; <code>ip route flush cache</code> forgets it. Now without DF (<code>-M dont</code>), captured on r3:</p>
+      <div class="term">
+        <pre class="cmd">chain.sh exec r3 tcpdump -Z root -n -i to-r2 -v icmp      # in one terminal
+chain.sh exec h1 ping -c 1 -M dont -s 1472 10.2.0.10    # in another</pre>
+        <pre class="out">18:40:52.848156 IP (tos 0x0, ttl 62, id 49296, <mark>offset 0, flags [+]</mark>, proto ICMP (1), <mark>length 1396</mark>)
+    10.1.0.10 &gt; 10.2.0.10: ICMP echo request, id 18462, seq 1, length 1376
+18:40:52.848157 IP (tos 0x0, ttl 62, id 49296, <mark>offset 1376, flags [none]</mark>, proto ICMP (1), <mark>length 124</mark>)
+    10.1.0.10 &gt; 10.2.0.10: ip-proto-1
+18:40:52.848180 IP (tos 0x0, ttl 63, id 63089, offset 0, flags [+], proto ICMP (1), length 1396)
+    10.2.0.10 &gt; 10.1.0.10: ICMP echo reply, id 18462, seq 1, length 1376
+18:40:52.848181 IP (tos 0x0, ttl 63, id 63089, offset 1376, flags [none], proto ICMP (1), length 124)
+    10.2.0.10 &gt; 10.1.0.10: ip-proto-1</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>ip link set DEV mtu 1400</code></td><td>change an interface's MTU (set it on both ends of a link)</td></tr>
+        <tr><td><code>cache expires 596sec mtu 1400</code></td><td>the learned path MTU (an "exception" on the route), kept for <code>net.ipv4.route.mtu_expires</code> = 600 s</td></tr>
+        <tr><td><code>-Z root</code></td><td>inside the namespace tcpdump can't switch to its <code>tcpdump</code> user; tell it to stay "root" (of the namespace only)</td></tr>
+        <tr><td><code>id 49296</code>, <code>flags [+]</code>, <code>offset</code></td><td>both pieces share the IP Identification; <code>[+]</code> = More Fragments; the second starts at byte 1376 of the data. Only the first fragment has the ICMP (or TCP/UDP) header: <code>ip-proto-1</code> is all tcpdump can say about the second</td></tr>
+      </table>
+      <p>tracepath and traceroute find the same thing on their own (after <code>ip route flush cache</code>):</p>
+      <div class="term">
+        <pre class="cmd">chain.sh exec h1 tracepath -n 10.2.0.10</pre>
+        <pre class="out"> 1?: [LOCALHOST]                      pmtu 1500
+ 1:  10.1.0.1                                              0.056ms
+ 1:  10.1.0.1                                              0.010ms
+ 2:  10.0.12.2                                             0.020ms
+ 3:  10.0.12.2                                             0.011ms <mark>pmtu 1400</mark>
+ 3:  10.0.23.3                                             0.020ms
+ 4:  10.2.0.10                                             0.020ms reached
+     Resume: <mark>pmtu 1400</mark> hops 4 back 4 </pre>
+        <pre class="cmd">chain.sh exec h1 traceroute -n --mtu 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 65000 byte packets
+ 1  10.1.0.1  0.059 ms F=1500  0.011 ms  0.007 ms
+ 2  10.0.12.2  0.022 ms  0.011 ms  0.010 ms
+ 3  10.0.23.3  0.027 ms <mark>F=1400</mark>  0.014 ms  0.012 ms
+ 4  10.2.0.10  0.024 ms  0.014 ms  0.014 ms</pre>
+      </div>
+      <p>tracepath's line <code>3: 10.0.12.2 … pmtu 1400</code> is the hop-3 probe being refused <b>by r2</b> (it came back as "frag needed", not
+        "time exceeded"); it then retries smaller and reaches r3. <code>--mtu</code> starts huge, shrinks on each "frag needed", and prints
+        <code>F=</code> where the size changed.</p>
+    </li>
+
+    <li id="step-marks"><b>Make every traceroute mark on purpose.</b> One <code>nft</code> rule each, then removed.
+      <div class="term">
+        <pre class="cmd">chain.sh exec r2 nft add table inet lab
+chain.sh exec r2 nft add chain inet lab out '{ type filter hook output priority 0; }'
+chain.sh exec r2 nft add rule inet lab out icmp type time-exceeded drop
+chain.sh exec h1 traceroute -n -w 1 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.035 ms  0.007 ms  0.005 ms
+ 2  <mark>* * *</mark>
+ 3  10.0.23.3  0.019 ms  0.009 ms  0.008 ms
+ 4  10.2.0.10  0.020 ms  0.010 ms  0.010 ms</pre>
+        <pre class="cmd">chain.sh exec r2 nft delete table inet lab
+chain.sh exec r3 nft add table inet lab
+chain.sh exec r3 nft add chain inet lab forward_filter '{ type filter hook forward priority 0; }'
+chain.sh exec r3 nft add rule inet lab forward_filter ip daddr 10.2.0.10 reject with icmp host-unreachable
+chain.sh exec h1 ping -c 1 10.2.0.10 ; chain.sh exec h1 traceroute -n 10.2.0.10</pre>
+        <pre class="out">PING 10.2.0.10 (10.2.0.10) 56(84) bytes of data.
+From 10.0.23.3 icmp_seq=1 <mark>Destination Host Unreachable</mark>
+…
+ 3  10.0.23.3  0.013 ms  0.004 ms  0.004 ms
+ 4  10.0.23.3  0.005 ms <mark>!H</mark>  0.004 ms !H  0.004 ms !H</pre>
+        <pre class="cmd">chain.sh exec r3 nft flush chain inet lab forward_filter
+chain.sh exec r3 nft add rule inet lab forward_filter ip daddr 10.2.0.10 reject with icmp admin-prohibited
+chain.sh exec h1 ping -c 1 10.2.0.10 ; chain.sh exec h1 traceroute -n 10.2.0.10</pre>
+        <pre class="out">From 10.0.23.3 icmp_seq=1 <mark>Packet filtered</mark>
+…
+ 4  10.0.23.3  0.006 ms <mark>!X</mark>  0.004 ms !X  0.004 ms !X</pre>
+        <pre class="cmd">chain.sh exec r3 nft flush chain inet lab forward_filter
+chain.sh exec r3 nft add rule inet lab forward_filter ip daddr 10.2.0.10 drop
+chain.sh exec h1 traceroute -n -m 7 -w 1 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 7 hops max, 60 byte packets
+ 1  10.1.0.1  0.023 ms  0.003 ms  0.003 ms
+ 2  10.0.12.2  0.008 ms  0.003 ms  0.003 ms
+ 3  10.0.23.3  0.010 ms  0.004 ms  0.004 ms   <span class="muted">← last router that answers</span>
+ 4  <mark>* * *</mark>
+ 5  * * *
+ 6  * * *
+ 7  * * *</pre>
+        <pre class="cmd">chain.sh exec r3 nft delete table inet lab
+chain.sh break-missing ; chain.sh exec h1 ping -c 1 10.2.0.10 ; chain.sh exec h1 traceroute -n 10.2.0.10 ; chain.sh up</pre>
+        <pre class="out">From 10.1.0.1 icmp_seq=1 <mark>Destination Net Unreachable</mark>
+…
+traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.029 ms <mark>!N</mark>  0.005 ms !N *</pre>
+      </div>
+      <p class="muted" style="font-size:13.5px">"…" = unchanged lines and ping statistics trimmed. <code>← last router…</code> is our note. Each
+        traceroute ran 5 s after the ping, to stay under the rate limit; the lone <code>*</code> after <code>!N !N</code> is r1's limit kicking in.</p>
+      <table class="parts">
+        <tr><td><code>nft add table inet lab</code></td><td>a new rule table for IPv4+IPv6 named <code>lab</code> (L14 introduced nft)</td></tr>
+        <tr><td><code>hook output</code> / <code>hook forward</code></td><td><code>output</code> = packets this router itself creates (its ICMP notes); <code>forward</code> = packets passing through</td></tr>
+        <tr><td><code>icmp type time-exceeded drop</code></td><td>r2 still forwards, but its "time exceeded" notes vanish: the "silent router" (<code>* * *</code> at hop 2 only)</td></tr>
+        <tr><td><code>reject with icmp host-unreachable</code> / <code>admin-prohibited</code></td><td>drop and send that code back (1 / 13). ping says "Destination Host Unreachable" / "Packet filtered"; traceroute <code>!H</code> / <code>!X</code>. Plain <code>reject</code> sends port-unreachable, which UDP traceroute would read as "arrived"!</td></tr>
+        <tr><td><code>drop</code></td><td>silent: stars to the end. The <b>last answering hop</b> is where to look</td></tr>
+        <tr><td><code>chain.sh break-missing</code></td><td>deletes r1's default route (L15): r1 answers net-unreachable, <code>!N</code></td></tr>
+      </table>
+    </li>
+
+    <li id="step-blackhole"><b>Make the PMTU black hole.</b> Start a web server on h1 with one small and one 2 MB file, then make r2 throw away
+      its own "frag needed" notes, exactly as an "ICMP is dangerous" firewall would. <code>ip route flush cache</code> first, so h1 forgets the 1400 it learned in step 3.
+      <div class="term">
+        <pre class="cmd">mkdir -p /tmp/pl-www &amp;&amp; head -c 2000000 /dev/urandom &gt; /tmp/pl-www/big.bin &amp;&amp; echo "hello from h1" &gt; /tmp/pl-www/small.txt
+chain.sh exec h1 python3 -m http.server 8080 --bind 10.1.0.10 --directory /tmp/pl-www &amp;
+chain.sh exec h1 ip route flush cache
+chain.sh exec h2 curl -s -o /dev/null -w 'big: %{http_code} %{size_download} bytes in %{time_total}s\n' http://10.1.0.10:8080/big.bin</pre>
+        <pre class="out">big: 200 2000000 bytes in 0.003261s</pre>
+        <pre class="cmd">chain.sh exec r2 nft add table inet lab
+chain.sh exec r2 nft add chain inet lab out '{ type filter hook output priority 0; }'
+chain.sh exec r2 nft add rule inet lab out icmp type destination-unreachable icmp code frag-needed counter drop
+chain.sh exec h1 ip route flush cache
+chain.sh exec h1 ping -c 2 -s 56 10.2.0.10 | tail -2
+chain.sh exec h1 ping -c 3 -M do -s 1472 10.2.0.10</pre>
+        <pre class="out">2 packets transmitted, 2 received, 0% packet loss, time 1019ms
+rtt min/avg/max/mdev = 0.031/0.053/0.075/0.022 ms
+PING 10.2.0.10 (10.2.0.10) 1472(1500) bytes of data.
+
+--- 10.2.0.10 ping statistics ---
+3 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 2074ms</pre>
+        <pre class="cmd">chain.sh exec h2 curl -s -o /dev/null -w 'small: %{http_code} %{size_download} bytes in %{time_total}s\n' http://10.1.0.10:8080/small.txt
+chain.sh exec h2 curl -s -o /dev/null --max-time 10 -w 'big: %{http_code} %{size_download} bytes in %{time_total}s\n' http://10.1.0.10:8080/big.bin ; echo "exit=$?"</pre>
+        <pre class="out">small: 200 14 bytes in 0.001298s
+big: 200 <mark class="leak">0 bytes in 10.002696s</mark>
+exit=28</pre>
+        <pre class="cmd">chain.sh exec r2 nft list chain inet lab out</pre>
+        <pre class="out">table inet lab {
+	chain out {
+		type filter hook output priority filter; policy accept;
+		icmp type destination-unreachable icmp code 4 counter <mark>packets 11 bytes 6336</mark> drop
+	}
+}</pre>
+      </div>
+      <p>There it is. Small ping: fine. Big ping with DF: 100% loss and, unlike step 3, <b>no error line at all</b>. The small file: fine. The big
+        file: the headers arrived (<code>200</code>) but <b>0 body bytes</b> in 10 seconds; curl gave up (exit 28 = timeout). The counter shows the
+        11 notes r2 tried to send. What does the server see? A capture on r2's <code>to-r1</code> side during a stalled download, and h1's own TCP state:</p>
+      <div class="term">
+        <pre class="cmd">chain.sh exec r2 tcpdump -Z root -n -i to-r1 -w /tmp/pl-blackhole.pcap      # during the download
+tshark -r /tmp/pl-blackhole.pcap -n</pre>
+        <pre class="out">    1   0.000000    10.2.0.10 → 10.1.0.10    TCP 74 48008 → 8080 [SYN] Seq=0 Win=64240 Len=0 <mark>MSS=1460</mark> SACK_PERM TSval=3109322886 TSecr=0 WS=1024
+    2   0.000028    10.1.0.10 → 10.2.0.10    TCP 74 8080 → 48008 [SYN, ACK] Seq=0 Ack=1 Win=65160 Len=0 MSS=1460 SACK_PERM TSval=4121156906 TSecr=3109322886 WS=1024
+    3   0.000046    10.2.0.10 → 10.1.0.10    TCP 66 48008 → 8080 [ACK] Seq=1 Ack=1 Win=64512 Len=0 TSval=3109322886 TSecr=4121156906
+    4   0.000094    10.2.0.10 → 10.1.0.10    HTTP 151 GET /big.bin HTTP/1.1
+    5   0.000101    10.1.0.10 → 10.2.0.10    TCP 66 8080 → 48008 [ACK] Seq=1 Ack=86 Win=65536 Len=0 TSval=4121156906 TSecr=3109322886
+    6   0.000922    10.1.0.10 → 10.2.0.10    TCP 272 HTTP/1.0 200 OK
+    7   0.000935    10.2.0.10 → 10.1.0.10    TCP 66 48008 → 8080 [ACK] Seq=86 Ack=207 Win=64512 Len=0 TSval=3109322887 TSecr=4121156907
+    8   0.001272    10.1.0.10 → 10.2.0.10    TCP 7306 8080 → 48008 [PSH, ACK] Seq=207 Ack=86 Win=65536 Len=7240 TSval=4121156907 TSecr=3109322887
+    9   0.001296    10.1.0.10 → 10.2.0.10    TCP 7306 8080 → 48008 [PSH, ACK] Seq=7447 Ack=86 Win=65536 Len=7240 TSval=4121156907 TSecr=3109322887
+   10   0.004750    10.1.0.10 → 10.2.0.10    TCP 1514 8080 → 48008 [ACK] Seq=14687 Ack=86 Win=65536 Len=1448 TSval=4121156911 TSecr=3109322887
+   11   <mark>0.208819</mark>    10.1.0.10 → 10.2.0.10    TCP 1514 <mark class="leak">[TCP Retransmission]</mark> 8080 → 48008 [ACK] Seq=207 Ack=86 Win=65536 Len=1448 TSval=4121157115 TSecr=3109322887
+   12   <mark>0.617742</mark>    10.1.0.10 → 10.2.0.10    TCP 1514 [TCP Retransmission] 8080 → 48008 [ACK] Seq=207 Ack=86 Win=65536 Len=1448 TSval=4121157524 TSecr=3109322887
+   13   <mark>1.425749</mark>    10.1.0.10 → 10.2.0.10    TCP 1514 [TCP Retransmission] 8080 → 48008 [ACK] Seq=207 Ack=86 Win=65536 Len=1448 TSval=4121158332 TSecr=3109322887
+   14   <mark>3.088753</mark>    10.1.0.10 → 10.2.0.10    TCP 1514 [TCP Retransmission] 8080 → 48008 [ACK] Seq=207 Ack=86 Win=65536 Len=1448 TSval=4121159995 TSecr=3109322887</pre>
+        <pre class="cmd">chain.sh exec h1 ss -tni dst 10.2.0.10</pre>
+        <pre class="out">State      Recv-Q Send-Q Local Address:Port Peer Address:Port
+ESTAB      0      110048     10.1.0.10:8080    10.2.0.10:48008
+	 cubic wscale:10,10 rto:1608 <mark>backoff:3</mark> rtt:0.03/0.013 ato:40 <mark>mss:1448 pmtu:1500</mark> rcvmss:536 advmss:1448 cwnd:1 ssthresh:7 bytes_sent:20478 <mark>bytes_retrans:4344</mark> bytes_acked:206 … unacked:11 retrans:1/3 lost:11 …</pre>
+      </div>
+      <p class="muted" style="font-size:13.5px">Trimmed: <code>ss</code> header padding shortened, a leftover CLOSE-WAIT socket from an earlier
+        try and the end of the long info line removed (<code>…</code>).</p>
+      <p>Read the story: the handshake and request are small and pass. The server sends full 1500-byte packets (frames 8–10; tcpdump sees the
+        kernel's 7306-byte bundles before they're split into 1514-byte frames on this virtual cable). All are too big for the 1400 link, r2 drops
+        them, and its notes are thrown away. h1 keeps <b>retransmitting the same 1448-byte segment</b>, doubling the wait each time (0.2, 0.6,
+        1.4, 3.1 s: exponential backoff, <code>backoff:3</code>), and still believes <code>pmtu:1500</code>. It will never learn.</p>
+    </li>
+
+    <li id="step-fix"><b>Fix it three ways.</b> Keep the black-hole rule in place for fixes A and B.
+      <p><b>Fix A: MSS clamping on r2</b> (the router at the narrow link):</p>
+      <div class="term">
+        <pre class="cmd">chain.sh exec r2 nft add chain inet lab clamp '{ type filter hook forward priority mangle; }'
+chain.sh exec r2 nft add rule inet lab clamp tcp flags syn tcp option maxseg size set rt mtu counter
+chain.sh exec h1 ip route flush cache
+chain.sh exec h2 curl -s -o /dev/null --max-time 10 -w 'big: %{size_download} bytes in %{time_total}s\n' http://10.1.0.10:8080/big.bin</pre>
+        <pre class="out">big: <mark>2000000 bytes in 0.002000s</mark></pre>
+        <pre class="cmd">chain.sh exec r2 tcpdump -l -Z root -n -i to-r1 -c 2 'tcp[tcpflags] &amp; tcp-syn != 0'   # during the download</pre>
+        <pre class="out">18:43:52.613353 IP 10.2.0.10.52952 &gt; 10.1.0.10.webcache: Flags [S], seq 1514961442, win 64240, options [<mark>mss 1360</mark>,sackOK,TS val 58638802 ecr 0,nop,wscale 10], length 0
+18:43:52.613382 IP 10.1.0.10.webcache &gt; 10.2.0.10.52952: Flags [S.], seq 1020357228, ack 1514961443, win 65160, options [mss 1460,sackOK,TS val 3732249651 ecr 58638802,nop,wscale 10], length 0</pre>
+      </div>
+      <p>h2's SYN said MSS 1460 when it left h2; after r2 it says <b>1360</b> (1400 − 20 − 20), so h1 never sends anything too big. The SYN-ACK above
+        still shows 1460 because this capture is on the side where it enters r2; r2 clamps it on the way out. Why does <code>rt mtu</code> pick
+        1400 even though h2's SYN leaves r2 by the 1500 link? Linux takes the <b>smaller</b> of the route MTU forward and the route MTU back to the
+        sender (<code>get_tcpmss()</code> in <code>nft_rt.c</code>). A fixed number works too and we tested it: <code>… tcp option maxseg size set 1360</code>
+        → <code>big: 2000000 bytes in 0.003058s</code>. Remove the clamp and it stalls again:</p>
+      <div class="term">
+        <pre class="cmd">chain.sh exec r2 nft delete chain inet lab clamp
+chain.sh exec h1 ip route flush cache
+chain.sh exec h2 curl -s -o /dev/null --max-time 10 -w 'big: %{size_download} bytes in %{time_total}s\n' http://10.1.0.10:8080/big.bin</pre>
+        <pre class="out">big: <mark class="leak">0 bytes in 10.002231s</mark></pre>
+      </div>
+      <p><b>Fix B: let the sender probe for itself</b> (PLPMTUD, RFC 4821). On h1 only:</p>
+      <div class="term">
+        <pre class="cmd">chain.sh exec h1 sysctl -w net.ipv4.tcp_mtu_probing=1
+chain.sh exec h1 ip route flush cache
+chain.sh exec h2 curl -s -o /dev/null --max-time 10 -w 'big: %{size_download} bytes in %{time_total}s\n' http://10.1.0.10:8080/big.bin
+chain.sh exec h1 sysctl -w net.ipv4.tcp_mtu_probing=0</pre>
+        <pre class="out">net.ipv4.tcp_mtu_probing = 1
+big: <mark>2000000 bytes in 6.412007s</mark>
+net.ipv4.tcp_mtu_probing = 0</pre>
+      </div>
+      <p>It works, but slowly: TCP first has to notice the black hole (timeouts), then drops to a small MSS
+        (<code>tcp_base_mss = 1024</code>) and climbs back up. <code>1</code> = only after a black hole is detected; <code>2</code> = always probe.
+        Good for a VPN <i>server</i> you control; it doesn't help other people's servers sending to you.</p>
+      <p><b>Fix C, the real fix: don't drop the note.</b> <code>chain.sh exec r2 nft delete table inet lab</code>. A firewall should allow ICMP type 3
+        (at least code 4) and type 11, and for IPv6 type 2 "packet too big" plus neighbour discovery (RFC 4890). Or lower the MTU on the sender's
+        interface so it never sends too big (what WireGuard's 1420 does).</p>
+    </li>
+
+    <li id="step-v6"><b>IPv6: "packet too big" and source-only fragmentation.</b> We add IPv6 to the h1–r1–r2 part of the chain and shrink r1–r2 to
+      1280, IPv6's minimum (this also changes IPv4 on that link, so do it last):
+      <div class="term">
+        <pre class="cmd">chain.sh exec h1 ip -6 addr add fd00:1::10/64 dev eth0 nodad
+chain.sh exec r1 ip -6 addr add fd00:1::1/64 dev to-h1 nodad
+chain.sh exec r1 ip -6 addr add fd00:12::1/64 dev to-r2 nodad
+chain.sh exec r2 ip -6 addr add fd00:12::2/64 dev to-r1 nodad
+chain.sh exec r1 sysctl -qw net.ipv6.conf.all.forwarding=1
+chain.sh exec h1 ip -6 route add default via fd00:1::1
+chain.sh exec r2 ip -6 route add fd00:1::/64 via fd00:12::1
+chain.sh exec r1 ip link set to-r2 mtu 1280 ; chain.sh exec r2 ip link set to-r1 mtu 1280
+chain.sh exec h1 ping -6 -c 2 -M do -s 1400 fd00:12::2</pre>
+        <pre class="out">PING fd00:12::2 (fd00:12::2) 1400 data bytes
+From fd00:1::1 icmp_seq=1 <mark>Packet too big: mtu=1280</mark>
+ping: sendmsg: Message too long
+…</pre>
+        <pre class="cmd">chain.sh exec r2 tcpdump -l -Z root -n -i to-r1 ip6      # in one terminal
+chain.sh exec h1 ping -6 -c 1 -M dont -s 1400 fd00:12::2    # in another</pre>
+        <pre class="out">18:45:47.280009 IP6 fd00:1::10 &gt; fd00:12::2: <mark>frag (0|1232)</mark> ICMP6, echo request, id 40989, seq 1, length 1232
+18:45:47.280028 IP6 fd00:1::10 &gt; fd00:12::2: <mark>frag (1232|176)</mark>
+18:45:47.280042 IP6 fd00:12::2 &gt; fd00:1::10: frag (0|1232) ICMP6, echo reply, id 40989, seq 1, length 1232
+18:45:47.280044 IP6 fd00:12::2 &gt; fd00:1::10: frag (1232|176)</pre>
+        <pre class="cmd">chain.sh exec h1 tracepath -n fd00:12::2</pre>
+        <pre class="out"> 1?: [LOCALHOST]                        0.012ms pmtu 1500
+ 1:  fd00:1::1                                             0.033ms
+ 1:  fd00:1::1                                             0.005ms
+ 2:  fd00:1::1                                             0.006ms pmtu 1280
+ 2:  fd00:12::2                                            0.009ms reached
+     Resume: <mark>pmtu 1280</mark> hops 2 back 2 </pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>nodad</code></td><td>skip Duplicate Address Detection (an NDP check that would delay the address ~1 s)</td></tr>
+        <tr><td><code>Packet too big: mtu=1280</code></td><td>ICMPv6 type 2 from r1. Same job as IPv4's "frag needed", its own type</td></tr>
+        <tr><td><code>frag (0|1232)</code> <code>(1232|176)</code></td><td>(offset|length) of each fragment. These were cut by <b>h1 itself</b> (the source), with an IPv6 Fragment header. r1 never fragments: it can only drop and send "packet too big"</td></tr>
+      </table>
+    </li>
+
+    <li id="step-locate"><b>Locate an injector by TTL, in our own bench.</b> We turn r2 into a fake censor that answers every TCP port-80 SYN with a
+      forged RST "from h2" (like a filter that resets forbidden connections), then trace ports 80 and 443:
+      <div class="term">
+        <pre class="cmd">chain.sh exec r2 nft add table inet lab
+chain.sh exec r2 nft add chain inet lab forward_filter '{ type filter hook forward priority 0; }'
+chain.sh exec r2 nft add rule inet lab forward_filter tcp dport 80 reject with tcp reset
+chain.sh exec h1 traceroute -n -T -p 80 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.021 ms  0.003 ms  0.003 ms
+ 2  10.0.12.2  0.008 ms  0.003 ms  0.003 ms
+ 3  <mark class="leak">10.2.0.10</mark>  0.006 ms  0.003 ms  0.003 ms</pre>
+        <pre class="cmd">chain.sh exec h1 traceroute -n -T -p 443 10.2.0.10</pre>
+        <pre class="out">traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.044 ms  0.010 ms  0.008 ms
+ 2  10.0.12.2  0.021 ms  0.010 ms  0.010 ms
+ 3  10.0.23.3  0.025 ms  0.012 ms  0.012 ms
+ 4  <mark>10.2.0.10</mark>  0.026 ms  0.015 ms  0.014 ms</pre>
+        <pre class="cmd">chain.sh exec h1 tcpdump -l -Z root -n -v -i eth0 -c 2 'tcp[tcpflags] &amp; tcp-rst != 0'   # while curling :80 then :443</pre>
+        <pre class="out">18:44:47.270498 IP (tos 0x0, <mark class="leak">ttl 63</mark>, id 0, offset 0, flags [DF], proto TCP (6), length 40)
+    10.2.0.10.http &gt; 10.1.0.10.49060: Flags [R.], cksum 0x1431 (incorrect -&gt; 0x0576), seq 0, ack 176409548, win 0, length 0
+18:44:47.304336 IP (tos 0x0, <mark>ttl 61</mark>, id 0, offset 0, flags [DF], proto TCP (6), length 40)
+    10.2.0.10.https &gt; 10.1.0.10.54328: Flags [R.], cksum 0xb59e (correct), seq 0, ack 2802936086, win 0, length 0</pre>
+      </div>
+      <p>The port-80 trace "reaches h2" at hop 3, one hop early: probes with TTL 3 pass r1 and r2's TTL check, then hit r2's filter, which forges
+        the answer. So the box sits <b>right after hop 2's TTL check, at or before hop 3</b>. The RST's TTL tells the same story (63 = sent from 1
+        hop away, the real h2 is 3 hops away at 61), but a real censor can fake that. (The "incorrect" checksum is a virtual-cable quirk: the forged
+        RST leaves its checksum for "hardware" to fill in, and tcpdump sees it first.) Clean up: <code>chain.sh exec r2 nft delete table inet lab</code>.</p>
+    </li>
+
+    <li id="step-tunnels"><b>Real tunnel MTUs.</b> Create one of each in a throw-away namespace and read the MTU Linux gives them:
+      <div class="term">
+        <pre class="cmd">unshare -rn sh -c 'ip link add d0 type dummy; ip link set d0 up; ip addr add 192.0.2.1/24 dev d0
+  ip link add wg0 type wireguard
+  ip link add gre1 type gre remote 192.0.2.2 local 192.0.2.1
+  ip link add ipip1 type ipip remote 192.0.2.2 local 192.0.2.1
+  ip link add vx1 type vxlan id 42 remote 192.0.2.2 dstport 4789 dev d0
+  ip link add gnv1 type geneve id 7 remote 192.0.2.2
+  ip -o link show | sed -E "s/^[0-9]+: ([^:]+):.* mtu ([0-9]+).*/\1 mtu \2/"'</pre>
+        <pre class="out">d0 mtu 1500
+wg0 mtu 1420
+gre1@NONE mtu 1476
+ipip1@NONE mtu 1480
+vx1 mtu 1450
+gnv1 mtu 1450</pre>
+      </div>
+      <p class="muted" style="font-size:13.5px">Output filtered to these six interfaces (the namespace's <code>lo</code> and the kernel's spare
+        <code>tunl0</code>/<code>gre0</code>… removed).</p>
+      <p>Each MTU is 1500 minus that tunnel's outer headers. A VPN that leaves its interface at 1500 over these will hit exactly the black hole
+        of step 6 if anything drops the ICMP. That's why VPN configs set <code>MTU = 1280…1420</code> and clamp MSS. Iranian users often report
+        needing a lower MTU (1280–1380) for tunnels over mobile networks; that's <b>reported</b>, not measured here: find yours with
+        <code>ping -M do -s</code> through the tunnel.</p>
+    </li>
+
+    <li><b>Tear down.</b> Stop the web server by its PID (not <code>pkill</code>), then the bench:
+      <div class="term">
+        <pre class="cmd">kill %1          # or: kill PID  (the PID printed when you started it with &amp;)
+labs/bench/chain.sh down</pre>
+        <pre class="out">[chain] stopping holder pid 339133; the kernel frees every namespace, bridge and cable
+[chain] bench is down</pre>
+      </div>
+    </li>
+  </ol>
+
+  <h4>Checklist (real values from this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>ping h1 → h2: <code>ttl=61</code>; <code>-t 2</code> → <code>Time to live exceeded</code> from 10.0.12.2</span></label></li>
+    <li><label><input type="checkbox"> <span><code>-M do -s 1472</code> works at MTU 1500; <code>-s 1473</code> → <code>Message too long</code> (local)</span></label></li>
+    <li><label><input type="checkbox"> <span>traceroute UDP / <code>-I</code> / <code>-T</code>: 4 hops <code>10.1.0.1 · 10.0.12.2 · 10.0.23.3 · 10.2.0.10</code>; tcptraceroute ends with <code>&lt;rst,ack&gt;</code></span></label></li>
+    <li><label><input type="checkbox"> <span>back-to-back traces → <code>* * *</code> from rate limiting (<code>icmp_ratelimit = 1000</code>, mask 6168)</span></label></li>
+    <li><label><input type="checkbox"> <span>MTU 1400 on r2–r3: <code>Frag needed and DF set (mtu = 1400)</code> from 10.0.12.2; cache <code>mtu 1400</code>; 1372 OK, 1373 not</span></label></li>
+    <li><label><input type="checkbox"> <span>no DF: fragments of 1396 + 124 bytes, offset 1376, same id</span></label></li>
+    <li><label><input type="checkbox"> <span>tracepath <code>pmtu 1400</code>; traceroute <code>--mtu</code> prints <code>F=1400</code> at hop 3</span></label></li>
+    <li><label><input type="checkbox"> <span>marks: silent r2 → hop 2 <code>* * *</code>; <code>!H</code>, <code>!X</code> ("Packet filtered") from r3; <code>!N</code> from r1; silent drop → stars after hop 3</span></label></li>
+    <li><label><input type="checkbox"> <span>black hole: small file OK, big file <code>0 bytes in 10.0s</code>; retransmits at 0.2 / 0.6 / 1.4 / 3.1 s; <code>ss</code> still <code>pmtu:1500</code></span></label></li>
+    <li><label><input type="checkbox"> <span>clamp: SYN <code>mss 1460 → 1360</code>, big file in 0.002 s; <code>tcp_mtu_probing=1</code>: 6.4 s</span></label></li>
+    <li><label><input type="checkbox"> <span>IPv6: <code>Packet too big: mtu=1280</code>; source fragments <code>frag (0|1232)</code> + <code>(1232|176)</code></span></label></li>
+    <li><label><input type="checkbox"> <span>injector: port 80 "arrives" at hop 3 (TTL 63 RST), port 443 at hop 4 (TTL 61)</span></label></li>
+    <li><label><input type="checkbox"> <span>tunnel MTUs: wg 1420 · gre 1476 · ipip 1480 · vxlan/geneve 1450</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Ping fails but the website works</strong>Echo is filtered somewhere (very common), not a dead host. Test the
+      real service: <code>curl -v</code>, <code>traceroute -T -p 443</code>, <code>mtr -T -P 443</code>.</div>
+    <div class="card"><strong><code>* * *</code> on one hop, later hops fine</strong>That router doesn't send (or rate-limits) "time exceeded". Ignore it.
+      Wait a few seconds between traces; try <code>-I</code> or <code>-T</code>.</div>
+    <div class="card"><strong><code>* * *</code> from some hop to the end</strong>Traffic (or the replies) die after the last hop that answered. Try other
+      probe types: if <code>-T -p 443</code> gets further than UDP, a filter is choosing by protocol.</div>
+    <div class="card"><strong><code>!H</code> / <code>!X</code> / "Packet filtered"</strong>That router (or its firewall) refuses politely. <code>!X</code> is
+      almost always a firewall rule (code 13).</div>
+    <div class="card"><strong><code>!N</code> / "Destination Net Unreachable"</strong>The router at that hop has no route (L15). The fault is on that router.</div>
+    <div class="card"><strong>The destination appears earlier than it should, or a TCP trace ends sooner than an ICMP one</strong>Something in the middle
+      is answering for the destination: a transparent proxy, a load balancer, or an injector.</div>
+    <div class="card"><strong>Small pages load, big ones hang; SSH logs in but freezes on <code>ls -la</code></strong>A PMTU black hole. Find the size with
+      <code>ping -M do -s</code>; fix with MSS clamping, a lower interface MTU, or <code>tcp_mtu_probing=1</code> on the sender.</div>
+    <div class="card"><strong><code>ping: sendmsg: Message too long</code></strong>Your own kernel refused: bigger than your interface MTU, or than a path MTU
+      it already learned (<code>ip route get</code> shows <code>mtu</code>). <code>ip route flush cache</code> or <code>-M probe</code>.</div>
+    <div class="card"><strong>mtr shows 30% loss on hop 4 but 0% at the end</strong>Hop 4 rate-limits its ICMP. Only loss that continues to the last hop is real loss.</div>
+    <div class="card"><strong>A VPN connects but nothing loads, or only some sites</strong>Tunnel MTU too large for the path. Lower the client's MTU (WireGuard
+      <code>MTU = 1280</code>, then raise it) and/or clamp MSS on the server.</div>
+    <div class="card"><strong>IPv6 works for a minute, then stops (or never gets a gateway)</strong>A firewall drops ICMPv6: neighbour discovery and router
+      adverts are ICMPv6. Allow the RFC 4890 list.</div>
+    <div class="card"><strong><code>You do not have enough privileges to use this traceroute method</code></strong><code>-T</code> needs a raw socket:
+      <code>sudo traceroute -T …</code>, or use <code>mtr -T</code> (capability) or the bench (no sudo).</div>
+  </div>
+
+  <h3 id="cisco">🔷 Cisco view (optional) · the same chain in Packet Tracer</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer is Cisco's free simulator. It needs a
+      <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is <b>unconfirmed</b> (Cisco lists Iran as an
+      embargoed destination), so it may not work for you and that's fine: nothing in this course depends on it. On Fedora it runs via
+      Distrobox (the official script is tested only up to Fedora 37); see <a href="L00-lab-bench.html#install-emulators">L00's install
+      notes</a>. Commands follow Cisco's documentation; outputs are <b>typical output</b>, not captured on this machine.</p>
+    <p style="margin-bottom:0"><b>Topology:</b> L15's chain (PC1 – R1 – R2 – R3 – PC2), same addresses, with the static routes from L15's Cisco view.</p>
+  </div>
+  <div class="term">
+    <pre class="out">R2(config)# interface g0/1
+R2(config-if)# ip mtu 1400
+R2(config-if)# ip tcp adjust-mss 1360
+R2(config-if)# no ip unreachables
+R2(config-if)# end
+R1# ping 10.2.0.10 size 1500 df-bit
+Type escape sequence to abort.
+Sending 5, 1500-byte ICMP Echos to 10.2.0.10, timeout is 2 seconds:
+Packet sent with the DF bit set
+M.M.M
+R1# traceroute 10.2.0.10 numeric</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip mtu 1400</code></td><td>the IP MTU of that interface (= <code>ip link set DEV mtu 1400</code>)</td></tr>
+    <tr><td><code>ip tcp adjust-mss 1360</code></td><td>MSS clamping on SYNs crossing the interface (= nft <code>tcp option maxseg size set 1360</code>)</td></tr>
+    <tr><td><code>no ip unreachables</code></td><td>this interface stops sending ICMP unreachables, frag-needed included: a black-hole maker (= our nft output drop). Remove it with <code>ip unreachables</code></td></tr>
+    <tr><td><code>ping … size 1500 df-bit</code></td><td>= <code>ping -M do -s 1472</code> (IOS counts the whole IP packet, Linux only the data)</td></tr>
+    <tr><td><code>!</code> <code>.</code> <code>U</code> <code>M</code> <code>&amp;</code></td><td>IOS ping marks: reply · timeout · unreachable · <b>could not fragment</b> · TTL exceeded. <code>M.M.M</code> = frag-needed notes alternating with rate-limited silence</td></tr>
+    <tr><td><code>traceroute … numeric</code></td><td>UDP probes like Linux; marks <code>*</code> timeout, <code>H</code>/<code>N</code>/<code>P</code> host/net/protocol unreachable, <code>A</code> administratively prohibited (Linux <code>!X</code>)</td></tr>
+    <tr><td><code>show ip interface g0/1</code></td><td>shows "MTU is 1400 bytes", "ICMP unreachables are never sent", "ICMP redirects are always sent"</td></tr>
+  </table>
+  <p><b>In Simulation Mode</b>, filter the event list to ICMP, then run <code>traceroute</code> from PC1: you can watch each probe's TTL in the PDU's
+    IP layer drop to 0 at R1, R2, R3, and the "time exceeded" PDU travel back. Then send a 1500-byte DF ping and click the PDU at R2: the "Out
+    Layers" tab says why it was dropped.</p>
+  <table class="icmp-table">
+    <thead><tr><th>Job</th><th>Linux (this lesson)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td>ping with DF</td><td data-label="Linux" class="mono">ping -M do -s 1472 H</td><td data-label="IOS" class="mono">ping H size 1500 df-bit</td></tr>
+      <tr><td>set TTL</td><td data-label="Linux" class="mono">ping -t 2 H</td><td data-label="IOS" class="mono">traceroute H ttl 2 2</td></tr>
+      <tr><td>trace</td><td data-label="Linux" class="mono">traceroute -n H</td><td data-label="IOS" class="mono">traceroute H numeric</td></tr>
+      <tr><td>interface MTU</td><td data-label="Linux" class="mono">ip link set D mtu 1400</td><td data-label="IOS" class="mono">ip mtu 1400</td></tr>
+      <tr><td>MSS clamp</td><td data-label="Linux" class="mono">nft … tcp option maxseg size set rt mtu</td><td data-label="IOS" class="mono">ip tcp adjust-mss 1360</td></tr>
+      <tr><td>stop unreachables</td><td data-label="Linux" class="mono">nft … icmp type destination-unreachable drop</td><td data-label="IOS" class="mono">no ip unreachables</td></tr>
+      <tr><td>ICMP rate limit</td><td data-label="Linux" class="mono">sysctl net.ipv4.icmp_ratelimit</td><td data-label="IOS" class="mono">ip icmp rate-limit unreachable 500</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: ICMP, traceroute &amp; MTU</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>ICMP types</h3>
+        <ul>
+          <li>8/0 echo req/reply · 11 time exceeded (0 TTL, 1 reassembly) · 5 redirect · 12 parameter problem</li>
+          <li>3 unreachable: 0 net · 1 host · 2 proto · 3 port · <b>4 frag needed (+MTU)</b> · 13 admin prohibited</li>
+          <li>v6: 1 unreach · <b>2 packet too big</b> · 3 time exceeded · 4 param · 128/129 echo · 133–137 NDP</li>
+          <li>errors quote the failed header · never error-about-error · rate-limited (~1/s/dest on Linux)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>traceroute</h3>
+        <ul>
+          <li>TTL 1, 2, 3… → each router sends time exceeded · end: port unreachable (UDP) / echo reply (<code>-I</code>) / SYN-ACK or RST (<code>-T</code>)</li>
+          <li><code>*</code> no answer (filter, rate limit) · <code>!N</code> net · <code>!H</code> host · <code>!X</code> filtered · <code>!F</code> frag needed</li>
+          <li>stars to the end = dies after last answering hop · dest too early = something answers for it</li>
+          <li>one-way view; loss real only if it continues to the end (mtr)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>MTU</h3>
+        <ul>
+          <li>Ethernet 1500 = 20 IP + 20 TCP + 1460 MSS · ping data 1472 = 1500 − 28</li>
+          <li>PPPoE 1492 · ipip 1480 · gre 1476 · vxlan 1450 · wg 1420 · IPv6 min 1280</li>
+          <li>DF 0 → router fragments (offset ×8) · DF 1 → drop + ICMP 3/4 · IPv6: only the source fragments</li>
+          <li>black hole = ICMP 3/4 (v6: type 2) dropped → small OK, big stalls, no error</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ping -M do -s N</code> · <code>-t TTL</code> · <code>-c</code> <code>-i</code> <code>-W</code> <code>-D</code> · <code>ping -6</code></li>
+          <li><code>traceroute -n [-I|-T -p 443|-U] [--mtu]</code> · <code>tracepath -n</code> · <code>mtr -n --report -c 10 [-T -P 443]</code></li>
+          <li><code>ip route get X</code> (shows learned <code>mtu</code>) · <code>ip route flush cache</code> · <code>ss -ti</code> (<code>mss</code>, <code>pmtu</code>, <code>retrans</code>)</li>
+          <li>fix: <code>nft … tcp flags syn tcp option maxseg size set rt mtu</code> · <code>sysctl net.ipv4.tcp_mtu_probing=1</code> · allow ICMP 3/4, 11, ICMPv6 2</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc792">RFC 792</a> (ICMP) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4443">RFC 4443</a> (ICMPv6) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc1191">RFC 1191</a> / <a href="https://www.rfc-editor.org/rfc/rfc8201">8201</a> (PMTUD) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2923">RFC 2923</a> (black holes) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4821">RFC 4821</a> (PLPMTUD) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4890">RFC 4890</a> (filtering ICMPv6) ·
+    <a href="https://docs.kernel.org/networking/ip-sysctl.html">kernel ip-sysctl</a> (<code>icmp_ratelimit</code>, <code>tcp_mtu_probing</code>) ·
+    <a href="https://censorbib.nymity.ch/pdf/Raman2022a.pdf">CenTrace paper</a> ·
+    <code>man ping</code>, <code>man traceroute</code>, <code>man tracepath</code>, <code>man mtr</code>, <code>man 7 icmp</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L15-routing.html"><small>← previous</small>L15 · How a router decides</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① The real ICMP Time Exceeded frame: 126 bytes, captured on h1/eth0 (④ step 2, `ping -t 2 -p 4c3136`) ══════════ */
+const TE_HEX = "02150001000a021500010001080045c00070fc7000003f015e500a000c020a01000a0b00f4ff00000000450000548a5140000101db410a01000a0a02000a080001719a190001424ffb6a00000000641c07000000000031364c31364c31364c31364c31364c31364c31364c31364c31364c31364c31364c31364c31364c31";
+const TE_FIELDS = [
+  { name: "Ethernet: destination MAC", start: 0, end: 6, cls: "l2", meaning: "02:15:00:01:00:0a = h1. Only meaningful on this one cable (L06)." },
+  { name: "Ethernet: source MAC", start: 6, end: 12, cls: "l2", meaning: "02:15:00:01:00:01 = r1's <code>to-h1</code>. r1 forwarded the note; r2 wrote it." },
+  { name: "EtherType", start: 12, end: 14, cls: "l2", meaning: "0x0800 = IPv4 inside." },
+  { name: "IP: version + header length", start: 14, end: 15, cls: "l3", meaning: "0x45 = IPv4, 5 × 4 = 20-byte header." },
+  { name: "IP: TOS / DSCP", start: 15, end: 16, cls: "l3", meaning: "0xc0 = class CS6 \"network control\": Linux marks its ICMP errors as important." },
+  { name: "IP: total length", start: 16, end: 18, cls: "l3", meaning: "0x0070 = 112 bytes = 20 (this header) + 8 (ICMP) + 84 (the quoted original packet)." },
+  { name: "IP: identification", start: 18, end: 20, cls: "l3", meaning: "0xfc70: a number r2 picked for this new packet." },
+  { name: "IP: flags + fragment offset", start: 20, end: 22, cls: "l3", meaning: "0x0000: no DF, not a fragment." },
+  { name: "IP: TTL", start: 22, end: 23, cls: "l3", meaning: "0x3f = 63: r2 sent it with 64, r1 took one on the way back." },
+  { name: "IP: protocol", start: 23, end: 24, cls: "l3", meaning: "0x01 = ICMP. ICMP rides inside IP like TCP (6) and UDP (17) do." },
+  { name: "IP: header checksum", start: 24, end: 26, cls: "l3", meaning: "0x5e50 over this 20-byte header." },
+  { name: "IP: source = the router that complains", start: 26, end: 30, cls: "l3", meaning: "0a 00 0c 02 = <b>10.0.12.2</b>, r2's address on the side facing us. This is the address traceroute prints for hop 2." },
+  { name: "IP: destination = the original sender", start: 30, end: 34, cls: "l3", meaning: "0a 01 00 0a = 10.1.0.10 = h1." },
+  { name: "ICMP type", start: 34, end: 35, cls: "censor", big: true, meaning: "<b>11 = Time Exceeded</b>. (3 would be Destination Unreachable, 0/8 echo reply/request.)" },
+  { name: "ICMP code", start: 35, end: 36, cls: "censor", big: true, meaning: "0 = TTL exceeded in transit (1 would be fragment reassembly time exceeded)." },
+  { name: "ICMP checksum", start: 36, end: 38, cls: "censor", meaning: "0xf4ff over the whole ICMP message, including the quote." },
+  { name: "ICMP: unused", start: 38, end: 42, cls: "censor", meaning: "Zero for time exceeded. In \"fragmentation needed\" the last 2 of these bytes carry the next-hop MTU (RFC 1191)." },
+  { name: "Quoted IP header: version … flags", start: 42, end: 50, cls: "l4", meaning: "The start of <b>our own</b> ping's IP header: 45 00 0054 (84 bytes) id 8a51, <b>40 00 = DF set</b>." },
+  { name: "Quoted IP header: TTL", start: 50, end: 51, cls: "l4", big: true, meaning: "<b>1</b>: we sent it with TTL 2, r1 made it 1, so r2 could not forward it. That is the whole reason for this note." },
+  { name: "Quoted IP header: protocol + checksum", start: 51, end: 54, cls: "l4", meaning: "01 = ICMP (it was a ping), checksum db41." },
+  { name: "Quoted IP header: addresses", start: 54, end: 62, cls: "l4", meaning: "10.1.0.10 → 10.2.0.10: which of our packets failed and where it was going. A censor reading this note learns it too." },
+  { name: "Quoted ICMP echo header", start: 62, end: 70, cls: "l4", meaning: "08 00 = echo request; identifier 0x9a19 and sequence 1. ping uses them to match this note to its probe." },
+  { name: "Quoted ping data", start: 70, end: 126, cls: "secret", meaning: "Our 56 data bytes: a timestamp, then the <code>-p 4c3136</code> pattern (\"16L16L…\"). Linux quotes the whole packet when it fits in 576 bytes." },
+];
+PacketLab.createHexView(document.getElementById("te-hex"), document.getElementById("te-info"), TE_FIELDS, TE_HEX);
+
+/* ══════════ ① Traceroute: one scene, each probe dies one hop further; real output fills in (④ step 3) ══════════ */
+const TRACE_HEADER = "traceroute to 10.2.0.10 (10.2.0.10), 30 hops max, 60 byte packets";
+const TRACE_LINES = [
+  " 1  10.1.0.1  0.039 ms  0.007 ms  0.006 ms",
+  " 2  10.0.12.2  0.017 ms  0.008 ms  0.007 ms",
+  " 3  10.0.23.3  0.021 ms  0.010 ms  0.009 ms",
+  " 4  10.2.0.10  0.019 ms  0.011 ms  0.012 ms",
+];
+/* ④ step 5: r2 drops its own "time exceeded" notes (nft output rule), traceroute -n -w 1 */
+const SILENT_LINES = [
+  " 1  10.1.0.1  0.035 ms  0.007 ms  0.005 ms",
+  " 2  * * *",
+  " 3  10.0.23.3  0.019 ms  0.009 ms  0.008 ms",
+  " 4  10.2.0.10  0.020 ms  0.010 ms  0.010 ms",
+];
+const traceOut = document.getElementById("trace-out");
+function esc(text) { return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function renderTrace(command, lines, newIndex) {
+  const rows = lines.map((line, index) => `<span class="${index === newIndex ? "new" : ""}">${esc(line)}</span>`);
+  traceOut.innerHTML = [`<span class="dim">$ ${esc(command)}</span>`, esc(TRACE_HEADER), ...rows].join("\n");
+}
+const TRACE_MEASURED = { kind: "measured", text: "traceroute -n on our bench, 16 Nov 2026 (④ step 3)" };
+const probe = (ttl, port, until) => ({ from: "h1", to: "h2", type: "request", ...(until ? { until, fate: "drop" } : {}),
+  layers: [[`UDP :${port}`, "l4"], [`TTL ${ttl}`, "l3"]], label: `probe TTL ${ttl}` });
+const timeExceeded = (from, address) => ({ from, to: "h1", type: "response",
+  layers: [["ICMP 11 time exceeded", "censor"], [`from ${address}`, "l3"]], label: `time exceeded from ${address}` });
+const TRACE_STEPS = [
+  { title: "TTL = 1 · the first router introduces itself", short: "TTL 1", highlight: ["r1"], badge: TRACE_MEASURED,
+    traceLines: 1,
+    text: "<p>h1 sends a UDP probe to port 33434 with <b>TTL 1</b>. r1 takes one off: 0. It may not forward a packet with TTL 0, so it drops it and sends <b>ICMP Time Exceeded</b> back, from its own address <code>10.1.0.1</code>. traceroute measures the round trip and prints hop 1. (It sends 3 probes per hop; we show one.)</p>",
+    censor: "Every router and tap on the path sees probes with tiny TTLs and odd UDP ports: traceroute is easy to spot, and easy to filter.",
+    notes: { r1: "TTL 1 → 0: drop, send a note" },
+    packets: [probe(1, 33434, "r1"), timeExceeded("r1", "10.1.0.1")],
+    metrics: { ttl: "1", dies: "r1", answer: "ICMP 11 from 10.1.0.1", rtt: { value: "0.039 ms", note: "first of 3 probes" } },
+    keyIdea: "No router ever says \"I'm hop 1\". The probe's TTL running out is what <b>forces</b> it to answer.",
+    changed: [["+", "line 1: <code>1  10.1.0.1  0.039 ms</code>"]] },
+  { title: "TTL = 2 · r1 forwards, r2 answers", short: "TTL 2", highlight: ["r2"], badge: TRACE_MEASURED,
+    traceLines: 2,
+    text: "<p>Next probe, port 33437 (each hop gets 3 probes, each on the next port), <b>TTL 2</b>. r1 forwards it with TTL 1. r2 makes it 0, drops it, and answers from <code>10.0.12.2</code>: its address on the link facing us (the source of its reply route), not its other address.</p>",
+    censor: "If a router is set to never send Time Exceeded, this line becomes <code>* * *</code>, but the next lines still appear (the case at the end).",
+    notes: { r2: "TTL 1 → 0: drop, send a note" },
+    packets: [probe(2, 33437, "r2"), timeExceeded("r2", "10.0.12.2")],
+    metrics: { ttl: "2", dies: "r2", answer: "ICMP 11 from 10.0.12.2", rtt: { value: "0.017 ms", note: "first of 3 probes" } },
+    keyIdea: "TTL <i>n</i> dies at router <i>n</i>. One more TTL = one router further.",
+    changed: [["~", "TTL 1 → <b>2</b>"], ["+", "line 2: <code>2  10.0.12.2  0.017 ms</code>"]] },
+  { title: "TTL = 3 · r3 answers", short: "TTL 3", highlight: ["r3"], badge: TRACE_MEASURED,
+    traceLines: 3,
+    text: "<p><b>TTL 3</b> survives r1 and r2 and dies at r3, which answers from <code>10.0.23.3</code>. Note: in reality traceroute sends all these probes at once (16 in flight, <code>-N 16</code>), not one after another.</p>",
+    censor: "A censor's middlebox that doesn't route (a transparent filter) never decrements the TTL and never appears as a hop. You find it by what it <i>does</i> (④ step 9).",
+    notes: { r3: "TTL 1 → 0: drop, send a note" },
+    packets: [probe(3, 33440, "r3"), timeExceeded("r3", "10.0.23.3")],
+    metrics: { ttl: "3", dies: "r3", answer: "ICMP 11 from 10.0.23.3", rtt: { value: "0.021 ms", note: "first of 3 probes" } },
+    keyIdea: "The RTT on a line includes the router's own (slow, low-priority) work of making the note, not just the wire.",
+    changed: [["~", "TTL 2 → <b>3</b>"], ["+", "line 3: <code>3  10.0.23.3  0.021 ms</code>"]] },
+  { title: "TTL = 4 · the destination itself answers", short: "TTL 4", highlight: ["h2"], badge: TRACE_MEASURED,
+    traceLines: 4,
+    text: "<p><b>TTL 4</b> reaches h2. h2 isn't a router, so the TTL doesn't matter; but nothing listens on UDP port 33443, so h2 answers <b>ICMP Destination Unreachable, code 3 (port unreachable)</b>. That different answer is how traceroute knows it has arrived and stops.</p>",
+    censor: "With <code>-I</code> the end would send an echo reply; with <code>-T</code> a SYN-ACK or RST. The middle hops answer Time Exceeded in every mode.",
+    notes: { h2: "nothing on :33443 → port unreachable" },
+    packets: [probe(4, 33443), { from: "h2", to: "h1", type: "response",
+      layers: [["ICMP 3/3 port unreachable", "censor"], ["from 10.2.0.10", "l3"]], label: "port unreachable from 10.2.0.10" }],
+    metrics: { ttl: "4", dies: "– (arrived)", answer: "ICMP 3/3 from 10.2.0.10", rtt: { value: "0.019 ms", note: "first of 3 probes" } },
+    keyIdea: "Middle hops say \"time exceeded\"; the end says something <b>else</b> (port unreachable, echo reply, SYN-ACK or RST). That's the stop signal.",
+    changed: [["~", "TTL 3 → <b>4</b>"], ["~", "answer: time exceeded → <b>port unreachable</b>"], ["+", "line 4: <code>4  10.2.0.10  0.019 ms</code>: done, 4 hops"]] },
+  { kind: "case", title: "Case · a silent router: hop 2 shows * * *", short: "Case: * * *", reset: true,
+    highlight: ["r2"], traceSilent: true,
+    badge: { kind: "measured", text: "traceroute -n -w 1 on our bench, 16 Nov 2026 (④ step 5)" },
+    labels: { r2: "10.0.12.2 · silent" },
+    text: "<p>Change one thing: r2 gets one <code>nft</code> rule that drops the \"time exceeded\" notes <b>it</b> makes (<code>hook output</code>). It still forwards everything else.</p><p>The TTL-2 probe still dies at r2, but no note comes back: after the 1 s wait (<code>-w 1</code>) traceroute prints <code>* * *</code>. The TTL-3 probe passes r2 normally and r3 answers as before.</p>",
+    censor: "nothing from r2: a missing answer, not a missing router. Hops 3 and 4 still answer, so traffic clearly passes r2.",
+    notes: { r2: "TTL → 0: drop, note blocked by nft" },
+    packets: [probe(2, 33437, "r2"), { wait: 500 }, probe(3, 33440, "r3"), timeExceeded("r3", "10.0.23.3")],
+    metrics: { ttl: "2, then 3", dies: "r2, then r3", answer: { value: "hop 2: none", tone: "censor", note: "hop 3: 10.0.23.3" },
+               rtt: { value: "* * *", tone: "censor", note: "hop 3: 0.019 ms" } },
+    keyLabel: "🔍 How you can tell",
+    keyIdea: "Stars at <b>one</b> hop with answers after it = that router just won't talk. Stars from one hop <b>to the end</b> = traffic dies there.",
+    changed: [["+", "r2: <code>icmp type time-exceeded drop</code> (output hook)"], ["~", "line 2: <code>10.0.12.2</code> → <code>* * *</code>"], ["~", "lines 1, 3, 4: unchanged"]] },
+];
+PacketLab.createScene(document.getElementById("trace-scene"), {
+  censorLabel: "What the path sees",
+  title: "traceroute across our bench chain: h1, routers r1, r2 and r3, and h2. Each probe's TTL runs out one router further, and that router answers with ICMP time exceeded.",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "10.1.0.10 · traceroute", x: 60, y: 300, compact: { x: 40, y: 140 } },
+    { id: "r1", kind: "router", label: "r1", sub: "10.1.0.1", x: 200, y: 210, compact: { x: 160, y: 80 } },
+    { id: "r2", kind: "router", label: "r2", sub: "10.0.12.2", x: 340, y: 300, compact: { x: 280, y: 150 } },
+    { id: "r3", kind: "router", label: "r3", sub: "10.0.23.3", x: 480, y: 210, compact: { x: 220, y: 300 } },
+    { id: "h2", kind: "server", label: "h2", sub: "10.2.0.10", x: 620, y: 300, compact: { x: 80, y: 330 } },
+  ],
+  links: [["h1", "r1"], ["r1", "r2"], ["r2", "r3"], ["r3", "h2"]],
+  metrics: [
+    { id: "ttl", label: "Probe TTL" },
+    { id: "dies", label: "TTL runs out at" },
+    { id: "answer", label: "Answer" },
+    { id: "rtt", label: "RTT" },
+  ],
+  steps: TRACE_STEPS,
+  onStep(step) {
+    if (step.traceSilent) renderTrace("traceroute -n -w 1 10.2.0.10   # r2 drops its time-exceeded notes", SILENT_LINES, 1);
+    else renderTrace("traceroute -n 10.2.0.10", TRACE_LINES.slice(0, step.traceLines), step.traceLines - 1);
+  },
+});
+
+/* ══════════ ① PMTUD, the black hole and MSS clamping: one scene, real results (④ steps 3, 6, 7) ══════════ */
+const bigSegment = (label = "1500-byte segment") => ({ from: "h1", to: "h2", until: "r2", fate: "drop", type: "response",
+  layers: [["1500 B", "l3"], ["DF", "l3"], ["data", "l7"]], label });
+const fragNeeded = (dropped) => ({ from: "r2", to: "h1", type: "response", ...(dropped ? { until: "fw", fate: "drop" } : {}),
+  layers: [["ICMP 3/4", "censor"], ["mtu 1400", "censor"]], label: "fragmentation needed, mtu 1400" });
+PacketLab.createScene(document.getElementById("bh-scene"), {
+  censorLabel: "What the filter box sees",
+  title: "Path MTU Discovery on our bench chain: web server h1, router r1, an ICMP filter, router r2 whose next link has MTU 1400, router r3 and the client h2. Three cases: PMTUD works, the black hole, and the fix by MSS clamping.",
+  nodes: [
+    { id: "h1", kind: "server", label: "h1 · web server", sub: "10.1.0.10 · MTU 1500", x: 60, y: 300, compact: { x: 40, y: 150 } },
+    { id: "r1", kind: "router", label: "r1", sub: "10.1.0.1", x: 180, y: 210, compact: { x: 160, y: 80 } },
+    { id: "fw", kind: "censor", glyph: "🧱", label: "ICMP filter", sub: "no rule yet", x: 300, y: 300, compact: { x: 280, y: 160 } },
+    { id: "r2", kind: "router", label: "r2", sub: "next link: MTU 1400", x: 420, y: 210, compact: { x: 280, y: 310 } },
+    { id: "r3", kind: "router", label: "r3", sub: "10.0.23.3", x: 540, y: 300, compact: { x: 160, y: 380 } },
+    { id: "h2", kind: "laptop", label: "h2 · client", sub: "10.2.0.10 · curl", x: 660, y: 210, compact: { x: 40, y: 310 } },
+  ],
+  links: [["h1", "r1"], ["r1", "fw"], ["fw", "r2"], ["r2", "r3"], ["r3", "h2"]],
+  metrics: [
+    { id: "pmtu", label: "Path MTU h1 uses" },
+    { id: "mss", label: "MSS in the SYN" },
+    { id: "body", label: "Body received" },
+    { id: "time", label: "curl time" },
+  ],
+  steps: [
+    { title: "A full-size segment meets the 1400 link", short: "Too big", highlight: ["r2"],
+      labels: { fw: "no rule yet" },
+      badge: { kind: "measured", text: "ping -M do + ip route get, bench 16 Nov 2026 (④ step 4)" },
+      text: "<p>h2 asked for <code>big.bin</code> (2 000 000 bytes). h1 answers with full <b>1500-byte</b> packets, and like all TCP it sets <b>DF</b> (don't fragment). r2's next link only takes 1400, and DF forbids cutting, so r2 <b>drops</b> the packet and sends back ICMP type 3 code 4: <b>\"fragmentation needed, mtu = 1400\"</b>. The filter has no rule yet, so the note gets through.</p><p>h1's kernel stores it: <code>ip route get 10.2.0.10</code> on h1 showed <code>cache expires 596sec mtu 1400</code>.</p>",
+      censor: "one ICMP 3/4 note from r2. No rule yet: it lets it pass.",
+      notes: { r2: "1500 > 1400 and DF → drop + note" },
+      packets: [bigSegment(), fragNeeded(false)],
+      metrics: { pmtu: { value: "1500 → 1400", note: "learned from the note" }, mss: { value: "1460", note: "h2's SYN" } },
+      keyIdea: "<b>Path MTU Discovery</b>: send big with DF, and let the narrow router tell you its size.",
+      changed: [["+", "ICMP 3/4 \"frag needed, mtu 1400\" from r2 (10.0.12.2)"], ["~", "h1's path MTU to h2: 1500 → <b>1400</b> (cached 600 s)"]] },
+    { title: "h1 re-sends in packets that fit: delivered", short: "Works", highlight: ["h2"],
+      badge: { kind: "measured", text: "curl, bench 16 Nov 2026 (④ step 6)" },
+      text: "<p>h1 re-sends the lost data in <b>1400-byte</b> packets. They fit every link, h2 ACKs, and the download finishes. On our bench, curl reported <code>big: 200 2000000 bytes in 0.003261s</code>.</p>",
+      packets: [
+        { from: "h1", to: "h2", type: "response", layers: [["1400 B", "l3"], ["data", "l7"]], label: "1400-byte segment" },
+        { from: "h2", to: "h1", type: "request", layers: [["ACK", "l4"]], label: "ACK" },
+      ],
+      metrics: { body: { value: "2 000 000 B", note: "the whole file" }, time: { value: "0.003 s", note: "curl %{time_total}" } },
+      keyIdea: "It costs one lost packet and one note, once per destination; then everything fits.",
+      changed: [["~", "segment size: 1500 → <b>1400</b> bytes"], ["+", "download: 2 000 000 bytes in <b>0.003 s</b>"]] },
+    { kind: "case", title: "Case · the black hole: the note is thrown away", short: "Case: hole", reset: true,
+      highlight: ["fw"], labels: { fw: "drops ICMP frag-needed" },
+      badge: { kind: "measured", text: "curl + nft counter + tshark + ss, bench 16 Nov 2026 (④ step 6)" },
+      text: "<p>Change one thing: the filter now \"drops ICMP for security\". (On our bench this is one <code>nft</code> rule in r2's own output hook; we draw it as a separate box.) h1's route cache was flushed first, so it starts again at 1500.</p><p>Each 1500-byte segment dies at r2; each note dies at the filter. h1 never learns, and keeps <b>retransmitting the same size</b>, waiting twice as long each time: 0.2, 0.6, 1.4, 3.1 s (exponential backoff). The handshake and the HTTP headers were small, so curl got <code>200</code>, then <b>0 body bytes in 10 s</b> and gave up (exit 28).</p>",
+      censor: "every \"frag needed\" note, and it drops them all: <code>counter packets 11 bytes 6336 drop</code>.",
+      notes: { fw: "ICMP 3/4 → drop (11 so far)" },
+      packets: [bigSegment(), fragNeeded(true), { wait: 300 }, bigSegment("retransmit at 0.2 s, same size"), fragNeeded(true),
+        { wait: 300 }, bigSegment("retransmits at 0.6, 1.4, 3.1 s …"), fragNeeded(true)],
+      metrics: { pmtu: { value: "1500", tone: "censor", note: "ss: pmtu:1500, never learns" }, mss: { value: "1460", note: "h2's SYN" },
+                 body: { value: "0 B", tone: "censor", note: "headers only (200)" }, time: { value: "10.0 s", tone: "censor", note: "curl gave up, exit 28" } },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "Small things work (ping, DNS, the handshake, the headers); big transfers <b>start, then hang</b>, with no error anywhere. That is the black-hole signature.",
+      changed: [["+", "filter: <code>icmp code frag-needed counter drop</code>"], ["-", "the \"mtu 1400\" note never reaches h1"],
+                ["~", "body: 2 000 000 → <b>0 bytes</b>; time: 0.003 s → <b>10 s</b> (timeout)"]] },
+    { kind: "case", title: "Case · fixed by MSS clamping on r2", short: "Case: clamp", reset: true,
+      highlight: ["r2"], labels: { fw: "still drops ICMP" },
+      badge: { kind: "measured", text: "curl + tcpdump, bench 16 Nov 2026 (④ step 7)" },
+      text: "<p>Keep the filter, add one rule on r2: <code>tcp flags syn tcp option maxseg size set rt mtu</code>. When h2's SYN passes, r2 rewrites its MSS: <b>1460 → 1360</b> (1400 − 20 IP − 20 TCP). h1 now never sends a segment with more than 1360 data bytes, so every packet fits and no note is ever needed.</p><p>curl: <code>big: 2000000 bytes in 0.002000s</code>. Remove the clamp and it stalls again (<code>0 bytes in 10.002231s</code>).</p>",
+      censor: "nothing to drop: with the clamp no packet is too big, so r2 never sends a note.",
+      notes: { r2: "SYN: MSS 1460 → 1360" },
+      packets: [
+        { from: "h2", to: "h1", until: "r2", type: "handshake", layers: [["SYN", "l4"], ["MSS 1460", "l4"]], label: "SYN, MSS 1460" },
+        { from: "r2", to: "h1", type: "handshake", layers: [["SYN", "l4"], ["MSS 1360", "l7"]], label: "SYN, MSS rewritten to 1360" },
+        { from: "h1", to: "h2", type: "response", layers: [["≤1400 B", "l3"], ["data", "l7"]], label: "segments of at most 1400 bytes" },
+        { from: "h2", to: "h1", type: "request", layers: [["ACK", "l4"]], label: "ACK" },
+      ],
+      metrics: { pmtu: { value: "1500", note: "doesn't matter now" }, mss: { value: "1460 → 1360", note: "rewritten by r2" },
+                 body: { value: "2 000 000 B", note: "the whole file" }, time: { value: "0.002 s", note: "curl %{time_total}" } },
+      keyIdea: "MSS clamping tells both ends the safe size <b>up front</b>, in the SYN, so TCP never needs the ICMP note. It only helps TCP.",
+      changed: [["+", "r2: MSS clamp on SYNs"], ["~", "MSS: 1460 → <b>1360</b>"], ["~", "body: 0 → <b>2 000 000 bytes</b> in 0.002 s, with the filter still on"]] },
+    { kind: "recap", title: "Recap: same file, same chain, three outcomes", short: "Recap", reset: true,
+      labels: { fw: "ICMP filter" },
+      badge: { kind: "measured", text: "bench 16 Nov 2026 (④ steps 6–7)" },
+      text: "<p>The 1400 link never changed. What changed was whether h1 could <b>learn</b> the size (the ICMP note) or was <b>told</b> it up front (the clamp). A third fix, <code>tcp_mtu_probing=1</code> on h1, lets TCP probe for itself after it notices the black hole: it worked, but took <b>6.4 s</b>.</p>",
+      metrics: { pmtu: "learned / stuck / not needed", mss: "1460 / 1460 / 1360", body: "2 MB / 0 B / 2 MB", time: "0.003 / 10.0 / 0.002 s" },
+      keyIdea: "\"Small works, big hangs\" = suspect the path MTU first. Fix it with a clamp or a smaller tunnel MTU, and stop dropping ICMP type 3 code 4.",
+      changed: [["+", "PMTUD works: 2 000 000 bytes in 0.003 s"], ["-", "black hole: 0 bytes in 10 s, no error"],
+                ["+", "MSS clamp: 2 000 000 bytes in 0.002 s"], ["~", "tcp_mtu_probing=1: 2 000 000 bytes in 6.4 s"]] },
+  ],
+});
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What is ICMP?",
+    options: [
+      { text: "A transport protocol like TCP, used by ping to open a connection.", explain: "ICMP has no ports and no connections. It sits inside IP as protocol 1, next to TCP (6) and UDP (17), but its job is notes, not data transport." },
+      { text: "The IP layer's built-in messenger: error notes and tests (echo), carried inside IP as protocol 1.", correct: true, explain: "Right. RFC 792 makes it a required part of every IP implementation. Routers use it to say \"TTL ran out\", \"no route\", \"too big\"; ping and traceroute read those notes." },
+      { text: "A way to make IP reliable by re-sending lost packets.", explain: "RFC 792 says the opposite: ICMP gives feedback \"not to make IP reliable\". Re-sending is TCP's job; ICMP notes themselves can be lost." },
+      { text: "A security protocol that authenticates routers.", explain: "ICMP has no authentication at all, which is why it can be forged (fake redirects, fake unreachables) and why firewalls are wary of it." },
+    ] },
+  { tag: "how",
+    prompt: "In <code>traceroute</code>, how does the <b>third</b> router on the path reveal itself?",
+    options: [
+      { text: "traceroute asks each router for its neighbours' addresses.", explain: "There's no such question in IP. Routers don't share their tables with hosts; traceroute has to trick them." },
+      { text: "The probe with TTL 3 dies at that router, which must send ICMP Time Exceeded from its own address.", correct: true, explain: "Right. Each router subtracts 1; the one that makes it 0 drops the probe and answers. TTL 3 → third router. That's the trick Van Jacobson used in 1988." },
+      { text: "The destination records every router in the reply.", explain: "That's the IP Record Route option (max 9 addresses, often ignored). traceroute doesn't use it." },
+      { text: "The third router answers the echo request directly.", explain: "Routers in the middle forward echo requests; they don't answer them unless they are the destination." },
+    ] },
+  { tag: "how",
+    prompt: "Why is <code>ping -M do -s 1472</code> the test for a 1500-byte path?",
+    options: [
+      { text: "Because 1472 is the MTU of Ethernet.", explain: "Ethernet's MTU is 1500. 1472 is only the ICMP data part." },
+      { text: "1472 data + 8 ICMP header + 20 IP header = 1500, and <code>-M do</code> sets DF so no router may cut it.", correct: true, explain: "Right. If any link is smaller, that router must drop it and send \"frag needed\" (or you get silence: a black hole). In the bench, MTU 1400 → <code>-s 1372</code> is the biggest that works." },
+      { text: "Because ping adds 28 bytes of padding for safety.", explain: "The 28 bytes are real headers (IP 20 + ICMP 8), not padding." },
+      { text: "<code>-M do</code> makes ping fragment the packet into 1472-byte pieces.", explain: "The opposite: <code>-M do</code> forbids fragmentation. <code>-M dont</code> allows it (we saw 1396 + 124-byte fragments)." },
+    ] },
+  { tag: "why",
+    prompt: "Why was Path MTU Discovery (RFC 1191, 1990) invented, instead of just letting routers fragment?",
+    options: [
+      { text: "Because routers before 1990 couldn't fragment.", explain: "They could: fragmentation was in IP from RFC 791 (1981). The problem was what it cost." },
+      { text: "Fragmentation is costly and fragile: lose one fragment and the whole packet is lost, routers waste effort. PMTUD lets the sender send the right size from the start.", correct: true, explain: "Right. Kent and Mogul's \"Fragmentation Considered Harmful\" (1987) made the case; RFC 1191 set DF everywhere and had routers report the next-hop MTU. IPv6 then dropped router fragmentation entirely." },
+      { text: "To hide packet sizes from censors.", explain: "PMTUD has nothing to do with privacy; the sizes and ICMP notes are all in the clear." },
+      { text: "To make ICMP unnecessary.", explain: "It's the opposite: classic PMTUD <i>depends</i> on ICMP getting back. That dependency is exactly what creates black holes." },
+    ] },
+  { tag: "where",
+    prompt: "Where do you normally configure MSS clamping?",
+    options: [
+      { text: "On the web server's application config.", explain: "The app never sees the MSS; it's in the TCP SYN, handled by the kernel. (You <i>can</i> lower a server's MTU, but that's a different fix.)" },
+      { text: "On the router at the narrow spot: the PPPoE home router, the VPN server or client, the tunnel gateway.", correct: true, explain: "Right. That box sees every SYN crossing the narrow link and can rewrite it: nft <code>tcp option maxseg size set rt mtu</code>, iptables <code>TCPMSS</code>, Cisco <code>ip tcp adjust-mss</code>, OpenVPN <code>mssfix</code>." },
+      { text: "In the DNS records of the website.", explain: "DNS doesn't carry MTU or MSS information." },
+      { text: "On every router of the internet.", explain: "Only the box that knows about the small link needs to do it; everyone else just forwards the already-clamped SYN." },
+    ] },
+  { tag: "notfor",
+    prompt: "<code>ping 203.0.113.5</code> shows 100% loss. What can you conclude?",
+    options: [
+      { text: "The host is down.", explain: "Not necessarily. Many hosts and firewalls drop ICMP echo; a server can run a website and never answer ping." },
+      { text: "Only that no echo replies came back: the host may be up with echo filtered, or a return route or firewall may be the issue. Test the real service (TCP) next.", correct: true, explain: "Right. Ping tests ICMP echo, nothing else. <code>curl</code>, <code>traceroute -T -p 443</code> or <code>mtr -T -P 443</code> test what you actually care about." },
+      { text: "Your internet connection is broken.", explain: "Ping one more target (your gateway, a big public site) before concluding that. One unanswered host says little." },
+      { text: "There's an MTU problem.", explain: "Normal pings are 84 bytes; they fit any link. MTU problems hit big packets, which is why \"ping works but downloads hang\" is the classic sign." },
+    ] },
+  { tag: "notfor",
+    prompt: "Which of these can traceroute <b>not</b> show you?",
+    options: [
+      { text: "The routers on the way to the target that send Time Exceeded.", explain: "That's exactly what it shows." },
+      { text: "Where along the path probes stop getting answers.", explain: "It shows that too: the last hop that answers before the stars." },
+      { text: "The path the replies take back to you.", correct: true, explain: "Right. Each line only proves which router got the probe on the way <i>out</i>. Replies route themselves and can return by another path (L15 asymmetric routing). To see the return path you need a trace from the other end." },
+      { text: "Rough round-trip times to each hop.", explain: "It does show them (with the caveat that routers make ICMP slowly)." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your friend in Tehran: \"My new VPN connects, Telegram text works and small sites open, but big pages and image downloads hang forever. Ping through the VPN works.\" Most likely cause and first fix?",
+    options: [
+      { text: "The VPN server is overloaded; buy a faster one.", explain: "An overloaded server makes everything slow, not \"small works, big hangs forever\". That exact pattern is size-dependent." },
+      { text: "A PMTU black hole: the tunnel's MTU is too big for the path and the \"too big\" notes are being dropped. Lower the VPN MTU (e.g. WireGuard <code>MTU = 1280</code>) and/or clamp MSS on the server.", correct: true, explain: "Right. Small packets fit, big ones vanish silently: the black hole from ④ step 6. Find the real size with <code>ping -M do -s</code> through the tunnel, then raise from 1280 until it breaks." },
+      { text: "DNS is blocked; change the DNS server.", explain: "If DNS were broken, no site would open at all, small or big." },
+      { text: "The censor blocks images.", explain: "Possible in theory, but it wouldn't hit every big download through an encrypted tunnel; the censor can't see that they're images. Size is the clue." },
+    ] },
+  { tag: "scenario",
+    prompt: "<pre style=\"margin:4px 0;white-space:pre-wrap\"> 5  10.20.1.1  9.1 ms\n 6  * * *\n 7  * * *\n 8  198.51.100.9  41.2 ms\n 9  203.0.113.80  42.0 ms</pre>What do hops 6–7 tell you?",
+    options: [
+      { text: "Packets are being lost at hops 6 and 7, so the connection is broken there.", explain: "If traffic really died there, hops 8 and 9 couldn't answer. Probes clearly get through." },
+      { text: "Hops 6–7 forward traffic but don't send (or rate-limit) Time Exceeded. Nothing is wrong there.", correct: true, explain: "Right. Stars followed by answering hops = silent routers (filtering or rate limiting, as in ④ step 3). Stars <i>to the end</i> would be different." },
+      { text: "Hops 6–7 are a censor's DPI box.", explain: "You can't tell that from stars alone; many ordinary backbone routers stay silent. Censor location needs the trigger-by-TTL method." },
+      { text: "The target is unreachable.", explain: "Hop 9 is the target and it answered." },
+    ] },
+  { tag: "how",
+    prompt: "An IPv6-only office firewall blocks <b>all</b> ICMPv6 \"for security\". What breaks?",
+    options: [
+      { text: "Only ping.", explain: "In IPv4 that would be roughly true, but ICMPv6 does much more." },
+      { text: "Neighbour discovery and router adverts (so hosts can't find each other or the gateway), and Packet Too Big (so PMTUD fails and big transfers hang).", correct: true, explain: "Right. In IPv6, ARP's job and SLAAC run on ICMPv6 (types 133–137), and routers never fragment, so Packet Too Big (type 2) is the only way to learn the path MTU. RFC 4890 lists what must pass." },
+      { text: "Nothing: IPv6 doesn't use ICMP.", explain: "IPv6 depends on ICMPv6 (RFC 4443) even more than IPv4 depends on ICMP." },
+      { text: "Only DNS.", explain: "DNS runs over UDP/TCP, not ICMPv6, though it would fail too once neighbour discovery is gone." },
+    ] },
+  { tag: "why",
+    prompt: "Researchers want to know <b>where</b> a censor's filter sits on the path from a test machine to a blocked site. How does a TTL-based method (like CenTrace) find it, and why not just read the TTL of the forged RST?",
+    hint: "Think about traceroute, but with the forbidden request as the probe. And who controls the forged packet's TTL?",
+    reveal: "<p>Send the <b>triggering</b> request (e.g. a ClientHello with the blocked name) with TTL 1, 2, 3… Low TTLs die before the filter and get only Time Exceeded; the first TTL that gets the injected RST or block page means the filter sits just after the previous hop. Our bench showed it: port 80 \"arrived\" at hop 3 instead of 4.</p><p>The RST's own TTL is a weaker clue because the censor writes that packet and can set any TTL it likes (Xu et al. 2011 saw exactly this). Only do this in your own lab: such probes are unusual and can be logged.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

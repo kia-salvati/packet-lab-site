@@ -1,0 +1,1972 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subnetting &amp; CIDR</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    /* bit cells: network part blue, host part green, used by the slider, the AND animation and the summary grid */
+    .bits { display: flex; flex-wrap: wrap; gap: 6px; font: 700 13px var(--mono); }
+    .bits .oct { display: flex; gap: 1px; }
+    .bits .b { width: 15px; height: 22px; display: grid; place-items: center; border-radius: 3px; background: #1f2630;
+      color: var(--text-dim); transition: background .2s, color .2s; }
+    .bits .b.n { background: color-mix(in srgb, var(--l3) 70%, #0d1117); color: #fff; }
+    .bits .b.h { background: color-mix(in srgb, var(--l4) 55%, #0d1117); color: #fff; }
+    .bits .b.edge { box-shadow: inset -3px 0 0 var(--warn); }
+    .bits .b.now { outline: 2px solid var(--warn); outline-offset: 1px; }
+    .bits .b.empty { background: transparent; border: 1px dashed var(--line); }
+    @media (max-width: 600px) { .bits { gap: 3px; font-size: 9px; } .bits .b { width: 8px; height: 18px; border-radius: 2px; } }
+    .bitrow { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: center; margin: 5px 0; }
+    .bitrow .lab { font: 600 12.5px var(--sans); color: var(--text-dim); }
+    .bitrow .lab code { font-size: 12px; }
+    @media (max-width: 600px) { .bitrow { grid-template-columns: 1fr; gap: 2px; } }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .widget input[type=range] { flex: 1 1 220px; min-width: 0; accent-color: var(--warn); }
+    .widget input[type=text] { max-width: 220px; }
+    .big-prefix { font: 700 26px var(--mono); color: var(--warn); min-width: 3.2ch; }
+    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 12px; }
+    .facts div { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+    .facts b { display: block; font-size: 12px; color: var(--text-dim); font-weight: 600; }
+    .facts span { font: 700 15px var(--mono); overflow-wrap: anywhere; }
+    .note-line { margin-top: 10px; font-size: 14px; }
+    /* the "cake": a bar of addresses cut into blocks */
+    .cake { position: relative; height: 54px; border: 1px solid var(--line); border-radius: 8px; background:
+      repeating-linear-gradient(90deg, #141a21 0 6px, #10151b 6px 12px); overflow: hidden; margin: 8px 0 4px; }
+    .cake .slice { position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center;
+      align-items: center; font: 700 11px var(--mono); color: #0d1117; border-right: 2px solid #0d1117; overflow: hidden;
+      white-space: nowrap; transition: left .4s, width .4s; }
+    .cake .slice small { font-weight: 600; font-size: 10px; }
+    .cake .slice.bad { background: repeating-linear-gradient(45deg, #f85149 0 6px, #b62324 6px 12px) !important; color: #fff; }
+    .cake .slice.free { background: transparent !important; color: var(--text-dim); border: 1px dashed #3a4350; }
+    .cake-scale { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--text-dim); }
+    .cake-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; margin-top: 6px; }
+    .cake-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; }
+    .s0 { background: #58a6ff; } .s1 { background: #3fb950; } .s2 { background: #d29922; } .s3 { background: #b083f0; }
+    .s4 { background: #f778ba; } .s5 { background: #79c0ff; } .s6 { background: #56d364; } .s7 { background: #e3b341; }
+    /* parent bar under the slider */
+    .blocks { display: flex; height: 26px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-top: 6px; }
+    .blocks span { flex: 1 1 0; min-width: 0; background: #1f2630; border-right: 1px solid #0d1117; }
+    .blocks span.on { background: var(--warn); }
+    .blocks span:last-child { border-right: 0; }
+    /* worked steps and drills (idea from L01's conversion drill) */
+    .work { font: 13.5px/1.7 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }
+    .work .hl { color: var(--l7); font-weight: 700; }
+    .drill .q { font: 700 21px var(--mono); margin: 10px 0; overflow-wrap: anywhere; }
+    .drill .q small { font: 400 15px var(--sans); color: var(--text-dim); }
+    .drill select { width: auto; max-width: 100%; }
+    .drill .result { margin-top: 10px; font-weight: 600; }
+    .drill .result.right { color: var(--ok); } .drill .result.wrong { color: var(--censor); }
+    .drill .tally { font: 13px var(--mono); color: var(--text-dim); margin-left: auto; }
+    .sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 12px; margin: 8px 0; }
+    .sheet label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--text-dim); }
+    .sheet input { max-width: none !important; width: 100%; font-family: var(--mono); }
+    .sheet .mark { font-weight: 700; min-height: 1.2em; font-size: 13px; }
+    .mark.ok { color: var(--ok); } .mark.no { color: var(--censor); }
+    .vlsm-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .vlsm-table th, .vlsm-table td { border-bottom: 1px solid var(--line); padding: 6px; text-align: left; vertical-align: top; }
+    .vlsm-table input { width: 100%; max-width: 190px; font-family: var(--mono); }
+    .vlsm-table td.verdict-cell { font-size: 13px; }
+    @media (max-width: 600px) {
+      .vlsm-table thead { display: none; }
+      .vlsm-table tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .vlsm-table td { display: block; border: 0; padding: 3px 2px; }
+    }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .mask-table { width: 100%; border-collapse: collapse; font: 13.5px var(--mono); }
+    .mask-table th, .mask-table td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: right; }
+    .mask-table th { color: var(--text-dim); font-family: var(--sans); font-weight: 600; }
+    .mask-table td:first-child, .mask-table th:first-child { text-align: left; }
+    .sumgrid { font: 13px var(--mono); overflow-x: auto; }
+    .sumgrid .row { display: flex; gap: 10px; align-items: center; margin: 3px 0; white-space: nowrap; }
+    .sumgrid .row .ip { width: 120px; flex: none; }
+    .sumgrid .bitset { display: inline-flex; gap: 1px; }
+    .sumgrid .bitset i { font-style: normal; width: 14px; text-align: center; border-radius: 3px; background: #1f2630; }
+    .sumgrid .bitset i.c { background: color-mix(in srgb, var(--l3) 70%, #0d1117); color: #fff; }
+    .sumgrid .bitset i.d { background: color-mix(in srgb, var(--l4) 55%, #0d1117); color: #fff; }
+    @media (prefers-reduced-motion: reduce) { .bits .b, .cake .slice { transition: none; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L11 · Ch 3 · Subnetting &amp; CIDR · ~120 min (50 reading + 70 hands-on &amp; practice, 2 sittings)</span>
+  <h1>Subnetting &amp; CIDR</h1>
+  <p class="lede">An IPv4 address is 32 bits, and a <b>mask</b> draws one line through them: everything left of the line names the
+    <b>network</b>, everything right of it numbers the <b>hosts</b> on it. Move that line one bit and the network doubles or halves.
+    That single idea gives you subnet masks, <code>/26</code> notation, broadcast addresses, VLSM, route summaries and most
+    "it pings the gateway but nothing else" problems. We learn to read any address in seconds with the <b>block-size method</b>,
+    practise it until it's boring, then carve <code>10.20.0.0/24</code> into four real subnets in namespaces and break one mask
+    on purpose. The question we keep asking: <b>where is the line, and which side of it is this address on?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>convert</b> a mask between binary, dotted (<code>255.255.255.192</code>) and CIDR (<code>/26</code>) form</li>
+        <li><b>find</b> the network, broadcast, first and last host and host count of any address in your head (block-size method)</li>
+        <li><b>subnet</b> a Class C and a Class B network, and <b>design</b> a VLSM plan that wastes little and never overlaps</li>
+        <li><b>summarize</b> routes into one supernet, and <b>explain</b> why discontiguous networks break classful routing</li>
+        <li><b>diagnose</b> a wrong mask, a wrong gateway and a wrong IP with <code>ip route</code>, <code>ip route get</code>, <code>ip neigh</code> and tcpdump</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ipcalc</code> 1.0.3 (installed on Fedora by default) · <code>sipcalc</code> (optional, <code>sudo dnf install sipcalc</code>)</li>
+        <li>Python's <code>ipaddress</code> module (<code>subnets()</code>, <code>supernet()</code>, <code>collapse_addresses()</code>)</li>
+        <li><code>ip addr</code>, <code>ip route</code>, <code>ip route get</code>, <code>ip neigh</code> (iproute2 6.14), <code>ping</code>, <code>tcpdump</code></li>
+        <li>a new rootless bench, <code>labs/bench/vlsm.sh</code>: one router + four hosts, no sudo</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li>L10 IPv4 addresses (classes, private ranges; being written), and <a href="L01-binary-hex.html">L01 Binary &amp; hex</a>: bits, powers of two, AND</li>
+        <li><a href="L07-arp.html">L07 ARP</a>: "same subnet? ARP for the host; otherwise ARP for the gateway"</li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a>: namespaces and the holder pattern</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#practice">✍ Practice</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+  <p class="muted" style="font-size:14px">Two sittings: <b>sitting 1</b> = ① sections 1–6 and the drill in <a href="#practice">Practice</a>;
+    <b>sitting 2</b> = ① sections 7–10, ②, ③, the VLSM designer and ④.</p>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">one line through 32 bits, moved left and right</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Subnet</b>: a smaller network carved out of a bigger block; every device on one subnet can reach the others directly, without a router.
+    <b>Subnet mask</b>: 32 bits, all the 1s first, then all the 0s; the 1s mark the network part. Written dotted (<code>255.255.255.192</code>).
+    <b>Prefix length / CIDR notation</b>: the number of 1s in the mask, written after a slash (<code>/26</code>). <b>CIDR</b> = Classless Inter-Domain Routing.
+    <b>Network address</b>: the first address of a subnet (all host bits 0); it names the subnet.
+    <b>Broadcast address</b>: the last address (all host bits 1); a packet to it goes to every host on that subnet.
+    <b>Host address / usable address</b>: everything between those two; what you give to machines.
+    <b>Block size</b>: how many addresses one subnet holds (64 for a /26). Subnets always start on a multiple of it.
+    <b>Classful</b>: the old fixed sizes A (/8), B (/16), C (/24) from L10. <b>Classless</b>: any prefix length.
+    <b>VLSM</b> (Variable-Length Subnet Masking): different-sized subnets inside one block.
+    <b>Summarization / supernetting / aggregation</b>: describing several neighbouring subnets as one shorter prefix.
+    <b>Default gateway</b>: the router a host sends everything to that isn't on its own subnet.
+    <b>Bitwise AND</b>: compare two bits; the answer is 1 only if both are 1 (L01).
+  </div>
+
+  <h3 id="mask">1 · The mask is a line through 32 bits</h3>
+  <p>Write the address in binary (L01): 32 bits in four groups of 8, called <b>octets</b>. The mask is 32 more bits, written under it:
+    a run of <b>1s</b> from the left, then <b>0s</b> to the end, never mixed. Where the 1s stop is "the line". Above the 1s is the
+    <span style="color:var(--l3)">network part</span>, which every device on this subnet shares. Above the 0s is the
+    <span style="color:var(--l4)">host part</span>, which is different for each device.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 680 210" role="img" aria-label="The address 192.168.10.77 in binary over the mask 255.255.255.192. The first 26 bits are the network part, the last 6 bits the host part. A line is drawn after bit 26.">
+      <g font-family="monospace" font-size="15" fill="#e6edf3">
+        <text x="12" y="40" font-family="sans-serif" font-size="12" fill="#9aa7b4">address</text>
+        <text x="100" y="40" textLength="261" lengthAdjust="spacingAndGlyphs">11000000.10101000.00001010.01</text><text x="374" y="40" fill="#3fb950" font-weight="700" textLength="54" lengthAdjust="spacingAndGlyphs">001101</text>
+        <text x="470" y="40" fill="#9aa7b4">= 192.168.10.77</text>
+        <text x="12" y="74" font-family="sans-serif" font-size="12" fill="#9aa7b4">mask</text>
+        <text x="100" y="74" fill="#58a6ff" font-weight="700" textLength="261" lengthAdjust="spacingAndGlyphs">11111111.11111111.11111111.11</text><text x="374" y="74" textLength="54" lengthAdjust="spacingAndGlyphs">000000</text>
+        <text x="470" y="74" fill="#9aa7b4">= 255.255.255.192</text>
+        <line x1="367" y1="18" x2="367" y2="88" stroke="#d29922" stroke-width="3"/>
+        <text x="367" y="108" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#d29922" font-weight="700">the line: after bit 26 → "/26"</text>
+        <rect x="100" y="124" width="265" height="34" rx="6" fill="#58a6ff" opacity=".25" stroke="#58a6ff"/>
+        <text x="232" y="146" text-anchor="middle" font-family="sans-serif" font-size="13">26 network bits: the street name</text>
+        <rect x="373" y="124" width="72" height="34" rx="6" fill="#3fb950" opacity=".25" stroke="#3fb950"/>
+        <text x="409" y="146" text-anchor="middle" font-family="sans-serif" font-size="12">6 host bits</text>
+        <text x="100" y="186" font-family="sans-serif" font-size="13" fill="#9aa7b4">6 host bits → 2⁶ = 64 addresses per subnet → 64 − 2 = 62 usable hosts</text>
+      </g>
+    </svg>
+    <figcaption>Every mask is "some 1s, then 0s". So you never need all 32 bits: the number of 1s says everything. That number is the
+      <b>prefix length</b>, written <code>/26</code>. <code>192.168.10.77/26</code> and <code>192.168.10.77 255.255.255.192</code> mean the same thing.</figcaption>
+  </figure>
+  <p>Because the 1s are always at the left, a mask octet can only have <b>nine</b> values. Learn this row and you can convert any mask:</p>
+  <div class="table-scroll">
+  <table class="mask-table">
+    <thead><tr><th>1s in the octet</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr></thead>
+    <tbody>
+      <tr><td>binary</td><td>00000000</td><td>10000000</td><td>11000000</td><td>11100000</td><td>11110000</td><td>11111000</td><td>11111100</td><td>11111110</td><td>11111111</td></tr>
+      <tr><td>decimal</td><td>0</td><td>128</td><td>192</td><td>224</td><td>240</td><td>248</td><td>252</td><td>254</td><td>255</td></tr>
+      <tr><td>block size (256 − it)</td><td>256</td><td>128</td><td>64</td><td>32</td><td>16</td><td>8</td><td>4</td><td>2</td><td>1</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Each value is the one before plus the next bit's worth: 128, +64 = 192, +32 = 224, +16 = 240, +8 = 248, +4 = 252, +2 = 254, +1 = 255.
+    So <code>/20</code> = 8 + 8 + 4 ones = <code>255.255.240.0</code>, and <code>255.255.255.248</code> = 8 + 8 + 8 + 5 = <code>/29</code>.</p>
+
+  <h3 id="slider">2 · Move the line yourself</h3>
+  <p>Drag the slider. Watch the coloured bits, the numbers and the strip at the bottom: one more network bit halves the subnet and
+    doubles how many fit. Type any address too.</p>
+  <div class="widget" id="slider-widget">
+    <div class="controls">
+      <label for="sl-addr" class="muted" style="font-size:13px">Address</label>
+      <input type="text" id="sl-addr" value="192.168.10.77" autocomplete="off" spellcheck="false" aria-describedby="sl-err">
+      <span class="big-prefix" id="sl-prefix" aria-hidden="true">/26</span>
+      <input type="range" id="sl-range" min="0" max="32" value="26" aria-label="Prefix length (number of network bits)">
+      <button type="button" id="sl-minus" aria-label="One bit shorter">−1 bit</button>
+      <button type="button" id="sl-plus" aria-label="One bit longer">+1 bit</button>
+    </div>
+    <p id="sl-err" class="muted" style="font-size:13px;margin:6px 0 0" aria-live="polite"></p>
+    <div class="bitrow"><span class="lab">address</span><div class="bits" id="sl-bits-ip"></div></div>
+    <div class="bitrow"><span class="lab">mask</span><div class="bits" id="sl-bits-mask"></div></div>
+    <div class="facts" id="sl-facts" aria-live="polite"></div>
+    <p class="note-line" id="sl-note"></p>
+    <div id="sl-blocks-wrap">
+      <p class="muted" style="font-size:13px;margin:8px 0 0" id="sl-blocks-label"></p>
+      <div class="blocks" id="sl-blocks" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <h3 id="and">3 · How a computer finds the network: address AND mask</h3>
+  <p>Your computer doesn't "read" the mask like we do. It does a <b>bitwise AND</b>, column by column: <code>1 AND 1 = 1</code>, anything
+    with a 0 gives 0. Under the mask's 1s the address bit passes through unchanged; under the 0s it's wiped to 0. What's left is the
+    <b>network address</b>. For the <b>broadcast</b>, flip the mask (that flipped mask is called the <b>wildcard</b> or inverse mask,
+    used by Cisco ACLs and OSPF, L17) and <b>OR</b> it in: every host bit becomes 1. This animation uses the address and prefix from the slider above.</p>
+  <div class="widget" id="and-widget">
+    <div class="controls">
+      <button type="button" class="primary" id="and-play">▶ Play the AND</button>
+      <button type="button" id="and-instant">Show the answer at once</button>
+      <span class="muted" id="and-title" style="font:13px var(--mono)"></span>
+    </div>
+    <div class="bitrow"><span class="lab">address</span><div class="bits" id="and-ip"></div></div>
+    <div class="bitrow"><span class="lab">AND mask</span><div class="bits" id="and-mask"></div></div>
+    <div class="bitrow"><span class="lab">= <b>network</b></span><div class="bits" id="and-net"></div></div>
+    <div class="bitrow"><span class="lab">OR wildcard</span><div class="bits" id="and-wild"></div></div>
+    <div class="bitrow"><span class="lab">= <b>broadcast</b></span><div class="bits" id="and-bc"></div></div>
+    <p class="note-line" id="and-result" aria-live="polite"></p>
+  </div>
+  <div class="censor-view">a mask never travels in a normal packet: the IP header (L06/L10) carries only addresses. A sniffer sees
+    <code>10.20.0.70 → 10.20.0.10</code>, not the <code>/27</code>. Each host keeps its own mask, so two hosts on one wire can disagree
+    about where the line is (section 10 and the build in ④). Masks <i>do</i> travel inside DHCP offers (L12) and routing updates (L17, L18).</div>
+
+  <h3 id="counting">4 · Counting: hosts, subnets and the two special cases</h3>
+  <p>Let <b>h</b> = host bits (32 − prefix). A subnet holds <b>2<sup>h</sup></b> addresses. Two are taken: the network address
+    (host bits all 0) and the broadcast (host bits all 1). So <b>usable hosts = 2<sup>h</sup> − 2</b>. When you cut a bigger block,
+    let <b>s</b> = the bits you "borrow" (new prefix − old prefix): you get <b>2<sup>s</sup> subnets</b>.</p>
+  <div class="table-scroll">
+  <table class="mask-table">
+    <thead><tr><th>prefix</th><th>mask</th><th>host bits</th><th>addresses</th><th>usable hosts</th><th>subnets in a /24</th><th>typical use</th></tr></thead>
+    <tbody>
+      <tr><td>/24</td><td>255.255.255.0</td><td>8</td><td>256</td><td>254</td><td>1</td><td style="text-align:left">home LAN, office floor</td></tr>
+      <tr><td>/25</td><td>255.255.255.128</td><td>7</td><td>128</td><td>126</td><td>2</td><td style="text-align:left">big VLAN</td></tr>
+      <tr><td>/26</td><td>255.255.255.192</td><td>6</td><td>64</td><td>62</td><td>4</td><td style="text-align:left">department, Wi-Fi</td></tr>
+      <tr><td>/27</td><td>255.255.255.224</td><td>5</td><td>32</td><td>30</td><td>8</td><td style="text-align:left">small team, servers</td></tr>
+      <tr><td>/28</td><td>255.255.255.240</td><td>4</td><td>16</td><td>14</td><td>16</td><td style="text-align:left">printers, cameras, a DMZ</td></tr>
+      <tr><td>/29</td><td>255.255.255.248</td><td>3</td><td>8</td><td>6</td><td>32</td><td style="text-align:left">small public block from an ISP</td></tr>
+      <tr><td>/30</td><td>255.255.255.252</td><td>2</td><td>4</td><td>2</td><td>64</td><td style="text-align:left">router-to-router link (classic)</td></tr>
+      <tr><td>/31</td><td>255.255.255.254</td><td>1</td><td>2</td><td><b>2</b> (special)</td><td>128</td><td style="text-align:left">router-to-router link (RFC 3021)</td></tr>
+      <tr><td>/32</td><td>255.255.255.255</td><td>0</td><td>1</td><td><b>1</b> (special)</td><td>256</td><td style="text-align:left">one host: loopbacks, host routes</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <ul>
+    <li><b>/31: no network, no broadcast.</b> A link between exactly two routers doesn't need either: "the other end" is the only
+      destination. <a href="https://www.rfc-editor.org/rfc/rfc3021">RFC 3021</a> (December 2000) lets both addresses be used, halving
+      the space spent on links. Linux accepts it (④ shows the kernel adds no broadcast route for it).</li>
+    <li><b>/32: exactly one address.</b> It's not a network you put hosts on; it names one machine. Used for loopback addresses on routers,
+      VPN tunnel peers, "this one IP" firewall rules, and host routes (<code>ip route add 203.0.113.5/32 …</code>).</li>
+    <li><b>/0: everything.</b> <code>0.0.0.0/0</code> has no network bits, so it matches every address: that's the <b>default route</b> (L15).</li>
+    <li><b>Subnet zero and the all-ones subnet</b> (the first and last subnet of a cut, e.g. <code>192.168.10.0/26</code> and <code>.192/26</code>)
+      were forbidden in 1985 and are normal today (see ②). Old exam books that say "2<sup>s</sup> − 2 subnets" describe that old rule.</li>
+  </ul>
+
+  <h3 id="block">5 · The block-size method (the "magic number")</h3>
+  <p>Converting all 32 bits is slow. You only need the <b>one octet where the line falls</b> (the "interesting octet"). Four steps:</p>
+  <ol>
+    <li><b>Find the interesting octet:</b> /1–/8 → 1st, /9–/16 → 2nd, /17–/24 → 3rd, /25–/32 → 4th. (On an exact /8, /16, /24 the line is <i>between</i> octets: nothing to calculate.)</li>
+    <li><b>Block size</b> = 256 − the mask's value in that octet. /26 → mask octet 192 → block <b>64</b>.</li>
+    <li><b>Network</b>: in that octet, the biggest multiple of the block that is ≤ the address's octet. Octets to the left are copied; octets to the right become 0.</li>
+    <li><b>Broadcast</b>: network + block − 1 in that octet; octets to the right become 255. First host = network + 1, last host = broadcast − 1.</li>
+  </ol>
+  <div class="grid">
+    <div class="card l3">
+      <h3>Example A · <code>192.168.10.77/26</code></h3>
+      <div class="work">interesting octet: 4th (/26 is between 25 and 32)
+mask octet: 192 → block = 256 − 192 = <span class="hl">64</span>
+multiples of 64: 0, 64, 128, 192 → 77 falls in <span class="hl">64</span>…127
+network   192.168.10.<span class="hl">64</span>
+broadcast 192.168.10.<span class="hl">127</span>   (64 + 64 − 1)
+hosts     .65 – .126 → 2⁶ − 2 = 62</div>
+    </div>
+    <div class="card l3">
+      <h3>Example B · <code>172.16.45.200/20</code></h3>
+      <div class="work">interesting octet: 3rd (/20 is between 17 and 24)
+mask = 255.255.<span class="hl">240</span>.0 → block = 256 − 240 = <span class="hl">16</span>
+multiples of 16: … 16, 32, 48 → 45 falls in <span class="hl">32</span>…47
+network   172.16.<span class="hl">32</span>.0     (4th octet → 0)
+broadcast 172.16.<span class="hl">47</span>.255   (4th octet → 255)
+hosts     172.16.32.1 – 172.16.47.254 → 2¹² − 2 = 4094</div>
+    </div>
+  </div>
+  <p>Both answers are checked with <code>ipcalc</code> in ④ (real output). "Are these two addresses on the same subnet?" is the same
+    method twice: if both land in the same block, yes. <code>10.20.0.70/27</code> and <code>10.20.0.100/27</code>: block 32,
+    70 → 64…95, 100 → 96…127, so <b>no</b>: they need a router between them.</p>
+
+  <h3 id="classc">6 · Subnetting a Class C and a Class B</h3>
+  <p><b>Designing</b> is the same maths backwards. Ask two questions: <i>how many subnets do I need?</i> → borrow <b>s</b> bits so that
+    2<sup>s</sup> ≥ subnets. <i>How many hosts in the biggest one?</i> → keep <b>h</b> host bits so that 2<sup>h</sup> − 2 ≥ hosts.
+    If s + h is more than the bits you have, the block is too small.</p>
+  <div class="grid">
+    <div class="card">
+      <h3>Class C: <code>192.168.10.0/24</code> into 6 subnets</h3>
+      <p>6 subnets → 2<sup>3</sup> = 8 ≥ 6 → borrow <b>3</b> bits → <b>/27</b>, block 32, 30 hosts each (5 host bits left).</p>
+      <div class="work">#  network            hosts            broadcast
+0  192.168.10.0/27    .1   – .30       .31
+1  192.168.10.32/27   .33  – .62       .63
+2  192.168.10.64/27   .65  – .94       .95
+3  192.168.10.96/27   .97  – .126      .127
+4  192.168.10.128/27  .129 – .158      .159
+5  192.168.10.160/27  .161 – .190      .191
+6  192.168.10.192/27  .193 – .222      .223   (spare)
+7  192.168.10.224/27  .225 – .254      .255   (spare)</div>
+    </div>
+    <div class="card">
+      <h3>Class B: <code>172.16.0.0/16</code>, 4,000 hosts per subnet</h3>
+      <p>4,000 + 2 ≤ 2<sup>12</sup> = 4,096 → keep <b>12</b> host bits → /32 − 12 = <b>/20</b>, 2<sup>4</sup> = 16 subnets, block 16 in the 3rd octet.</p>
+      <div class="work">#   network          hosts                        broadcast
+0   172.16.0.0/20    172.16.0.1  – 172.16.15.254   172.16.15.255
+1   172.16.16.0/20   172.16.16.1 – 172.16.31.254   172.16.31.255
+2   172.16.32.0/20   172.16.32.1 – 172.16.47.254   172.16.47.255
+…   (every 16 in the 3rd octet)
+15  172.16.240.0/20  172.16.240.1 – 172.16.255.254 172.16.255.255</div>
+      <p class="muted" style="font-size:13.5px">In a Class B the interesting octet is often the 3rd, so "first host" ends in <code>.1</code> and the broadcast in <code>.255</code> of a <i>later</i> third octet. Beginners often write <code>172.16.47.0</code> as the broadcast: it's an ordinary host address here.</p>
+    </div>
+  </div>
+
+  <h3 id="vlsm">7 · VLSM: cut the cake, biggest slice first</h3>
+  <p>Fixed-size subnets waste space: a two-router link doesn't need 30 addresses. <b>VLSM</b> gives each subnet the size it needs. One
+    rule makes it work: <b>a block must start on a multiple of its own size</b> (a /28 = 16 addresses can start at .96 or .112,
+    never at .100). Cut the <b>biggest</b> slices first and every later slice lands on a boundary by itself. This is exactly the plan
+    you build in ④: <code>10.20.0.0/24</code> for four LANs needing 50, 25, 10 and 2 hosts.</p>
+  <div class="widget">
+    <div class="cake" id="cake-demo" role="img" aria-label="The /24 as a bar of 256 addresses, cut step by step"></div>
+    <div class="cake-scale"><span>.0</span><span>.64</span><span>.128</span><span>.192</span><span>.255</span></div>
+    <div class="cake-legend" id="cake-demo-legend"></div>
+    <div id="cake-stepper" style="margin-top:10px"></div>
+  </div>
+
+  <h3 id="summary">8 · Summarization: many routes, one line</h3>
+  <p>The reverse of subnetting: move the line <b>left</b>. If a branch office owns <code>192.168.4.0/24</code> to <code>192.168.7.0/24</code>,
+    the head office doesn't need four routes: write the third octets in binary and keep only the bits they <b>all</b> share.</p>
+  <div class="widget sumgrid" id="sumgrid" aria-label="192.168.4.0 to 192.168.7.0 with the third octet in binary; the first 6 bits 000001 are common, so the summary is /22"></div>
+  <p>The first 16 bits plus 6 bits of the third octet are the same → <b>/22</b> → <code>192.168.4.0/22</code> (= <code>255.255.252.0</code>,
+    block 4 in the 3rd octet). A clean summary needs: a <b>power-of-two count</b> of blocks (2, 4, 8…), that <b>start on a multiple of that
+    count</b> (4 is a multiple of 4). <code>192.168.5.0</code>–<code>192.168.8.0</code> is also four /24s, but it doesn't start on a multiple
+    of 4 and crosses a boundary: the shortest single prefix covering it is <code>192.168.0.0/20</code>, which also claims twelve networks
+    you don't own. That over-claim is how summaries cause black holes. CIDR's <b>supernetting</b> is the same move done to Class C
+    blocks across the internet: an ISP announces one <code>/13</code> instead of 2,048 /24s.</p>
+  <div class="callout censor">
+    <strong>👁 What the censor sees (and uses)</strong>
+    Firewalls, CDNs and censors all think in CIDR blocks. Cloudflare publishes its address space as 15 IPv4 prefixes
+    (<a href="https://www.cloudflare.com/ips-v4">cloudflare.com/ips-v4</a>, fetched 2026-11-16), for example <code>104.16.0.0/13</code>:
+    one line covering <b>524,288</b> addresses, or 2,048 /24s (counted with <code>ipcalc</code> and Python in ④). One nftables rule
+    <code>ip daddr 104.16.0.0/13 drop</code> blocks all of it, which is why range-blocking a CDN hits thousands of unrelated sites
+    (collateral damage; Iranian blocking of whole CDN ranges is <b>reported</b> by users, not measured here). The same maths tells a
+    scanner how many addresses a range really holds before you scan it (your own servers or ranges only, L00's safety rules).
+  </div>
+
+  <h3 id="discontig">9 · Discontiguous networks: when the summary lies</h3>
+  <p>Old <b>classful</b> routing protocols (RIP version 1, 1988) send routes <b>without a mask</b>. A router that sends a route across a
+    different major network can only send the <i>class</i> network: <code>172.16.1.0/24</code> becomes "172.16.0.0" (a Class B).
+    If the subnets of one major network are split by another network, they are <b>discontiguous</b>, and both sides shout the same summary:</p>
+  <figure class="fig">
+    <svg viewBox="0 0 680 230" role="img" aria-label="R1 has LAN 172.16.1.0/24, R2 has LAN 172.16.2.0/24. Between them, router R3 is connected over 10.0.13.0/30 and 10.0.23.0/30. Both R1 and R2 advertise 172.16.0.0/16 to R3, which cannot tell them apart.">
+      <defs><marker id="ar9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f85149"/></marker></defs>
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <rect x="20" y="150" width="150" height="50" rx="8" fill="#1f2630" stroke="#58a6ff"/><text x="95" y="172" text-anchor="middle">💻 LAN</text>
+        <text x="95" y="190" text-anchor="middle" font-family="monospace" font-size="12" fill="#58a6ff">172.16.1.0/24</text>
+        <rect x="510" y="150" width="150" height="50" rx="8" fill="#1f2630" stroke="#58a6ff"/><text x="585" y="172" text-anchor="middle">💻 LAN</text>
+        <text x="585" y="190" text-anchor="middle" font-family="monospace" font-size="12" fill="#58a6ff">172.16.2.0/24</text>
+        <circle cx="95" cy="80" r="28" fill="#1f2630" stroke="#9aa7b4"/><text x="95" y="85" text-anchor="middle" font-weight="700">R1</text>
+        <circle cx="585" cy="80" r="28" fill="#1f2630" stroke="#9aa7b4"/><text x="585" y="85" text-anchor="middle" font-weight="700">R2</text>
+        <circle cx="340" cy="80" r="28" fill="#1f2630" stroke="#d29922"/><text x="340" y="85" text-anchor="middle" font-weight="700">R3</text>
+        <line x1="95" y1="108" x2="95" y2="150" stroke="#9aa7b4" stroke-width="2"/>
+        <line x1="585" y1="108" x2="585" y2="150" stroke="#9aa7b4" stroke-width="2"/>
+        <line x1="123" y1="80" x2="312" y2="80" stroke="#9aa7b4" stroke-width="2"/>
+        <line x1="368" y1="80" x2="557" y2="80" stroke="#9aa7b4" stroke-width="2"/>
+        <text x="217" y="100" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">10.0.13.0/30</text>
+        <text x="463" y="100" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">10.0.23.0/30</text>
+        <path d="M130 52 Q 220 18 305 52" fill="none" stroke="#f85149" stroke-width="2" marker-end="url(#ar9)"/>
+        <path d="M550 52 Q 460 18 375 52" fill="none" stroke="#f85149" stroke-width="2" marker-end="url(#ar9)"/>
+        <text x="217" y="22" text-anchor="middle" font-family="monospace" font-size="12" fill="#f85149">"172.16.0.0"</text>
+        <text x="463" y="22" text-anchor="middle" font-family="monospace" font-size="12" fill="#f85149">"172.16.0.0"</text>
+        <text x="340" y="140" text-anchor="middle" font-size="12" fill="#d29922">R3: two equal routes to 172.16.0.0/16</text>
+        <text x="340" y="158" text-anchor="middle" font-size="12" fill="#d29922">→ about half the packets for 172.16.1.x</text>
+        <text x="340" y="176" text-anchor="middle" font-size="12" fill="#d29922">go to R2, which drops them</text>
+      </g>
+    </svg>
+    <figcaption>Discontiguous: two pieces of <code>172.16.0.0/16</code> separated by <code>10.x</code> links. Fixes: use a <b>classless</b>
+      protocol that carries masks (RIPv2, OSPF, EIGRP, BGP) and turn off automatic classful summaries (on Cisco: <code>no auto-summary</code>),
+      or renumber so each major network sits in one place. With static routes or OSPF on Linux (L15, L17) this problem doesn't exist,
+      because every route carries its prefix length.</figcaption>
+  </figure>
+
+  <h3 id="trouble">10 · Troubleshooting: a wrong mask, gateway or IP</h3>
+  <p>Before sending, every host asks one question (L07): <i>is the destination inside my own subnet?</i> It answers with <b>its own</b>
+    address and mask. Inside → ARP for the destination itself. Outside → ARP for the <b>default gateway</b> and hand the packet to it.
+    So a wrong mask or gateway breaks only <i>some</i> destinations, which is what makes it confusing. Watch the ④ bench:
+    h2 should be <code>10.20.0.70/27</code> but someone typed <code>/24</code>; then h3 gets a wrong gateway. Each <b>case</b> changes one
+    thing; the strip on top shows the host's decision. Every result is from the bench run in ④.</p>
+  <div id="mask-scene"></div>
+  <div class="if-then">
+    <div class="card"><strong>Mask too big (e.g. /24 instead of /27)</strong>The host thinks far-away addresses are neighbours and ARPs
+      for them directly. Gateway and internet work; other local subnets fail, in <b>both</b> directions (the reply goes the wrong way too).</div>
+    <div class="card"><strong>Mask too small (e.g. /28 instead of /26)</strong>The host thinks real neighbours are far away and sends
+      them via the gateway. Often it still works (the router forwards it back, maybe with an ICMP redirect), just slower; if the gateway
+      itself falls outside the small mask, nothing off-link works.</div>
+    <div class="card"><strong>Wrong gateway</strong>Everything on the local subnet works; everything else fails. <code>ip neigh</code>
+      shows the "gateway" stuck in INCOMPLETE/FAILED. Classic home case: router is <code>.1</code>, the static config says <code>.254</code>.</div>
+    <div class="card"><strong>IP outside its subnet / duplicate IP</strong>An address from another subnet: Linux refuses a gateway it can't
+      reach (<code>Nexthop has invalid gateway</code>, ④). A duplicate: two MACs answer ARP for one IP and connections flap (L07 <code>arping -D</code>).</div>
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: the fence on the bench</h3>
+  <div class="memory-hook">
+    <strong>Fence · Block · Multiples · Minus two</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 170" role="img" aria-label="A bench of 32 seats; a fence after seat 26. Left of the fence: street name (network). Right: house numbers (hosts). Below: houses come in blocks of 64; streets start at 0, 64, 128, 192.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <g id="hook-seats"></g>
+          <line x1="342" y1="20" x2="342" y2="70" stroke="#d29922" stroke-width="4"/>
+          <text x="342" y="14" text-anchor="middle" fill="#d29922" font-weight="700">fence /26</text>
+          <text x="170" y="88" text-anchor="middle" fill="#58a6ff">street name (network)</text>
+          <text x="378" y="88" text-anchor="middle" fill="#3fb950">houses</text>
+          <rect x="10" y="108" width="98" height="26" rx="5" fill="#58a6ff" opacity=".35"/><text x="59" y="126" text-anchor="middle">.0</text>
+          <rect x="112" y="108" width="98" height="26" rx="5" fill="#d29922" opacity=".6"/><text x="161" y="126" text-anchor="middle">.64 ← .77 lives here</text>
+          <rect x="214" y="108" width="98" height="26" rx="5" fill="#58a6ff" opacity=".35"/><text x="263" y="126" text-anchor="middle">.128</text>
+          <rect x="316" y="108" width="98" height="26" rx="5" fill="#58a6ff" opacity=".35"/><text x="365" y="126" text-anchor="middle">.192</text>
+          <text x="210" y="156" text-anchor="middle" fill="#9aa7b4">block 64: first house is the street sign, last is the loudspeaker</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Fence</b>: the prefix is a fence on a bench of 32 seats. Left = street name (network), right = house numbers (hosts).</li>
+        <li><b>Block</b>: houses per street = 2<sup>seats right of the fence</sup> = 256 − mask octet.</li>
+        <li><b>Multiples</b>: streets start only at multiples of the block (0, 64, 128, 192). Find the one your address is on.</li>
+        <li><b>Minus two</b>: the first address is the street sign (network), the last the loudspeaker (broadcast): usable = block − 2. Except the two-seat street /31 and the single house /32.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">three sizes were never enough</span></h2>
+  <ul class="timeline">
+    <li class="l3">1980 one 8-bit network field (RFC 760)</li>
+    <li class="l3">1981 classes A/B/C (RFC 791)</li>
+    <li class="l3">1984–85 subnets &amp; masks (RFC 917, 950)</li>
+    <li class="l3">1987 more than one mask per network (RFC 1009)</li>
+    <li class="l3">1992–93 supernetting → CIDR (RFC 1338, 1519)</li>
+    <li class="l3">1995 subnet zero OK (RFC 1878)</li>
+    <li class="l3">2000 /31 links (RFC 3021)</li>
+    <li class="l3">2006 CIDR updated (RFC 4632)</li>
+  </ul>
+
+  <div class="card origin l3" id="why-classful">
+    <h3>🏷 Classful addressing <span class="year">January 1980 → September 1981</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The January 1980 IP spec (RFC 760) began every address with "a one octet network number, followed by a three
+        octet local address": room for only 256 networks, each with 16 million addresses.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 791 (September 1981, Postel) made the size depend on the first bits: Class A (/8, 128 networks), B (/16),
+        C (/24). The mask was implied by the class, so routers never needed to be told it.</dd>
+      <dt>🌍 Used today</dt><dd>Only as vocabulary ("a Class C" = a /24), in exam questions, and in <code>ipcalc --class-prefix</code>.
+        Routing ignores classes since CIDR.</dd>
+      <dt>🚫 NOT for</dt><dd>Three sizes fit nobody: a 500-host company had to take a Class B (65,534 hosts) or juggle several Cs. Classes
+        also can't describe a split network, which is what subnetting fixed next.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc760">RFC 760</a> §3.2 (address format) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> §3.2 (classes)</p>
+  </div>
+
+  <div class="card origin l3" id="why-subnet">
+    <h3>✂ Subnets and the subnet mask <span class="year">October 1984 → August 1985</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Universities had one Class A or B but many separate LANs (Ethernet, token ring) in different buildings. Giving
+        each LAN its own class network would flood the internet's routing tables and waste numbers.</dd>
+      <dt>🔧 Fix</dt><dd>Jeffrey Mogul proposed subnets (RFC 917, October 1984); Mogul and Jon Postel standardised them in RFC 950
+        (August 1985): split the host part into a subnet number and a host number, marked by a 32-bit mask. Outside the site, the whole
+        thing still looks like one network.</dd>
+      <dt>🌍 Used today</dt><dd>Every LAN, VLAN (L09) and cloud VPC subnet; <code>ip addr add 10.20.0.70/27</code> sets exactly this mask.</dd>
+      <dt>🚫 NOT for</dt><dd>RFC 950 allowed masks with gaps ("need not be adjacent") but recommended contiguous ones; CIDR later required them
+        contiguous (RFC 4632 §5.1). And it said "the values of all zeros and all ones in the subnet field should not be assigned",
+        a rule RFC 1878 (1995) called "obsolete!". A mask is also <b>not</b> a security boundary: it decides where packets go, not
+        whether they're allowed.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc917">RFC 917</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc950">RFC 950</a> (quotes from "Special Addresses" and §2.1) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1878">RFC 1878</a> ("This practice is obsolete! Modern software will be able to utilize all definable networks.")</p>
+  </div>
+
+  <div class="card origin l3" id="why-vlsm">
+    <h3>📐 VLSM: more than one mask per network <span class="year">June 1987 → 1990s</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>With one mask per network, every subnet had the size of the biggest one, so router links got hundreds of
+        addresses they never used.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 1009 (June 1987, Braden &amp; Postel): "we allow a particular subnetted network to use more than one subnet
+        mask". Routing protocols then had to carry the mask with every route: RIP-1 (RFC 1058, June 1988) didn't and "assume[s] that there
+        is a single subnet mask"; OSPF and RIPv2 (RFC 1388, January 1993 → RFC 2453, 1998) do.</dd>
+      <dt>🌍 Used today</dt><dd>Every real address plan: /24 user VLANs, /28 management, /30 or /31 links, /32 loopbacks, all from one block.
+        Cloud providers do the same inside a VPC.</dd>
+      <dt>🚫 NOT for</dt><dd>VLSM doesn't work with classful protocols (RIP-1, IGRP), and it needs planning: overlap two blocks and both
+        subnets break. That's why IPAM tools (L12) exist.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1009">RFC 1009</a> §1.1.4 ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1058">RFC 1058</a> §3.2 note ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2453">RFC 2453</a> §3 (why RIP-1 fails without masks)</p>
+  </div>
+
+  <div class="card origin l3" id="why-cidr">
+    <h3>🌐 CIDR and supernetting <span class="year">June 1992 → September 1993 → August 2006</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>RFC 1519 names three: "Exhaustion of the class B network address space", "Growth of routing tables in Internet
+        routers beyond the ability of current software, hardware, and people to effectively manage it", and the eventual exhaustion of all
+        32 bits. Its reason: "class C, with a maximum of 254 host addresses, is too small, while class B, which allows up to 65534
+        addresses, is too large for most organizations."</dd>
+      <dt>🔧 Fix</dt><dd>Supernetting (RFC 1338, June 1992) → CIDR (RFC 1519, September 1993, Fuller, Li, Yu, Varadhan): throw the classes
+        away, give out blocks of any power-of-two size, and announce them as one prefix with an explicit length. Updated by RFC 4632 (2006).</dd>
+      <dt>🌍 Used today</dt><dd>The whole internet: regional registries (RIPE NCC for Iran) allocate prefixes, ISPs announce aggregates in
+        BGP (L18), clouds and CDNs publish their ranges as CIDR lists.</dd>
+      <dt>🚫 NOT for</dt><dd>CIDR slowed the shortage but didn't create addresses; NAT (L14) and IPv6 (L13) were still needed. Aggregation
+        also hides detail: a summary route keeps attracting traffic for a subnet that's gone (black hole), and announcing a longer, more
+        specific prefix wins over a summary, which is how BGP hijacks work (L18).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1338">RFC 1338</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1519">RFC 1519</a> §2 (quotes) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4632">RFC 4632</a> (current BCP 122)</p>
+  </div>
+
+  <div class="card origin l3" id="why-31">
+    <h3>🔗 /31 point-to-point links <span class="year">December 2000</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A /30 link spends 4 addresses to number 2 routers; ISPs have thousands of links.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 3021 (Retana, White, Fuller, McPherson): "halve the amount of address space assigned to point-to-point links …
+        by allowing the use of 31-bit subnet masks in a very limited way." Both addresses are hosts; there is no broadcast.</dd>
+      <dt>🌍 Used today</dt><dd>Data-centre fabrics and ISP backbones; Linux, Cisco IOS, Juniper all accept it.</dd>
+      <dt>🚫 NOT for</dt><dd>A LAN with three or more devices; and a few old systems (and <code>ipcalc</code>'s broadcast line, ④) still
+        treat it oddly, so check both ends.</dd>
+    </dl>
+    <p class="source">Source: <a href="https://www.rfc-editor.org/rfc/rfc3021">RFC 3021</a> (abstract)</p>
+  </div>
+
+  <div class="card origin l3" id="why-discontig">
+    <h3>🧩 Discontiguous networks and auto-summary <span class="year">a classful-era trap, 1988 → today's exams</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Classful protocols (RIP-1) can't send masks, so a router summarises at the class boundary when sending across
+        another major network; split subnets of one network then look identical from the middle.</dd>
+      <dt>🔧 Fix</dt><dd>Classless routing protocols that carry the prefix with every route (RFC 4632 §4: masks "must be explicitly carried in
+        routing protocols"), plus switching off automatic summaries.</dd>
+      <dt>🌍 Used today</dt><dd>Mostly in troubleshooting old Cisco configs and in exams. Linux static routes, OSPF and BGP are classless by design.</dd>
+      <dt>🚫 NOT for</dt><dd>Auto-summary was a convenience, never a design tool: summaries should be chosen by hand, where the address plan is contiguous.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4632">RFC 4632</a> §4 ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2453">RFC 2453</a> §3</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, then unlimited practice</span></h2>
+  <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
+  <div id="subnet-quiz"></div>
+
+  <h3 id="practice">✍ Practice 1 · The subnet drill (unlimited)</h3>
+  <p>A new random address each time. Fill in the sheet, press <b>Check</b>, and open <b>Show steps</b> for the block-size working.
+    Type plain dotted addresses (<code>10.1.2.64</code>) and numbers. Do ten in a row until each takes under a minute. Nothing is saved.</p>
+  <div class="widget drill" id="drill">
+    <div class="controls">
+      <label class="muted" for="drill-kind" style="font-size:13px">Kind</label>
+      <select id="drill-kind">
+        <option value="sheet">Full sheet: network, broadcast, first, last, hosts</option>
+        <option value="same">Same subnet? (yes / no)</option>
+        <option value="mask">Mask ↔ prefix</option>
+        <option value="design">Design: which prefix do I need?</option>
+        <option value="mix">Mix of all</option>
+      </select>
+      <label class="muted" for="drill-level" style="font-size:13px">Range</label>
+      <select id="drill-level">
+        <option value="c">Class C style (/24–/30)</option>
+        <option value="b">Class B style (/16–/30)</option>
+        <option value="a">Anything (/8–/32)</option>
+      </select>
+      <span class="tally" id="drill-tally">0 / 0 right</span>
+    </div>
+    <div class="q" id="drill-question" aria-live="polite"></div>
+    <div id="drill-inputs"></div>
+    <div class="controls">
+      <button type="button" class="primary" id="drill-check">Check</button>
+      <button type="button" id="drill-show">Show steps</button>
+      <button type="button" id="drill-next">New question</button>
+    </div>
+    <div class="result" id="drill-result" aria-live="polite"></div>
+    <div id="drill-steps"></div>
+  </div>
+
+  <h3 id="vlsm-designer">✍ Practice 2 · VLSM designer with a checker</h3>
+  <p>You get a block and a list of networks with the hosts each needs. Type a subnet in CIDR form for each one
+    (e.g. <code>10.20.0.64/27</code>) and press <b>Check my plan</b>. The checker tests five things: valid network address (no host bits set),
+    inside the block, big enough, no overlaps, and no waste (the tightest prefix). The bar shows your plan; overlaps turn red.
+    Tip: sort by size, biggest first.</p>
+  <div class="widget" id="vlsm-widget">
+    <div class="controls">
+      <button type="button" id="vlsm-new">New scenario</button>
+      <button type="button" id="vlsm-bench">The ④ bench plan</button>
+      <button type="button" class="primary" id="vlsm-check">Check my plan</button>
+      <button type="button" id="vlsm-model">Show a model answer</button>
+    </div>
+    <p id="vlsm-brief" style="margin:10px 0 4px"></p>
+    <div class="table-scroll"><table class="vlsm-table" id="vlsm-table"></table></div>
+    <div class="cake" id="vlsm-cake" role="img" aria-label="Your plan drawn on the block"></div>
+    <div class="cake-scale" id="vlsm-scale"></div>
+    <div class="result" id="vlsm-result" aria-live="polite" style="font-weight:600;margin-top:8px"></div>
+  </div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">calculators, then five namespaces and a broken mask</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    The calculators only do arithmetic: they send nothing. The build runs in <b>private network namespaces</b> with no internet: one router
+    and four hosts on your own machine. The router's "internet" address <code>198.51.100.1</code> is from TEST-NET-2
+    (<a href="https://www.rfc-editor.org/rfc/rfc5737">RFC 5737</a>), reserved for documentation and never routed for real. The only
+    outside request in this lesson was one <code>curl</code> to Cloudflare's public range list. Every output below is <b>real</b>,
+    made on this machine on <b>2026-11-16</b> (Fedora 43, kernel 7.3.3, iproute2 6.14, ipcalc 1.0.3, Python 3.14.10). MAC
+    addresses and timestamps change every time you build the bench.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? No (except to install sipcalc)</h3>
+  <p><code>ipcalc</code> and Python's <code>ipaddress</code> need no rights. The bench uses the holder pattern from L00: a user namespace in
+    which you're "root" over its own network namespaces, so <code>ip addr add</code>, <code>ip route</code>, <code>sysctl net.ipv4.ip_forward=1</code>
+    and tcpdump work there. On your real interface, changing addresses needs root (<code>sudo ip addr add …</code>,
+    or NetworkManager's <code>nmcli</code>), which we never need. Reading your real config needs nothing: <code>ip -br a</code>, <code>ip route</code>.</p>
+
+  <h3 id="tool-ipcalc">🛠 Tool tour 1 · <code>ipcalc</code>: the calculator that's already installed</h3>
+  <p>Fedora ships the Red Hat <code>ipcalc</code> (package <code>ipcalc</code>; it differs from the Debian/Ubuntu Perl one of the same name).
+    The section 5 examples, checked:</p>
+  <div class="term">
+    <pre class="cmd">ipcalc 192.168.10.77/26</pre>
+    <pre class="out">Address:	192.168.10.77
+Network:	<mark>192.168.10.64/26</mark>
+Netmask:	255.255.255.192 = 26
+Broadcast:	<mark>192.168.10.127</mark>
+
+Address space:	Private Use
+HostMin:	192.168.10.65
+HostMax:	192.168.10.126
+Hosts/Net:	62</pre>
+    <pre class="cmd">ipcalc -n -b -m -p 172.16.45.200/20</pre>
+    <pre class="out">NETMASK=255.255.240.0
+PREFIX=20
+BROADCAST=<mark>172.16.47.255</mark>
+NETWORK=<mark>172.16.32.0</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>192.168.10.77/26</code></td><td>address and prefix; <code>ipcalc 10.20.0.70 255.255.255.224</code> (dotted mask) works too</td></tr>
+    <tr><td><code>HostMin / HostMax</code></td><td>first and last usable host · <code>Hosts/Net</code> = 2<sup>h</sup> − 2</td></tr>
+    <tr><td><code>-n -b -m -p</code></td><td>print only network, broadcast, netmask, prefix as <code>KEY=value</code> lines (handy in scripts: <code>eval $(ipcalc -n 10.20.0.70/27)</code>)</td></tr>
+  </table>
+  <p>Splitting (subnetting) and the reverse (turning a range into CIDR blocks):</p>
+  <div class="term">
+    <pre class="cmd">ipcalc -S 26 10.20.0.0/24</pre>
+    <pre class="out">[Split networks]
+Network:	10.20.0.0/26
+Network:	10.20.0.64/26
+Network:	10.20.0.128/26
+Network:	10.20.0.192/26
+
+Total:  	4
+Hosts/Net:	62</pre>
+    <pre class="cmd">ipcalc -S 20 172.16.0.0/16</pre>
+    <pre class="out">[Split networks]
+Network:	172.16.0.0/20
+Network:	172.16.16.0/20
+Network:	172.16.32.0/20
+…   (13 more, every 16 in the 3rd octet)
+Network:	172.16.240.0/20
+
+Total:  	16
+Hosts/Net:	4094</pre>
+    <pre class="cmd">ipcalc -d 192.168.4.0-192.168.7.255</pre>
+    <pre class="out">[Deaggregated networks]
+Network:	<mark>192.168.4.0/22</mark></pre>
+    <pre class="cmd">ipcalc -d 10.20.0.0-10.20.0.99</pre>
+    <pre class="out">[Deaggregated networks]
+Network:	10.20.0.0/26
+Network:	10.20.0.64/27
+Network:	10.20.0.96/30</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(the middle of the <code>-S 20</code> list is trimmed, marked "…".)</p>
+  <table class="parts">
+    <tr><td><code>-S 26</code></td><td>split the given network into /26 pieces (Class B example: 16 × /20)</td></tr>
+    <tr><td><code>-d A-B</code></td><td>"deaggregate": the fewest CIDR blocks that cover exactly the range A to B. A clean summary gives one line (<code>/22</code>); a ragged range (0–99) needs three</td></tr>
+  </table>
+  <p>More views, and two special cases:</p>
+  <div class="term">
+    <pre class="cmd">ipcalc --all-info 10.20.0.70/27</pre>
+    <pre class="out">Address:	10.20.0.70
+Network:	10.20.0.64/27
+Netmask:	255.255.255.224 = 27
+Broadcast:	10.20.0.95
+Reverse DNS:	64-95.0.20.10.in-addr.arpa.
+
+Address space:	Private Use
+Address class:	Class A
+HostMin:	10.20.0.65
+HostMax:	10.20.0.94
+Hosts/Net:	30</pre>
+    <pre class="cmd">ipcalc --class-prefix 172.16.5.4</pre>
+    <pre class="out">Address:	172.16.5.4
+Network:	172.16.0.0/16
+Netmask:	255.255.0.0 = 16
+Broadcast:	172.16.255.255
+
+Address space:	Private Use
+HostMin:	172.16.0.1
+HostMax:	172.16.255.254
+Hosts/Net:	65534</pre>
+    <pre class="cmd">ipcalc 10.20.0.250/31</pre>
+    <pre class="out">Network:	10.20.0.250/31
+Netmask:	255.255.255.254 = 31
+Broadcast:	<mark class="leak">255.255.255.255</mark>
+
+Address space:	Private Use
+HostMin:	<mark>10.20.0.250</mark>
+HostMax:	<mark>10.20.0.251</mark>
+Hosts/Net:	2</pre>
+    <pre class="cmd">ipcalc 10.20.0.9/32</pre>
+    <pre class="out">Address:	10.20.0.9
+Address space:	Private Use</pre>
+    <pre class="cmd">ipcalc -j 10.20.0.130/28</pre>
+    <pre class="out">{
+  "ADDRESS":"10.20.0.130",
+  "NETWORK":"10.20.0.128",
+  "NETMASK":"255.255.255.240",
+  "PREFIX":"28",
+  "BROADCAST":"10.20.0.143",
+  "ADDRSPACE":"Private Use",
+  "MINADDR":"10.20.0.129",
+  "MAXADDR":"10.20.0.142",
+  "ADDRESSES":"14"
+}</pre>
+    <pre class="cmd">ipcalc 104.16.0.0/13</pre>
+    <pre class="out">Network:	104.16.0.0/13
+Netmask:	255.248.0.0 = 13
+Broadcast:	104.23.255.255
+
+Address space:	Internet
+HostMin:	104.16.0.1
+HostMax:	104.23.255.254
+Hosts/Net:	<mark>524286</mark></pre>
+    <pre class="cmd">ipcalc -c 10.20.0.300/24; echo "exit=$?"</pre>
+    <pre class="out">ipcalc: bad IPv4 address: 10.20.0.300
+exit=1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--all-info</code></td><td>adds the old class (10.x is "Class A" even though we use it as a /27) and the reverse-DNS zone name (L22)</td></tr>
+    <tr><td><code>--class-prefix</code></td><td>with no prefix given, use the classful one (172.16 → Class B → /16): the 1981 rule</td></tr>
+    <tr><td><code>/31</code> line</td><td>HostMin/HostMax are both ends (RFC 3021). The <mark class="leak">Broadcast 255.255.255.255</mark> line is an ipcalc quirk: a /31 has no broadcast; the Linux kernel adds none (tool tour 3)</td></tr>
+    <tr><td><code>/32</code></td><td>one address: ipcalc doesn't even print a network</td></tr>
+    <tr><td><code>-j</code></td><td>JSON output; note <code>ADDRESSES</code> here means usable hosts (14), not 16</td></tr>
+    <tr><td><code>104.16.0.0/13</code></td><td>one Cloudflare range from ②'s censor box: half a million addresses in one line</td></tr>
+    <tr><td><code>-c</code></td><td>only validate; exit code 1 on a bad address (use it in scripts)</td></tr>
+  </table>
+
+  <h3 id="tool-sipcalc">🛠 Tool tour 2 · <code>sipcalc</code>: not installed here</h3>
+  <div class="term">
+    <pre class="cmd">rpm -q ipcalc sipcalc</pre>
+    <pre class="out">ipcalc-1.0.3-12.fc43.x86_64
+package sipcalc is not installed</pre>
+    <pre class="cmd">dnf -C info sipcalc</pre>
+    <pre class="out">Available packages
+Name           : sipcalc
+Version        : 1.1.6
+Release        : 29.fc43
+Repository     : fedora</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(<code>dnf</code> output trimmed to these lines.)</p>
+  <p>Install it with <code>sudo dnf install sipcalc</code> if you want a second opinion (the agent that built this page doesn't run sudo, so no
+    sipcalc output is shown). Useful commands once it's there: <code>sipcalc 10.20.0.70/27</code> (network, broadcast, host range, wildcard),
+    <code>sipcalc -s 27 10.20.0.0/24</code> (split into /27s), <code>sipcalc -a eth0</code> (read an interface's address). It also handles IPv6 (L13).
+    You don't need it: <code>ipcalc</code> and Python cover everything here.</p>
+
+  <h3 id="tool-python">🛠 Tool tour 3 · Python's <code>ipaddress</code> and the kernel's own view</h3>
+  <p>Python's standard library does subnet maths exactly; perfect for checking a whole plan.</p>
+  <div class="term">
+    <pre class="cmd">python3 -c "import ipaddress; n=ipaddress.ip_network('10.20.0.0/24'); print(list(n.subnets(new_prefix=26)))"</pre>
+    <pre class="out">[IPv4Network('10.20.0.0/26'), IPv4Network('10.20.0.64/26'), IPv4Network('10.20.0.128/26'), IPv4Network('10.20.0.192/26')]</pre>
+    <pre class="cmd">python3 -c "
+import ipaddress as ip
+i=ip.ip_interface('10.20.0.70/27'); n=i.network
+print(n, n.netmask, n.broadcast_address, n.num_addresses, len(list(n.hosts())))
+print(list(n.hosts())[0], list(n.hosts())[-1])"</pre>
+    <pre class="out">10.20.0.64/27 255.255.255.224 10.20.0.95 32 30
+10.20.0.65 10.20.0.94</pre>
+    <pre class="cmd">python3 -c "import ipaddress as ip; ip.ip_network('10.20.0.70/27')"</pre>
+    <pre class="out">Traceback (most recent call last):
+  …
+ValueError: <mark class="leak">10.20.0.70/27 has host bits set</mark></pre>
+    <pre class="cmd">python3 -c "import ipaddress as ip; print(ip.ip_address('10.20.0.70') in ip.ip_network('10.20.0.64/27'), ip.ip_address('10.20.0.100') in ip.ip_network('10.20.0.64/27'))"</pre>
+    <pre class="out">True False</pre>
+    <pre class="cmd">python3 -c "import ipaddress as ip; print(list(ip.collapse_addresses([ip.ip_network(f'192.168.{x}.0/24') for x in range(4,8)])))"</pre>
+    <pre class="out">[IPv4Network('192.168.4.0/22')]</pre>
+    <pre class="cmd">python3 -c "import ipaddress as ip; print(ip.ip_network('10.20.0.0/24').supernet(new_prefix=16), ip.ip_network('10.20.0.64/27').supernet())"</pre>
+    <pre class="out">10.20.0.0/16 10.20.0.64/26</pre>
+    <pre class="cmd">python3 -c "import ipaddress as ip; print(list(ip.ip_network('10.20.0.0/31').hosts()), list(ip.ip_network('10.20.0.9/32').hosts()))"</pre>
+    <pre class="out">[IPv4Address('10.20.0.0'), IPv4Address('10.20.0.1')] [IPv4Address('10.20.0.9')]</pre>
+    <pre class="cmd">python3 -c "import ipaddress as ip; n=ip.ip_network('104.16.0.0/13'); print(n.num_addresses, sum(1 for _ in n.subnets(new_prefix=24)))"</pre>
+    <pre class="out">524288 2048</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(the traceback's middle lines are trimmed, marked "…".)</p>
+  <table class="parts">
+    <tr><td><code>ip_network('…/24')</code></td><td>a network; must have host bits all 0, or it raises "has host bits set" (add <code>strict=False</code> to round down)</td></tr>
+    <tr><td><code>ip_interface('…/27')</code></td><td>an address <i>with</i> its mask, like <code>ip addr</code> shows it; <code>.network</code> does the AND</td></tr>
+    <tr><td><code>.subnets(new_prefix=26)</code></td><td>cut into /26s (or <code>prefixlen_diff=2</code> = borrow 2 bits). Returns a generator, hence <code>list()</code></td></tr>
+    <tr><td><code>.hosts()</code></td><td>usable addresses; follows RFC 3021 for /31 and returns the one address for /32</td></tr>
+    <tr><td><code>in</code></td><td>"same subnet?" test · <code>collapse_addresses()</code> = summarize · <code>.supernet()</code> = move the line left</td></tr>
+  </table>
+  <p>And what the <b>kernel</b> does with a mask. <code>ip addr add</code> creates two kinds of route at once: a <b>connected route</b> for the
+    subnet ("this is on my wire", in <code>ip route</code>) and <b>local/broadcast</b> entries in the hidden <code>local</code> table. Inside the bench,
+    h2 (10.20.0.70/27), and then a throwaway <code>unshare -rn</code> namespace with a /31 and a /32:</p>
+  <div class="term">
+    <pre class="cmd">vlsm.sh exec h2 ip route show table local</pre>
+    <pre class="out">local 10.20.0.70 dev eth0 proto kernel scope host src 10.20.0.70
+<mark>broadcast 10.20.0.95</mark> dev eth0 proto kernel scope link src 10.20.0.70
+local 127.0.0.0/8 dev lo proto kernel scope host src 127.0.0.1
+local 127.0.0.1 dev lo proto kernel scope host src 127.0.0.1
+broadcast 127.255.255.255 dev lo proto kernel scope link src 127.0.0.1</pre>
+    <pre class="cmd">unshare -rn sh -c 'ip link set lo up; ip link add p2p0 type dummy; ip link set p2p0 up; ip addr add 10.20.0.250/31 dev p2p0; ip addr add 10.20.0.9/32 dev lo; ip -br -4 addr; ip route; ip route show table local | grep 10.20'</pre>
+    <pre class="out">lo               UNKNOWN        127.0.0.1/8 10.20.0.9/32
+p2p0             UNKNOWN        10.20.0.250/31
+10.20.0.250/31 dev p2p0 proto kernel scope link src 10.20.0.250
+local 10.20.0.9 dev lo proto kernel scope host src 10.20.0.9
+local 10.20.0.250 dev p2p0 proto kernel scope host src 10.20.0.250</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>table local</code></td><td>the kernel's private table for "addresses that are mine" and broadcasts; the /27 got <code>broadcast 10.20.0.95</code>, computed from the mask</td></tr>
+    <tr><td><code>type dummy</code></td><td>a fake interface, just to hold an address (the name <code>p2p0</code> avoids <code>ip</code> reading a one-letter name as an abbreviation)</td></tr>
+    <tr><td>/31 result</td><td>a connected route, a local entry, and <b>no broadcast line</b>: the kernel follows RFC 3021 (and ignores ipcalc's 255.255.255.255)</td></tr>
+    <tr><td>/32 on <code>lo</code></td><td>no connected route at all, just "this one address is mine": how router loopbacks work (L17)</td></tr>
+  </table>
+
+  <h3 id="build">🏗 Build scenario · Carve 10.20.0.0/24 for four LANs, then break a mask</h3>
+  <p>The new bench <code>labs/bench/vlsm.sh</code> (built on <code>bench-lib.sh</code> like <code>star.sh</code> and <code>mesh.sh</code>) makes one
+    router namespace <code>r</code> and four hosts, each on its own veth "cable" to the router. Below, <code>vlsm.sh</code> means
+    <code>labs/bench/vlsm.sh</code>; set <code>BENCH_STATE_DIR</code> to your own folder if other benches run at the same time.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 680 250" role="img" aria-label="Router r in the middle with four LANs: A 10.20.0.0/26 with h1 10.20.0.10, B 10.20.0.64/27 with h2 10.20.0.70, C 10.20.0.96/28 with h3 10.20.0.100, D 10.20.0.112/30 with h4 10.20.0.114. The router also has 198.51.100.1 on its loopback.">
+      <g font-family="sans-serif" font-size="12.5" fill="#e6edf3">
+        <circle cx="340" cy="125" r="40" fill="#1f2630" stroke="#d29922" stroke-width="2"/>
+        <text x="340" y="122" text-anchor="middle" font-weight="700">🛣 r</text>
+        <text x="340" y="139" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#9aa7b4">lo 198.51.100.1</text>
+        <g font-family="monospace" font-size="11.5">
+          <line x1="305" y1="105" x2="190" y2="60" stroke="#58a6ff" stroke-width="2"/>
+          <line x1="375" y1="105" x2="490" y2="60" stroke="#3fb950" stroke-width="2"/>
+          <line x1="305" y1="145" x2="190" y2="190" stroke="#d29922" stroke-width="2"/>
+          <line x1="375" y1="145" x2="490" y2="190" stroke="#b083f0" stroke-width="2"/>
+          <text x="250" y="72" fill="#9aa7b4">.1</text><text x="420" y="72" fill="#9aa7b4">.65</text>
+          <text x="245" y="186" fill="#9aa7b4">.97</text><text x="420" y="186" fill="#9aa7b4">.113</text>
+        </g>
+        <rect x="20" y="22" width="170" height="62" rx="8" fill="#1f2630" stroke="#58a6ff"/>
+        <text x="105" y="42" text-anchor="middle" font-weight="700">LAN A · 50 hosts</text>
+        <text x="105" y="58" text-anchor="middle" font-family="monospace" font-size="11.5" fill="#58a6ff">10.20.0.0/26</text>
+        <text x="105" y="74" text-anchor="middle" font-family="monospace" font-size="11.5">h1 .10</text>
+        <rect x="490" y="22" width="170" height="62" rx="8" fill="#1f2630" stroke="#3fb950"/>
+        <text x="575" y="42" text-anchor="middle" font-weight="700">LAN B · 25 hosts</text>
+        <text x="575" y="58" text-anchor="middle" font-family="monospace" font-size="11.5" fill="#3fb950">10.20.0.64/27</text>
+        <text x="575" y="74" text-anchor="middle" font-family="monospace" font-size="11.5">h2 .70</text>
+        <rect x="20" y="166" width="170" height="62" rx="8" fill="#1f2630" stroke="#d29922"/>
+        <text x="105" y="186" text-anchor="middle" font-weight="700">LAN C · 10 hosts</text>
+        <text x="105" y="202" text-anchor="middle" font-family="monospace" font-size="11.5" fill="#d29922">10.20.0.96/28</text>
+        <text x="105" y="218" text-anchor="middle" font-family="monospace" font-size="11.5">h3 .100</text>
+        <rect x="490" y="166" width="170" height="62" rx="8" fill="#1f2630" stroke="#b083f0"/>
+        <text x="575" y="186" text-anchor="middle" font-weight="700">LAN D · 2 hosts (a link)</text>
+        <text x="575" y="202" text-anchor="middle" font-family="monospace" font-size="11.5" fill="#b083f0">10.20.0.112/30</text>
+        <text x="575" y="218" text-anchor="middle" font-family="monospace" font-size="11.5">h4 .114</text>
+      </g>
+    </svg>
+    <figcaption>The plan from ① §7. Each LAN's router address is its first host; each host's default gateway is that address.</figcaption>
+  </figure>
+  <ol>
+    <li><span><b>Plan it first, with Python.</b> Biggest first; each piece is cut from the first free block that fits.
+      <div class="term"><pre class="cmd">python3 -c "
+import ipaddress
+free = [ipaddress.ip_network('10.20.0.0/24')]
+for name, prefix in [('A', 26), ('B', 27), ('C', 28), ('D', 30)]:
+    block = free.pop(0)
+    subnet, *rest = block.subnets(new_prefix=prefix)
+    free = sorted(rest + free)
+    print(name, subnet, subnet.netmask, 'hosts', subnet.num_addresses - 2)
+print('left:', *ipaddress.collapse_addresses(free))"</pre>
+      <pre class="out">A 10.20.0.0/26 255.255.255.192 hosts 62
+B 10.20.0.64/27 255.255.255.224 hosts 30
+C 10.20.0.96/28 255.255.255.240 hosts 14
+D 10.20.0.112/30 255.255.255.252 hosts 2
+left: 10.20.0.116/30 10.20.0.120/29 10.20.0.128/25</pre></div>
+      Plenty left for growth: a /25, a /29 and a /30. <code>ipcalc -d 10.20.0.0-10.20.0.115</code> is a quick cross-check.</span></li>
+    <li><span><b>Build it.</b>
+      <div class="term"><pre class="cmd">labs/bench/vlsm.sh up</pre>
+      <pre class="out">[vlsm] starting holder: unshare -rnm (user + network + mount namespaces)
+[vlsm] holder ready (pid 25334)
+[vlsm] namespace r: ip netns add r
+[vlsm] r/lo: ip addr add 198.51.100.1/32
+[vlsm] namespace h1: ip netns add h1
+[vlsm] cable: ip link add to-h1 netns r type veth peer name eth0 netns h1
+[vlsm] r/to-h1: ip addr add 10.20.0.1/26
+[vlsm] h1/eth0: ip addr add 10.20.0.10/26
+[vlsm] namespace h2: ip netns add h2
+[vlsm] cable: ip link add to-h2 netns r type veth peer name eth0 netns h2
+[vlsm] r/to-h2: ip addr add 10.20.0.65/27
+[vlsm] h2/eth0: ip addr add 10.20.0.70/27
+…
+[vlsm] h3: ip route replace default via 10.20.0.97
+[vlsm] h4: ip route replace default via 10.20.0.113
+[vlsm] vlsm is up: 10.20.0.0/24 carved into /26 /27 /28 /30 behind router r
+[vlsm] try: vlsm.sh matrix</pre></div>
+      <span class="muted" style="font-size:13.5px">(the middle of the log, h3 and h4 and the gateways, is trimmed.) Each LAN line in the script is one row:
+      host | prefix | router address | host address.</span></span></li>
+    <li><span><b>Read every routing table.</b> Each <code>ip addr</code> created one connected route with the network address the AND produced:
+      <div class="term"><pre class="cmd">labs/bench/vlsm.sh status</pre>
+      <pre class="out">== h1: ip -br -4 addr show eth0 ; ip route
+eth0@if2         UP             10.20.0.10/26
+default via 10.20.0.1 dev eth0
+<mark>10.20.0.0/26</mark> dev eth0 proto kernel scope link src 10.20.0.10
+== h2: ip -br -4 addr show eth0 ; ip route
+eth0@if3         UP             10.20.0.70/27
+default via 10.20.0.65 dev eth0
+<mark>10.20.0.64/27</mark> dev eth0 proto kernel scope link src 10.20.0.70
+== h3: ip -br -4 addr show eth0 ; ip route
+eth0@if4         UP             10.20.0.100/28
+default via 10.20.0.97 dev eth0
+<mark>10.20.0.96/28</mark> dev eth0 proto kernel scope link src 10.20.0.100
+== h4: ip -br -4 addr show eth0 ; ip route
+eth0@if5         UP             10.20.0.114/30
+default via 10.20.0.113 dev eth0
+<mark>10.20.0.112/30</mark> dev eth0 proto kernel scope link src 10.20.0.114
+== r: ip route
+10.20.0.0/26 dev to-h1 proto kernel scope link src 10.20.0.1
+10.20.0.64/27 dev to-h2 proto kernel scope link src 10.20.0.65
+10.20.0.96/28 dev to-h3 proto kernel scope link src 10.20.0.97
+10.20.0.112/30 dev to-h4 proto kernel scope link src 10.20.0.113</pre></div>
+      <span class="muted" style="font-size:13.5px">(the first <code>[vlsm] status: UP …</code> line is trimmed.)</span> The router needs no extra routes: it is
+      <b>connected</b> to all four subnets. <code>scope link</code> = "on this wire, ARP for it"; <code>default via</code> = "everything else, to the gateway".</span></li>
+    <li><span><b>Ping everything from everywhere.</b> One probe per cell; "internet" is the router's <code>198.51.100.1</code>:
+      <div class="term"><pre class="cmd">labs/bench/vlsm.sh matrix</pre>
+      <pre class="out">from  h1        h2        h3        h4        internet
+h1    (self)    ok        ok        ok        ok
+h2    ok        (self)    ok        ok        ok
+h3    ok        ok        (self)    ok        ok
+h4    ok        ok        ok        (self)    ok</pre>
+      <pre class="cmd">vlsm.sh exec h1 ping -c 2 10.20.0.70</pre>
+      <pre class="out">64 bytes from 10.20.0.70: icmp_seq=1 <mark>ttl=63</mark> time=0.033 ms
+64 bytes from 10.20.0.70: icmp_seq=2 ttl=63 time=0.045 ms</pre>
+      <pre class="cmd">vlsm.sh exec h1 ip route get 10.20.0.114</pre>
+      <pre class="out">10.20.0.114 <mark>via 10.20.0.1</mark> dev eth0 src 10.20.0.10 uid 0
+    cache</pre></div>
+      <span class="muted" style="font-size:13.5px">(ping header and statistics lines trimmed.)</span> <code>ttl=63</code>: the reply crossed one router (64 − 1).
+      <code>ip route get</code> asks the kernel "what would you do with this address?": via the gateway, because 10.20.0.114 isn't inside 10.20.0.0/26.</span></li>
+    <li><span><b>Break it: the wrong mask.</b> h2 gets <code>/24</code> instead of <code>/27</code>; the gateway stays right.
+      <div class="term"><pre class="cmd">labs/bench/vlsm.sh break-mask; labs/bench/vlsm.sh matrix</pre>
+      <pre class="out">[vlsm] ✗ wrong mask on h2: 10.20.0.70/24 (should be /27); the gateway stays 10.20.0.65
+[vlsm] h2/eth0: ip addr add 10.20.0.70/24
+[vlsm] h2: ip route replace default via 10.20.0.65
+[vlsm] put it back with: vlsm.sh up
+from  h1        h2        h3        h4        internet
+h1    (self)    <mark class="leak">--</mark>        ok        ok        ok
+h2    <mark class="leak">--</mark>        (self)    <mark class="leak">--</mark>        <mark class="leak">--</mark>        ok
+h3    ok        <mark class="leak">--</mark>        (self)    ok        ok
+h4    ok        <mark class="leak">--</mark>        ok        (self)    ok</pre></div>
+      From h2, the internet works but every other LAN fails; and nobody can reach h2. Same cable, same router, one number changed.</span></li>
+    <li><span><b>Diagnose it like a sysadmin.</b> Four commands, each one a clue:
+      <div class="term"><pre class="cmd">vlsm.sh exec h2 ip route</pre>
+      <pre class="out">default via 10.20.0.65 dev eth0
+<mark class="leak">10.20.0.0/24</mark> dev eth0 proto kernel scope link src 10.20.0.70</pre>
+      <pre class="cmd">vlsm.sh exec h2 ip route get 10.20.0.10; vlsm.sh exec h2 ip route get 198.51.100.1</pre>
+      <pre class="out">10.20.0.10 <mark class="leak">dev eth0</mark> src 10.20.0.70 uid 0
+    cache
+198.51.100.1 <mark>via 10.20.0.65</mark> dev eth0 src 10.20.0.70 uid 0
+    cache</pre>
+      <pre class="cmd">vlsm.sh exec h2 ping -c 4 10.20.0.100</pre>
+      <pre class="out">PING 10.20.0.100 (10.20.0.100) 56(84) bytes of data.
+From <mark class="leak">10.20.0.70</mark> icmp_seq=1 Destination Host Unreachable
+From 10.20.0.70 icmp_seq=2 Destination Host Unreachable
+From 10.20.0.70 icmp_seq=3 Destination Host Unreachable
+From 10.20.0.70 icmp_seq=4 Destination Host Unreachable
+
+--- 10.20.0.100 ping statistics ---
+4 packets transmitted, 0 received, +4 errors, 100% packet loss, time 3099ms
+pipe 4</pre>
+      <pre class="cmd">vlsm.sh exec h2 ip neigh show     # after the matrix above</pre>
+      <pre class="out">10.20.0.100 dev eth0 <mark class="leak">FAILED</mark>
+10.20.0.65 dev eth0 lladdr fa:83:72:7a:db:37 REACHABLE
+10.20.0.10 dev eth0 <mark class="leak">INCOMPLETE</mark>
+10.20.0.114 dev eth0 FAILED</pre></div>
+      Read them in order: the connected route is a /24 (clue 1), so <code>10.20.0.10</code> has no <code>via</code> (clue 2): h2 tries to deliver
+      it on its own wire. "Destination Host Unreachable" <b>from h2's own address</b> means its own ARP failed (L07), and the neighbour table
+      holds FAILED/INCOMPLETE entries for addresses that live on <i>other</i> LANs (clue 4). The router's MAC is REACHABLE: the cable is fine.</span></li>
+    <li><span><b>Why does h1 → h2 fail too?</b> Capture on h2 while h1 pings it:
+      <div class="term"><pre class="cmd">vlsm.sh exec h2 ip neigh flush all
+(timeout 4 vlsm.sh exec h2 tcpdump -Z root -nn -i eth0 -c 8 'icmp or arp' &amp;); sleep 1; vlsm.sh exec h1 ping -c 2 -W 1 10.20.0.70 &gt;/dev/null</pre>
+      <pre class="out">12:36:18.660663 IP 10.20.0.10 &gt; 10.20.0.70: <mark>ICMP echo request</mark>, id 19236, seq 1, length 64
+12:36:18.660679 ARP, Request <mark class="leak">who-has 10.20.0.10 tell 10.20.0.70</mark>, length 28
+12:36:19.682629 ARP, Request who-has 10.20.0.10 tell 10.20.0.70, length 28
+12:36:19.683684 IP 10.20.0.10 &gt; 10.20.0.70: ICMP echo request, id 19236, seq 2, length 64
+
+4 packets captured
+5 packets received by filter
+0 packets dropped by kernel</pre></div>
+      <span class="muted" style="font-size:13.5px">(tcpdump's two start-up lines trimmed.) <code>timeout 4</code> stops tcpdump by itself, so nothing is left running (L07's lesson).</span> The request <b>arrives</b> (the router delivered it). h2 wants to reply,
+      thinks 10.20.0.10 is a neighbour, and ARPs for it on LAN B. Nobody there owns it, the router doesn't answer ARP for other people's addresses
+      (<code>proxy_arp</code> is off, L07), and no echo reply ever leaves. A one-sided failure that looks like "h2 is down".</span></li>
+    <li><span><b>Prove it with the calculator, then fix it.</b>
+      <div class="term"><pre class="cmd">ipcalc -n -b 10.20.0.70/24; ipcalc -n -b 10.20.0.70/27</pre>
+      <pre class="out">BROADCAST=10.20.0.255
+NETWORK=10.20.0.0
+BROADCAST=10.20.0.95
+NETWORK=10.20.0.64</pre>
+      <pre class="cmd">labs/bench/vlsm.sh up 2&gt;/dev/null; vlsm.sh exec h2 ip route; labs/bench/vlsm.sh matrix</pre>
+      <pre class="out">default via 10.20.0.65 dev eth0
+10.20.0.64/27 dev eth0 proto kernel scope link src 10.20.0.70
+from  h1        h2        h3        h4        internet
+h1    (self)    ok        ok        ok        ok
+h2    ok        (self)    ok        ok        ok
+h3    ok        ok        (self)    ok        ok
+h4    ok        ok        ok        (self)    ok</pre></div>
+      On a real Fedora host the fix is in NetworkManager (<code>sudo nmcli con mod NAME ipv4.addresses 10.20.0.70/27</code>, then
+      <code>nmcli con up NAME</code>) or in the DHCP server's scope (L12).</span></li>
+    <li><span><b>Break it again: the wrong gateway.</b> h3's mask is fine, but its gateway says <code>.98</code> (the router is <code>.97</code>):
+      <div class="term"><pre class="cmd">labs/bench/vlsm.sh break-gw; labs/bench/vlsm.sh matrix</pre>
+      <pre class="out">[vlsm] ✗ wrong gateway on h3: 10.20.0.98 (the router is 10.20.0.97)
+[vlsm] h3: ip route replace default via 10.20.0.98
+[vlsm] put it back with: vlsm.sh up
+from  h1        h2        h3        h4        internet
+h1    (self)    ok        <mark class="leak">--</mark>        ok        ok
+h2    ok        (self)    <mark class="leak">--</mark>        ok        ok
+h3    <mark class="leak">--</mark>        <mark class="leak">--</mark>        (self)    <mark class="leak">--</mark>        <mark class="leak">--</mark>
+h4    ok        ok        <mark class="leak">--</mark>        (self)    ok</pre>
+      <pre class="cmd">vlsm.sh exec h3 ip route; vlsm.sh exec h3 ping -c1 -W1 10.20.0.97 | sed -n 2p; vlsm.sh exec h3 ip neigh</pre>
+      <pre class="out">default via <mark class="leak">10.20.0.98</mark> dev eth0
+10.20.0.96/28 dev eth0 proto kernel scope link src 10.20.0.100
+64 bytes from 10.20.0.97: icmp_seq=1 ttl=64 time=0.044 ms
+10.20.0.98 dev eth0 <mark class="leak">INCOMPLETE</mark>
+10.20.0.97 dev eth0 lladdr 0e:af:af:3f:0f:fe REACHABLE</pre></div>
+      Everything leaving LAN C dies; the router itself (same subnet) still answers with <code>ttl=64</code>. <code>ip neigh</code> names the
+      culprit: the "gateway" .98 never answered ARP. A ping to the internet prints "Destination Host Unreachable" from 10.20.0.100, exactly like the mask case, so always check <code>ip route</code> first.</span></li>
+    <li><span><b>Break it a third way: an address outside its subnet.</b> h3 gets <code>.120/28</code> (that's in 10.20.0.112/28, overlapping LAN D):
+      <div class="term"><pre class="cmd">labs/bench/vlsm.sh up 2&gt;/dev/null; vlsm.sh exec h3 ip addr flush dev eth0; vlsm.sh exec h3 ip addr add 10.20.0.120/28 dev eth0
+vlsm.sh exec h3 ip route add default via 10.20.0.97; echo "exit=$?"; vlsm.sh exec h3 ip route; vlsm.sh exec h3 ping -c1 -W1 10.20.0.97</pre>
+      <pre class="out">Error: <mark class="leak">Nexthop has invalid gateway.</mark>
+exit=2
+10.20.0.112/28 dev eth0 proto kernel scope link src 10.20.0.120
+ping: connect: <mark class="leak">Network is unreachable</mark></pre></div>
+      Linux refuses a gateway that isn't on any connected subnet, and with no route at all, ping fails before sending a packet. Windows and
+      many routers accept such a config silently, so the error is a gift.</span></li>
+    <li><span><b>Clean up:</b> <code>labs/bench/vlsm.sh down</code>. The kernel frees all five namespaces and the cables.</span></li>
+  </ol>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Python plan: A <code>10.20.0.0/26</code>, B <code>.64/27</code>, C <code>.96/28</code>, D <code>.112/30</code>; left <code>.116/30 .120/29 .128/25</code></span></label></li>
+    <li><label><input type="checkbox"> <span><code>vlsm.sh status</code>: each host's connected route matches its network (AND result), the router has four connected routes and no static ones</span></label></li>
+    <li><label><input type="checkbox"> <span><code>vlsm.sh matrix</code>: 16 × ok; <code>ttl=63</code> across the router, <code>ttl=64</code> to the router</span></label></li>
+    <li><label><input type="checkbox"> <span>Wrong mask (/24 on h2): 6 cells fail; <code>ip route get 10.20.0.10</code> has no <code>via</code>; <code>ip neigh</code> FAILED/INCOMPLETE for other LANs' hosts</span></label></li>
+    <li><label><input type="checkbox"> <span>tcpdump on h2: echo request arrives, then <code>who-has 10.20.0.10 tell 10.20.0.70</code> with no answer</span></label></li>
+    <li><label><input type="checkbox"> <span>Wrong gateway (.98 on h3): 7 cells fail; the router still answers; <code>10.20.0.98 INCOMPLETE</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Wrong IP (.120/28): <code>Nexthop has invalid gateway</code>, exit 2; ping says <code>Network is unreachable</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Your own machine: run <code>ip -br -4 a</code> and <code>ipcalc</code> on your address; name your network, broadcast and gateway</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>The gateway pings, the internet works, but a "local" server doesn't</strong>
+      Your mask is too big (or theirs is): the server's address falls inside your mask, so you ARP for it instead of using the router.
+      <code>ip route get SERVER</code> without <code>via</code> confirms it.</div>
+    <div class="card"><strong>"Destination Host Unreachable" from your OWN address</strong>
+      Your ARP failed: either the destination is (wrongly) considered on-link, or the gateway itself doesn't answer. <code>ip route</code> tells which.</div>
+    <div class="card"><strong>"Destination Host Unreachable" from the ROUTER's address</strong>
+      Your config is fine; the router's ARP on the far LAN failed (host off, or its mask/IP is wrong). Go look at the other end.</div>
+    <div class="card"><strong>"Network is unreachable" (no packet sent)</strong>
+      No route matches at all: no default gateway, or the address isn't on any of your subnets. <code>ip route</code> is empty or missing <code>default</code>.</div>
+    <div class="card"><strong><code>Nexthop has invalid gateway</code></strong>
+      The gateway isn't inside any of your connected subnets: wrong IP, wrong mask or wrong gateway. Recompute with <code>ipcalc</code>.</div>
+    <div class="card"><strong>Pings work one way only</strong>
+      One side has the wrong mask: the request goes through the router, the reply is ARPed for directly and dies (step 7). Check <b>both</b> ends.</div>
+    <div class="card"><strong><code>ValueError: … has host bits set</code></strong>
+      You wrote an address where Python expected a network. Use the network address (<code>ipcalc -n</code>), or <code>ip_interface()</code>, or <code>strict=False</code>.</div>
+    <div class="card"><strong>A summary route attracts traffic for a subnet that's gone</strong>
+      The summary still matches. Packets reach the summarizing router and die there (or loop). Add a discard (<code>ip route add blackhole PREFIX</code>) on purpose, or summarize less.</div>
+    <div class="card"><strong>A new subnet "steals" part of another</strong>
+      Overlapping blocks: the longer prefix wins in routing (L15), so part of the old subnet becomes unreachable. Check every plan with Python's <code>overlaps()</code> or the designer above.</div>
+    <div class="card"><strong>DHCP clients get addresses but can't leave the LAN</strong>
+      The DHCP scope hands out the wrong router or mask option (L12). One bad server config breaks every client at once.</div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: subnetting &amp; CIDR</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Mask octets &amp; blocks</h3>
+        <ul>
+          <li>ones: 1 2 3 4 5 6 7 8 → <code>128 192 224 240 248 252 254 255</code></li>
+          <li>block = 256 − mask octet: <code>128 64 32 16 8 4 2 1</code></li>
+          <li>/8 255.0.0.0 · /16 255.255.0.0 · /24 255.255.255.0</li>
+          <li>/20 = 255.255.240.0 · /26 = .192 · /27 = .224 · /28 = .240 · /29 = .248 · /30 = .252</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The block-size method</h3>
+        <ul>
+          <li>1 · interesting octet: /9–16 → 2nd, /17–24 → 3rd, /25–32 → 4th</li>
+          <li>2 · block = 256 − mask there</li>
+          <li>3 · network = biggest multiple of block ≤ the octet; right octets → 0</li>
+          <li>4 · broadcast = network + block − 1; right octets → 255 · hosts in between</li>
+          <li>same subnet? = same block</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Counting &amp; special cases</h3>
+        <ul>
+          <li>h = 32 − prefix · addresses 2<sup>h</sup> · hosts 2<sup>h</sup> − 2 · subnets 2<sup>borrowed bits</sup></li>
+          <li>need N subnets: 2<sup>s</sup> ≥ N · need H hosts: 2<sup>h</sup> − 2 ≥ H</li>
+          <li>/31 = 2 hosts on a link (RFC 3021) · /32 = one host · /0 = default route</li>
+          <li>VLSM: biggest first; a block starts on a multiple of its size</li>
+          <li>summary: 2<sup>n</sup> blocks starting on a multiple of 2<sup>n</sup> → prefix − n</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands &amp; diagnosis</h3>
+        <ul>
+          <li><code>ipcalc A/P</code> · <code>-S P</code> split · <code>-d A-B</code> to CIDR · <code>-n -b</code> · <code>-j</code></li>
+          <li><code>python3 -c "import ipaddress"</code>: <code>ip_network().subnets()</code>, <code>.supernet()</code>, <code>collapse_addresses()</code>, <code>in</code></li>
+          <li><code>ip -br -4 a</code> · <code>ip route</code> · <code>ip route get X</code> (via? = off-link) · <code>ip neigh</code></li>
+          <li>mask too big → other LANs fail · wrong gateway → only local works · bad IP → <code>Nexthop has invalid gateway</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc950">RFC 950</a> (subnetting, 1985) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc1878">RFC 1878</a> (the VLSM table) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4632">RFC 4632</a> (CIDR today) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc3021">RFC 3021</a> (/31) ·
+    <a href="https://docs.python.org/3/library/ipaddress.html">Python <code>ipaddress</code> docs</a> ·
+    <code>man ipcalc</code>, <code>man ip-address</code>, <code>man ip-route</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L07-arp.html"><small>← previous</small>L07 · ARP: finding your neighbours</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ Shared IPv4 helpers (all numbers are unsigned 32-bit) ══════════ */
+const Ip = {
+  parse(text) {
+    const match = String(text).trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!match) return null;
+    const octets = match.slice(1).map(Number);
+    if (octets.some((octet) => octet > 255)) return null;
+    return ((octets[0] * 16777216) + (octets[1] << 16) + (octets[2] << 8) + octets[3]) >>> 0;
+  },
+  format(value) { return [24, 16, 8, 0].map((shift) => (value >>> shift) & 255).join("."); },
+  mask(prefix) { return prefix === 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) >>> 0; },
+  bits(value) { return value.toString(2).padStart(32, "0"); },
+  /* Everything about one address/prefix, following RFC 3021 for /31 and treating /32 as a single host. */
+  describe(address, prefix) {
+    const mask = Ip.mask(prefix);
+    const network = (address & mask) >>> 0;
+    const size = 2 ** (32 - prefix);
+    const broadcast = (network + size - 1) >>> 0;
+    const hosts = prefix === 32 ? 1 : prefix === 31 ? 2 : size - 2;
+    const first = prefix >= 31 ? network : network + 1;
+    const last = prefix >= 31 ? broadcast : broadcast - 1;
+    return { address, prefix, mask, wildcard: (~mask) >>> 0, network, broadcast, size, hosts, first, last };
+  },
+  parseCidr(text) {
+    const match = String(text).trim().match(/^([\d.]+)\s*\/\s*(\d{1,2})$/);
+    if (!match) return null;
+    const address = Ip.parse(match[1]);
+    const prefix = Number(match[2]);
+    if (address === null || prefix > 32) return null;
+    return { address, prefix };
+  },
+  classOf(address) {
+    const first = address >>> 24;
+    if (first < 128) return { name: "A", prefix: 8 };
+    if (first < 192) return { name: "B", prefix: 16 };
+    if (first < 224) return { name: "C", prefix: 24 };
+    return { name: first < 240 ? "D (multicast)" : "E (reserved)", prefix: null };
+  },
+};
+const randomInt = (low, high) => low + Math.floor(Math.random() * (high - low + 1));
+const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* Draw 32 bits as four octet groups. classify(i) → extra class names for bit i ("n", "h", "edge", "now", "empty"). */
+function renderBits(container, bitString, classify) {
+  let html = "";
+  for (let octet = 0; octet < 4; octet += 1) {
+    html += '<span class="oct">';
+    for (let i = octet * 8; i < octet * 8 + 8; i += 1) {
+      const bit = bitString[i] === undefined ? "" : bitString[i];
+      html += `<span class="b ${classify(i)}">${bit}</span>`;
+    }
+    html += "</span>";
+  }
+  container.innerHTML = html;
+}
+function prefixClass(prefix) { return (i) => (i < prefix ? "n" : "h") + (i === prefix - 1 ? " edge" : ""); }
+
+/* The worked block-size method, as text lines (used by the slider note and the drill). */
+function blockSizeSteps(info) {
+  const { address, prefix } = info;
+  const octets = Ip.format(address).split(".").map(Number);
+  const lines = [];
+  if (prefix === 0) return ["/0: no network bits; this is the default route 0.0.0.0/0 (every address)."];
+  if (prefix % 8 === 0) {
+    const kept = prefix / 8;
+    lines.push(`/${prefix} ends exactly between octets: keep the first ${kept} octet${kept > 1 ? "s" : ""}, the rest are host octets.`);
+  } else {
+    const index = Math.floor(prefix / 8);
+    const maskOctet = 256 - 2 ** (8 - (prefix % 8));
+    const block = 256 - maskOctet;
+    const value = octets[index];
+    const start = Math.floor(value / block) * block;
+    lines.push(`interesting octet: ${["1st", "2nd", "3rd", "4th"][index]} (/${prefix} has ${prefix % 8} network bit${prefix % 8 > 1 ? "s" : ""} in it)`);
+    lines.push(`mask octet = <span class="hl">${maskOctet}</span> → block = 256 − ${maskOctet} = <span class="hl">${block}</span>`);
+    const multiples = [];
+    for (let m = Math.max(0, start - 2 * block); m <= Math.min(256 - block, start + 2 * block); m += block) multiples.push(m);
+    lines.push(`multiples of ${block}: ${multiples[0] > 0 ? "… " : ""}${multiples.join(", ")}${multiples[multiples.length - 1] < 256 - block ? " …" : ""} → ${value} falls in <span class="hl">${start}</span>…${start + block - 1}`);
+    if (index < 3) lines.push(`octets right of it: network → 0, broadcast → 255`);
+  }
+  lines.push(`network   <span class="hl">${Ip.format(info.network)}</span>`);
+  lines.push(`broadcast <span class="hl">${Ip.format(info.broadcast)}</span>${prefix === 31 ? "  (a /31 has no broadcast: RFC 3021)" : prefix === 32 ? "  (a /32 is one address)" : ""}`);
+  lines.push(`hosts     ${Ip.format(info.first)} – ${Ip.format(info.last)}`);
+  const h = 32 - prefix;
+  lines.push(prefix >= 31 ? `count     ${info.hosts} (special case /${prefix})` : `count     2^${h} − 2 = ${info.size} − 2 = <span class="hl">${info.hosts}</span>`);
+  return lines;
+}
+
+/* ══════════ ① §2 The mask slider ══════════ */
+const slider = (() => {
+  const els = {
+    addr: document.getElementById("sl-addr"), range: document.getElementById("sl-range"), prefix: document.getElementById("sl-prefix"),
+    err: document.getElementById("sl-err"), ip: document.getElementById("sl-bits-ip"), mask: document.getElementById("sl-bits-mask"),
+    facts: document.getElementById("sl-facts"), note: document.getElementById("sl-note"),
+    blocks: document.getElementById("sl-blocks"), blocksLabel: document.getElementById("sl-blocks-label"),
+  };
+  let address = Ip.parse(els.addr.value);
+  const listeners = [];
+
+  function render() {
+    const prefix = Number(els.range.value);
+    const info = Ip.describe(address, prefix);
+    els.prefix.textContent = "/" + prefix;
+    renderBits(els.ip, Ip.bits(address), prefixClass(prefix));
+    renderBits(els.mask, Ip.bits(info.mask), prefixClass(prefix));
+    const cls = Ip.classOf(address);
+    let subnetsText = "–";
+    if (cls.prefix !== null) {
+      subnetsText = prefix >= cls.prefix
+        ? `${(2 ** (prefix - cls.prefix)).toLocaleString("en")} in its Class ${cls.name}`
+        : `covers ${(2 ** (cls.prefix - prefix)).toLocaleString("en")} Class ${cls.name} networks (a supernet)`;
+    }
+    const facts = [
+      ["mask (dotted)", Ip.format(info.mask)], ["wildcard", Ip.format(info.wildcard)],
+      ["network", `${Ip.format(info.network)}/${prefix}`], ["broadcast", prefix === 31 ? "none (RFC 3021)" : prefix === 32 ? "– (one host)" : Ip.format(info.broadcast)],
+      ["first host", Ip.format(info.first)], ["last host", Ip.format(info.last)],
+      ["usable hosts", info.hosts.toLocaleString("en") + (prefix < 31 ? `  (2^${32 - prefix} − 2)` : "")],
+      ["subnets of this size", subnetsText],
+    ];
+    els.facts.innerHTML = facts.map(([name, value]) => `<div><b>${name}</b><span>${escapeHtml(value)}</span></div>`).join("");
+    const notes = {
+      0: "/0 matches every address: the default route.",
+      8: "/8: a former Class A size (e.g. 10.0.0.0/8, 16.7 million addresses).",
+      16: "/16: a former Class B size.",
+      24: "/24: a former Class C, the most common LAN size.",
+      30: "/30: four addresses, two usable: the classic router-to-router link.",
+      31: "/31: two addresses and both are usable; no network or broadcast (RFC 3021, point-to-point links only).",
+      32: "/32: exactly one address: a loopback, a VPN peer, a host route, a one-IP firewall rule.",
+    };
+    els.note.innerHTML = notes[prefix] || `+1 bit halves this subnet to ${(info.size / 2).toLocaleString("en")} addresses; −1 bit doubles it to ${(info.size * 2).toLocaleString("en")}. Block size in the interesting octet: <b>${2 ** (8 - (prefix % 8))}</b>.`;
+    // The strip: the interesting octet cut into blocks; the address's block is lit.
+    const inOctet = prefix % 8;
+    if (prefix === 0 || inOctet === 0) {
+      els.blocksLabel.textContent = prefix === 0 ? "Every address is in the one /0 block." :
+        `The line sits between octets: the network is the first ${prefix / 8} octet(s), copied as they are.`;
+      els.blocks.innerHTML = "<span class=\"on\"></span>";
+    } else {
+      const index = Math.floor(prefix / 8);
+      const count = 2 ** inOctet;
+      const block = 256 / count;
+      const value = (address >>> (24 - 8 * index)) & 255;
+      const current = Math.floor(value / block);
+      els.blocksLabel.innerHTML = `The ${["1st", "2nd", "3rd", "4th"][index]} octet (0–255) cut into ${count} blocks of ${block}; ${value} is in block ${current} (${current * block}–${current * block + block - 1}).`;
+      els.blocks.innerHTML = Array.from({ length: count }, (_, i) => `<span${i === current ? ' class="on"' : ""}></span>`).join("");
+    }
+    listeners.forEach((listener) => listener(address, prefix));
+  }
+
+  els.range.addEventListener("input", render);
+  document.getElementById("sl-minus").addEventListener("click", () => { els.range.value = Math.max(0, Number(els.range.value) - 1); render(); });
+  document.getElementById("sl-plus").addEventListener("click", () => { els.range.value = Math.min(32, Number(els.range.value) + 1); render(); });
+  els.addr.addEventListener("input", () => {
+    const value = els.addr.value.trim();
+    const parsedCidr = Ip.parseCidr(value);
+    const parsed = parsedCidr ? parsedCidr.address : Ip.parse(value);
+    if (parsed === null) { els.err.textContent = "Type an IPv4 address like 10.20.0.70 (or 10.20.0.70/27)."; return; }
+    els.err.textContent = "";
+    address = parsed;
+    if (parsedCidr) els.range.value = parsedCidr.prefix;
+    render();
+  });
+  render();
+  return { onChange(listener) { listeners.push(listener); }, current: () => ({ address, prefix: Number(els.range.value) }) };
+})();
+
+/* ══════════ ① §3 The AND animation (follows the slider) ══════════ */
+(function setUpAnd() {
+  const rows = { ip: "and-ip", mask: "and-mask", net: "and-net", wild: "and-wild", bc: "and-bc" };
+  Object.keys(rows).forEach((key) => { rows[key] = document.getElementById(rows[key]); });
+  const resultLine = document.getElementById("and-result");
+  const title = document.getElementById("and-title");
+  let generation = 0;
+
+  function draw(shownNet, shownBc, now) {
+    const { address, prefix } = slider.current();
+    const info = Ip.describe(address, prefix);
+    const cls = (i) => (i < prefix ? "n" : "h") + (i === now ? " now" : "");
+    title.textContent = `${Ip.format(address)}/${prefix}`;
+    renderBits(rows.ip, Ip.bits(address), cls);
+    renderBits(rows.mask, Ip.bits(info.mask), cls);
+    renderBits(rows.net, Ip.bits(info.network), (i) => (i < shownNet ? cls(i) : "empty"));
+    renderBits(rows.wild, Ip.bits(info.wildcard), (i) => (shownNet >= 32 ? cls(i) : "empty"));
+    renderBits(rows.bc, Ip.bits(info.broadcast), (i) => (i < shownBc ? cls(i) : "empty"));
+    if (shownBc >= 32) {
+      resultLine.innerHTML = `network <b>${Ip.format(info.network)}</b> · broadcast <b>${Ip.format(info.broadcast)}</b>` +
+        (prefix >= 31 ? ` <span class="muted">(/${prefix}: both ends are usable, no broadcast in practice)</span>` : "");
+    } else if (shownNet >= 32) {
+      resultLine.innerHTML = `network <b>${Ip.format(info.network)}</b>: the host bits were wiped to 0. Now OR the wildcard in…`;
+    } else {
+      resultLine.textContent = "";
+    }
+  }
+  async function play() {
+    const mine = ++generation;
+    const delay = reducedMotion ? 0 : 55;
+    for (let i = 0; i <= 32; i += 1) {
+      if (mine !== generation) return;
+      draw(i, 0, i < 32 ? i : -1);
+      if (delay) await PacketLab.sleep(delay);
+    }
+    if (delay) await PacketLab.sleep(400);
+    for (let i = 0; i <= 32; i += 1) {
+      if (mine !== generation) return;
+      draw(32, i, i < 32 ? i : -1);
+      if (delay) await PacketLab.sleep(delay);
+    }
+  }
+  document.getElementById("and-play").addEventListener("click", play);
+  document.getElementById("and-instant").addEventListener("click", () => { generation += 1; draw(32, 32, -1); });
+  slider.onChange(() => { generation += 1; draw(32, 32, -1); });
+  draw(32, 32, -1);
+})();
+
+/* ══════════ The "cake" bar (VLSM demo + designer) ══════════
+ * slices: [{ start, size, label, sub, colour (0-7), bad?, free? }]  start/size are offsets inside the bar of `total` addresses. */
+function drawCake(container, total, slices) {
+  container.innerHTML = slices.map((slice) => {
+    const left = (slice.start / total) * 100;
+    const width = (slice.size / total) * 100;
+    const cls = `slice s${slice.colour % 8}${slice.bad ? " bad" : ""}${slice.free ? " free" : ""}`;
+    const text = width > 7 ? `${escapeHtml(slice.label)}${slice.sub && width > 11 ? `<small>${escapeHtml(slice.sub)}</small>` : ""}` : "";
+    return `<div class="${cls}" style="left:${left}%;width:${width}%" title="${escapeHtml(slice.label + " " + (slice.sub || ""))}">${text}</div>`;
+  }).join("");
+}
+
+/* ══════════ ① §7 VLSM cake stepper ══════════ */
+(function setUpCakeDemo() {
+  const cake = document.getElementById("cake-demo");
+  const legend = document.getElementById("cake-demo-legend");
+  const A = { start: 0, size: 64, label: "A /26", sub: ".0–.63", colour: 0 };
+  const B = { start: 64, size: 32, label: "B /27", sub: ".64–.95", colour: 1 };
+  const C = { start: 96, size: 16, label: "C /28", sub: ".96–.111", colour: 2 };
+  const D = { start: 112, size: 4, label: "D", sub: "/30", colour: 3 };
+  const free = (start, size, label) => ({ start, size, label, sub: "", colour: 0, free: true });
+  const steps = [
+    { title: "0 · The whole cake: 10.20.0.0/24", slices: [free(0, 256, "256 addresses, 10.20.0.0 – 10.20.0.255")],
+      html: "<p>Needs: <b>A</b> 50 hosts, <b>B</b> 25, <b>C</b> 10, <b>D</b> 2 (a router link). Turn each into a size first: 50 + 2 ≤ 64 → <b>/26</b>; 25 + 2 ≤ 32 → <b>/27</b>; 10 + 2 ≤ 16 → <b>/28</b>; 2 + 2 ≤ 4 → <b>/30</b>. Total 64 + 32 + 16 + 4 = 116 of 256.</p>" },
+    { title: "1 · Cut the biggest slice: A = 10.20.0.0/26", slices: [A, free(64, 192, "free")],
+      html: "<p>A /26 is 64 addresses. The first multiple of 64 is 0, so A = <code>10.20.0.0/26</code>: network .0, hosts .1–.62, broadcast .63.</p>" },
+    { title: "2 · Next biggest: B = 10.20.0.64/27", slices: [A, B, free(96, 160, "free")],
+      html: "<p>The next free address is .64. Is 64 a multiple of 32? Yes, so B = <code>10.20.0.64/27</code> (.65–.94, broadcast .95).</p>" },
+    { title: "3 · C = 10.20.0.96/28", slices: [A, B, C, free(112, 144, "free")],
+      html: "<p>Next free: .96, a multiple of 16. C = <code>10.20.0.96/28</code> (.97–.110, broadcast .111).</p>" },
+    { title: "4 · D = 10.20.0.112/30", slices: [A, B, C, D, free(116, 140, "free: .116 – .255")],
+      html: "<p>Next free: .112, a multiple of 4. D = <code>10.20.0.112/30</code> (.113 and .114, broadcast .115). Because we went biggest first, <b>every cut landed on a boundary with no gap</b>. 140 addresses are left in one tidy run (a /30, a /29 and a /25, ④).</p>" },
+    { title: "5 · The mistake: smallest first, packed tight", slices: [
+        { start: 0, size: 4, label: "D", sub: "/30", colour: 3 },
+        { start: 4, size: 16, label: "C .4/28 ✗", sub: "not a boundary", colour: 2, bad: true },
+        free(20, 236, "…")],
+      html: "<p>Put D at .0–.3, then C straight after at .4? <code>10.20.0.4/28</code> is <b>not a network</b>: 4 isn't a multiple of 16. The AND rounds it down to 10.20.0.0/28, which <b>overlaps D</b>. Python refuses it (<code>has host bits set</code>), and a router would treat it as 10.20.0.0/28.</p>" },
+    { title: "6 · Smallest first, done correctly: gaps", slices: [
+        { start: 0, size: 4, label: "D", sub: "/30", colour: 3 }, free(4, 12, ""),
+        { start: 16, size: 16, label: "C /28", sub: ".16", colour: 2 },
+        { start: 32, size: 32, label: "B /27", sub: ".32", colour: 1 },
+        { start: 64, size: 64, label: "A /26", sub: ".64", colour: 0 }, free(128, 128, "free")],
+      html: "<p>Aligned correctly, smallest-first still fits here, but it leaves a ragged hole at .4–.15 that only small subnets can ever use. On a crowded block that is the difference between \"fits\" and \"doesn't fit\". <b>Biggest first</b> avoids it by construction.</p>" },
+  ];
+  legend.innerHTML = ["A 50 hosts → /26", "B 25 → /27", "C 10 → /28", "D 2 → /30"]
+    .map((text, i) => `<span><i class="s${i}"></i>${text}</span>`).join("");
+  PacketLab.createStepper(document.getElementById("cake-stepper"), steps, (step) => drawCake(cake, 256, step.slices));
+})();
+
+/* ══════════ ① §8 Summarization grid ══════════ */
+(function setUpSummary() {
+  const rows = [4, 5, 6, 7].map((third) => {
+    const bits = third.toString(2).padStart(8, "0");
+    const cells = bits.split("").map((bit, i) => `<i class="${i < 6 ? "c" : "d"}">${bit}</i>`).join("");
+    return `<div class="row"><span class="ip">192.168.${third}.0</span><span>…</span><span class="bitset">${cells}</span><span>.xxxxxxxx</span></div>`;
+  });
+  rows.push('<div class="row"><span class="ip" style="color:var(--warn)">common bits</span><span>16 +</span><span class="bitset">' +
+    "000001".split("").map((bit) => `<i class="c">${bit}</i>`).join("") +
+    '<i>·</i><i>·</i></span><span style="color:var(--warn)">= 22 bits → 192.168.4.0/22</span></div>');
+  document.getElementById("sumgrid").innerHTML = rows.join("");
+})();
+
+/* ══════════ ① §10 Wrong mask / wrong gateway: one scene, the ④ bench's real results ══════════ */
+(function setUpMaskScene() {
+  const ECHO = [["IP 10.20.0.70 → 10.20.0.10", "l3"], ["ICMP echo", "l4"]];
+  const REPLY = [["IP 10.20.0.10 → 10.20.0.70", "l3"], ["ICMP reply", "l4"]];
+  const ARP_H1 = [["to ff:ff:ff:ff:ff:ff", "l2"], ["who has 10.20.0.10?", "l7"]];
+  const MEASURED = { kind: "measured", text: "vlsm.sh + ip route get / tcpdump, 16 Nov 2026 (④)" };
+  const RIGHT_LABELS = { h2: "10.20.0.70/27", h3: "10.20.0.100/28 · gw .97" };
+  PacketLab.createScene(document.getElementById("mask-scene"), {
+    title: "Router r connected to three LANs: h1 10.20.0.10/26 on LAN A, h2 10.20.0.70/27 on LAN B, h3 10.20.0.100/28 on LAN C",
+    nodes: [
+      { id: "h2", kind: "laptop", label: "h2 · LAN B", sub: RIGHT_LABELS.h2, x: 60, y: 300, compact: { x: 40, y: 290 } },
+      { id: "r", kind: "router", label: "router r", sub: ".1 · .65 · .97", x: 290, y: 250, compact: { x: 185, y: 210 } },
+      { id: "h1", kind: "laptop", label: "h1 · LAN A", sub: "10.20.0.10/26", x: 530, y: 140, compact: { x: 330, y: 90 } },
+      { id: "h3", kind: "laptop", label: "h3 · LAN C", sub: RIGHT_LABELS.h3, x: 530, y: 380, compact: { x: 330, y: 400 } },
+    ],
+    links: [["h2", "r"], ["r", "h1"], ["r", "h3"]],
+    metrics: [
+      { id: "host", label: "host · mask" },
+      { id: "and", label: "AND says" },
+      { id: "hop", label: "sends to" },
+      { id: "result", label: "result" },
+    ],
+    steps: [
+      { title: "Correct mask /27: \"not mine, use the gateway\"", short: "/27: gateway", highlight: ["h2", "r"], badge: MEASURED,
+        labels: RIGHT_LABELS,
+        text: "<p>h2 ANDs: 10.20.0.10 with its mask /27 gives 10.20.0.0, but its own network is 10.20.0.64. Different, so the packet goes in a frame to the <b>router's MAC</b>. The router forwards it onto LAN A (ttl 64 → 63); the reply comes back the same way, via h1's own gateway.</p>",
+        censor: "on LAN B: one frame to the router's MAC carrying IP 10.20.0.70 → 10.20.0.10. Normal.",
+        packets: [
+          { from: "h2", to: "r", type: "request", layers: ECHO },
+          { from: "r", to: "h1", type: "request", layers: ECHO },
+          { from: "h1", to: "r", type: "response", layers: REPLY },
+          { from: "r", to: "h2", type: "response", layers: REPLY },
+        ],
+        metrics: { host: "h2 /27", and: "10.20.0.0 ≠ .64", hop: "gateway .65", result: { value: "ok · ttl=63" } },
+        keyIdea: "Every host asks one question before sending: <i>is the destination inside my own subnet?</i> Outside → hand it to the gateway.",
+        changed: [["+", "h2 → h1 via the router: <code>ok</code> in the matrix"]] },
+      { kind: "case", title: "Case · wrong mask /24: \"it's on my wire!\"", short: "Case: /24", reset: true, highlight: ["h2"], badge: MEASURED,
+        labels: { ...RIGHT_LABELS, h2: "10.20.0.70/24 ✗" },
+        text: "<p>Change one number: h2 has <code>/24</code>. 10.20.0.10 AND /24 = 10.20.0.0 = h2's (wrong) network. <code>ip route get 10.20.0.10</code> now says <code>dev eth0</code>, no <code>via</code>: h2 believes h1 is a <b>neighbour</b> and broadcasts an ARP request. Only the router is on that wire, and it doesn't answer for addresses that aren't its own (<code>proxy_arp</code> off). After 3 tries: <i>Destination Host Unreachable</i>, from h2 itself, and <code>10.20.0.10 … INCOMPLETE</code> in <code>ip neigh</code>.</p>",
+        censor: "on LAN B: repeated ARP \"who-has 10.20.0.10 tell 10.20.0.70\" with no answer, a classic fingerprint of a wrong mask (④ step 7).",
+        notes: { r: "not my address: silent" },
+        packets: [
+          { from: "h2", to: "r", type: "request", layers: ARP_H1, fate: "drop" },
+          { from: "h2", to: "r", type: "request", layers: ARP_H1, fate: "drop" },
+        ],
+        metrics: { host: { value: "h2 /24", tone: "censor" }, and: "10.20.0.0 = mine", hop: "ARP for h1 itself",
+                   result: { value: "Host Unreachable", tone: "censor" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "\"Destination Host Unreachable\" <b>from your own address</b> means your own ARP failed: the host thought the target was on its wire.",
+        changed: [["~", "mask: <code>/27</code> → <code>/24</code>"], ["~", "connected route: <code>10.20.0.64/27</code> → <code>10.20.0.0/24</code>"], ["-", "h2 → h1, h3, h4: <code>--</code>"]] },
+      { kind: "case", title: "Case · even h1 → h2 fails (the reply is the victim)", short: "Case: reply", reset: true, highlight: ["h1", "h2"], badge: MEASURED,
+        labels: { ...RIGHT_LABELS, h2: "10.20.0.70/24 ✗" },
+        text: "<p>Same wrong mask, other direction. h1's config is correct, so its echo request reaches h2 through the router: tcpdump on h2 shows it arrive. But h2's <b>reply</b> to 10.20.0.10 hits the same wrong decision: ARP on its own wire, no answer, reply never sent. From h1 it looks like h2 is down.</p>",
+        censor: "the echo request arrives on LAN B, followed by unanswered ARP requests from h2.",
+        notes: { h2: "reply? ARP for .10 first" },
+        packets: [
+          { from: "h1", to: "r", type: "request", layers: [["IP 10.20.0.10 → 10.20.0.70", "l3"], ["ICMP echo", "l4"]] },
+          { from: "r", to: "h2", type: "request", layers: [["IP 10.20.0.10 → 10.20.0.70", "l3"], ["ICMP echo", "l4"]] },
+          { from: "h2", to: "r", type: "request", layers: ARP_H1, fate: "drop" },
+        ],
+        metrics: { host: { value: "h2 /24", tone: "censor" }, and: "reply: .10 = mine", hop: "ARP for h1 itself",
+                   result: { value: "no reply sent", tone: "censor" } },
+        keyIdea: "A wrong mask breaks <b>both</b> directions: whoever starts, the bad host's own packets go the wrong way.",
+        changed: [["~", "direction: h2 → h1 becomes h1 → h2"], ["+", "the echo request <b>arrives</b> on h2"], ["-", "h2's reply never leaves: everyone → h2 is <code>--</code>"]] },
+      { kind: "case", title: "Case · …but the gateway and the internet still work", short: "Case: internet", reset: true, highlight: ["h2", "r"], badge: MEASURED,
+        labels: { ...RIGHT_LABELS, h2: "10.20.0.70/24 ✗" },
+        text: "<p>Same wrong mask, other destination: <code>198.51.100.1</code> (the bench's \"internet\", an address on the router). It is <b>outside</b> 10.20.0.0/24, so h2 still uses the gateway: <code>ip route get 198.51.100.1</code> says <code>via 10.20.0.65</code>. The router itself is inside both masks. That's why a wrong mask is so confusing: \"the internet works!\" Check with <code>ip route get</code> for each failing address.</p>",
+        censor: "normal frames to the router's MAC for internet traffic.",
+        notes: { r: "198.51.100.1 lives here" },
+        packets: [
+          { from: "h2", to: "r", type: "request", layers: [["IP 10.20.0.70 → 198.51.100.1", "l3"], ["ICMP echo", "l4"]] },
+          { from: "r", to: "h2", type: "response", layers: [["IP 198.51.100.1 → 10.20.0.70", "l3"], ["ICMP reply", "l4"]] },
+        ],
+        metrics: { host: { value: "h2 /24", tone: "censor" }, and: "198.51.100.0 ≠ mine", hop: "gateway .65", result: "ok" },
+        keyIdea: "A too-big mask only breaks the addresses it wrongly swallows. Everything outside it still goes to the gateway and works.",
+        changed: [["~", "destination: <code>10.20.0.10</code> → <code>198.51.100.1</code>"], ["+", "h2 → internet: <code>ok</code>, even with the wrong mask"]] },
+      { kind: "case", title: "Case · right mask, wrong gateway on h3", short: "Case: gateway", reset: true, highlight: ["h3"], badge: MEASURED,
+        labels: { ...RIGHT_LABELS, h3: "10.20.0.100/28 · gw .98 ✗" },
+        text: "<p>Put h2 back, break something else: h3's mask is fine, but its default route says <code>via 10.20.0.98</code> (the router is <code>.97</code>). For h1, h3 correctly decides \"not mine, use the gateway\" and ARPs for <b>.98</b>. Nobody owns it, so <code>ip neigh</code> shows <code>10.20.0.98 … INCOMPLETE</code> and every packet leaving LAN C dies. The router itself is in h3's subnet, so a ping to <code>10.20.0.97</code> still answers (<code>ttl=64</code>: no router crossed).</p>",
+        censor: "on LAN C: ARP \"who-has 10.20.0.98\" with no answer, and direct pings to the router that work.",
+        notes: { r: "I'm .97, not .98: silent" },
+        packets: [
+          { from: "h3", to: "r", type: "request", layers: [["to ff:ff:ff:ff:ff:ff", "l2"], ["who has 10.20.0.98?", "l7"]], fate: "drop" },
+          { from: "h3", to: "r", type: "request", layers: [["IP 10.20.0.100 → 10.20.0.97", "l3"], ["ICMP echo", "l4"]] },
+          { from: "r", to: "h3", type: "response", layers: [["IP 10.20.0.97 → 10.20.0.100", "l3"], ["ICMP reply", "l4"]] },
+        ],
+        metrics: { host: "h3 /28", and: "10.20.0.0 ≠ .96", hop: { value: "gateway .98 (nobody)", tone: "censor" },
+                   result: { value: "-- all LANs · r ok", tone: "censor" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "The same \"Destination Host Unreachable\" as a wrong mask, but for <b>every</b> outside address, while the router's own address works. <code>ip route</code> first, then <code>ip neigh</code> names the gateway that never answered.",
+        changed: [["~", "h2 back to <code>/27</code>"], ["~", "h3's gateway: <code>.97</code> → <code>.98</code>"], ["-", "h3 → h1, h2, h4, internet: <code>--</code>"], ["+", "h3 → 10.20.0.97: ok, <code>ttl=64</code>"]] },
+      { kind: "recap", title: "Recap: one question decides where the packet goes", short: "Recap", reset: true, highlight: ["r"], badge: MEASURED,
+        labels: RIGHT_LABELS,
+        text: "<p>Same cables, same router, one number changed each time. A wrong <b>mask</b> made h2 ARP directly for hosts on other LANs (both directions failed, the internet still worked). A wrong <b>gateway</b> made h3 hand everything to an address nobody owns (everything outside LAN C failed, the router itself still answered).</p><p>Fixed (<code>vlsm.sh up</code>), the matrix is all <code>ok</code> again.</p>",
+        metrics: { host: "h2 /27 · h3 gw .97", and: "right networks", hop: "gateway for other LANs", result: "matrix: all ok" },
+        keyIdea: "Inside my subnet → ARP for the target. Outside → ARP for the gateway. A wrong mask breaks the first choice, a wrong gateway the second.",
+        changed: [["+", "wrong mask: <code>ip route get</code> says <code>dev eth0</code> (no <code>via</code>)"], ["+", "wrong gateway: <code>ip neigh</code> shows the gateway INCOMPLETE"]] },
+    ],
+  });
+})();
+
+/* ══════════ ✍ Practice 1 · The drill ══════════ */
+(function setUpDrill() {
+  const els = {
+    kind: document.getElementById("drill-kind"), level: document.getElementById("drill-level"),
+    question: document.getElementById("drill-question"), inputs: document.getElementById("drill-inputs"),
+    result: document.getElementById("drill-result"), steps: document.getElementById("drill-steps"),
+    tally: document.getElementById("drill-tally"),
+  };
+  const score = { right: 0, tried: 0 };
+  let current = null;
+
+  function randomAddressAndPrefix(level) {
+    if (level === "c") return { address: Ip.parse(`192.168.${randomInt(0, 255)}.${randomInt(0, 255)}`), prefix: randomInt(24, 30) };
+    if (level === "b") return { address: Ip.parse(`172.${randomInt(16, 31)}.${randomInt(0, 255)}.${randomInt(0, 255)}`), prefix: randomInt(16, 30) };
+    const prefix = Math.random() < 0.1 ? randomInt(31, 32) : randomInt(8, 30);
+    return { address: Ip.parse(`10.${randomInt(0, 255)}.${randomInt(0, 255)}.${randomInt(0, 255)}`), prefix };
+  }
+  const normalizeNumber = (text) => text.trim().replace(/[\s,]/g, "");
+  const normalizePrefix = (text) => text.trim().replace(/^\//, "");
+
+  const makers = {
+    sheet() {
+      const { address, prefix } = randomAddressAndPrefix(els.level.value);
+      const info = Ip.describe(address, prefix);
+      const fields = [
+        { key: "network", label: "Network address", answer: Ip.format(info.network) },
+        { key: "broadcast", label: prefix >= 31 ? "Broadcast (type: none)" : "Broadcast address", answer: prefix >= 31 ? "none" : Ip.format(info.broadcast) },
+        { key: "first", label: "First host", answer: Ip.format(info.first) },
+        { key: "last", label: "Last host", answer: Ip.format(info.last) },
+        { key: "hosts", label: "Usable hosts", answer: String(info.hosts) },
+      ];
+      return { question: `${Ip.format(address)}/${prefix} <small>(mask ${Ip.format(info.mask)})</small>`, fields, steps: blockSizeSteps(info) };
+    },
+    same() {
+      const level = els.level.value === "a" ? "b" : els.level.value;
+      const { address, prefix } = randomAddressAndPrefix(level);
+      const info = Ip.describe(address, prefix);
+      const same = Math.random() < 0.5;
+      let other;
+      if (same) other = info.network + randomInt(0, info.size - 1);
+      else {
+        const direction = info.network === 0 || Math.random() < 0.5 ? 1 : -1;
+        other = info.network + direction * info.size + randomInt(0, info.size - 1);
+      }
+      other = other >>> 0;
+      const otherInfo = Ip.describe(other, prefix);
+      const showMask = Math.random() < 0.5;
+      const suffix = showMask ? ` <small>mask ${Ip.format(info.mask)}</small>` : `/${prefix}`;
+      const yes = otherInfo.network === info.network;
+      return {
+        question: `${Ip.format(address)} and ${Ip.format(other)}${suffix} <small>same subnet?</small>`,
+        fields: [{ key: "same", label: "yes or no", answer: yes ? "yes" : "no", normalize: (t) => ({ y: "yes", n: "no" }[t.trim().toLowerCase()] || t.trim().toLowerCase()) }],
+        steps: [
+          ...blockSizeSteps(info).slice(0, prefix % 8 === 0 ? 1 : 3),
+          `${Ip.format(address)} → network <span class="hl">${Ip.format(info.network)}</span>`,
+          `${Ip.format(other)} → network <span class="hl">${Ip.format(otherInfo.network)}</span>`,
+          yes ? "same network → <b>yes</b>: they talk directly (ARP for each other)" : "different networks → <b>no</b>: a router must sit between them",
+        ],
+      };
+    },
+    mask() {
+      const prefix = randomInt(els.level.value === "c" ? 24 : els.level.value === "b" ? 16 : 1, 32);
+      const dotted = Ip.format(Ip.mask(prefix));
+      const full = Math.floor(prefix / 8);
+      const steps = [`/${prefix} = ${full} full octet${full === 1 ? "" : "s"} of 255 (8 × ${full} = ${8 * full})` +
+        (prefix % 8 ? ` + ${prefix % 8} more one${prefix % 8 > 1 ? "s" : ""} → ${256 - 2 ** (8 - (prefix % 8))}` : ""),
+        `= <span class="hl">${dotted}</span> = ${Ip.bits(Ip.mask(prefix)).match(/.{8}/g).join(".")}`];
+      if (Math.random() < 0.5) {
+        return { question: `/${prefix} <small>→ dotted mask?</small>`, fields: [{ key: "m", label: "dotted mask", answer: dotted }], steps };
+      }
+      return { question: `${dotted} <small>→ prefix length?</small>`, fields: [{ key: "p", label: "prefix (e.g. 26)", answer: String(prefix), normalize: normalizePrefix }], steps };
+    },
+    design() {
+      if (Math.random() < 0.5) {
+        const base = els.level.value === "c" ? 24 : 16;
+        const need = randomInt(2, base === 24 ? 40 : 200);
+        const bits = Math.ceil(Math.log2(need));
+        const prefix = base + bits;
+        const hosts = 2 ** (32 - prefix) - 2;
+        return { question: `You need <b>${need}</b> equal subnets from a /${base}. <small>Prefix?</small>`,
+          fields: [{ key: "p", label: "prefix (e.g. 27)", answer: String(prefix), normalize: normalizePrefix }],
+          steps: [`2^${bits - 1} = ${2 ** (bits - 1)} < ${need} ≤ 2^${bits} = ${2 ** bits} → borrow <span class="hl">${bits}</span> bits`,
+            `/${base} + ${bits} = <span class="hl">/${prefix}</span> → ${2 ** bits} subnets of ${hosts.toLocaleString("en")} hosts each` +
+            (prefix > 30 ? " (too small for a LAN: the block can't hold that many useful subnets)" : "")] };
+      }
+      const hostsNeeded = randomInt(2, els.level.value === "c" ? 120 : 4000);
+      const bits = Math.ceil(Math.log2(hostsNeeded + 2));
+      const prefix = 32 - bits;
+      return { question: `One subnet must hold <b>${hostsNeeded}</b> hosts. <small>Longest prefix (smallest subnet) that fits?</small>`,
+        fields: [{ key: "p", label: "prefix (e.g. 26)", answer: String(prefix), normalize: normalizePrefix }],
+        steps: [`need ${hostsNeeded} + 2 (network + broadcast) = ${hostsNeeded + 2} addresses`,
+          `2^${bits - 1} = ${2 ** (bits - 1)} is too few, 2^${bits} = ${2 ** bits} fits → keep <span class="hl">${bits}</span> host bits`,
+          `32 − ${bits} = <span class="hl">/${prefix}</span> (${2 ** bits - 2} usable hosts, mask ${Ip.format(Ip.mask(prefix))})`] };
+    },
+  };
+
+  function newQuestion() {
+    const kinds = ["sheet", "same", "mask", "design"];
+    const kind = els.kind.value === "mix" ? kinds[randomInt(0, kinds.length - 1)] : els.kind.value;
+    current = { ...makers[kind](), checked: false };
+    els.question.innerHTML = current.question;
+    els.inputs.innerHTML = `<div class="sheet">${current.fields.map((field, i) => `
+      <label>${field.label}<input type="text" data-index="${i}" autocomplete="off" spellcheck="false">
+      <span class="mark" data-mark="${i}"></span></label>`).join("")}</div>`;
+    els.result.textContent = "";
+    els.result.className = "result";
+    els.steps.innerHTML = "";
+  }
+  function check() {
+    if (!current) return;
+    let allRight = true;
+    current.fields.forEach((field, i) => {
+      const input = els.inputs.querySelector(`input[data-index="${i}"]`);
+      const mark = els.inputs.querySelector(`[data-mark="${i}"]`);
+      const normalize = field.normalize || ((text) => normalizeNumber(text).toLowerCase());
+      const ok = normalize(input.value) === field.answer.toLowerCase();
+      allRight = allRight && ok;
+      mark.className = "mark " + (ok ? "ok" : "no");
+      mark.textContent = ok ? "✔ right" : input.value.trim() ? `✗ it's ${field.answer}` : `✗ empty (answer: ${field.answer})`;
+    });
+    if (!current.checked) { score.tried += 1; if (allRight) score.right += 1; current.checked = true; }
+    els.tally.textContent = `${score.right} / ${score.tried} right`;
+    els.result.className = "result " + (allRight ? "right" : "wrong");
+    els.result.textContent = allRight ? "✔ All right. Press New question." : "✗ Not quite. Open Show steps to see the working.";
+  }
+  function showSteps() {
+    if (!current) return;
+    els.steps.innerHTML = `<div class="work">${current.steps.join("\n")}</div>`;
+  }
+  document.getElementById("drill-check").addEventListener("click", check);
+  document.getElementById("drill-show").addEventListener("click", showSteps);
+  document.getElementById("drill-next").addEventListener("click", newQuestion);
+  els.kind.addEventListener("change", newQuestion);
+  els.level.addEventListener("change", newQuestion);
+  els.inputs.addEventListener("keydown", (event) => { if (event.key === "Enter") check(); });
+  newQuestion();
+})();
+
+/* ══════════ ✍ Practice 2 · VLSM designer ══════════ */
+(function setUpVlsmDesigner() {
+  const els = {
+    brief: document.getElementById("vlsm-brief"), table: document.getElementById("vlsm-table"),
+    cake: document.getElementById("vlsm-cake"), scale: document.getElementById("vlsm-scale"), result: document.getElementById("vlsm-result"),
+  };
+  const NAMES = ["Staff", "Wi-Fi guests", "Servers", "Cameras", "Printers", "Lab", "VoIP phones", "Management"];
+  let scenario = null;
+
+  /* hosts needed → the tightest prefix (links of 2 use /30; /31 is accepted for links too). */
+  const tightestPrefix = (hosts) => 32 - Math.ceil(Math.log2(hosts + 2));
+
+  function benchScenario() {
+    return { base: { address: Ip.parse("10.20.0.0"), prefix: 24 }, needs: [
+      { name: "LAN A", hosts: 50 }, { name: "LAN B", hosts: 25 }, { name: "LAN C", hosts: 10 }, { name: "LAN D (router link)", hosts: 2, link: true }] };
+  }
+  function randomScenario() {
+    const basePrefix = Math.random() < 0.7 ? 24 : 23;
+    const baseSize = 2 ** (32 - basePrefix);
+    const base = basePrefix === 24
+      ? Ip.parse(`10.${randomInt(0, 255)}.${randomInt(0, 255)}.0`)
+      : Ip.parse(`172.${randomInt(16, 31)}.${randomInt(0, 127) * 2}.0`);
+    const needs = [];
+    let used = 0;
+    const names = NAMES.slice().sort(() => Math.random() - 0.5);
+    const lanCount = randomInt(3, 5);
+    for (let i = 0; i < lanCount; i += 1) {
+      const bits = randomInt(3, basePrefix === 24 ? 7 : 8);     // /29 … /25 (or /24 in a /23)
+      const size = 2 ** bits;
+      if (used + size > baseSize - 8) continue;                 // keep room for the links
+      const hosts = randomInt(2 ** (bits - 1) - 1, size - 2);   // so that `bits` is the tightest fit
+      needs.push({ name: names[i], hosts });
+      used += size;
+    }
+    const links = randomInt(1, 2);
+    for (let i = 0; i < links; i += 1) needs.push({ name: `WAN link ${i + 1}`, hosts: 2, link: true });
+    if (needs.length < 3) return randomScenario();
+    return { base: { address: base, prefix: basePrefix }, needs };
+  }
+
+  function load(newScenario) {
+    scenario = newScenario;
+    const base = scenario.base;
+    els.brief.innerHTML = `Block: <b><code>${Ip.format(base.address)}/${base.prefix}</code></b> (${2 ** (32 - base.prefix)} addresses). Networks:`;
+    els.table.innerHTML = `<thead><tr><th>Network</th><th>Hosts needed</th><th>Your subnet (CIDR)</th><th>Checker</th></tr></thead><tbody>` +
+      scenario.needs.map((need, i) => `<tr><td><b>${escapeHtml(need.name)}</b></td><td>${need.hosts} hosts</td>
+        <td><input type="text" data-row="${i}" aria-label="Subnet for ${escapeHtml(need.name)}" placeholder="a.b.c.d/nn" autocomplete="off" spellcheck="false"></td>
+        <td class="verdict-cell" data-verdict="${i}"></td></tr>`).join("") + "</tbody>";
+    els.result.textContent = "";
+    const total = 2 ** (32 - base.prefix);
+    els.scale.innerHTML = [0, 0.25, 0.5, 0.75].map((f) => `<span>+${total * f}</span>`).join("") + `<span>+${total - 1}</span>`;
+    drawCake(els.cake, total, [{ start: 0, size: total, label: "empty block", colour: 0, free: true }]);
+  }
+
+  function check() {
+    const base = scenario.base;
+    const baseInfo = Ip.describe(base.address, base.prefix);
+    const total = baseInfo.size;
+    const rows = scenario.needs.map((need, i) => {
+      const text = els.table.querySelector(`input[data-row="${i}"]`).value;
+      return { need, i, text, cidr: Ip.parseCidr(text) };
+    });
+    const slices = [];
+    let allGood = true;
+    let wasteNote = false;
+    rows.forEach((row) => {
+      const verdict = els.table.querySelector(`[data-verdict="${row.i}"]`);
+      const problems = [];
+      let warning = "";
+      if (!row.text.trim()) { verdict.innerHTML = '<span class="mark no">✗ empty</span>'; allGood = false; return; }
+      if (!row.cidr) { verdict.innerHTML = '<span class="mark no">✗ write it like 10.20.0.64/27</span>'; allGood = false; return; }
+      const info = Ip.describe(row.cidr.address, row.cidr.prefix);
+      row.info = info;
+      if (info.network !== row.cidr.address) problems.push(`host bits set: the network is ${Ip.format(info.network)}/${row.cidr.prefix} (it must start on a multiple of ${info.size})`);
+      if (info.network < baseInfo.network || info.broadcast > baseInfo.broadcast || row.cidr.prefix < base.prefix) problems.push(`outside ${Ip.format(base.address)}/${base.prefix}`);
+      const fits = row.need.link && row.cidr.prefix === 31 ? true : info.hosts >= row.need.hosts;
+      if (!fits) problems.push(`too small: /${row.cidr.prefix} holds ${info.hosts}, need ${row.need.hosts}`);
+      const tight = tightestPrefix(row.need.hosts);
+      if (fits && row.cidr.prefix < tight) { warning = `works, but /${tight} would do (wastes ${info.size - 2 ** (32 - tight)} addresses)`; wasteNote = true; }
+      if (row.need.link && row.cidr.prefix === 31) warning = "/31: fine on a router link (RFC 3021)";
+      row.problems = problems;
+      row.warning = warning;
+    });
+    // Overlaps between valid-looking rows.
+    rows.forEach((a) => {
+      if (!a.info) return;
+      rows.forEach((b) => {
+        if (!b.info || a === b) return;
+        if (a.info.network <= b.info.broadcast && b.info.network <= a.info.broadcast) a.problems.push(`overlaps ${b.need.name}`);
+      });
+    });
+    rows.forEach((row) => {
+      if (!row.info) return;
+      const verdict = els.table.querySelector(`[data-verdict="${row.i}"]`);
+      const bad = row.problems.length > 0;
+      if (bad) allGood = false;
+      verdict.innerHTML = bad ? `<span class="mark no">✗ ${escapeHtml(row.problems.join("; "))}</span>`
+        : `<span class="mark ok">✔ ${Ip.format(row.info.first)}–${Ip.format(row.info.last)}</span>${row.warning ? `<br><span class="muted">⚠ ${escapeHtml(row.warning)}</span>` : ""}`;
+      const start = Math.max(0, row.info.network - baseInfo.network);
+      const end = Math.min(total, row.info.broadcast - baseInfo.network + 1);
+      if (end > start && row.info.broadcast >= baseInfo.network && row.info.network <= baseInfo.broadcast) {
+        slices.push({ start, size: end - start, label: row.need.name, sub: `/${row.cidr.prefix}`, colour: row.i, bad });
+      }
+    });
+    drawCake(els.cake, total, slices.length ? slices : [{ start: 0, size: total, label: "empty block", colour: 0, free: true }]);
+    els.result.className = "result " + (allGood ? "right" : "wrong");
+    els.result.textContent = allGood
+      ? (wasteNote ? "✔ The plan works (no overlaps, all fit). ⚠ Some subnets are bigger than needed: try the tightest prefixes." : "✔ Perfect plan: valid, inside the block, big enough, no overlaps, no waste.")
+      : "✗ Fix the rows marked ✗. Remember: biggest first, and each subnet starts on a multiple of its own size.";
+  }
+
+  function modelAnswer() {
+    const base = scenario.base;
+    const order = scenario.needs.map((need, i) => ({ need, i, size: 2 ** (32 - tightestPrefix(need.hosts)) }))
+      .sort((a, b) => b.size - a.size);
+    let next = base.address;
+    order.forEach((item) => {
+      // Biggest first: every block size divides the ones before it, so `next` is always aligned.
+      els.table.querySelector(`input[data-row="${item.i}"]`).value = `${Ip.format(next)}/${32 - Math.log2(item.size)}`;
+      next = (next + item.size) >>> 0;
+    });
+    check();
+  }
+
+  document.getElementById("vlsm-new").addEventListener("click", () => load(randomScenario()));
+  document.getElementById("vlsm-bench").addEventListener("click", () => load(benchScenario()));
+  document.getElementById("vlsm-check").addEventListener("click", check);
+  document.getElementById("vlsm-model").addEventListener("click", modelAnswer);
+  els.table.addEventListener("keydown", (event) => { if (event.key === "Enter") check(); });
+  load(benchScenario());
+})();
+
+/* ══════════ Memory hook seats ══════════ */
+(function drawSeats() {
+  const group = document.getElementById("hook-seats");
+  let svg = "";
+  for (let i = 0; i < 32; i += 1) {
+    const x = 10 + i * 12.6 + Math.floor(i / 8) * 2;
+    svg += `<rect x="${x}" y="30" width="10" height="34" rx="2" fill="${i < 26 ? "#58a6ff" : "#3fb950"}" opacity="${i < 26 ? 0.75 : 0.85}"/>`;
+  }
+  group.innerHTML = svg;
+})();
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("subnet-quiz"), [
+  { tag: "what",
+    prompt: "What does the <code>/26</code> in <code>192.168.10.77/26</code> mean?",
+    options: [
+      { text: "The first 26 bits are the network part; the mask is 255.255.255.192", correct: true,
+        explain: "Right. 26 ones then 6 zeros: 8 + 8 + 8 + 2 → the last octet is 11000000 = 192. 6 host bits → 64 addresses, 62 usable." },
+      { text: "The subnet can hold 26 hosts",
+        explain: "No: the number counts <i>network</i> bits. Hosts come from the bits that are left: 2^(32 − 26) − 2 = 62." },
+      { text: "It's subnet number 26 of the 192.168.10.0 network",
+        explain: "Subnets aren't numbered by the slash. This address sits in the second /26 (block 64 → .64–.127)." },
+      { text: "The address is valid for 26 days (a DHCP lease)",
+        explain: "Lease times live in DHCP (L12), never in the address notation." },
+    ] },
+  { tag: "why",
+    prompt: "Why was CIDR introduced in 1993?",
+    options: [
+      { text: "To encrypt routing information between ISPs",
+        explain: "CIDR has nothing to do with encryption. Routing security came much later (RPKI, L18)." },
+      { text: "Class B addresses were running out and routing tables were growing too fast, because classes came in only three sizes", correct: true,
+        explain: "Right. RFC 1519: Class C (254 hosts) was too small and Class B (65,534) too large for most organisations. Any power-of-two block, announced as one prefix, fixed both." },
+      { text: "To let companies split their own network into subnets",
+        explain: "That was subnetting, 8 years earlier (RFC 950, 1985). CIDR applied the same idea to the whole internet, including summarizing upwards." },
+      { text: "To replace IPv4 with longer addresses",
+        explain: "That's IPv6 (L13). CIDR only made better use of the existing 32 bits." },
+    ] },
+  { tag: "how",
+    prompt: "What is the network address of <code>172.16.45.200/20</code>?",
+    options: [
+      { text: "172.16.45.0",
+        explain: "That would be true for a /24. With /20 the line falls inside the 3rd octet, so the 3rd octet changes too." },
+      { text: "172.16.40.0",
+        explain: "Close, but 40 isn't a multiple of the block. /20 → mask 240 in the 3rd octet → block 16: multiples 0, 16, 32, 48." },
+      { text: "172.16.32.0", correct: true,
+        explain: "Right. Block 16; 45 falls in 32…47. Network 172.16.32.0, broadcast 172.16.47.255, 4,094 hosts (ipcalc agrees, ④)." },
+      { text: "172.16.0.0",
+        explain: "That's the old Class B network (/16). The /20 cuts it into 16 smaller pieces." },
+    ] },
+  { tag: "how",
+    prompt: "Why do VLSM plans assign the <b>biggest</b> subnets first?",
+    options: [
+      { text: "Because routers read the routing table from the biggest subnet down",
+        explain: "Routers pick the <i>longest</i> matching prefix (L15), regardless of table order. The order matters for the plan, not the router." },
+      { text: "Each block must start on a multiple of its own size; when sizes shrink as you go, the next free address is always on a boundary, so nothing is wasted", correct: true,
+        explain: "Right. 64 → 32 → 16 → 4: each start (.0, .64, .96, .112) is automatically a multiple of the next size. Small-first leaves ragged gaps (① §7)." },
+      { text: "Big subnets need lower numbers to be reachable from the internet",
+        explain: "Position inside a block changes nothing about reachability; that depends on routing and NAT." },
+      { text: "Because the biggest subnet must always be subnet zero",
+        explain: "Any aligned position works. Biggest-first is just the order that never creates gaps." },
+    ] },
+  { tag: "what",
+    prompt: "Which statement about /31 and /32 is true?",
+    options: [
+      { text: "A /31 has 2 − 2 = 0 usable hosts, so it's useless",
+        explain: "That's the general formula, but RFC 3021 (2000) makes /31 special: on a point-to-point link both addresses are usable, there's no broadcast." },
+      { text: "/31 gives two usable addresses for a router-to-router link; /32 is a single address, used for loopbacks and host routes", correct: true,
+        explain: "Right. Linux even skips the broadcast entry for a /31 (④). A /32 on <code>lo</code> gives a router a stable identity (L17)." },
+      { text: "A /32 is a network of 32 hosts",
+        explain: "/32 means all 32 bits are network bits: zero host bits, one address. 32 hosts would need a /27 (30 usable)." },
+      { text: "/31 and /32 are only valid in IPv6",
+        explain: "Both are normal IPv4. IPv6 has its own equivalents (/127 links, /128 hosts, L13)." },
+    ] },
+  { tag: "where",
+    prompt: "Where would you most likely find a /30 or /31?",
+    options: [
+      { text: "Your home Wi-Fi", explain: "A home LAN has phones, laptops, TVs: it's usually a /24 (192.168.1.0/24), 254 hosts." },
+      { text: "On the link between two routers, e.g. your ISP's router and its next hop", correct: true,
+        explain: "Right. A link has exactly two ends, so 2 usable addresses are enough. ISPs and data centres use thousands of them." },
+      { text: "A cloud VPC holding hundreds of servers", explain: "That needs a large prefix like /16 or /20, cut into /24-ish subnets." },
+      { text: "As the block a regional registry gives an ISP", explain: "Registries give ISPs big blocks (/22 and larger for IPv4); /30 is far too small." },
+    ] },
+  { tag: "notfor",
+    prompt: "A colleague says: \"Guests are on 10.20.0.64/27 and the office is on 10.20.0.0/26, so guests can't reach office PCs.\" What's wrong?",
+    options: [
+      { text: "Nothing: different subnets can never talk to each other",
+        explain: "They can, through a router. That's exactly what the ④ bench does: h2 (/27) pings h1 (/26) through r." },
+      { text: "A mask decides <i>where</i> packets go, not <i>whether</i> they're allowed; the router forwards between them unless a firewall rule or ACL blocks it", correct: true,
+        explain: "Right. Subnets are for addressing and broadcast size. Isolation needs a firewall (nftables, L33), ACLs or separate VRFs." },
+      { text: "The /27 is too small to hold guests",
+        explain: "30 hosts may be fine for guests; size isn't the security question here." },
+      { text: "/27 and /26 can't exist in the same /24",
+        explain: "They can, that's VLSM. They just mustn't overlap (.0–.63 and .64–.95 don't)." },
+    ] },
+  { tag: "notfor",
+    prompt: "What is a summary route (e.g. <code>192.168.4.0/22</code>) NOT good at?",
+    options: [
+      { text: "Saving space in routing tables", explain: "That's exactly what it's good at: one line instead of four." },
+      { text: "Telling the rest of the network that one of the summarized subnets is down; traffic keeps flowing to the summarizing router and dies there", correct: true,
+        explain: "Right. The summary hides detail: if 192.168.6.0/24 disappears, the /22 still matches. That's a black hole. It also hides flapping, which is the good side." },
+      { text: "Covering exactly four aligned /24s", explain: "Four aligned blocks (4, 5, 6, 7) are precisely what a /22 covers." },
+      { text: "Working with classless routing protocols", explain: "Summaries are a classless feature; OSPF and BGP summarize on purpose." },
+    ] },
+  { tag: "how",
+    prompt: "Two LANs, <code>172.16.1.0/24</code> and <code>172.16.2.0/24</code>, sit on opposite sides of a router R3, connected by 10.0.x.0/30 links, and all routers run RIP version 1. What goes wrong?",
+    options: [
+      { text: "Nothing, RIP handles any subnet",
+        explain: "RIP-1 sends no masks. Across the 10.x links it can only advertise the class network 172.16.0.0." },
+      { text: "Both edge routers advertise \"172.16.0.0\" (the classful summary), so R3 can't tell which side holds which /24 and sends some traffic the wrong way", correct: true,
+        explain: "Right. That's a discontiguous network. Fix: a classless protocol (RIPv2/OSPF) with auto-summary off, or renumber so 172.16 isn't split." },
+      { text: "The /30 links are too small for RIP",
+        explain: "RIP doesn't care about link size; /30 links are normal." },
+      { text: "172.16.x.x is private, so routers refuse to route it",
+        explain: "Private addresses route fine inside an organisation; they just aren't routed on the public internet (L10)." },
+    ] },
+  { tag: "scenario",
+    prompt: "On the ④ bench, h2 is set to <code>10.20.0.70/24</code> instead of <code>/27</code>. It pings its gateway and 198.51.100.1 fine, but not 10.20.0.10. Why?",
+    options: [
+      { text: "The router is blocking h2",
+        explain: "The router has no firewall rules, and it forwards h2's internet traffic fine. Look at h2's own decision." },
+      { text: "With /24, h2 thinks 10.20.0.10 is on its own wire, so it ARPs for it directly; nobody on LAN B owns that address, so nothing is sent", correct: true,
+        explain: "Right. <code>ip route get 10.20.0.10</code> shows no <code>via</code>, <code>ip neigh</code> shows INCOMPLETE, and tcpdump shows unanswered who-has. 198.51.100.1 is outside the /24, so it still goes to the gateway." },
+      { text: "h1 is switched off", explain: "h3 and h4 can still ping h1. The problem moves with h2's mask, not with h1." },
+      { text: "The gateway address is wrong", explain: "Then the internet wouldn't work either. Gateway problems break everything off-subnet, a mask problem only part of it." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran set a static IP to dodge a flaky DHCP server: <code>192.168.1.50/24</code>, gateway <code>192.168.1.254</code>. The printer at 192.168.1.20 works, but no website loads, not even by IP. The router's label says 192.168.1.1. Best diagnosis?",
+    options: [
+      { text: "Internet filtering: the sites are blocked", explain: "Filtering wouldn't stop <i>every</i> site, including by IP. And everything local works, which points at the gateway." },
+      { text: "Wrong mask: it should be /16", explain: "/24 matches the router's 192.168.1.0/24 LAN. The local printer working proves the mask is OK." },
+      { text: "Wrong default gateway: .254 doesn't exist, so everything off the LAN dies; set it to 192.168.1.1", correct: true,
+        explain: "Right. Same subnet works, everything else fails: the classic wrong-gateway pattern. <code>ip neigh</code> would show 192.168.1.254 INCOMPLETE (like h3 in ④)." },
+      { text: "DNS is broken", explain: "DNS would break names, but the friend tried IPs too. And DNS needs the gateway to reach the resolver anyway." },
+    ] },
+  { tag: "how",
+    prompt: "Summarize <code>172.16.8.0/24</code> … <code>172.16.15.0/24</code> (eight networks) into one route. Show it with bits.",
+    hint: "Write 8 and 15 in binary. How many leading bits of the third octet do all eight share?",
+    reveal: "<p>8 = <code>00001000</code>, 15 = <code>00001111</code>. Every value from 8 to 15 starts with <code>00001</code>: 5 shared bits. 16 + 5 = <b>/21</b> → <code>172.16.8.0/21</code> (mask 255.255.248.0, block 8 in the 3rd octet). Check: 8 networks (2³), and 8 is a multiple of 8, so it's a clean summary. Python agrees: <code>collapse_addresses(...)</code> → <code>172.16.8.0/21</code>.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+PacketLab.markCurrentNav();
+</script>
+</body>
+</html>

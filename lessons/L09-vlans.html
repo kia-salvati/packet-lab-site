@@ -1,0 +1,1686 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VLANs, trunks &amp; bonding</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* VLAN colours: teal = VLAN 10, pink = VLAN 20, yellow = VLAN 30 (voice). The 802.1Q tag fields get their own colours. */
+    .v10 { --c: #39c5cf; } .v20 { --c: #f778ba; } .v30 { --c: #e3b341; } .vnone { --c: #6e7681; }
+    .t-dst { --c: #b083f0; } .t-src { --c: #d2a8ff; } .t-tpid { --c: #e3b341; } .t-tci { --c: #f778ba; }
+    .t-type { --c: #c297ff; } .t-ip { --c: #58a6ff; } .t-icmp { --c: #3fb950; } .t-data { --c: #6e7681; }
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    /* On phones the wide diagrams keep a readable size and scroll sideways inside their own box. */
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 600px; }
+      .swipe-hint { display: block; }
+    }
+    .pkt-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .pkt-pick button[aria-pressed="true"], .mode-pick button[aria-pressed="true"] { border-color: var(--accent); background: #1c2a3d; }
+    /* Tag builder */
+    .tagb { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .tagb-in { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+    .tagb-in label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+    .tagb-in input[type=number] { width: 6.5em; }
+    .tagb-in select { width: auto; }
+    .tagb-bits { font: 700 15px var(--mono); margin: 10px 0 4px; overflow-wrap: anywhere; }
+    .tagb-bits span { padding: 2px 3px; border-radius: 4px; color: #0d1117; background: var(--c); }
+    .tagb-hex { font: 700 18px var(--mono); color: var(--warn); }
+    .tagb-note { font-size: 14px; color: var(--text-dim); margin: 4px 0 0; }
+    /* Bond animation */
+    .bond { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .bond svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border-radius: 8px; }
+    .bond-status { font: 13.5px var(--mono); color: var(--text-dim); margin: 8px 0 0; min-height: 1.6em; }
+    .mode-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+    /* Tables */
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L09 · Ch 2 · VLANs, trunks &amp; bonding · ~80 min (35 reading + 45 hands-on)</span>
+  <h1>VLANs, trunks &amp; bonding</h1>
+  <p class="lede">In L08 a switch learnt where every MAC lives, but it still let <b>every broadcast reach every port</b>. Companies
+    didn't want sales, guests, IP phones and cameras all shouting into one room, and they didn't want to buy a separate switch for
+    each group either. The answer is the <b>VLAN</b>: one physical switch split into several logical ones, with a <b>4-byte tag</b>
+    to keep the groups apart on the cables between switches. In this lesson we add and strip that tag between Linux namespaces,
+    read it bit by bit, misconfigure it on purpose to see why defaults matter, and then <b>bond</b> two cables into one that
+    survives a cut. The question we keep asking: <b>which colour is this frame, and who decides?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> what a VLAN is (a separate broadcast domain) and why one switch can carry many of them</li>
+        <li><b>decode</b> an 802.1Q tag byte by byte: TPID <code>0x8100</code>, then PCP, DEI and the 12-bit VLAN ID</li>
+        <li><b>tell apart</b> access, trunk, native and voice VLAN ports, and static vs dynamic membership (VTP, 802.1X)</li>
+        <li><b>build</b> VLANs with <code>bridge vlan</code> + <code>vlan_filtering</code>, sub-interfaces with <code>type vlan</code>, and a
+          <code>bond</code> (LACP / active-backup) that fails over</li>
+        <li><b>harden</b> a switch: why a mismatched or default native VLAN is risky, unused ports, port security, private VLANs, PoE budgets</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>bridge vlan</code>, <code>bridge link</code>, <code>bridge fdb</code>, <code>ip link … type bridge / vlan / bond</code> (iproute2 6.14)</li>
+        <li><code>/proc/net/bonding/bond0</code> (Linux bonding driver, kernel 7.3)</li>
+        <li><code>tcpdump -e</code> 4.99 and <code>tshark</code> 4.6 (the <code>vlan</code> and <code>lacp</code> fields)</li>
+        <li><code>unshare -rnm</code> + <code>ip netns</code>: two virtual switches and six hosts, no sudo</li>
+        <li>optional 🔷 Cisco Packet Tracer (IOS commands, not run here)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li>L08 Hubs, bridges &amp; switches (MAC learning, flooding, the Linux bridge)</li>
+        <li><a href="L06-ethernet-mac.html">L06 Ethernet frames</a> (EtherType, MTU) and <a href="L07-arp.html">L07 ARP</a> (broadcasts)</li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces without sudo)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">coloured frames, a 4-byte tag, two cables acting as one</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Broadcast domain</b>: every device that receives one device's broadcast frame (<code>ff:ff:ff:ff:ff:ff</code>, L07's ARP "shout").
+    <b>VLAN</b> (Virtual LAN): a broadcast domain defined in the switch's settings instead of by cables. Each VLAN has a number, the <b>VLAN ID</b> (VID), 1–4094.
+    <b>Tag</b>: 4 extra bytes inside an Ethernet frame saying which VLAN it belongs to (IEEE <b>802.1Q</b>, often just "dot1q").
+    <b>Access port</b>: a switch port for one end device in one VLAN; frames on its cable are untagged.
+    <b>Trunk port</b>: a port carrying several VLANs at once, tagged, usually switch-to-switch or switch-to-router.
+    <b>Native VLAN</b>: the one VLAN a trunk sends <i>without</i> a tag (and puts untagged frames into).
+    <b>PVID</b> (Port VLAN ID): Linux's name for "the VLAN untagged frames on this port belong to".
+    <b>SVI</b> (Switch Virtual Interface): an IP address the switch itself has inside one VLAN.
+    <b>Bond / LAG / EtherChannel / port-channel</b>: several physical links used as one logical link. <b>LACP</b> is the protocol that sets one up.
+    <b>PoE</b>: Power over Ethernet, electricity sent down the same twisted-pair cable.
+  </div>
+
+  <h3 id="domains">1 · One switch, one shout room: the problem</h3>
+  <p>A plain switch (L08) floods every broadcast and every unknown frame to <b>all</b> its ports. With 4 PCs that's fine. With
+    400 PCs, printers, cameras and phones, every ARP question and every DHCP request wakes all 400, and anyone plugged into any
+    port can listen to all that noise. A <b>VLAN</b> tells the switch: "these ports form one LAN, those ports form another". A
+    frame from a teal port is only ever delivered to other teal ports. Same metal box, two separate shout rooms.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 230" role="img" aria-label="Left: one flat switch, a broadcast from PC A reaches all three other PCs. Right: the same switch with VLAN 10 (teal) and VLAN 20 (pink); a broadcast from teal PC A reaches only the other teal PC.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="170" y="22" font-weight="700">Without VLANs: 1 broadcast domain</text>
+        <rect x="110" y="95" width="120" height="40" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="170" y="120">switch</text>
+        <g stroke="#b083f0" stroke-width="2.5"><line x1="60" y1="80" x2="130" y2="95"/><line x1="280" y1="80" x2="210" y2="95"/><line x1="60" y1="168" x2="130" y2="135"/><line x1="280" y1="168" x2="210" y2="135"/></g>
+        <text x="50" y="52" font-size="20">💻</text><text x="50" y="72" font-size="11">A 📢</text>
+        <text x="290" y="52" font-size="20">💻</text><text x="290" y="72" font-size="11" fill="#b083f0">B hears</text>
+        <text x="50" y="195" font-size="20">💻</text><text x="50" y="215" font-size="11" fill="#b083f0">C hears</text>
+        <text x="290" y="195" font-size="20">💻</text><text x="290" y="215" font-size="11" fill="#b083f0">D hears</text>
+        <line x1="340" y1="30" x2="340" y2="220" stroke="#2a3441"/>
+        <text x="510" y="22" font-weight="700">With VLANs 10 and 20: 2 domains</text>
+        <rect x="450" y="95" width="120" height="40" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="510" y="112">switch</text><text x="510" y="127" font-size="10" fill="#9aa7b4">VLAN-aware</text>
+        <g stroke-width="2.5"><line x1="400" y1="80" x2="470" y2="95" stroke="#39c5cf"/><line x1="620" y1="80" x2="550" y2="95" stroke="#39c5cf"/>
+          <line x1="400" y1="168" x2="470" y2="135" stroke="#f778ba"/><line x1="620" y1="168" x2="550" y2="135" stroke="#f778ba"/></g>
+        <text x="390" y="52" font-size="20">💻</text><text x="390" y="72" font-size="11" fill="#39c5cf">A 📢 VLAN 10</text>
+        <text x="630" y="52" font-size="20">💻</text><text x="630" y="72" font-size="11" fill="#39c5cf">B hears</text>
+        <text x="390" y="195" font-size="20">💻</text><text x="390" y="215" font-size="11" fill="#f778ba">C: silence</text>
+        <text x="630" y="195" font-size="20">💻</text><text x="630" y="215" font-size="11" fill="#f778ba">D: silence</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>This is exactly what ④ proves: with VLAN filtering on, a capture on the VLAN 20 host recorded <b>0 frames</b> while the
+      VLAN 10 host was broadcasting ARP.</figcaption>
+  </figure>
+  <p>Two consequences worth remembering now: (1) hosts in different VLANs <b>can't talk at all</b> until a <b>router</b> connects
+    the VLANs (§6), just as if they were on different switches; (2) a VLAN is a <b>layer 2</b> idea, so it usually comes with its
+    own IP subnet (VLAN 10 = 10.0.10.0/24, VLAN 20 = 10.0.20.0/24) (L11).</p>
+
+  <h3 id="lane">2 · Watch it: a tag goes on at the trunk, comes off at the access port</h3>
+  <p>Two switches joined by one cable (the <b>trunk</b>). Each has a teal VLAN 10 host and a pink VLAN 20 host on <b>access</b>
+    ports. The same cable has to carry both colours, so the switch writes the colour <i>into</i> the frame before it leaves on the
+    trunk, and the far switch reads it and removes it. The end devices never see a tag. Addresses are the real ones from ④.
+    Watch the chip on each cable: the coloured <b>802.1Q</b> segment is the tag. The two <b>cases</b> at the end break the trunk on
+    purpose (native VLAN mismatch) and add a router on a stick. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="vlan-scene"></div>
+
+  <h3 id="tag">3 · The 4-byte tag, byte by byte</h3>
+  <p>The tag is inserted <b>after the source MAC</b>, exactly where the EtherType used to be. Its first 2 bytes are a fake
+    "EtherType" <code>0x8100</code>, the <b>TPID</b> (Tag Protocol Identifier). An old card that doesn't understand VLANs sees an
+    unknown EtherType and ignores the frame, instead of misreading it. A VLAN-aware card sees <code>81 00</code> and knows: the next
+    2 bytes are the <b>TCI</b> (Tag Control Information), and the real EtherType comes after that.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 700 250" role="img" aria-label="Untagged frame: dst MAC 6, src MAC 6, EtherType 2, payload, FCS 4. Tagged frame: dst MAC 6, src MAC 6, TPID 2 bytes 0x8100, TCI 2 bytes, EtherType 2, payload, FCS 4 recalculated. TCI is 16 bits: PCP 3 bits, DEI 1 bit, VID 12 bits.">
+      <g font-family="monospace" font-size="12" text-anchor="middle">
+        <text x="12" y="34" text-anchor="start" fill="#9aa7b4" font-family="sans-serif">untagged</text>
+        <rect x="80" y="18" width="90" height="28" fill="#b083f0"/><text x="125" y="37" fill="#0d1117">dst MAC 6</text>
+        <rect x="172" y="18" width="90" height="28" fill="#d2a8ff"/><text x="217" y="37" fill="#0d1117">src MAC 6</text>
+        <rect x="264" y="18" width="70" height="28" fill="#c297ff"/><text x="299" y="37" fill="#0d1117">type 2</text>
+        <rect x="336" y="18" width="250" height="28" fill="#58a6ff"/><text x="461" y="37" fill="#0d1117">payload (IP…) 46–1500</text>
+        <rect x="588" y="18" width="70" height="28" fill="#6e7681"/><text x="623" y="37" fill="#0d1117">FCS 4</text>
+        <text x="12" y="98" text-anchor="start" fill="#9aa7b4" font-family="sans-serif">tagged</text>
+        <rect x="80" y="82" width="90" height="28" fill="#b083f0"/><text x="125" y="101" fill="#0d1117">dst MAC 6</text>
+        <rect x="172" y="82" width="90" height="28" fill="#d2a8ff"/><text x="217" y="101" fill="#0d1117">src MAC 6</text>
+        <rect x="264" y="82" width="62" height="28" fill="#e3b341"/><text x="295" y="101" fill="#0d1117">TPID 2</text>
+        <rect x="328" y="82" width="62" height="28" fill="#f778ba"/><text x="359" y="101" fill="#0d1117">TCI 2</text>
+        <rect x="392" y="82" width="62" height="28" fill="#c297ff"/><text x="423" y="101" fill="#0d1117">type 2</text>
+        <rect x="456" y="82" width="130" height="28" fill="#58a6ff"/><text x="521" y="101" fill="#0d1117">payload</text>
+        <rect x="588" y="82" width="70" height="28" fill="#6e7681"/><text x="623" y="101" fill="#0d1117">FCS 4 ♻</text>
+        <path d="M264,76 L264,66 L390,66 L390,76" stroke="#e3b341" fill="none"/><text x="327" y="61" fill="#e3b341" font-family="sans-serif">+4 bytes inserted</text>
+        <text x="281" y="128" fill="#e3b341">81 00</text>
+        <path d="M328,114 L250,160 M390,114 L640,160" stroke="#f778ba" fill="none" stroke-dasharray="4 3"/>
+        <rect x="250" y="160" width="84" height="30" fill="#d29922"/><text x="292" y="180" fill="#0d1117">PCP 3 bits</text>
+        <rect x="336" y="160" width="40" height="30" fill="#8b949e"/><text x="356" y="180" fill="#0d1117">DEI</text>
+        <rect x="378" y="160" width="262" height="30" fill="#f778ba"/><text x="509" y="180" fill="#0d1117">VID 12 bits (0–4095)</text>
+        <g font-family="sans-serif" font-size="11.5" fill="#9aa7b4" text-anchor="start">
+          <text x="250" y="210">priority 0–7 (802.1p, QoS)</text>
+          <text x="250" y="226">DEI: "drop me first if congested"</text>
+          <text x="470" y="210">VLAN number. 0 = no VLAN (priority only),</text>
+          <text x="470" y="226">4095 reserved, so usable: 1–4094</text>
+        </g>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The FCS (L06) covers the whole frame, so a switch that adds or removes a tag must recompute it (♻). The maximum
+      frame grows from 1518 to <b>1522</b> bytes; the IP MTU stays 1500.</figcaption>
+  </figure>
+  <p>Try it yourself. Change the three fields and watch the 2 TCI bytes change. Then find the same bytes in the real frame below.</p>
+  <div class="tagb" id="tag-builder">
+    <div class="tagb-in">
+      <label>PCP (priority) <select id="tb-pcp" aria-label="PCP priority 0 to 7"></select></label>
+      <label><input type="checkbox" id="tb-dei"> DEI (drop eligible)</label>
+      <label>VID <input type="number" id="tb-vid" min="0" max="4095" value="20" aria-label="VLAN ID 0 to 4095"></label>
+    </div>
+    <div class="tagb-bits" id="tb-bits" aria-live="polite"></div>
+    <div>tag on the wire: <span class="tagb-hex" id="tb-hex"></span></div>
+    <p class="tagb-note" id="tb-note"></p>
+  </div>
+
+  <h3 id="hex">4 · The real bytes: one ping, captured twice on a router's trunk</h3>
+  <p>In ④ a router namespace <code>r1</code> sits on a trunk with one sub-interface per VLAN. h10a (VLAN 10) pinged h20b
+    (VLAN 20). A capture on r1's cable shows the <b>same ICMP packet twice</b>: once arriving tagged 10, once leaving tagged 20,
+    with priority 5 because we told r1's VLAN 20 interface to mark everything it sends (<code>egress-qos-map 0:5</code>). Hover or
+    tap a byte. Rows are 16 bytes; the tag is at offset <code>000c</code>–<code>000f</code>.</p>
+  <div class="pkt-pick" id="pkt-pick" role="group" aria-label="Choose a captured frame"></div>
+  <div class="hex-wrap">
+    <div class="hex" id="vlan-hex"></div>
+    <div class="hex-info" id="vlan-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p id="pkt-say" class="muted" style="font-size:14px"></p>
+  <p>Wireshark's own decode of frame 22 (real, <code>tshark -O vlan</code>):</p>
+  <div class="term"><pre class="out">802.1Q Virtual LAN, PRI: 5, DEI: 0, ID: 20
+    101. .... .... .... = Priority: Voice, &lt; 10ms latency and jitter (5)
+    ...0 .... .... .... = DEI: Ineligible
+    .... 0000 0001 0100 = ID: 20
+    Type: IPv4 (0x0800)</pre></div>
+  <p><code>a0 14</code> = <code>1010 0000 0001 0100</code>: <b>101</b> = PCP 5, <b>0</b> = DEI, <b>0000 0001 0100</b> = 20. Compare the
+    two frames: only the MACs, the TCI and the IP TTL (64 → 63, a router hop) differ; the IP addresses never change.</p>
+  <div class="censor-view">a VLAN tag is <b>local</b>. It exists only on trunk cables inside one organisation or one ISP's access
+    network, and is removed before traffic reaches the next network. Your ISP's filter sees your IP packets, not your home VLANs.
+    And a tag hides nothing: everything after it is the same plain frame. ISPs do use VLANs on their side (many fibre and DSL ISPs,
+    reportedly including some in Iran, ask you to set a "WAN VLAN ID" on your router) to keep customers or services apart.</div>
+
+  <h3 id="ports">5 · Port types: access, trunk, native, voice</h3>
+  <table class="tbl">
+    <thead><tr><th>Port type</th><th>Carries</th><th>On the cable</th><th>Typical device</th><th>Linux bridge</th></tr></thead>
+    <tbody>
+      <tr><td>Access</td><td data-h="Carries">one VLAN</td><td data-h="On the cable">untagged</td><td data-h="Device">PC, printer, camera</td>
+        <td data-h="Linux"><code>bridge vlan add dev P vid 10 pvid untagged</code></td></tr>
+      <tr><td>Trunk</td><td data-h="Carries">many VLANs</td><td data-h="On the cable">tagged (except native)</td><td data-h="Device">switch↔switch, switch↔router, hypervisor</td>
+        <td data-h="Linux"><code>bridge vlan add dev P vid 10</code> (+ <code>vid 20</code> …)</td></tr>
+      <tr><td>Native VLAN (on a trunk)</td><td data-h="Carries">the one untagged VLAN</td><td data-h="On the cable">untagged</td><td data-h="Device">legacy gear, management (better: none)</td>
+        <td data-h="Linux"><code>… vid N pvid untagged</code> on the trunk port</td></tr>
+      <tr><td>Access + voice VLAN</td><td data-h="Carries">data VLAN + voice VLAN</td><td data-h="On the cable">PC untagged, phone tagged</td><td data-h="Device">IP phone with a PC behind it</td>
+        <td data-h="Linux"><code>vid 20 pvid untagged</code> + <code>vid 30</code></td></tr>
+    </tbody>
+  </table>
+  <p><b>Native VLAN, explained slowly.</b> A trunk must decide what to do with a frame that arrives <i>without</i> a tag. The
+    rule: "put it in the native VLAN", and in the other direction, "send the native VLAN without a tag". The default native VLAN
+    on most switches (and on a Linux bridge) is <b>VLAN 1</b>, and every port starts in VLAN 1 too. That's convenient on day 1 and
+    a problem forever after: both ends of a trunk <b>must agree</b> on the native VLAN, or frames silently change colour (step 6
+    of the animation, reproduced in ④). Good practice: set the native VLAN to an <b>unused</b> ID (e.g. 999) on both ends, or tag
+    everything and have no native VLAN at all, and never put user ports in VLAN 1.</p>
+  <p><b>Voice VLAN.</b> An office desk often has one cable: wall → IP phone → PC (the phone has a tiny 2-port switch inside). The
+    switch port carries the PC's VLAN untagged and a separate <b>voice VLAN</b> tagged. The phone learns the voice VLAN number from
+    the switch via <b>LLDP-MED</b> (standard) or <b>CDP</b> (Cisco), tags its own traffic, usually with PCP 5 so voice gets priority,
+    and passes the PC's frames through untagged. Why bother? Voice gets its own subnet, its own QoS and its own firewall rules.</p>
+
+  <h3 id="membership">6 · Who decides the colour? Static, dynamic, VTP, and routing between VLANs</h3>
+  <div class="grid">
+    <div class="card"><strong>Static (port-based) VLANs</strong>
+      An admin sets "port 5 = VLAN 10". Whatever is plugged into port 5 is in VLAN 10. Simple, predictable, by far the most common.
+      Everything in ④ is static.</div>
+    <div class="card"><strong>Dynamic VLANs</strong>
+      The switch chooses the VLAN from <i>who</i> connects: by MAC address (Cisco's old VMPS) or, today, by <b>802.1X</b> login, where the
+      RADIUS server answers "accept, put this user in VLAN 30" (RFC 3580). A laptop gets its VLAN on any desk.</div>
+    <div class="card"><strong>VTP (history)</strong>
+      Cisco's VLAN Trunking Protocol copies the <i>list</i> of VLANs (numbers and names, not port memberships) from a "server" switch to
+      "client" switches over trunks. It saved typing, and it became infamous: plug in a switch with a higher <b>revision number</b> and it
+      could overwrite (even wipe) the VLAN list of the whole domain. Many networks run it in <b>transparent</b> or <b>off</b> mode.</div>
+  </div>
+  <p><b>The switch's own IP (SVI).</b> A switch forwards frames without needing an IP address. But you want to manage it (SSH, SNMP),
+    so you give it an address <i>inside one VLAN</i>: a virtual interface called an <b>SVI</b> (on Cisco, <code>interface vlan 99</code>).
+    On Linux the bridge itself joins the VLAN (<code>bridge vlan add dev br0 vid 10 self</code>) and a VLAN device on top of it holds
+    the IP (<code>br0.10</code>); this was run in ④.</p>
+  <p><b>Inter-VLAN routing (preview of L15).</b> VLANs are separate LANs, so traffic between them needs a router. Two classic shapes:</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 210" role="img" aria-label="Left: router on a stick, one trunk cable to a router with two sub-interfaces eth0.10 and eth0.20. Right: a layer 3 switch with SVIs vlan10 and vlan20 that routes internally.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="170" y="20" font-weight="700">Router on a stick (④ builds this)</text>
+        <rect x="100" y="34" width="140" height="56" rx="8" fill="#1f2630" stroke="#58a6ff"/><text x="170" y="54">🧭 r1 (router)</text>
+        <text x="132" y="74" font-family="monospace" font-size="10.5" fill="#39c5cf">eth0.10</text><text x="208" y="74" font-family="monospace" font-size="10.5" fill="#f778ba">eth0.20</text>
+        <line x1="170" y1="90" x2="170" y2="130" stroke="#e3b341" stroke-width="4"/><text x="222" y="115" font-size="11" fill="#e3b341">trunk 10+20</text>
+        <rect x="100" y="130" width="140" height="36" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="170" y="153">🔀 sw2</text>
+        <line x1="120" y1="166" x2="80" y2="192" stroke="#39c5cf" stroke-width="2.5"/><line x1="220" y1="166" x2="260" y2="192" stroke="#f778ba" stroke-width="2.5"/>
+        <text x="60" y="204" font-size="11" fill="#39c5cf">VLAN 10 host</text><text x="280" y="204" font-size="11" fill="#f778ba">VLAN 20 host</text>
+        <line x1="340" y1="30" x2="340" y2="200" stroke="#2a3441"/>
+        <text x="510" y="20" font-weight="700">Layer 3 ("multilayer") switch</text>
+        <rect x="420" y="60" width="180" height="80" rx="8" fill="#1f2630" stroke="#58a6ff"/><text x="510" y="80">🔀🧭 L3 switch</text>
+        <text x="470" y="104" font-family="monospace" font-size="10.5" fill="#39c5cf">SVI vlan10</text><text x="552" y="104" font-family="monospace" font-size="10.5" fill="#f778ba">SVI vlan20</text>
+        <text x="510" y="126" font-size="10.5" fill="#9aa7b4">routes inside the box, at hardware speed</text>
+        <line x1="450" y1="140" x2="420" y2="185" stroke="#39c5cf" stroke-width="2.5"/><line x1="570" y1="140" x2="600" y2="185" stroke="#f778ba" stroke-width="2.5"/>
+        <text x="410" y="202" font-size="11" fill="#39c5cf">VLAN 10</text><text x="610" y="202" font-size="11" fill="#f778ba">VLAN 20</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Router on a stick is cheap (one cable) but every inter-VLAN packet crosses the trunk twice, as the capture in §4 shows.
+      The router is also where you put the <b>firewall rules</b> between VLANs.</figcaption>
+  </figure>
+
+  <h3 id="security">7 · Security: why VLANs alone don't make a wall</h3>
+  <p>VLANs separate traffic <b>if every switch is configured correctly</b>. They were built for tidiness and performance, not as a
+    security boundary, and a few well-known weak spots come from defaults. Here they are as concepts, each with its defence.</p>
+  <table class="tbl">
+    <thead><tr><th>Weak spot</th><th>What goes wrong</th><th>Defence (configuration)</th></tr></thead>
+    <tbody>
+      <tr><td>Native VLAN mismatch</td><td data-h="What goes wrong">The two ends of a trunk disagree on the untagged VLAN, so traffic from one VLAN arrives in another. ④ reproduces it: h10a (VLAN 10) reached h20b (VLAN 20).</td>
+        <td data-h="Defence">Same native VLAN on both ends, an <b>unused</b> ID; or no native VLAN (tag everything; Cisco: <code>vlan dot1q tag native</code>). Cisco's CDP logs a "native VLAN mismatch" warning: read it.</td></tr>
+      <tr><td>VLAN hopping by double tagging</td><td data-h="What goes wrong">A host in the <i>native</i> VLAN sends a frame with two tags. The first switch strips the outer tag (native = untagged), the next switch reads the inner one. One-way only, and only possible when user ports share the trunk's native VLAN.</td>
+        <td data-h="Defence">Native VLAN = an unused ID with no user ports; tag the native VLAN; remove VLAN 1 from trunks.</td></tr>
+      <tr><td>VLAN hopping by switch spoofing</td><td data-h="What goes wrong">On Cisco, ports default to auto-negotiating a trunk (DTP). A device that negotiates gets a trunk, i.e. every VLAN.</td>
+        <td data-h="Defence">Hard-set user ports to <code>switchport mode access</code> and trunks to <code>switchport mode trunk</code> + <code>switchport nonegotiate</code>. (A Linux bridge has no DTP.)</td></tr>
+      <tr><td>Unused ports</td><td data-h="What goes wrong">A free wall socket is a free way in, often into VLAN 1.</td>
+        <td data-h="Defence">Shut them down and park them in an unused "black hole" VLAN.</td></tr>
+      <tr><td>Unknown devices / MAC flooding</td><td data-h="What goes wrong">Anyone can plug in; a flood of fake source MACs can fill the switch's table so it floods everything (L08).</td>
+        <td data-h="Defence"><b>Port security</b>: limit MACs per port, pin known MACs ("sticky"), shut or drop on violation; better, 802.1X. Linux: <code>bridge link set dev P locked on learning off</code> + static FDB entries.</td></tr>
+      <tr><td>Neighbours in the same VLAN</td><td data-h="What goes wrong">Hotel guests or tenants in one VLAN can reach each other directly.</td>
+        <td data-h="Defence"><b>Private VLANs</b>: isolated ports reach only the "promiscuous" uplink (router), community ports reach their group (RFC 5517). Linux: <code>bridge link set dev P isolated on</code>.</td></tr>
+      <tr><td>"VLAN = firewall" thinking</td><td data-h="What goes wrong">Once a router joins VLANs, everything routes unless you filter.</td>
+        <td data-h="Defence">ACLs / a firewall (<code>nft</code>, L21) on the router or L3 switch between VLANs.</td></tr>
+    </tbody>
+  </table>
+  <div class="censor-view">none of this reaches a national filter: it's about who on <b>your</b> building's network can reach what. But
+    it matters for you: on a hotel, café or office LAN, the VLAN design decides whether strangers share your broadcast domain.
+    Treat any shared network as untrusted and keep encryption (HTTPS, VPN) on.</div>
+
+  <h3 id="bond">8 · Bonding: two cables, one logical link</h3>
+  <p>One cable between two switches is a <b>single point of failure</b> and a speed limit. Adding a second cable doesn't help on its
+    own: STP (L08) would block it as a loop. <b>Link aggregation</b> tells both ends "these cables are one link": STP sees one port,
+    traffic spreads over both, and if one is cut the other keeps going. <b>LACP</b> (IEEE 802.3ad, now 802.1AX) is the small
+    protocol both ends use to agree which cables belong together: every 1 s ("fast") or 30 s ("slow") each side sends an LACPDU to
+    <code>01:80:c2:00:00:02</code>. Linux calls the result a <b>bond</b>; Cisco an <b>EtherChannel</b> / <b>port-channel</b>.</p>
+  <p><b>Important:</b> traffic is spread <b>per flow</b>, not per packet. A hash of addresses (MACs, IPs, ports) picks the cable for
+    each conversation, so packets of one TCP connection never arrive out of order. The price: <b>one</b> download can never be faster
+    than <b>one</b> cable. Pick a mode and press ✂.</p>
+  <div class="bond" id="bond-widget">
+    <div class="mode-pick" role="group" aria-label="Bond mode">
+      <button type="button" data-mode="lacp" aria-pressed="true">802.3ad (LACP): both cables busy</button>
+      <button type="button" data-mode="ab" aria-pressed="false">active-backup: one waits</button>
+    </div>
+    <svg viewBox="0 0 420 210" role="img" aria-label="Two switches sw1 and sw2 joined by two cables m1 and m2 grouped as bond0. Coloured dots are three flows. Cutting m1 moves its flows to m2.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3" text-anchor="middle">
+        <rect x="6" y="56" width="84" height="98" rx="10" fill="#1f2630" stroke="#3a4350"/><text x="48" y="100" font-size="16">🔀 sw1</text><text x="48" y="122" font-size="13" fill="#9aa7b4">bond0</text>
+        <rect x="330" y="56" width="84" height="98" rx="10" fill="#1f2630" stroke="#3a4350"/><text x="372" y="100" font-size="16">🔀 sw2</text><text x="372" y="122" font-size="13" fill="#9aa7b4">bond0</text>
+        <line id="bw-m1" x1="90" y1="80" x2="330" y2="80" stroke="#b083f0" stroke-width="6"/>
+        <line id="bw-m2" x1="90" y1="130" x2="330" y2="130" stroke="#b083f0" stroke-width="6"/>
+        <text x="210" y="66" font-size="15" id="bw-l1">m1</text><text x="210" y="160" font-size="15" id="bw-l2">m2</text>
+        <ellipse cx="100" cy="105" rx="12" ry="38" fill="none" stroke="#e3b341" stroke-dasharray="4 3"/>
+        <ellipse cx="320" cy="105" rx="12" ry="38" fill="none" stroke="#e3b341" stroke-dasharray="4 3"/>
+        <text x="210" y="192" font-size="13" fill="#e3b341">one logical link (bond0 / Po1)</text>
+        <g id="bw-dots"></g>
+      </g>
+    </svg>
+    <div class="btn-row">
+      <button type="button" id="bw-cut">✂ Cut cable m1</button>
+      <button type="button" id="bw-fix">↺ Plug m1 back in</button>
+    </div>
+    <p class="bond-status" id="bw-status" aria-live="polite"></p>
+  </div>
+  <p>Measured in ④ with a ping every 0.1 s: cutting the busy cable lost <b>0 of 50</b> pings in 802.3ad mode and <b>1 of 50</b> in
+    active-backup mode. Linux has 7 bonding modes; the two above are the ones to know. Modes like <code>balance-rr</code> need no
+    switch support, but only 802.3ad is a standard both ends negotiate.</p>
+
+  <h3 id="poe">9 · PoE: the same cable carries power</h3>
+  <p>Phones, Wi-Fi access points and cameras usually hang on walls and ceilings far from a socket, so the switch powers them through
+    the twisted pairs (L05). The switch is the <b>PSE</b> (Power Sourcing Equipment), the device is the <b>PD</b> (Powered Device). Before
+    sending ~48 V the PSE <b>detects</b> a PD by a 25 kΩ signature resistance, so a normal laptop is never fed power. Some power is lost
+    as heat in the cable, which is why each standard lists two numbers.</p>
+  <table class="tbl">
+    <thead><tr><th>Standard (year)</th><th>Name</th><th>At the switch (PSE)</th><th>At the device (PD)</th><th>Pairs</th><th>Enough for</th></tr></thead>
+    <tbody>
+      <tr><td>802.3af (2003)</td><td data-h="Name">PoE, Type 1</td><td data-h="PSE">15.4 W</td><td data-h="PD">12.95 W</td><td data-h="Pairs">2</td><td data-h="For">IP phone, simple camera</td></tr>
+      <tr><td>802.3at (2009)</td><td data-h="Name">PoE+, Type 2</td><td data-h="PSE">30 W</td><td data-h="PD">25.5 W</td><td data-h="Pairs">2</td><td data-h="For">Wi-Fi 5/6 AP, PTZ camera</td></tr>
+      <tr><td>802.3bt (2018)</td><td data-h="Name">PoE++, Type 3</td><td data-h="PSE">60 W</td><td data-h="PD">51 W</td><td data-h="Pairs">2 or 4</td><td data-h="For">multi-radio AP, video phone</td></tr>
+      <tr><td>802.3bt (2018)</td><td data-h="Name">PoE++, Type 4</td><td data-h="PSE">90 W</td><td data-h="PD">71.3 W</td><td data-h="Pairs">4</td><td data-h="For">small displays, heated outdoor cameras, thin clients</td></tr>
+    </tbody>
+  </table>
+  <p>A switch also has a <b>total power budget</b> (e.g. "370 W PoE"): 24 ports × 30 W won't fit, so plan it. You can't test PoE on a
+    veth; on a real managed switch you'd read it with LLDP or the vendor's <code>show power inline</code>.</p>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: wristbands in one building</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 180" role="img" aria-label="Two buildings joined by a corridor. At each front door a guard puts a coloured wristband on visitors and takes it off when they leave. In the corridor everyone wears a wristband. Two corridors side by side form one route.">
+        <rect x="0" y="0" width="420" height="180" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11.5" fill="#e6edf3" text-anchor="middle">
+          <rect x="20" y="40" width="110" height="100" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="75" y="58">🏢 building 1</text>
+          <rect x="290" y="40" width="110" height="100" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="345" y="58">🏢 building 2</text>
+          <text x="75" y="88" font-size="18">💂</text><text x="75" y="106" font-size="10.5" fill="#9aa7b4">door: band on/off</text>
+          <text x="345" y="88" font-size="18">💂</text><text x="345" y="106" font-size="10.5" fill="#9aa7b4">door: band on/off</text>
+          <rect x="130" y="72" width="160" height="14" fill="#2a3441"/><rect x="130" y="96" width="160" height="14" fill="#2a3441"/>
+          <circle cx="170" cy="79" r="5" fill="#39c5cf"/><circle cx="230" cy="79" r="5" fill="#f778ba"/><circle cx="200" cy="103" r="5" fill="#39c5cf"/>
+          <text x="210" y="128" font-size="10.5" fill="#e3b341">two corridors = one route (bond)</text>
+          <text x="210" y="64" font-size="10.5" fill="#9aa7b4">corridor: everyone banded (trunk)</text>
+          <text x="210" y="160" font-size="10.5" fill="#f85149">no band? guards must agree what that means (native)</text>
+          <text x="75" y="130" font-size="10.5" fill="#39c5cf">teal floor</text><text x="345" y="130" font-size="10.5" fill="#f778ba">pink floor</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Floors</b> = VLANs: a teal visitor is only ever let onto teal floors</li>
+        <li><b>Door guard</b> = access port: puts the band on when you enter, takes it off when you leave; you never see it</li>
+        <li><b>Corridor</b> = trunk: everyone inside wears a band (the 4-byte tag)</li>
+        <li><b>No band</b> = native VLAN: both guards must agree what an unbanded person is, or they send them to the wrong floor</li>
+        <li><b>Two corridors</b> = a bond: one route, twice the people, survives a blocked corridor</li>
+        <li><b>Lift between floors</b> = the router: the only way from teal to pink, and where the security desk (firewall) sits</li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Floor · Door · Corridor · No band · Two corridors · Lift.</b></p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from "a switch per department" to one tag</span></h2>
+  <ul class="timeline">
+    <li class="l2">1990s Cisco ISL, VTP (proprietary)</li>
+    <li class="l2">1998 IEEE 802.1Q VLANs</li>
+    <li class="l2">2000 802.3ad link aggregation</li>
+    <li class="l2">2003 802.3af PoE · RFC 3580 (802.1X VLANs)</li>
+    <li class="l2">2005 802.1ad Q-in-Q</li>
+    <li class="l2">2006 LLDP-MED (voice VLAN)</li>
+    <li class="l2">2008 802.1AX (LAG moves)</li>
+    <li class="l2">2009 802.3at PoE+</li>
+    <li class="l2">2010 RFC 5517 private VLANs</li>
+    <li class="l3">2014 VXLAN (RFC 7348)</li>
+    <li class="l2">2018 802.3bt</li>
+    <li class="l2">2022 802.1Q-2022 (current)</li>
+  </ul>
+
+  <div class="card origin l2" id="why-vlan">
+    <h3>🏷 VLANs and the 802.1Q tag <span class="year">1998 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Switched LANs were one flat broadcast domain. Separating departments meant separate switches and
+        separate cabling, and moving a person to another group meant re-patching cables. Vendors invented incompatible tagging
+        schemes (Cisco's ISL wrapped the whole frame in a 26-byte header plus a second checksum).</dd>
+      <dt>🔧 Fix</dt><dd>IEEE <b>802.1Q-1998</b> "Virtual Bridged Local Area Networks": a standard 4-byte tag inside the frame, a
+        12-bit VID and the 3-bit priority from 802.1p. The bit that is now DEI was called CFI in early editions. The standard has been
+        revised many times and today is <b>802.1Q-2022</b>, "Bridges and Bridged Networks".</dd>
+      <dt>🌍 Used today</dt><dd>Every managed switch and enterprise network; Wi-Fi SSIDs mapped to VLANs; hypervisors and
+        Kubernetes nodes (Linux VLAN devices, bridges); ISP access networks (one VLAN per service or customer).</dd>
+      <dt>🚫 NOT for</dt><dd>A VLAN isn't a firewall: separation holds only while every switch is configured right, and the router
+        between VLANs needs its own rules. 4094 IDs are too few for clouds; <b>Q-in-Q</b> (802.1ad, outer tag <code>0x88a8</code>) and
+        <b>VXLAN</b> (24-bit IDs over UDP, RFC 7348) came later.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://standards.ieee.org/ieee/802.1Q/10323/">IEEE 802.1Q-2022 (lists 802.1Q-1998 → 2022)</a> ·
+      <a href="https://grouper.ieee.org/groups/802/1/pages/802.1Q.html">IEEE 802.1 Q page</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7348">RFC 7348</a> · <code>man bridge</code>, <code>man ip-link</code></p>
+  </div>
+
+  <div class="card origin l2" id="why-native">
+    <h3>🏳 Native VLAN, VLAN 1 and the voice VLAN <span class="year">1998 → 2006</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Early networks were full of devices that didn't understand tags, and switches needed something to do
+        with untagged frames on a trunk. Phones and PCs needed different VLANs but shared one desk cable.</dd>
+      <dt>🔧 Fix</dt><dd>802.1Q's port VLAN ID (PVID): untagged frames join one VLAN per port. Vendors default it to VLAN 1. For phones,
+        <b>LLDP</b> (IEEE 802.1AB, 2005) with its <b>LLDP-MED</b> extension (ANSI/TIA-1057, 2006) or Cisco's CDP tells the phone which
+        voice VLAN to tag.</dd>
+      <dt>🌍 Used today</dt><dd>Every office with IP phones; management networks; trunks to old devices.</dd>
+      <dt>🚫 NOT for</dt><dd>VLAN 1 isn't meant to carry users forever: it's also where some switch control traffic lives, and a
+        shared, untagged native VLAN is what makes double-tagging and mismatch leaks possible. Change it, prune it, or tag it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://standards.ieee.org/ieee/802.1Q/10323/">IEEE 802.1Q</a> ·
+      <a href="https://cisco.com/c/en/us/support/docs/lan-switching/8021q/8757-70.html">Cisco: 802.1Q trunking between Catalyst switches</a> (vendor doc) ·
+      TIA-1057 (LLDP-MED, 2006; paywalled standard, date from the TIA catalogue)</p>
+  </div>
+
+  <div class="card origin l2" id="why-vtp">
+    <h3>📡 VTP and dynamic VLANs <span class="year">1990s → 2003</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>With 50 switches, creating "VLAN 30 GUEST" by hand on each was slow and error-prone. And people move:
+        port-based VLANs follow the socket, not the person.</dd>
+      <dt>🔧 Fix</dt><dd><b>VTP</b> (Cisco, proprietary, versions 1–3) advertises the VLAN list over trunks from server to clients.
+        <b>Dynamic VLANs</b>: Cisco's VMPS (MAC → VLAN lookup, now obsolete) and the standard way, <b>802.1X + RADIUS</b>: the server
+        returns <code>Tunnel-Type=VLAN (13)</code>, <code>Tunnel-Medium-Type=802</code>, <code>Tunnel-Private-Group-ID=30</code> (RFC 3580, September 2003).</dd>
+      <dt>🌍 Used today</dt><dd>802.1X VLAN assignment on campus wired and Wi-Fi (eduroam-style); VTP in older Cisco shops, often in transparent mode.</dd>
+      <dt>🚫 NOT for</dt><dd>VTP isn't a safe config-management system: a switch with a higher revision number could replace the
+        whole domain's VLAN list. VTPv3 added a "primary server" to limit that; many admins simply turn VTP off and use automation tools.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3580">RFC 3580</a> ·
+      <a href="https://www.cisco.com/c/en/us/support/docs/lan-switching/vtp/10558-21.html">Cisco: Understand VLAN Trunk Protocol</a> (vendor doc; VTP's
+      original release date isn't published, so "1990s" is approximate)</p>
+  </div>
+
+  <div class="card origin censor" id="why-security">
+    <h3>🛡 Port security and private VLANs <span class="year">2000s → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Anyone could plug into any socket, and hosts sharing a VLAN (hotel rooms, tenants in a data centre)
+        could reach each other, while giving each its own VLAN and subnet wasted IDs and addresses.</dd>
+      <dt>🔧 Fix</dt><dd>Vendor <b>port security</b> (max MACs, sticky MACs, violation actions) and 802.1X (2001). <b>Private VLANs</b>
+        (Cisco, written up as informational <b>RFC 5517</b>, February 2010): inside one primary VLAN, <i>isolated</i> ports talk only to
+        <i>promiscuous</i> ports (the router), <i>community</i> ports talk within their group. Linux bridges have an <code>isolated</code> port
+        flag and a <code>locked</code> flag built for 802.1X.</dd>
+      <dt>🌍 Used today</dt><dd>Hotel and dorm networks, guest Wi-Fi "client isolation", hosting providers, DMZs.</dd>
+      <dt>🚫 NOT for</dt><dd>Port security trusts MAC addresses, which can be copied (L06); it slows the casual intruder, not a
+        determined one. 802.1X with real credentials is the stronger tool.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5517">RFC 5517</a> ·
+      <a href="https://1.ieee802.org/security/802-1x/">IEEE 802.1X</a> · <code>man bridge</code> (<code>isolated</code>, <code>locked</code>)</p>
+  </div>
+
+  <div class="card origin l2" id="why-lag">
+    <h3>🔗 Link aggregation and LACP <span class="year">2000 → 2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Uplinks between switches and to servers were too slow and a single cable was a single point of failure,
+        but STP blocks any second parallel cable. Vendors had incompatible "trunking" features (Cisco EtherChannel, others).</dd>
+      <dt>🔧 Fix</dt><dd>IEEE <b>802.3ad-2000</b>: aggregate links of the same speed, with LACP to negotiate them. It moved to the
+        802.1 group as <b>802.1AX-2008</b> (approved 26 September 2008); current edition 802.1AX-2020. Linux's bonding driver (started by
+        Thomas Davis, from Donald Becker's Beowulf work) implements it as mode 4.</dd>
+      <dt>🌍 Used today</dt><dd>Switch-to-switch uplinks, servers with two NICs, storage networks; across two switches as MLAG / vPC
+        (vendor extensions).</dd>
+      <dt>🚫 NOT for</dt><dd>Not faster for one flow (hashing keeps a flow on one link). Not a fix for a failing switch unless the
+        two cables end on two switches (MLAG). Links must match in speed and duplex.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://standards.ieee.org/ieee/802.1AX/4176/">IEEE 802.1AX-2008</a> ·
+      <a href="https://docs.kernel.org/networking/bonding.html">Linux bonding driver documentation</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-poe">
+    <h3>⚡ Power over Ethernet <span class="year">2003 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Phones, access points and cameras needed both data and a power socket, often on a ceiling. Vendors
+        shipped non-standard "inline power" that could damage the wrong device.</dd>
+      <dt>🔧 Fix</dt><dd>IEEE <b>802.3af</b> (2003) with detection before power; <b>802.3at</b> PoE+ (2009); <b>802.3bt</b> (2018)
+        using all four pairs, up to 90 W at the switch.</dd>
+      <dt>🌍 Used today</dt><dd>Almost every office phone, enterprise Wi-Fi AP and IP camera; LED lighting and small displays with 802.3bt.</dd>
+      <dt>🚫 NOT for</dt><dd>Not unlimited: the switch's total budget and cable heat limit it, and "passive PoE" injectors that skip
+        detection can damage devices. Doesn't change anything about the data or VLANs on the cable.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://standards.ieee.org/ieee/802.3bt/6768/">IEEE 802.3bt</a> ·
+      <a href="https://ethernetalliance.org/wp-content/uploads/2019/12/WP_EA_Overview8023bt_V2p1_FINAL.pdf">Ethernet Alliance: Overview of 802.3bt</a> (power figures)</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
+  <div id="vlan-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">two virtual switches, a trunk, a router on a stick and a bond</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Everything here runs inside <b>private network namespaces</b> with no internet and no link to your real network: two Linux
+    bridges acting as switches, six "hosts" and veth cables. You become "root" only inside a private user namespace, so nothing
+    can touch your real interfaces. The misconfiguration in step 5 is done to <b>our own</b> bench to learn why defaults matter;
+    don't experiment on switches you don't own or manage. All output below was captured on this machine (Fedora 43,
+    kernel 7.3.3, iproute2 6.14) on 2026-11-16. MAC addresses are random per run, so yours will differ.
+  </div>
+
+  <h3 id="perm">Permissions: one private shell, no sudo</h3>
+  <p>Creating bridges, VLAN devices and bonds normally needs root. Here we open a shell that owns a fresh user + network + mount
+    namespace (L00), and give it a private <code>/run</code> so <code>ip netns add</code> works:</p>
+  <div class="term">
+    <pre class="cmd">unshare -rnm bash</pre>
+    <pre class="cmd">mount -t tmpfs l09-run /run &amp;&amp; mkdir -p /run/netns</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-r</code></td><td>map your user to root inside a new user namespace (root only there)</td></tr>
+    <tr><td><code>-n</code></td><td>new, empty network namespace (only <code>lo</code>)</td></tr>
+    <tr><td><code>-m</code></td><td>new mount namespace, so the tmpfs on <code>/run</code> is private to this shell</td></tr>
+    <tr><td><code>mkdir -p /run/netns</code></td><td>where <code>ip netns</code> keeps its named namespaces</td></tr>
+  </table>
+  <p>Every command below runs in that shell. <code>exit</code> at the end and the kernel deletes everything. On a real machine the
+    same commands need <code>sudo</code>; the bonding driver must be available (<code>modinfo bonding</code>; it was already loaded here).</p>
+
+  <h3 id="tool-bridge-vlan">🛠 Tool tour 1 · <code>bridge vlan</code>: make a Linux bridge VLAN-aware</h3>
+  <p>A Linux bridge ignores VLANs until you switch on <code>vlan_filtering</code>. Then every port gets a list of allowed VLANs, and
+    for each one two flags: <b>PVID</b> (untagged frames arriving here join this VLAN) and <b>Egress Untagged</b> (send this VLAN out
+    without a tag). Right after switching it on, everything is in VLAN 1:</p>
+  <div class="term">
+    <pre class="cmd">ip -n sw1 link set br0 type bridge vlan_filtering 1</pre>
+    <pre class="cmd">bridge -n sw1 vlan show</pre>
+    <pre class="out">port              vlan-id
+br0               1 PVID Egress Untagged
+acc10             1 PVID Egress Untagged
+acc20             1 PVID Egress Untagged
+trunk             1 PVID Egress Untagged</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip -n sw1</code></td><td>run <code>ip</code> inside the namespace <code>sw1</code> (our first switch)</td></tr>
+    <tr><td><code>link set br0 type bridge</code></td><td>change a bridge option on <code>br0</code></td></tr>
+    <tr><td><code>vlan_filtering 1</code></td><td>turn on 802.1Q processing (0 = ignore tags, the default)</td></tr>
+    <tr><td><code>bridge vlan show</code></td><td>per-port VLAN table; <code>br0</code> itself is the bridge's own "CPU port" (for the SVI)</td></tr>
+  </table>
+  <p>Now make <code>acc10</code> an access port in VLAN 10, <code>acc20</code> in VLAN 20, and <code>trunk</code> carry both tagged:</p>
+  <div class="term">
+    <pre class="cmd">bridge -n sw1 vlan add dev acc10 vid 10 pvid untagged
+bridge -n sw1 vlan del dev acc10 vid 1
+bridge -n sw1 vlan add dev acc20 vid 20 pvid untagged
+bridge -n sw1 vlan del dev acc20 vid 1
+bridge -n sw1 vlan add dev trunk vid 10
+bridge -n sw1 vlan add dev trunk vid 20
+bridge -n sw1 vlan show</pre>
+    <pre class="out">port              vlan-id
+br0               1 PVID Egress Untagged
+acc10             10 PVID Egress Untagged
+acc20             20 PVID Egress Untagged
+trunk             <mark>1 PVID Egress Untagged</mark>
+                  10
+                  20</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>vlan add dev acc10 vid 10</code></td><td>allow VLAN 10 on port <code>acc10</code></td></tr>
+    <tr><td><code>pvid</code></td><td>untagged frames arriving on this port are put in VLAN 10</td></tr>
+    <tr><td><code>untagged</code></td><td>frames of VLAN 10 leave this port without a tag. <code>pvid untagged</code> together = an access port</td></tr>
+    <tr><td><code>vlan del … vid 1</code></td><td>remove the default VLAN 1 from the port</td></tr>
+    <tr><td><code>vid 10</code> (no flags)</td><td>VLAN 10 allowed, <b>tagged</b> on this port = trunk behaviour</td></tr>
+  </table>
+  <p>The highlighted line is the <b>native VLAN</b>: the trunk still carries VLAN 1 untagged. That's the default we'll exploit by
+    accident in step 5 and remove in step 6.</p>
+
+  <h3 id="tool-vlan-dev">🛠 Tool tour 2 · <code>ip link add … type vlan</code>: VLAN sub-interfaces</h3>
+  <p>A host or router can speak to a trunk directly: one <b>VLAN device</b> per VLAN on top of the real interface. Whatever you send
+    through <code>eth0.20</code> leaves <code>eth0</code> tagged 20; tagged-20 frames arriving on <code>eth0</code> appear on <code>eth0.20</code>
+    without the tag. This is router-on-a-stick, from r1 in step 7:</p>
+  <div class="term">
+    <pre class="cmd">ip -n r1 link add link eth0 name eth0.10 type vlan id 10</pre>
+    <pre class="cmd">ip -n r1 link add link eth0 name eth0.20 type vlan id 20 egress-qos-map 0:5</pre>
+    <pre class="cmd">ip -n r1 -d link show eth0.20 | sed -n "1,4p"</pre>
+    <pre class="out">4: eth0.20@eth0: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000
+    link/ether a6:69:dc:5e:81:8d brd ff:ff:ff:ff:ff:ff promiscuity 0 allmulti 0 minmtu 0 maxmtu 65535
+    <mark>vlan protocol 802.1Q id 20</mark> &lt;REORDER_HDR&gt;
+      <mark>egress-qos-map { 0:5 }</mark> addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536 gso_ipv4_max_size 65536 gro_ipv4_max_size 65536 </pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>link eth0</code></td><td>the parent ("lower") interface that carries the tags</td></tr>
+    <tr><td><code>name eth0.20</code></td><td>any name works; <code>parent.VID</code> is the convention (max 15 characters)</td></tr>
+    <tr><td><code>type vlan id 20</code></td><td>802.1Q VLAN device for VID 20 (<code>protocol 802.1ad</code> would make a Q-in-Q outer tag)</td></tr>
+    <tr><td><code>egress-qos-map 0:5</code></td><td>packets with Linux priority 0 leave with <b>PCP 5</b> in the tag (the "voice" class)</td></tr>
+    <tr><td><code>-d</code></td><td>details: shows the VLAN protocol, ID, flags and QoS maps</td></tr>
+  </table>
+
+  <h3 id="tool-tcpdump">🛠 Tool tour 3 · <code>tcpdump -e</code>: see the tag (or its absence)</h3>
+  <p><code>-e</code> prints the Ethernet header, including any 802.1Q tag. Inside a user namespace tcpdump can't switch to its
+    <code>tcpdump</code> user, so add <code>-Z root</code> (it stays "root" only inside the namespace):</p>
+  <div class="term">
+    <pre class="cmd">ip netns exec sw1 tcpdump -Z root -i trunk -e -nn -U -w a2-trunk.pcap &amp;</pre>
+    <pre class="cmd">tcpdump -Z root -r a2-trunk.pcap -e -nn</pre>
+    <pre class="out">12:37:00.488692 46:ed:ce:44:ab:c4 &gt; ff:ff:ff:ff:ff:ff, <mark>ethertype 802.1Q (0x8100)</mark>, length 46: <mark>vlan 10, p 0</mark>, ethertype ARP (0x0806), Request who-has 10.0.0.12 tell 10.0.0.11, length 28
+12:37:00.488704 22:f6:ed:2a:7f:38 &gt; 46:ed:ce:44:ab:c4, ethertype 802.1Q (0x8100), length 46: vlan 10, p 0, ethertype ARP (0x0806), Reply 10.0.0.12 is-at 22:f6:ed:2a:7f:38, length 28
+12:37:00.488707 46:ed:ce:44:ab:c4 &gt; 22:f6:ed:2a:7f:38, ethertype 802.1Q (0x8100), length 102: vlan 10, p 0, ethertype IPv4 (0x0800), 10.0.0.11 &gt; 10.0.0.12: ICMP echo request, id 24416, seq 1, length 64
+12:37:00.488713 22:f6:ed:2a:7f:38 &gt; 46:ed:ce:44:ab:c4, ethertype 802.1Q (0x8100), length 102: vlan 10, p 0, ethertype IPv4 (0x0800), 10.0.0.12 &gt; 10.0.0.11: ICMP echo reply, id 24416, seq 1, length 64
+12:37:00.898620 22:f6:ed:2a:7f:38 &gt; 33:33:00:00:00:02, ethertype 802.1Q (0x8100), length 74: vlan 10, p 0, ethertype IPv6 (0x86dd), fe80::20f6:edff:fe2a:7f38 &gt; ff02::2: ICMP6, router solicitation, length 16
+12:37:01.410596 86:c7:1f:17:28:2c &gt; 33:33:00:00:00:02, <mark class="leak">ethertype IPv6 (0x86dd)</mark>, length 70: fe80::84c7:1fff:fe17:282c &gt; ff02::2: ICMP6, router solicitation, length 16
+12:37:01.410620 86:22:19:fb:e1:84 &gt; 33:33:00:00:00:02, ethertype 802.1Q (0x8100), length 74: <mark>vlan 20, p 0</mark>, ethertype IPv6 (0x86dd), fe80::8422:19ff:fefb:e184 &gt; ff02::2: ICMP6, router solicitation, length 16</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">Trimmed: 7 of 19 lines shown (the others are more VLAN 20 ARP and the second ping).</p>
+  <table class="parts">
+    <tr><td><code>-Z root</code></td><td>don't drop privileges to the <code>tcpdump</code> user (that user doesn't exist in our namespace)</td></tr>
+    <tr><td><code>-i trunk</code></td><td>capture on the trunk port of sw1</td></tr>
+    <tr><td><code>-e</code></td><td>print MACs, EtherType and the VLAN tag</td></tr>
+    <tr><td><code>-nn</code></td><td>no name or port lookups</td></tr>
+    <tr><td><code>-U -w FILE</code></td><td>write each packet to the file immediately (so stopping it early loses nothing)</td></tr>
+  </table>
+  <p>Read it: on the trunk, VLAN 10 and VLAN 20 frames share one cable and only the tag tells them apart; <code>length</code> is
+    4 bytes bigger than on the access port (102 vs 98). The red line is <b>untagged</b>: the IPv6 router solicitation from the far
+    bridge itself, in the native VLAN 1. The same ping on the <b>access port</b> of h10b (no tag at all):</p>
+  <div class="term">
+    <pre class="cmd">tcpdump -Z root -r a2-access.pcap -e -nn</pre>
+    <pre class="out">12:37:00.488696 46:ed:ce:44:ab:c4 &gt; ff:ff:ff:ff:ff:ff, <mark>ethertype ARP (0x0806)</mark>, length 42: Request who-has 10.0.0.12 tell 10.0.0.11, length 28
+12:37:00.488703 22:f6:ed:2a:7f:38 &gt; 46:ed:ce:44:ab:c4, ethertype ARP (0x0806), length 42: Reply 10.0.0.12 is-at 22:f6:ed:2a:7f:38, length 28
+12:37:00.488708 46:ed:ce:44:ab:c4 &gt; 22:f6:ed:2a:7f:38, ethertype IPv4 (0x0800), length 98: 10.0.0.11 &gt; 10.0.0.12: ICMP echo request, id 24416, seq 1, length 64
+12:37:00.488713 22:f6:ed:2a:7f:38 &gt; 46:ed:ce:44:ab:c4, ethertype IPv4 (0x0800), length 98: 10.0.0.12 &gt; 10.0.0.11: ICMP echo reply, id 24416, seq 1, length 64</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">Trimmed: first 4 of 9 lines.</p>
+  <p>Wireshark filters for this: <code>vlan</code> (any tagged frame), <code>vlan.id == 10</code>, <code>vlan.priority == 5</code>,
+    <code>vlan.dei == 1</code>. In BPF capture filters, <code>vlan 10</code> (and note: after <code>vlan</code> the filter offsets
+    shift, so <code>icmp</code> alone won't match tagged ICMP).</p>
+
+  <h3 id="tool-bond">🛠 Tool tour 4 · <code>ip link add … type bond</code> and <code>/proc/net/bonding</code></h3>
+  <div class="term">
+    <pre class="cmd">ip -n sw1 link add bond0 type bond mode 802.3ad lacp_rate fast miimon 100 xmit_hash_policy layer2+3</pre>
+    <pre class="cmd">ip -n sw1 link set m1 master bond0
+ip -n sw1 link set m2 master bond0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>type bond mode 802.3ad</code></td><td>bonding mode 4: IEEE link aggregation with LACP (the other side must do LACP too)</td></tr>
+    <tr><td><code>lacp_rate fast</code></td><td>ask the partner for an LACPDU every 1 s (slow = 30 s), so a dead partner is noticed faster</td></tr>
+    <tr><td><code>miimon 100</code></td><td>check each member's carrier every 100 ms</td></tr>
+    <tr><td><code>xmit_hash_policy layer2+3</code></td><td>pick the member per flow from MACs + IPs (one peer = one link)</td></tr>
+    <tr><td><code>mode active-backup</code></td><td>(alternative) one member carries everything, the other waits; no switch support needed</td></tr>
+    <tr><td><code>set m1 master bond0</code></td><td>enslave a member; it then shares the bond's MAC</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">ip netns exec sw1 cat /proc/net/bonding/bond0</pre>
+    <pre class="out">Ethernet Channel Bonding Driver: v7.3.3-100.fc43.x86_64
+
+<mark>Bonding Mode: IEEE 802.3ad Dynamic link aggregation</mark>
+Transmit Hash Policy: layer2+3 (2)
+MII Status: up
+MII Polling Interval (ms): 100
+Up Delay (ms): 0
+Down Delay (ms): 0
+Peer Notification Delay (ms): 0
+
+802.3ad info
+LACP active: on
+LACP rate: fast
+Min links: 0
+Aggregator selection policy (ad_select): stable
+
+Slave Interface: m1
+MII Status: up
+Speed: 10000 Mbps
+Duplex: full
+Link Failure Count: 0
+Permanent HW addr: ca:45:91:24:86:57
+Slave queue ID: 0
+<mark>Aggregator ID: 1</mark>
+Actor Churn State: monitoring
+Partner Churn State: monitoring
+Actor Churned Count: 0
+Partner Churned Count: 0
+
+Slave Interface: m2
+MII Status: up
+Speed: 10000 Mbps
+Duplex: full
+Link Failure Count: 0
+Permanent HW addr: 3e:ee:fa:54:26:e8
+Slave queue ID: 0
+<mark>Aggregator ID: 1</mark>
+Actor Churn State: monitoring
+Partner Churn State: monitoring
+Actor Churned Count: 0
+Partner Churned Count: 0</pre>
+  </div>
+  <p>Both members in <b>Aggregator ID 1</b> = LACP agreed they're one link. A member in a different aggregator, or churn state
+    <code>churned</code>, means the far side isn't doing LACP (or is configured differently). A veth reports 10000 Mb/s full duplex, which
+    is why LACP accepts it. (This listing is from the first bond run; the failover in step 11 is a later run, so its MACs differ.)</p>
+
+  <h3 id="build">🏗 Build scenario · two switches, two VLANs, a trunk, a router on a stick and a bond</h3>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 230" role="img" aria-label="Bench topology: sw1 with access ports acc10 (h10a 10.0.0.11, later h10c) and acc20 (h20a 10.0.0.21); sw2 with acc10 (h10b 10.0.0.12) and acc20 (h20b 10.0.0.22); trunk between sw1 and sw2 carrying VLAN 10 and 20; r1 on sw2's uplink trunk with eth0.10 and eth0.20.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <rect x="200" y="90" width="100" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="250" y="110">🔀 sw1</text><text x="250" y="125" font-size="10" fill="#9aa7b4">br0</text>
+        <rect x="400" y="90" width="100" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="450" y="110">🔀 sw2</text><text x="450" y="125" font-size="10" fill="#9aa7b4">br0</text>
+        <line x1="300" y1="112" x2="400" y2="112" stroke="#e3b341" stroke-width="5"/><text x="350" y="104" font-size="11" fill="#e3b341">trunk</text><text x="350" y="130" font-size="10" fill="#e3b341">10, 20 tagged</text>
+        <line x1="200" y1="100" x2="120" y2="55" stroke="#39c5cf" stroke-width="3"/><text x="70" y="40" fill="#39c5cf">h10a .11</text><text x="70" y="55" font-size="10" fill="#9aa7b4">port acc10</text>
+        <line x1="200" y1="125" x2="120" y2="175" stroke="#f778ba" stroke-width="3"/><text x="70" y="185" fill="#f778ba">h20a .21</text><text x="70" y="200" font-size="10" fill="#9aa7b4">port acc20</text>
+        <line x1="210" y1="134" x2="180" y2="215" stroke="#39c5cf" stroke-width="2" stroke-dasharray="4 3"/><text x="180" y="226" font-size="10.5" fill="#39c5cf">h10c .13 (step 8)</text>
+        <line x1="500" y1="100" x2="580" y2="55" stroke="#39c5cf" stroke-width="3"/><text x="630" y="40" fill="#39c5cf">h10b .12</text><text x="630" y="55" font-size="10" fill="#9aa7b4">port acc10</text>
+        <line x1="500" y1="125" x2="580" y2="175" stroke="#f778ba" stroke-width="3"/><text x="630" y="185" fill="#f778ba">h20b .22</text><text x="630" y="200" font-size="10" fill="#9aa7b4">port acc20</text>
+        <line x1="450" y1="90" x2="450" y2="45" stroke="#e3b341" stroke-width="4"/><rect x="400" y="12" width="100" height="34" rx="8" fill="#1f2630" stroke="#58a6ff"/><text x="450" y="33">🧭 r1 (step 7)</text>
+        <text x="350" y="20" font-size="10.5" fill="#9aa7b4">all hosts 10.0.0.x/24 at first</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Everyone starts in <b>one subnet</b> on purpose: if two hosts in the same subnet can't ping, the only thing separating
+      them is the VLAN. That's the cleanest proof of isolation.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><span><b>Build two flat switches.</b> In the private shell from "Permissions":
+      <div class="term"><pre class="cmd">for ns in sw1 sw2 h10a h20a h10b h20b; do ip netns add $ns; ip -n $ns link set lo up; done
+for sw in sw1 sw2; do ip -n $sw link add br0 type bridge; ip -n $sw link set br0 up; done
+ip link add eth0 netns h10a type veth peer name acc10 netns sw1
+ip link add eth0 netns h20a type veth peer name acc20 netns sw1
+ip link add eth0 netns h10b type veth peer name acc10 netns sw2
+ip link add eth0 netns h20b type veth peer name acc20 netns sw2
+ip link add trunk netns sw1 type veth peer name trunk netns sw2
+for sw in sw1 sw2; do for p in acc10 acc20 trunk; do ip -n $sw link set $p master br0; ip -n $sw link set $p up; done; done
+ip -n h10a addr add 10.0.0.11/24 dev eth0; ip -n h20a addr add 10.0.0.21/24 dev eth0
+ip -n h10b addr add 10.0.0.12/24 dev eth0; ip -n h20b addr add 10.0.0.22/24 dev eth0
+for h in h10a h20a h10b h20b; do ip -n $h link set eth0 up; done</pre></div>
+      These print nothing. Now a ping matrix (one ping from each host to each other host; we used a small loop of
+      <code>ip netns exec SRC ping -c 1 -W 1 DST</code>):
+      <div class="term"><pre class="cmd">ip -n sw1 -d link show br0 | grep -o "vlan_filtering [0-9]"</pre><pre class="out">vlan_filtering 0
+
+from   h10a       h20a       h10b       h20b
+h10a   self       ok         ok         ok
+h20a   ok         self       ok         ok
+h10b   ok         ok         self       ok
+h20b   ok         ok         ok         self       </pre></div>
+      One flat broadcast domain: everyone reaches everyone.</span></li>
+
+    <li><span><b>Turn on VLANs.</b> Run Tool tour 1's commands on <b>sw1 and sw2</b> (same port names on both), plus
+      <code>ip -n sw2 link set br0 type bridge vlan_filtering 1</code>. Flush the hosts' ARP caches
+      (<code>ip -n h10a neigh flush all</code>, etc.) and ping again:
+      <div class="term"><pre class="out">from   h10a       h20a       h10b       h20b
+h10a   self       <mark class="leak">--</mark>         <mark>ok</mark>         <mark class="leak">--</mark>
+h20a   --         self       --         <mark>ok</mark>
+h10b   ok         --         self       --
+h20b   --         ok         --         self       </pre></div>
+      Same subnet, same cables, but VLAN 10 only reaches VLAN 10 (across the trunk) and VLAN 20 only VLAN 20.</span></li>
+
+    <li><span><b>Capture the tag.</b> Start captures on sw1's <code>trunk</code> and on sw2's <code>acc10</code>, then
+      <code>ip netns exec h10a ping -n -c 2 10.0.0.12</code> (2 received, 0% loss). The trunk shows <code>vlan 10</code>, the access port
+      shows plain frames (Tool tour 3). Then look at how the switch learnt MACs <b>per VLAN</b>:
+      <div class="term"><pre class="cmd">bridge -n sw1 fdb show br br0 | grep -v permanent</pre><pre class="out">46:ed:ce:44:ab:c4 dev acc10 <mark>vlan 10</mark> master br0
+46:ed:ce:44:ab:c4 dev acc10 master br0
+f6:73:ec:1c:b7:3e dev acc20 <mark>vlan 20</mark> master br0
+f6:73:ec:1c:b7:3e dev acc20 master br0
+22:f6:ed:2a:7f:38 dev trunk vlan 10 master br0
+86:22:19:fb:e1:84 dev trunk vlan 20 master br0
+86:c7:1f:17:28:2c dev trunk <mark class="leak">vlan 1</mark> master br0
+86:22:19:fb:e1:84 dev trunk master br0
+22:f6:ed:2a:7f:38 dev trunk master br0
+86:c7:1f:17:28:2c dev trunk master br0 </pre></div>
+      Each MAC table entry now has a VLAN: the same MAC could even appear in two VLANs on two ports. The <code>vlan 1</code> entry is
+      sw2's bridge itself, reached through the native VLAN. (The entries without <code>vlan</code> are leftovers learnt before filtering was on.)</span></li>
+
+    <li><span><b>Prove isolation with captures.</b> Capture on h20b and h10b, then from h10a ping h20b's address and arping h10b:
+      <div class="term"><pre class="cmd">ip netns exec h10a ping -n -c 2 -W 1 10.0.0.22</pre><pre class="out">PING 10.0.0.22 (10.0.0.22) 56(84) bytes of data.
+
+--- 10.0.0.22 ping statistics ---
+2 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 1044ms</pre>
+      <pre class="cmd">tcpdump -Z root -r a3-h20b.pcap -e -nn</pre><pre class="out">reading from file a3-h20b.pcap, link-type EN10MB (Ethernet), snapshot length 262144</pre>
+      <pre class="cmd">tcpdump -Z root -r a3-h10b.pcap -e -nn</pre><pre class="out">12:37:04.078338 46:ed:ce:44:ab:c4 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request <mark>who-has 10.0.0.22</mark> tell 10.0.0.11, length 28
+12:37:05.122652 46:ed:ce:44:ab:c4 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.0.0.22 tell 10.0.0.11, length 28</pre></div>
+      <span class="muted" style="font-size:13.5px">(Trimmed: first 2 of 8 lines.)</span> h20b's capture is <b>empty</b>: h10a's "who has 10.0.0.22?" broadcast never reached VLAN 20. Only h10b, in VLAN 10, heard
+      it (the other 6 lines are the arping request/replies). The ping fails at ARP: L07's "Destination Host Unreachable" situation.</span></li>
+
+    <li><span><b>Break it on purpose: a native VLAN mismatch.</b> Make VLAN 10 native on sw1's trunk end but VLAN 20 native on
+      sw2's end (a typo-class mistake):
+      <div class="term"><pre class="cmd">bridge -n sw1 vlan add dev trunk vid 10 pvid untagged
+bridge -n sw2 vlan add dev trunk vid 20 pvid untagged
+bridge -n sw1 vlan show dev trunk</pre><pre class="out">port              vlan-id
+trunk             1 Egress Untagged
+                  <mark>10 PVID Egress Untagged</mark>
+                  20</pre>
+      <pre class="cmd">bridge -n sw2 vlan show dev trunk</pre><pre class="out">port              vlan-id
+trunk             1 Egress Untagged
+                  10
+                  <mark>20 PVID Egress Untagged</mark></pre>
+      <pre class="cmd">ip netns exec h10a ping -n -c 2 -W 1 10.0.0.22</pre><pre class="out">PING 10.0.0.22 (10.0.0.22) 56(84) bytes of data.
+64 bytes from 10.0.0.22: icmp_seq=1 ttl=64 time=0.123 ms
+64 bytes from 10.0.0.22: icmp_seq=2 ttl=64 time=0.064 ms
+
+--- 10.0.0.22 ping statistics ---
+2 packets transmitted, 2 received, <mark class="leak">0% packet loss</mark>, time 1003ms</pre>
+      <pre class="cmd">tcpdump -Z root -r a4-trunk.pcap -e -nn</pre><pre class="out">12:34:45.943722 9e:64:45:e9:bd:e3 &gt; ff:ff:ff:ff:ff:ff, <mark class="leak">ethertype ARP (0x0806)</mark>, length 42: Request who-has 10.0.0.22 tell 10.0.0.11, length 28
+12:34:45.943757 46:22:2a:1b:39:f0 &gt; 9e:64:45:e9:bd:e3, ethertype ARP (0x0806), length 42: Reply 10.0.0.22 is-at 46:22:2a:1b:39:f0, length 28
+12:34:45.943769 9e:64:45:e9:bd:e3 &gt; 46:22:2a:1b:39:f0, ethertype IPv4 (0x0800), length 98: 10.0.0.11 &gt; 10.0.0.22: ICMP echo request, id 13763, seq 1, length 64</pre>
+      <p class="muted" style="font-size:13.5px;margin:2px 0">(Trimmed: first 3 of 6 lines, all untagged. Then the ping matrix again:)</p>
+      <pre class="out">from   h10a       h20a       h10b       h20b
+h10a   self       --         <mark class="leak">--</mark>         <mark class="leak">ok</mark>
+h20a   --         self       --         --
+h10b   --         --         self       --
+h20b   ok         --         --         self       </pre></div>
+      <span class="muted" style="font-size:13.5px">(These three blocks come from an earlier identical run, so the MACs differ from step 3.)</span>
+      VLAN 10 leaves sw1 <b>untagged</b>; sw2 puts untagged frames into <b>VLAN 20</b>. Result: VLAN 10 ↔ VLAN 20 now talk (h10a↔h20b)
+      and the real VLAN 10 path (h10a↔h10b) is broken. No error message anywhere: this is why both ends must agree, and why a
+      Cisco switch logs "native VLAN mismatch".</span></li>
+
+    <li><span><b>Fix and harden the trunk.</b> Tag everything again and remove VLAN 1 (no native VLAN at all); tell the bridge not to
+      put new ports in VLAN 1 either:
+      <div class="term"><pre class="cmd">bridge -n sw1 vlan add dev trunk vid 10
+bridge -n sw2 vlan add dev trunk vid 20
+bridge -n sw1 vlan del dev trunk vid 1
+bridge -n sw2 vlan del dev trunk vid 1
+bridge -n sw1 vlan show dev trunk</pre><pre class="out">port              vlan-id
+trunk             10
+                  20</pre>
+      <pre class="out">from   h10a       h20a       h10b       h20b
+h10a   self       --         ok         --
+h20a   --         self       --         ok
+h10b   ok         --         self       --
+h20b   --         ok         --         self       </pre>
+      <pre class="cmd">ip -n sw1 link set br0 type bridge vlan_default_pvid 0
+ip -n sw1 -d link show br0 | grep -o "vlan_default_pvid [0-9]*"</pre><pre class="out">vlan_default_pvid 0</pre></div>
+      Re-adding <code>vid 10</code> without flags turns it back into a tagged VLAN. With no PVID on the trunk, an untagged frame arriving on it is
+      simply dropped. <code>vlan_default_pvid 0</code>: ports added later start with <b>no</b> VLAN instead of VLAN 1. Shut an unused port:
+      <pre class="cmd">ip -n sw1 link set acc99 down
+ip -n sw1 -br link show master br0</pre><pre class="out">acc10@if2        UP             7a:43:44:55:8a:52 &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;
+acc20@if2        UP             0e:32:ab:92:43:86 &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;
+trunk@if5        UP             9a:5c:76:18:42:1b &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;
+<mark>acc99@if2        DOWN</mark>           52:a0:f7:d6:a3:63 &lt;BROADCAST,MULTICAST&gt; </pre>
+      <span class="muted" style="font-size:13.5px">(<code>acc99</code> is a spare port we added to sw1 with a cable to an empty namespace <code>spare</code>; the listing is from the earlier run.)</span></span></li>
+
+    <li><span><b>Router on a stick.</b> Add r1 on a new trunk port <code>uplink</code> of sw2, with one sub-interface per VLAN (Tool tour 2),
+      and move two hosts into their own subnets:
+      <div class="term"><pre class="cmd">ip netns add r1; ip -n r1 link set lo up
+ip link add eth0 netns r1 type veth peer name uplink netns sw2
+ip -n sw2 link set uplink master br0; ip -n sw2 link set uplink up
+bridge -n sw2 vlan add dev uplink vid 10
+bridge -n sw2 vlan add dev uplink vid 20
+bridge -n sw2 vlan del dev uplink vid 1
+ip -n r1 link set eth0 up
+ip -n r1 link add link eth0 name eth0.10 type vlan id 10
+ip -n r1 link add link eth0 name eth0.20 type vlan id 20 egress-qos-map 0:5
+ip -n r1 addr add 10.0.10.254/24 dev eth0.10
+ip -n r1 addr add 10.0.20.254/24 dev eth0.20
+ip -n r1 link set eth0.10 up; ip -n r1 link set eth0.20 up
+ip netns exec r1 sysctl -w net.ipv4.ip_forward=1</pre><pre class="out">net.ipv4.ip_forward = 1</pre>
+      <pre class="cmd">ip -n r1 -br addr</pre><pre class="out">lo               UNKNOWN        127.0.0.1/8 ::1/128
+eth0@if6         UP             fe80::a469:dcff:fe5e:818d/64
+<mark>eth0.10@eth0</mark>     UP             10.0.10.254/24 fe80::a469:dcff:fe5e:818d/64
+<mark>eth0.20@eth0</mark>     UP             10.0.20.254/24 fe80::a469:dcff:fe5e:818d/64 </pre>
+      <pre class="cmd">ip -n h10a addr flush dev eth0; ip -n h10a addr add 10.0.10.11/24 dev eth0; ip -n h10a route add default via 10.0.10.254
+ip -n h20b addr flush dev eth0; ip -n h20b addr add 10.0.20.22/24 dev eth0; ip -n h20b route add default via 10.0.20.254
+ip netns exec h10a ping -n -c 2 10.0.20.22</pre><pre class="out">PING 10.0.20.22 (10.0.20.22) 56(84) bytes of data.
+64 bytes from 10.0.20.22: icmp_seq=1 <mark>ttl=63</mark> time=0.063 ms
+64 bytes from 10.0.20.22: icmp_seq=2 ttl=63 time=0.056 ms
+
+--- 10.0.20.22 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1030ms</pre>
+      <pre class="cmd">tcpdump -Z root -r a9-r1.pcap -e -nn | grep "ICMP echo"</pre><pre class="out">12:37:36.860390 46:ed:ce:44:ab:c4 &gt; a6:69:dc:5e:81:8d, ethertype 802.1Q (0x8100), length 102: <mark>vlan 10, p 0</mark>, ethertype IPv4 (0x0800), 10.0.10.11 &gt; 10.0.20.22: ICMP echo request, id 26157, seq 1, length 64
+12:37:36.860405 a6:69:dc:5e:81:8d &gt; 86:22:19:fb:e1:84, ethertype 802.1Q (0x8100), length 102: <mark>vlan 20, p 5</mark>, ethertype IPv4 (0x0800), 10.0.10.11 &gt; 10.0.20.22: ICMP echo request, id 26157, seq 1, length 64
+12:37:36.860411 86:22:19:fb:e1:84 &gt; a6:69:dc:5e:81:8d, ethertype 802.1Q (0x8100), length 102: vlan 20, p 0, ethertype IPv4 (0x0800), 10.0.20.22 &gt; 10.0.10.11: ICMP echo reply, id 26157, seq 1, length 64
+12:37:36.860412 a6:69:dc:5e:81:8d &gt; 46:ed:ce:44:ab:c4, ethertype 802.1Q (0x8100), length 102: vlan 10, p 0, ethertype IPv4 (0x0800), 10.0.20.22 &gt; 10.0.10.11: ICMP echo reply, id 26157, seq 1, length 64</pre></div>
+      <span class="muted" style="font-size:13.5px">(Trimmed: first 4 of 8 lines; seq 2 looks the same.)</span> TTL 63 = one router hop. Each packet crosses r1's single cable <b>twice</b>, tagged 10 in, tagged 20 out (priority 5 thanks to
+      <code>egress-qos-map</code>). These are the two frames in the hex view of §4 (frames 19 and 22 of <code>a9-r1.pcap</code>). The
+      switch's own management IP works the same way, with the bridge as the "router" port (a separate run):
+      <pre class="cmd">bridge -n sw1 vlan add dev br0 vid 10 self
+ip -n sw1 link add link br0 name br0.10 type vlan id 10
+ip -n sw1 addr add 10.0.0.1/24 dev br0.10
+ip -n sw1 link set br0.10 up
+ip netns exec sw1 ping -n -c 2 10.0.0.11</pre><pre class="out">PING 10.0.0.11 (10.0.0.11) 56(84) bytes of data.
+64 bytes from 10.0.0.11: icmp_seq=1 ttl=64 time=0.128 ms
+64 bytes from 10.0.0.11: icmp_seq=2 ttl=64 time=0.108 ms
+
+--- 10.0.0.11 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1021ms</pre>
+      <code>self</code> means "this VLAN on the bridge device itself", not on a port: that's Linux's SVI.</span></li>
+
+    <li><span><b>Private-VLAN-style isolation.</b> Add a second VLAN 10 host <code>h10c</code> (10.0.0.13) on sw1 port <code>acc10c</code>
+      (same commands as step 1, with <code>pvid untagged</code> VLAN 10). Then mark both VLAN 10 access ports on sw1 as isolated:
+      <div class="term"><pre class="out">before: h10a-&gt;h10c ok   h10a-&gt;h10b ok </pre>
+      <pre class="cmd">bridge -n sw1 link set dev acc10 isolated on
+bridge -n sw1 link set dev acc10c isolated on
+bridge -n sw1 -d link show dev acc10 | grep -o "isolated [a-z]*"</pre><pre class="out">isolated on</pre>
+      <pre class="out">after:  h10a-&gt;h10c <mark class="leak">--</mark>   h10a-&gt;h10b <mark>ok</mark>   h10c-&gt;h10b ok </pre></div>
+      Two isolated ports can't talk to each other, but both still reach the non-isolated trunk (towards h10b and the router). That's
+      the "isolated + promiscuous" half of RFC 5517 private VLANs; community ports would need separate bridges or VLANs.</span></li>
+
+    <li><span><b>Port security: lock a port to one MAC.</b>
+      <div class="term"><pre class="out">h20a MAC = f6:73:ec:1c:b7:3e</pre>
+      <pre class="cmd">bridge -n sw1 fdb del f6:73:ec:1c:b7:3e dev acc20 vlan 20 master
+bridge -n sw1 link set dev acc20 locked on learning off</pre><pre class="out">locked, no entry:   h20a-&gt;h20b <mark class="leak">--</mark> </pre>
+      <pre class="cmd">bridge -n sw1 fdb add f6:73:ec:1c:b7:3e dev acc20 vlan 20 master static</pre><pre class="out">locked, static MAC: h20a-&gt;h20b <mark>ok</mark> </pre>
+      <pre class="cmd">ip -n h20a link set eth0 address 02:00:00:00:66:66</pre><pre class="out">locked, MAC changed: h20a-&gt;h20b <mark class="leak">--</mark> </pre>
+      <pre class="cmd">bridge -n sw1 fdb show dev acc20 | grep -v permanent</pre><pre class="out">f6:73:ec:1c:b7:3e vlan 20 master br0 static
+f6:73:ec:1c:b7:3e master br0 </pre></div>
+      <code>locked on</code>: drop frames whose source MAC has no FDB entry pointing at this port. <code>learning off</code>: don't add
+      entries automatically. The static entry is the "allowed MAC" (Cisco's sticky MAC). A different MAC is silently dropped; the
+      port's own RX counters don't show these drops (we checked: <code>dropped 0</code>), so watch the hosts, not the counters.</span></li>
+
+    <li><span><b>Voice VLAN port.</b> On sw2, a desk port <code>desk1</code> with data VLAN 20 untagged and voice VLAN 30 tagged:
+      <div class="term"><pre class="cmd">bridge -n sw2 vlan add dev desk1 vid 20 pvid untagged
+bridge -n sw2 vlan add dev desk1 vid 30
+bridge -n sw2 vlan del dev desk1 vid 1
+bridge -n sw2 vlan show dev desk1</pre><pre class="out">port              vlan-id
+desk1             20 PVID Egress Untagged
+                  30</pre></div>
+      A PC behind the phone sends untagged (VLAN 20); the phone sends tagged 30. Linux has no LLDP-MED here, so the phone part is
+      configuration only.</span></li>
+
+    <li><span><b>Bond the trunk and cut a cable.</b> A fresh bench (separate run): sw1 and sw2 joined by two veths <code>m1</code>,
+      <code>m2</code>, bonded on both sides (Tool tour 4), the bond being the trunk port (<code>bridge vlan add dev bond0 vid 10</code>),
+      and h10a/h10b on VLAN 10 access ports. Ping every 0.1 s, find which cable the flow uses, cut that one:
+      <div class="term"><pre class="cmd">ip netns exec h10a ping -n -i 0.1 -c 50 -W 1 10.0.0.12 &gt; b2-ping.txt &amp;</pre>
+      <pre class="out">packets sent in 2 s: <mark>m1 +23</mark>  m2 +3
+the ping flow uses m1: cut it</pre>
+      <pre class="cmd">ip -n sw1 link set m1 down</pre><pre class="out">packets sent after the cut: m1 +0  <mark>m2 +34</mark></pre>
+      <pre class="cmd">tail -n 4 b2-ping.txt</pre><pre class="out">
+--- 10.0.0.12 ping statistics ---
+50 packets transmitted, 50 received, <mark>0% packet loss</mark>, time 5098ms
+rtt min/avg/max/mdev = 0.035/0.079/0.218/0.033 ms</pre>
+      <pre class="cmd">ip -n sw1 -br link show master bond0</pre><pre class="out">m1@if4           <mark class="leak">DOWN</mark>           06:8f:b0:88:b9:b6 &lt;BROADCAST,MULTICAST,SLAVE&gt;
+m2@if5           UP             06:8f:b0:88:b9:b6 &lt;BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP&gt; </pre></div>
+      <span class="muted" style="font-size:13.5px">(The packet counts come from <code>ip -s -j link show</code> on m1/m2 before and after; the 3 packets on m2 before the
+      cut are LACPDUs.)</span> Same test with <code>mode active-backup</code>:
+      <div class="term"><pre class="out">packets sent in 2 s: m1 +23  m2 +0
+the ping flow uses m1: cut it</pre>
+      <pre class="cmd">ip -n sw1 link set m1 down</pre><pre class="out">packets sent after the cut: m1 +0  m2 +32</pre>
+      <pre class="cmd">tail -n 4 b2-ping.txt</pre><pre class="out">
+--- 10.0.0.12 ping statistics ---
+50 packets transmitted, 49 received, <mark>2% packet loss</mark>, time 5093ms
+rtt min/avg/max/mdev = 0.034/0.053/0.127/0.016 ms</pre>
+      <pre class="cmd">ip netns exec sw1 cat /proc/net/bonding/bond0 | sed -n '1,20p'</pre><pre class="out">Ethernet Channel Bonding Driver: v7.3.3-100.fc43.x86_64
+
+Bonding Mode: fault-tolerance (active-backup)
+Primary Slave: None
+<mark>Currently Active Slave: m2</mark>
+MII Status: up</pre></div>
+      <span class="muted" style="font-size:13.5px">(Trimmed to the first 6 lines.)</span>
+      In active-backup, m2 sent nothing (+0) until the cut, then took over; one ping (100 ms) was lost while the bond noticed
+      (<code>miimon 100</code>). Before the cut the same line said <code>m1</code>. And the LACP frames themselves:
+      <div class="term"><pre class="cmd">tshark -r b-m2.pcap -Y lacp -c 1 -O lacp | sed -n '/Link Aggregation/,$p' | head -n 40</pre><pre class="out">Link Aggregation Control Protocol
+    LACP Version: 0x01
+    TLV Type: Actor Information (0x01)
+    TLV Length: 0x14
+    Actor System Priority: 65535
+    Actor System ID: ee:e8:45:06:03:87 (ee:e8:45:06:03:87)
+    Actor Key: 15
+    Actor Port Priority: 255
+    Actor Port: 2
+    Actor State: 0x3f, LACP Activity, LACP Timeout, Aggregation, Synchronization, Collecting, Distributing
+        .... ...1 = LACP Activity: Active
+        .... ..1. = LACP Timeout: Short Timeout
+        .... .1.. = Aggregation: Aggregatable
+        .... 1... = Synchronization: In Sync
+        ...1 .... = Collecting: Enabled
+        ..1. .... = Distributing: Enabled
+        .0.. .... = Defaulted: No
+        0... .... = Expired: No</pre></div>
+      <span class="muted" style="font-size:13.5px">(One LACPDU; trimmed here to its first 18 lines, the Actor part. The Partner part repeats it for the other side. On the wire:
+      <code>01:80:c2:00:00:02</code>, EtherType <code>0x8809</code> "Slow Protocols", 124 bytes.)</span> "In Sync, Collecting,
+      Distributing" = this cable is in the bundle and carrying traffic.</span></li>
+
+    <li><span><b>Clean up:</b> <code>exit</code> the private shell. The kernel frees every namespace, bridge, bond and cable.</span></li>
+  </ol>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Flat bridge: 12/12 pings ok. <code>vlan_filtering 1</code> + access/trunk VLANs: only same-VLAN pings ok (4/12), same subnet</span></label></li>
+    <li><label><input type="checkbox"> <span>Trunk capture: <code>ethertype 802.1Q (0x8100) … vlan 10, p 0</code>, length 102; access port: plain IPv4, length 98</span></label></li>
+    <li><label><input type="checkbox"> <span>h20b capture empty while h10a broadcast ARP; <code>bridge fdb show</code> entries carry <code>vlan 10</code> / <code>vlan 20</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Native mismatch (10 vs 20): untagged ARP on the trunk, h10a ↔ h20b ok, h10a ↔ h10b broken</span></label></li>
+    <li><label><input type="checkbox"> <span>Hardened trunk: only <code>10</code>, <code>20</code> tagged; <code>vlan_default_pvid 0</code>; unused port DOWN</span></label></li>
+    <li><label><input type="checkbox"> <span>Router on a stick: ttl=63; the same echo request seen as <code>vlan 10, p 0</code> then <code>vlan 20, p 5</code>; TCI <code>a0 14</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Isolated ports: h10a ↔ h10c fail, both still reach h10b. Locked port: only the static MAC passes</span></label></li>
+    <li><label><input type="checkbox"> <span>Bond: both members in Aggregator ID 1; cut the busy cable: 0/50 lost (802.3ad), 1/50 lost (active-backup)</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Same-VLAN hosts on two switches can't ping, local ones can</strong>
+      The trunk doesn't allow that VLAN on one end: check <code>bridge vlan show dev trunk</code> on <b>both</b> switches (Cisco:
+      <code>show interfaces trunk</code>, "Vlans allowed and active").</div>
+    <div class="card"><strong>Everything still pings across VLANs after adding VLANs</strong>
+      <code>vlan_filtering</code> is still 0, so the VLAN lists are ignored. <code>ip -d link show br0 | grep vlan_filtering</code>.</div>
+    <div class="card"><strong>Two VLANs suddenly talk to each other, and one VLAN breaks</strong>
+      Native VLAN mismatch (step 5): different PVID/untagged VLAN on the two trunk ends. Compare both ends.</div>
+    <div class="card"><strong><code>tcpdump: Couldn't change to 'tcpdump' uid=72</code></strong>
+      tcpdump drops root to its own user, which doesn't exist inside the user namespace. Add <code>-Z root</code>.</div>
+    <div class="card"><strong>A BPF filter like <code>icmp</code> shows nothing on a trunk</strong>
+      Tagged frames shift every offset by 4 bytes. Use <code>vlan and icmp</code>, or no filter and Wireshark's <code>vlan &amp;&amp; icmp</code>.</div>
+    <div class="card"><strong>No tags in a capture on a real NIC, though the switch port is a trunk</strong>
+      VLAN offload: the card strips the tag in hardware and hands it to the kernel as metadata. libpcap usually re-inserts it; if not,
+      try <code>ethtool -K eth0 rxvlan off</code> (root) or capture on the VLAN device.</div>
+    <div class="card"><strong>Ping over a VLAN works, big transfers hang</strong>
+      An old device or tunnel that counts the 4-byte tag against a 1500-byte limit. Check the MTU on every hop (L06).</div>
+    <div class="card"><strong>Bond members in different aggregator IDs, or "churned"</strong>
+      The other side isn't running LACP or members differ in speed/duplex. Configure both ends the same (Cisco: <code>mode active</code>).</div>
+    <div class="card"><strong>A bond of 2×1 Gb/s, but one download stays at 1 Gb/s</strong>
+      Normal: one flow, one member. Many flows (many clients) use both. <code>xmit_hash_policy layer3+4</code> spreads per port too.</div>
+    <div class="card"><strong>PoE device boots then reboots in a loop</strong>
+      Not enough power: wrong class (af port, at device) or the switch's total budget is used up.</div>
+  </div>
+
+  <!-- ═════════════ 🔷 CISCO VIEW ═════════════ -->
+  <h3 id="cisco">🔷 Cisco view (optional) · the same bench in Packet Tracer</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer is Cisco's free simulator.
+      It needs a <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is <b>unconfirmed</b>
+      (Cisco lists Iran as an embargoed destination), so it may not work for you and that's fine: nothing in this course depends on it.
+      On Fedora it runs via Distrobox (the official script is tested only up to Fedora 37); see
+      <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. The outputs below are <b>typical output in the format
+      of Cisco's documentation</b>, not captured on this machine.</p>
+    <p><b>Topology:</b> two 2960 switches (SW1, SW2), PCs on Fa0/1 (VLAN 10) and Fa0/2 (VLAN 20) on each, SW1 Gi0/1–Gi0/2 cabled to
+      SW2 Gi0/1–Gi0/2 (the bond), a 2911 router R1 on SW2 Fa0/24 (router on a stick).</p>
+  </div>
+  <div class="term">
+    <pre class="out">SW1&gt; enable
+SW1# configure terminal
+SW1(config)# vlan 10
+SW1(config-vlan)# name STAFF
+SW1(config-vlan)# vlan 20
+SW1(config-vlan)# name GUEST
+SW1(config-vlan)# vlan 30
+SW1(config-vlan)# name VOICE
+SW1(config-vlan)# vlan 99
+SW1(config-vlan)# name MGMT
+SW1(config-vlan)# vlan 999
+SW1(config-vlan)# name NATIVE-UNUSED
+SW1(config-vlan)# exit
+SW1(config)# interface fa0/1
+SW1(config-if)# switchport mode access
+SW1(config-if)# switchport access vlan 10
+SW1(config-if)# switchport port-security
+SW1(config-if)# switchport port-security maximum 1
+SW1(config-if)# switchport port-security mac-address sticky
+SW1(config-if)# switchport port-security violation restrict
+SW1(config-if)# interface fa0/2
+SW1(config-if)# switchport mode access
+SW1(config-if)# switchport access vlan 20
+SW1(config-if)# switchport voice vlan 30
+SW1(config-if)# interface range gi0/1 - 2
+SW1(config-if-range)# channel-group 1 mode active
+SW1(config-if-range)# interface port-channel 1
+SW1(config-if)# switchport mode trunk
+SW1(config-if)# switchport trunk native vlan 999
+SW1(config-if)# switchport trunk allowed vlan 10,20,30,99
+SW1(config-if)# switchport nonegotiate
+SW1(config-if)# interface range fa0/3 - 24
+SW1(config-if-range)# switchport access vlan 999
+SW1(config-if-range)# shutdown
+SW1(config-if-range)# interface vlan 99
+SW1(config-if)# ip address 10.0.99.2 255.255.255.0
+SW1(config-if)# end</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>vlan 10</code> / <code>name STAFF</code></td><td>create VLAN 10 in the switch's VLAN database and name it</td></tr>
+    <tr><td><code>switchport mode access</code></td><td>hard-set an access port (no DTP trunk negotiation)</td></tr>
+    <tr><td><code>switchport access vlan 10</code></td><td>the port's one VLAN (= Linux <code>vid 10 pvid untagged</code>)</td></tr>
+    <tr><td><code>switchport port-security …</code></td><td>allow 1 MAC, learn it as "sticky", drop + log others (<code>restrict</code>; <code>shutdown</code> is the default action)</td></tr>
+    <tr><td><code>switchport voice vlan 30</code></td><td>voice VLAN advertised to the phone by CDP/LLDP; the phone tags 30</td></tr>
+    <tr><td><code>channel-group 1 mode active</code></td><td>put the cables in port-channel 1 using LACP, actively sending LACPDUs (<code>passive</code> only answers; <code>on</code> = no LACP)</td></tr>
+    <tr><td><code>switchport mode trunk</code></td><td>hard-set a trunk (802.1Q). A 3560/3650 first needs <code>switchport trunk encapsulation dot1q</code></td></tr>
+    <tr><td><code>switchport trunk native vlan 999</code></td><td>untagged VLAN on this trunk = an unused one; must match SW2</td></tr>
+    <tr><td><code>switchport trunk allowed vlan 10,20,30</code></td><td>prune: only these VLANs cross (VLAN 1 not carried; 99 is for management)</td></tr>
+    <tr><td><code>switchport nonegotiate</code></td><td>stop sending DTP frames</td></tr>
+    <tr><td><code>shutdown</code> on unused ports</td><td>disable unused ports, parked in VLAN 999</td></tr>
+    <tr><td><code>interface vlan 99</code> + <code>ip address</code></td><td>the SVI: the switch's management IP in VLAN 99</td></tr>
+  </table>
+  <p>The router on a stick (R1) is the same idea as <code>eth0.10</code> / <code>eth0.20</code>:</p>
+  <div class="term">
+    <pre class="out">R1(config)# interface g0/0
+R1(config-if)# no shutdown
+R1(config-if)# interface g0/0.10
+R1(config-subif)# encapsulation dot1Q 10
+R1(config-subif)# ip address 10.0.10.254 255.255.255.0
+R1(config-subif)# interface g0/0.20
+R1(config-subif)# encapsulation dot1Q 20
+R1(config-subif)# ip address 10.0.20.254 255.255.255.0</pre>
+  </div>
+  <p>Checking it (typical output, not captured here):</p>
+  <div class="side">
+    <div class="term">
+      <pre class="out">SW1# show vlan brief
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active
+10   STAFF                            active    Fa0/1
+20   GUEST                            active    Fa0/2
+30   VOICE                            active    Fa0/2
+99   MGMT                             active
+999  NATIVE-UNUSED                    active    Fa0/3, Fa0/4, Fa0/5, …
+1002 fddi-default                     act/unsup
+1003 token-ring-default               act/unsup
+1004 fddinet-default                  act/unsup
+1005 trnet-default                    act/unsup</pre>
+    </div>
+    <div class="term">
+      <pre class="out">SW1# show interfaces trunk
+
+Port        Mode         Encapsulation  Status        Native vlan
+Po1         on           802.1q         trunking      999
+
+Port        Vlans allowed on trunk
+Po1         10,20,30,99
+
+Port        Vlans allowed and active in management domain
+Po1         10,20,30,99
+
+Port        Vlans in spanning tree forwarding state and not pruned
+Po1         10,20,30,99</pre>
+    </div>
+  </div>
+  <p>Trunk ports don't appear in <code>show vlan brief</code> (only access ports do). VLANs 1002–1005 are legacy FDDI/Token Ring
+    defaults that can't be deleted, like VLAN 1. <code>show etherchannel summary</code> shows <code>Po1(SU)</code> with members
+    <code>Gi0/1(P) Gi0/2(P)</code> (S = layer 2, U = in use, P = bundled); <code>show port-security interface fa0/1</code> shows the
+    violation counter. In <b>Simulation Mode</b>, filter the event list to ICMP and click a PDU on the trunk: its PDU details show
+    the 802.1Q header with the VLAN ID, and the same PDU on an access port has none. Also filter on LACP to watch the LACPDUs.</p>
+  <table class="tbl">
+    <thead><tr><th>Job</th><th>Linux (run in ④)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td>Make the switch VLAN-aware</td><td data-h="Linux"><code>ip link set br0 type bridge vlan_filtering 1</code></td><td data-h="IOS">always on; <code>vlan 10</code></td></tr>
+      <tr><td>Access port</td><td data-h="Linux"><code>bridge vlan add dev P vid 10 pvid untagged</code></td><td data-h="IOS"><code>switchport mode access</code> + <code>switchport access vlan 10</code></td></tr>
+      <tr><td>Trunk port</td><td data-h="Linux"><code>bridge vlan add dev P vid 10</code> (per VLAN)</td><td data-h="IOS"><code>switchport mode trunk</code> + <code>switchport trunk allowed vlan 10,20</code></td></tr>
+      <tr><td>Native VLAN</td><td data-h="Linux"><code>… dev trunk vid 999 pvid untagged</code></td><td data-h="IOS"><code>switchport trunk native vlan 999</code></td></tr>
+      <tr><td>No VLAN 1 by default</td><td data-h="Linux"><code>vlan_default_pvid 0</code>, <code>vlan del … vid 1</code></td><td data-h="IOS">move ports out of VLAN 1; prune it from trunks</td></tr>
+      <tr><td>Show VLANs</td><td data-h="Linux"><code>bridge vlan show</code></td><td data-h="IOS"><code>show vlan brief</code>, <code>show interfaces trunk</code></td></tr>
+      <tr><td>MAC table</td><td data-h="Linux"><code>bridge fdb show</code></td><td data-h="IOS"><code>show mac address-table</code></td></tr>
+      <tr><td>Sub-interface</td><td data-h="Linux"><code>ip link add link eth0 name eth0.10 type vlan id 10</code></td><td data-h="IOS"><code>interface g0/0.10</code> + <code>encapsulation dot1Q 10</code></td></tr>
+      <tr><td>Switch management IP (SVI)</td><td data-h="Linux"><code>bridge vlan add dev br0 vid 10 self</code> + <code>br0.10</code></td><td data-h="IOS"><code>interface vlan 10</code> + <code>ip address</code></td></tr>
+      <tr><td>Bond / LACP</td><td data-h="Linux"><code>ip link add bond0 type bond mode 802.3ad</code>; <code>set m1 master bond0</code></td><td data-h="IOS"><code>channel-group 1 mode active</code></td></tr>
+      <tr><td>Bond status</td><td data-h="Linux"><code>cat /proc/net/bonding/bond0</code></td><td data-h="IOS"><code>show etherchannel summary</code></td></tr>
+      <tr><td>Port security</td><td data-h="Linux"><code>bridge link set dev P locked on learning off</code> + static fdb</td><td data-h="IOS"><code>switchport port-security</code> …</td></tr>
+      <tr><td>Isolated ports</td><td data-h="Linux"><code>bridge link set dev P isolated on</code></td><td data-h="IOS"><code>switchport protected</code>, or private VLANs (<code>private-vlan isolated</code>, on 3560 and up)</td></tr>
+      <tr><td>Disable unused port</td><td data-h="Linux"><code>ip link set P down</code></td><td data-h="IOS"><code>shutdown</code></td></tr>
+    </tbody>
+  </table>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: VLANs, trunks &amp; bonding</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The idea</h3>
+        <ul>
+          <li>VLAN = a broadcast domain set in software; VLANs talk only through a router</li>
+          <li>Access port: 1 VLAN, untagged · Trunk: many VLANs, tagged · Native: the untagged one on a trunk</li>
+          <li>Voice VLAN: PC untagged + phone tagged on one port (LLDP-MED / CDP)</li>
+          <li>Static = per port · Dynamic = 802.1X + RADIUS (RFC 3580) · VTP = Cisco VLAN-list sync (history, risky)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The 802.1Q tag (4 bytes, after src MAC)</h3>
+        <ul>
+          <li>TPID <code>81 00</code> · TCI = PCP 3 bits | DEI 1 bit | VID 12 bits</li>
+          <li>VID 0 = priority only, 4095 reserved → 1–4094 · max frame 1522</li>
+          <li>Example <code>a0 14</code> = PCP 5, DEI 0, VID 20 · Q-in-Q outer TPID <code>88 a8</code></li>
+          <li>Wireshark: <code>vlan</code>, <code>vlan.id==10</code>, <code>vlan.priority==5</code> · BPF: <code>vlan 10</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Linux commands</h3>
+        <ul>
+          <li><code>ip link set br0 type bridge vlan_filtering 1 vlan_default_pvid 0</code></li>
+          <li><code>bridge vlan add dev P vid 10 pvid untagged</code> (access) · <code>vid 10</code> (trunk) · <code>bridge vlan show</code></li>
+          <li><code>ip link add link eth0 name eth0.10 type vlan id 10</code></li>
+          <li><code>ip link add bond0 type bond mode 802.3ad lacp_rate fast miimon 100</code> · <code>cat /proc/net/bonding/bond0</code></li>
+          <li><code>bridge link set dev P isolated on</code> · <code>locked on learning off</code> · <code>tcpdump -e</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Harden &amp; bond facts</h3>
+        <ul>
+          <li>Native VLAN = unused ID, same both ends (or tag it); no users in VLAN 1; prune trunks</li>
+          <li>Access ports hard-set (no DTP); shut unused ports; port security / 802.1X; private VLANs; ACLs between VLANs</li>
+          <li>LACP: 802.3ad-2000 → 802.1AX; LACPDU to <code>01:80:c2:00:00:02</code>, type <code>0x8809</code>, 1 s / 30 s; per-flow hashing</li>
+          <li>PoE af 15.4/12.95 W · at 30/25.5 W · bt 60/51 and 90/71.3 W (switch/device)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://standards.ieee.org/ieee/802.1Q/10323/">IEEE 802.1Q-2022</a> ·
+    <a href="https://docs.kernel.org/networking/bonding.html">Linux bonding driver</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5517">RFC 5517 (private VLANs)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc3580">RFC 3580 (802.1X VLAN assignment)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc7348">RFC 7348 (VXLAN)</a> ·
+    <a href="https://www.wireshark.org/docs/dfref/v/vlan.html">Wireshark <code>vlan</code> fields</a> ·
+    <code>man bridge</code>, <code>man ip-link</code> (sections <i>VLAN Type Support</i>, <i>BRIDGE Type Support</i>, <i>BOND Type Support</i>)
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L07-arp.html"><small>← previous</small>L07 · ARP: finding your neighbours</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① Scene: tag on, tag off (addresses from the ④ bench) ══════════ */
+(function vlanScene() {
+  const PLAIN10 = [["Eth 46:ed…→22:f6…", "l2"], ["IPv4 .11→.12", "l3"]];
+  const TAG10 = [["Eth", "l2"], ["802.1Q VID 10", "v10"], ["IPv4 .11→.12", "l3"]];
+  const PLAIN20 = [["Eth f6:73…→86:22…", "l2"], ["IPv4 .21→.22", "l3"]];
+  const TAG20 = [["Eth", "l2"], ["802.1Q VID 20", "v20"], ["IPv4 .21→.22", "l3"]];
+  const ARP = [["to ff:ff…ff", "l2"], ["ARP who has .22?", "l3"]];
+  const BC10 = [["to ff:ff…ff", "l2"], ["VID 10", "v10"], ["ARP who has .22?", "l3"]];
+  const ROUTED = (tag, cls) => [["Eth", "l2"], [tag, cls], ["IPv4 10.0.10.11→10.0.20.22", "l3"]];
+  /* Labels persist between steps, so every step sets all of them (moving back along the timeline stays right). */
+  const BASE_LABELS = { h10a: "10.0.0.11 · VLAN 10", h20a: "10.0.0.21 · VLAN 20", h10b: "10.0.0.12 · VLAN 10",
+    h20b: "10.0.0.22 · VLAN 20", sw1: "trunk: 10, 20 tagged", sw2: "trunk: 10, 20 tagged" };
+  const labels = (extra = {}) => ({ ...BASE_LABELS, ...extra });
+  const BENCH = (what) => ({ kind: "measured", text: `${what}, ④ bench, 16 Nov 2026` });
+  const DRAWN = { kind: "illustrative", text: "real addresses from ④, path drawn" };
+  PacketLab.createScene(document.getElementById("vlan-scene"), {
+    title: "Two switches joined by a trunk; each has a VLAN 10 host and a VLAN 20 host on access ports; later a router on a stick joins sw2",
+    nodes: [
+      { id: "h10a", kind: "laptop", tone: "l4", label: "h10a", sub: BASE_LABELS.h10a, x: 60, y: 150, compact: { x: 40, y: 130 } },
+      { id: "h20a", kind: "laptop", tone: "l7", label: "h20a", sub: BASE_LABELS.h20a, x: 60, y: 400, compact: { x: 40, y: 400 } },
+      { id: "sw1", kind: "switch", glyph: "SW", label: "sw1", sub: BASE_LABELS.sw1, x: 250, y: 275, compact: { x: 120, y: 265 } },
+      { id: "sw2", kind: "switch", glyph: "SW", label: "sw2", sub: BASE_LABELS.sw2, x: 470, y: 275, compact: { x: 270, y: 265 } },
+      { id: "h10b", kind: "laptop", tone: "l4", label: "h10b", sub: BASE_LABELS.h10b, x: 660, y: 150, compact: { x: 360, y: 130 } },
+      { id: "h20b", kind: "laptop", tone: "l7", label: "h20b", sub: BASE_LABELS.h20b, x: 660, y: 400, compact: { x: 360, y: 400 } },
+      { id: "r1", kind: "router", label: "r1", sub: "eth0.10 · eth0.20", x: 470, y: 60, compact: { x: 270, y: -10 } },
+    ],
+    links: [["h10a", "sw1"], ["h20a", "sw1"], ["sw1", "sw2"], ["sw2", "h10b"], ["sw2", "h20b"], ["sw2", "r1"]],
+    legend: ["request", "response", "forged"],
+    legendLabels: { forged: "wrong VLAN" },
+    metrics: [
+      { id: "tag", label: "Tag on this cable" },
+      { id: "size", label: "Frame length" },
+      { id: "reach", label: "Delivered to" },
+    ],
+    steps: [
+      { title: "Into an access port: no tag", short: "Access in", highlight: ["h10a", "sw1"], camera: { fit: ["h10a", "h20a", "sw1", "sw2"] },
+        labels: labels(), badge: DRAWN,
+        text: "<p>h10a sends an ordinary Ethernet frame, exactly as in L06: no VLAN anywhere. It doesn't know VLANs exist. The switch knows: port <code>acc10</code> is <b>VLAN 10</b> (its PVID), so the frame is teal from now on, inside sw1.</p>",
+        censor: "on this cable: a normal untagged frame. The VLAN is only a setting inside the switch.",
+        notes: { sw1: "port acc10 = PVID 10" },
+        packets: [{ from: "h10a", to: "sw1", type: "request", label: "h10a → sw1, untagged", layers: PLAIN10 }],
+        metrics: { tag: "none (access)", size: "98 B", reach: "sw1" },
+        keyIdea: "An <b>access port</b> belongs to one VLAN. The host sends plain frames; the switch adds the colour internally.",
+        changed: [["+", "frame enters sw1 on <code>acc10</code>: VLAN 10 from now on"]] },
+      { title: "Onto the trunk: sw1 inserts 4 bytes", short: "Trunk", highlight: ["sw1", "sw2"], badge: BENCH("tcpdump"),
+        labels: labels(),
+        text: "<p>The destination is learnt on the <b>trunk</b> port (in VLAN 10). Many VLANs share that cable, so sw1 writes the colour in: <code>81 00 00 0a</code> after the source MAC, and recomputes the FCS. 98 bytes become 102 in the capture.</p>",
+        censor: "anyone tapping the trunk sees which VLAN each frame belongs to, but the tag is not encryption: the rest is the same plain frame.",
+        packets: [{ from: "sw1", to: "sw2", type: "request", label: "trunk: tag VID 10", layers: TAG10 }],
+        metrics: { tag: { value: "VID 10", note: "81 00 00 0a" }, size: { value: "102 B", note: "+4 bytes" }, reach: "sw2" },
+        keyIdea: "A <b>trunk</b> carries many VLANs on one cable, so every frame on it carries its VLAN number: the 802.1Q tag.",
+        changed: [["+", "802.1Q tag <code>81 00 00 0a</code> (VID 10) after the source MAC"], ["~", "frame: 98 → <b>102 bytes</b>, FCS recomputed"]] },
+      { title: "Off the trunk: sw2 strips the tag", short: "Strip", highlight: ["sw2", "h10b"], camera: { fit: ["sw1", "sw2", "h10b", "h20b"] },
+        labels: labels(), badge: DRAWN,
+        text: "<p>sw2 reads VID 10, looks up the destination MAC <b>in VLAN 10's</b> part of its MAC table, finds port <code>acc10</code>, and since that port is <i>egress untagged</i> it removes the tag. h10b receives a plain frame.</p>",
+        censor: "untagged again. End devices never see tags (unless they ask for a trunk, like a router or a hypervisor).",
+        packets: [{ from: "sw2", to: "h10b", type: "request", label: "sw2 → h10b, tag removed", layers: PLAIN10 }],
+        metrics: { tag: "none (access)", size: "98 B", reach: "h10b" },
+        keyIdea: "Tag on at the first trunk, tag off at the last access port: hosts never see it.",
+        changed: [["-", "802.1Q tag removed (access port, egress untagged)"], ["~", "frame: 102 → 98 bytes"]] },
+      { title: "Same cables, another colour: VLAN 20", short: "VLAN 20", highlight: ["h20a", "h20b"], labels: labels(), badge: DRAWN,
+        text: "<p>h20a → h20b takes the very same trunk, tagged <b>20</b>. Two LANs share one cable and never mix, because every switch looks at the tag before it looks at the MAC.</p>",
+        censor: "on the trunk, VLAN 10 and VLAN 20 frames are interleaved; only 12 bits tell them apart.",
+        packets: [
+          { from: "h20a", to: "sw1", type: "request", label: "h20a → sw1, untagged", layers: PLAIN20 },
+          { from: "sw1", to: "sw2", type: "request", label: "trunk: tag VID 20", layers: TAG20 },
+          { from: "sw2", to: "h20b", type: "request", label: "sw2 → h20b, tag removed", layers: PLAIN20 },
+        ],
+        metrics: { tag: { value: "VID 20", note: "on the trunk only" }, size: "98 → 102 → 98 B", reach: "h20b" },
+        keyIdea: "The VID is 12 bits: up to 4094 usable VLANs can share one trunk.",
+        changed: [["~", "tag on the trunk: VID 10 → <b>VID 20</b> (<code>00 14</code>)"]] },
+      { title: "A broadcast stays in its colour", short: "Broadcast", highlight: ["h20b"], labels: labels(), badge: BENCH("tcpdump + ping"),
+        text: "<p>h10a asks <i>who has 10.0.0.22?</i> (h20b's address, same subnet!). The broadcast is flooded, but only to VLAN 10 ports: across the trunk tagged 10, then to h10b. h20b, on a VLAN 20 port, never gets it. In ④ the capture on h20b stayed <b>empty</b> and the ping failed with 100% loss.</p>",
+        censor: "the broadcast domain is VLAN 10, not the whole switch: VLAN 20 hosts see nothing.",
+        notes: { h20b: "0 frames", h10b: "not me: silent" },
+        packets: [
+          { from: "h10a", to: "sw1", type: "request", label: "h10a broadcasts ARP", layers: ARP },
+          { from: "sw1", to: "sw2", type: "request", label: "flooded on VLAN 10 only", layers: BC10 },
+          { from: "sw2", to: "h10b", type: "request", label: "reaches h10b only", layers: ARP },
+        ],
+        metrics: { tag: "VID 10", size: "broadcast", reach: { value: "h10b only", note: "ping .22: 100% loss" } },
+        keyIdea: "One VLAN = one <b>broadcast domain</b>. Same subnet, wrong VLAN: no ARP answer, no ping.",
+        changed: [["~", "destination: one MAC → <code>ff:ff:ff:ff:ff:ff</code>"], ["-", "h20b (VLAN 20): nothing, capture empty"]] },
+      { kind: "case", title: "Case · misconfiguration: native VLAN mismatch", short: "Case: native", reset: true,
+        highlight: ["sw1", "sw2", "h20b"], badge: BENCH("ping matrix + tcpdump"),
+        labels: labels({ sw1: "trunk native = 10", sw2: "trunk native = 20" }),
+        text: "<p>Now sw1's trunk end has <b>native VLAN 10</b> (VLAN 10 leaves untagged) but sw2's end has <b>native VLAN 20</b> (untagged arrivals join VLAN 20). The teal frame crosses with no tag, and sw2 paints it pink. h10a reaches h20b; h10a can no longer reach h10b. Reproduced in ④ step 5. The fix: the same native VLAN on both ends, an unused one, or none at all.</p><p>Red chips = a frame now in the <b>wrong</b> VLAN.</p>",
+        censor: "a silent leak between VLANs that no host notices. It's a configuration error, and the reason switch vendors warn about mismatches.",
+        notes: { sw1: "VLAN 10 is native: send untagged", sw2: "untagged = my VLAN 20" },
+        packets: [
+          { from: "h10a", to: "sw1", type: "request", label: "h10a → sw1 (VLAN 10)", layers: PLAIN10 },
+          { from: "sw1", to: "sw2", fate: "forged", label: "no tag on the trunk", layers: [["Eth", "l2"], ["no tag (native 10)", "vnone"], ["IPv4 .11→.22", "l3"]] },
+          { from: "sw2", to: "h20b", fate: "forged", label: "delivered into VLAN 20", layers: [["Eth", "l2"], ["now VLAN 20!", "v20"], ["IPv4 .11→.22", "l3"]] },
+        ],
+        metrics: { tag: { value: "none", tone: "censor", note: "native on both ends, but different" }, size: "98 B",
+                   reach: { value: "h20b ✗", tone: "censor", note: "h10a↔h20b ok, h10a↔h10b --" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "Hosts in <b>different</b> VLANs suddenly ping each other, and same-VLAN hosts can't. No error on any host; a Cisco switch logs “native VLAN mismatch” (CDP).",
+        changed: [["~", "sw1 trunk native VLAN: 1 → <b>10</b>; sw2: 1 → <b>20</b>"], ["-", "802.1Q tag on the trunk: VID 10 → <b>none</b>"],
+                  ["~", "delivered to: h10b → <b>h20b</b> (wrong VLAN)"]] },
+      { kind: "case", title: "Case · router on a stick: VLAN 10 → VLAN 20 through r1", short: "Case: r1", reset: true, show: ["r1"],
+        highlight: ["r1"], badge: BENCH("ping + tcpdump on r1"),
+        labels: labels({ h10a: "10.0.10.11/24 · gw .254", h20b: "10.0.20.22/24 · gw .254", sw2: "uplink: trunk to r1" }),
+        text: "<p>Trunk fixed (no native VLAN). Add <b>r1</b> on a trunk port of sw2 with one sub-interface per VLAN: <code>eth0.10</code> = 10.0.10.254, <code>eth0.20</code> = 10.0.20.254. h10a and h20b move into their own subnets.</p><p>The ping goes up the uplink tagged <b>10</b>, r1 routes it (TTL 64 → 63) and sends it back down the <b>same cable</b> tagged <b>20</b>, with PCP 5 from <code>egress-qos-map 0:5</code>. sw2 strips the tag for h20b.</p>",
+        censor: "on the r1 uplink the same echo request appears twice: <code>vlan 10, p 0</code> then <code>vlan 20, p 5</code>.",
+        packets: [
+          { from: "h10a", to: "sw1", type: "request", label: "untagged, to gw MAC", layers: [["Eth → r1", "l2"], ["IPv4 →10.0.20.22", "l3"]] },
+          { from: "sw1", to: "sw2", type: "request", label: "trunk: VID 10", layers: ROUTED("VID 10", "v10") },
+          { from: "sw2", to: "r1", type: "request", label: "uplink: vlan 10, p 0", layers: ROUTED("VID 10 p 0", "v10") },
+          { from: "r1", to: "sw2", type: "request", label: "uplink: vlan 20, p 5", layers: ROUTED("VID 20 p 5", "v20") },
+          { from: "sw2", to: "h20b", type: "request", label: "untagged to h20b", layers: [["Eth", "l2"], ["IPv4 TTL 63", "l3"]] },
+          { from: "h20b", to: "h10a", via: ["sw2", "r1", "sw2", "sw1"], type: "response", label: "echo reply, ttl=63" },
+        ],
+        metrics: { tag: { value: "VID 10 then 20", note: "TCI a0 14 on the way back down" }, size: "102 B on the uplink",
+                   reach: { value: "h20b", note: "ping ok, ttl=63" } },
+        keyIdea: "VLANs only talk through a <b>router</b>. Router on a stick is cheap (one cable) but every inter-VLAN packet crosses that cable <b>twice</b>.",
+        changed: [["+", "r1 with <code>eth0.10</code> and <code>eth0.20</code> on a trunk to sw2"], ["~", "tag: VID 10 in → <b>VID 20</b> out, PCP 0 → 5"], ["~", "TTL 64 → <b>63</b>: one router hop"]] },
+    ],
+  });
+})();
+
+/* ══════════ ① Tag builder ══════════ */
+(function tagBuilder() {
+  const pcp = document.getElementById("tb-pcp");
+  const dei = document.getElementById("tb-dei");
+  const vid = document.getElementById("tb-vid");
+  const PCP_NAMES = ["0 best effort (default)", "1 background", "2 excellent effort", "3 critical apps",
+    "4 video", "5 voice", "6 internetwork control", "7 network control"];
+  PCP_NAMES.forEach((name, value) => {
+    const option = document.createElement("option");
+    option.value = String(value);
+    option.textContent = name;
+    pcp.append(option);
+  });
+  pcp.value = "5";
+  const hex2 = (n) => n.toString(16).padStart(2, "0");
+  function render() {
+    const vidValue = Math.max(0, Math.min(4095, Math.floor(Number(vid.value) || 0)));
+    const tci = (Number(pcp.value) << 13) | ((dei.checked ? 1 : 0) << 12) | vidValue;
+    const bits = tci.toString(2).padStart(16, "0");
+    document.getElementById("tb-bits").innerHTML =
+      `<span style="--c:#d29922">${bits.slice(0, 3)}</span> <span style="--c:#8b949e">${bits.slice(3, 4)}</span> ` +
+      `<span style="--c:#f778ba">${bits.slice(4, 8)} ${bits.slice(8, 12)} ${bits.slice(12)}</span>`;
+    document.getElementById("tb-hex").textContent = `81 00 ${hex2(tci >> 8)} ${hex2(tci & 0xff)}`;
+    let note = `PCP ${pcp.value}, DEI ${dei.checked ? 1 : 0}, VID ${vidValue}. `;
+    if (vidValue === 0) note += "VID 0 = a priority tag: no VLAN, only the PCP is meant (the port's PVID decides the VLAN).";
+    else if (vidValue === 4095) note += "VID 4095 (0xFFF) is reserved: not allowed on the wire.";
+    else if (vidValue === 1) note += "VLAN 1: the default VLAN on almost every switch. Keep users out of it.";
+    else note += `Usable VLAN. In tcpdump: "vlan ${vidValue}, p ${pcp.value}".`;
+    if (Number(vid.value) !== vidValue) note += " (clamped to 0–4095: 12 bits)";
+    document.getElementById("tb-note").textContent = note;
+  }
+  [pcp, dei, vid].forEach((input) => input.addEventListener("input", render));
+  render();
+})();
+
+/* ══════════ ① Hex view: two real frames from a9-r1.pcap (captured 2026-11-16 on the bench in ④) ══════════ */
+function frameFields(p) {
+  return [
+    { name: "Destination MAC", start: 0, end: 6, cls: "t-dst", meaning: p.dst },
+    { name: "Source MAC", start: 6, end: 12, cls: "t-src", meaning: p.src },
+    { name: "TPID (Tag Protocol ID)", start: 12, end: 14, cls: "t-tpid", big: true,
+      meaning: "<code>81 00</code>: \"an 802.1Q tag follows\". It sits where the EtherType normally is, so VLAN-unaware cards just see an unknown type." },
+    { name: "TCI (PCP | DEI | VID)", start: 14, end: 16, cls: "t-tci", big: true, meaning: p.tci },
+    { name: "EtherType (inner)", start: 16, end: 18, cls: "t-type", meaning: "<code>08 00</code> = IPv4: the original EtherType, pushed 4 bytes to the right." },
+    { name: "IPv4 header", start: 18, end: 38, cls: "t-ip", meaning: p.ip },
+    { name: "ICMP header", start: 38, end: 46, cls: "t-icmp", meaning: "Type 8 (echo request), code 0, checksum, id <code>66 2d</code>, sequence 1. Identical in both frames." },
+    { name: "ICMP data", start: 46, end: 102, cls: "t-data", meaning: "56 bytes: ping's timestamp then the counting pattern 10 11 12 … 37. No FCS: the capture is taken before the (virtual) card would add it." },
+  ];
+}
+const FRAMES = [
+  { label: "Frame 22 · VLAN 20, PCP 5 (r1 → h20b)",
+    hex: "862219fbe184a669dc5e818d8100a0140800450000547fb040003f0189d80a000a0b0a0014160800ac33662d0001603ffb6a00000000be200d0000000000101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637",
+    say: "Leaving r1 on its VLAN 20 sub-interface <code>eth0.20</code>, towards h20b. 102 bytes = 98 + the 4-byte tag.",
+    dst: "<code>86:22:19:fb:e1:84</code> = h20b (r1 found it by ARP on VLAN 20).",
+    src: "<code>a6:69:dc:5e:81:8d</code> = r1's <code>eth0</code> (its VLAN devices share this MAC).",
+    tci: "<code>a0 14</code> = <code>101 0 0000 0001 0100</code>: <b>PCP 5</b> (voice, set by <code>egress-qos-map 0:5</code>), DEI 0, <b>VID 20</b>.",
+    ip: "10.0.10.11 → 10.0.20.22, TTL <code>3f</code> = 63: r1 decremented it while routing. The IP addresses are unchanged." },
+  { label: "Frame 19 · VLAN 10 (h10a → r1)",
+    hex: "a669dc5e818d46edce44abc48100000a0800450000547fb04000400188d80a000a0b0a0014160800ac33662d0001603ffb6a00000000be200d0000000000101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637",
+    say: "The same echo request 15 µs earlier, arriving at r1 from VLAN 10 (sw2 added this tag at its trunk port).",
+    dst: "<code>a6:69:dc:5e:81:8d</code> = r1: h10a sends to its default gateway's MAC.",
+    src: "<code>46:ed:ce:44:ab:c4</code> = h10a.",
+    tci: "<code>00 0a</code> = <code>000 0 0000 0000 1010</code>: PCP 0 (best effort), DEI 0, <b>VID 10</b>.",
+    ip: "10.0.10.11 → 10.0.20.22, TTL <code>40</code> = 64: not routed yet. Checksum <code>88 d8</code> (after the hop it's <code>89 d8</code>: TTL changed)." },
+];
+const pick = document.getElementById("pkt-pick");
+function showFrame(index) {
+  const frame = FRAMES[index];
+  PacketLab.createHexView(document.getElementById("vlan-hex"), document.getElementById("vlan-info"), frameFields(frame), frame.hex, 16);
+  const info = document.getElementById("vlan-info");
+  info.innerHTML = '<span class="muted">← hover or tap a byte</span>';
+  info.className = "hex-info";
+  document.getElementById("pkt-say").innerHTML = frame.say;
+  pick.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+}
+FRAMES.forEach((frame, index) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = frame.label;
+  button.addEventListener("click", () => showFrame(index));
+  pick.append(button);
+});
+showFrame(0);
+
+/* ══════════ ① Bond widget: three flows hashed onto two members ══════════ */
+(function bondWidget() {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const dotsGroup = document.getElementById("bw-dots");
+  const status = document.getElementById("bw-status");
+  const lineM1 = document.getElementById("bw-m1");
+  const lineM2 = document.getElementById("bw-m2");
+  const MEMBER_Y = { m1: 80, m2: 130 };
+  const X_START = 104, X_END = 316;
+  const FLOWS = [
+    { name: "flow A", color: "#39c5cf", lacp: "m1", phase: 0 },
+    { name: "flow B", color: "#f778ba", lacp: "m2", phase: 0.33 },
+    { name: "flow C", color: "#e3b341", lacp: "m1", phase: 0.66 },
+  ];
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let mode = "lacp";
+  let m1Cut = false;
+  FLOWS.forEach((flow) => {
+    const dot = document.createElementNS(SVG_NS, "circle");
+    dot.setAttribute("r", "9");
+    dot.setAttribute("fill", flow.color);
+    flow.dot = dot;
+    dotsGroup.append(dot);
+  });
+
+  function memberFor(flow) {
+    if (m1Cut) return "m2";
+    return mode === "lacp" ? flow.lacp : "m1";
+  }
+
+  function describe() {
+    const lines = FLOWS.map((flow) => `${flow.name}→${memberFor(flow)}`).join("  ");
+    let text;
+    if (mode === "lacp") {
+      text = m1Cut ? `m1 cut: LACP moved every flow to m2 (in ④: 0 of 50 pings lost). ${lines}`
+                   : `both members carry flows, picked by a hash of the addresses. ${lines}`;
+    } else {
+      text = m1Cut ? `m1 cut: m2 became the active member (in ④: 1 of 50 pings lost). ${lines}`
+                   : `m1 active, m2 idle (backup). ${lines}`;
+    }
+    status.textContent = text;
+    lineM1.setAttribute("stroke", m1Cut ? "#f85149" : "#b083f0");
+    lineM1.setAttribute("stroke-dasharray", m1Cut ? "8 8" : "none");
+    lineM2.setAttribute("stroke-opacity", (mode === "ab" && !m1Cut) ? "0.35" : "1");
+  }
+
+  function place(time) {
+    FLOWS.forEach((flow) => {
+      const progress = reduceMotion ? 0.5 : ((time / 2600) + flow.phase) % 1;
+      flow.dot.setAttribute("cx", String(X_START + (X_END - X_START) * progress));
+      flow.dot.setAttribute("cy", String(MEMBER_Y[memberFor(flow)]));
+    });
+  }
+
+  function frame(time) {
+    place(time);
+    requestAnimationFrame(frame);
+  }
+
+  document.querySelectorAll("#bond-widget [data-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      mode = button.dataset.mode;
+      document.querySelectorAll("#bond-widget [data-mode]").forEach((other) =>
+        other.setAttribute("aria-pressed", String(other === button)));
+      describe();
+      place(performance.now());
+    });
+  });
+  document.getElementById("bw-cut").addEventListener("click", () => { m1Cut = true; describe(); place(performance.now()); });
+  document.getElementById("bw-fix").addEventListener("click", () => { m1Cut = false; describe(); place(performance.now()); });
+  describe();
+  place(0);
+  if (!reduceMotion) requestAnimationFrame(frame);
+})();
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("vlan-quiz"), [
+  { tag: "what",
+    prompt: "What does putting two groups of ports in different VLANs on one switch actually create?",
+    options: [
+      { text: "Two separate broadcast domains: a broadcast (or unknown frame) from one VLAN is never delivered to the other", correct: true,
+        explain: "Right. Same box, two logical switches. In ④, h20b's capture stayed empty while h10a broadcast ARP." },
+      { text: "Two IP subnets, automatically",
+        explain: "VLANs are layer 2. You normally give each VLAN its own subnet, but you have to configure that yourself; in ④ both VLANs even used the same subnet." },
+      { text: "Encrypted channels, so the groups can't read each other's traffic",
+        explain: "Nothing is encrypted. A tag is 4 plain bytes; anyone on a trunk reads every frame." },
+      { text: "Faster ports",
+        explain: "Speed doesn't change. Less flooding can reduce useless traffic, but each port's bit rate is the same." },
+    ] },
+  { tag: "how",
+    prompt: "A capture on a trunk shows the bytes <code>81 00 a0 14</code> right after the source MAC. What do they say?",
+    options: [
+      { text: "802.1Q tag: PCP 5, DEI 0, VLAN 20", correct: true,
+        explain: "Right. <code>81 00</code> is the TPID; <code>a0 14</code> = <code>101 0 000000010100</code>: priority 5, DEI 0, VID 0x014 = 20. This is frame 22 from ④." },
+      { text: "802.1Q tag: VLAN 160, priority 20",
+        explain: "That reads the bytes the wrong way. The first 3 bits are the priority, then 1 DEI bit, then 12 bits of VID." },
+      { text: "EtherType 0x8100 = IPv6",
+        explain: "IPv6 is <code>86 dd</code>. <code>81 00</code> means \"a VLAN tag follows\"; the real EtherType comes 2 bytes later." },
+      { text: "An LACP message for bond 20",
+        explain: "LACP uses EtherType <code>88 09</code> (Slow Protocols) to <code>01:80:c2:00:00:02</code>." },
+    ] },
+  { tag: "what",
+    prompt: "What's the difference between an access port and a trunk port?",
+    options: [
+      { text: "Access: one VLAN, frames on the cable untagged, for an end device. Trunk: several VLANs, tagged (except the native one), between switches/routers", correct: true,
+        explain: "Right. Linux: <code>pvid untagged</code> = access; plain <code>vid N</code> entries = trunk. Cisco: <code>switchport mode access</code> / <code>trunk</code>." },
+      { text: "Access ports are for Wi-Fi, trunks for copper",
+        explain: "Both are about VLAN handling, on any medium. An access point is often on a trunk (one VLAN per SSID)." },
+      { text: "Trunks carry only the native VLAN",
+        explain: "The other way round: a trunk carries many VLANs; the native one is merely the one without a tag." },
+      { text: "Access ports tag frames so the PC knows its VLAN",
+        explain: "End devices normally never see tags. The switch adds them only on trunks." },
+    ] },
+  { tag: "why",
+    prompt: "Why did companies adopt VLANs in the first place?",
+    options: [
+      { text: "To split one physical switching network into many logical LANs (departments, guests, phones) without buying and cabling separate switches, and to move people by changing a setting", correct: true,
+        explain: "Right. Smaller broadcast domains, tidier security zones, and moves without re-patching. 802.1Q (1998) made it work across vendors." },
+      { text: "Because Ethernet couldn't carry IP without a tag",
+        explain: "Untagged Ethernet has carried IP since the 1980s; tags are optional." },
+      { text: "To get more than 4094 networks in a data centre",
+        explain: "4094 is VLANs' <i>limit</i>, and it's exactly why Q-in-Q and VXLAN were invented later." },
+      { text: "To encrypt traffic between buildings",
+        explain: "VLANs never encrypt. For that you'd use MACsec (802.1AE) or IPsec/WireGuard." },
+    ] },
+  { tag: "where",
+    prompt: "An office desk has one cable: wall → IP phone → PC. Where do the phone's and the PC's frames go?",
+    options: [
+      { text: "The switch port carries the data VLAN untagged (PC) and a voice VLAN tagged (phone); the phone learnt the voice VLAN ID by LLDP-MED or CDP", correct: true,
+        explain: "Right. That's step 10 in ④: <code>vid 20 pvid untagged</code> + <code>vid 30</code>. Voice usually gets PCP 5 too." },
+      { text: "Both in the same VLAN; phones don't need anything special",
+        explain: "It works, but then voice shares a broadcast domain, subnet and QoS with PCs: exactly what the voice VLAN avoids." },
+      { text: "The phone needs its own cable to the switch",
+        explain: "The point of the phone's built-in 2-port switch plus the voice VLAN is to share one cable." },
+      { text: "The PC tags its frames with the voice VLAN",
+        explain: "The PC sends untagged; only the phone tags." },
+    ] },
+  { tag: "where",
+    prompt: "A Wi-Fi access point needs 25 W. The switch port is labelled 802.3af. What happens?",
+    options: [
+      { text: "Not enough: 802.3af delivers at most 12.95 W at the device. You need 802.3at (PoE+, 25.5 W) or 802.3bt", correct: true,
+        explain: "Right. The AP may refuse to boot, reboot in a loop, or run with radios disabled. Also check the switch's total PoE budget." },
+      { text: "The switch sends 25 W anyway; af is just a label",
+        explain: "Classification makes the switch stick to the standard's limit; it won't exceed it." },
+      { text: "PoE can't power Wi-Fi APs at all",
+        explain: "Most enterprise APs are PoE-powered; that's one of PoE's main uses." },
+      { text: "It works, because PoE power depends only on cable category",
+        explain: "Cable quality affects losses and heat, but the limit is set by the PSE's standard and class." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your manager says: \"Guests are in VLAN 30, so they can't reach our servers in VLAN 10. We're secure.\" What's missing?",
+    options: [
+      { text: "A VLAN isn't a security boundary by itself: the router or L3 switch between VLANs routes everything unless an ACL/firewall blocks it, and switches must be hardened (native VLAN, DTP off, unused ports)", correct: true,
+        explain: "Right. As soon as the guest VLAN has a gateway, it can reach every other subnet that gateway knows. Filter at the router (L21) and harden the switches." },
+      { text: "Nothing: VLANs fully separate traffic in all cases",
+        explain: "Only at layer 2, and only when configured correctly. Step 5 in ④ showed one typo merging two VLANs." },
+      { text: "VLAN 30 is too high a number; use VLAN 2",
+        explain: "The number doesn't matter for security (VLAN 1 is the one to avoid)." },
+      { text: "Guests need 802.1Q on their laptops",
+        explain: "Guests are on access ports; they never see tags." },
+    ] },
+  { tag: "notfor",
+    prompt: "Two 1 Gb/s cables are bonded with LACP between a server and a switch. One client downloads one big file over one TCP connection. Roughly how fast can it go?",
+    options: [
+      { text: "About 1 Gb/s: the hash keeps one flow on one member so its packets stay in order", correct: true,
+        explain: "Right. A bond adds capacity for many flows and survives a cut; it doesn't split one flow. In ④ the single ping flow used only m1 until m1 was cut." },
+      { text: "2 Gb/s: packets alternate between the cables",
+        explain: "That's <code>balance-rr</code>, which can reorder packets and isn't LACP. 802.3ad hashes per flow." },
+      { text: "0.5 Gb/s: LACP halves the speed for redundancy",
+        explain: "No halving; each member runs at full speed." },
+      { text: "It depends on VLAN tags",
+        explain: "VLANs don't affect aggregate bandwidth. (VLAN ID can be part of some hashes, but one flow still uses one link.)" },
+    ] },
+  { tag: "how",
+    prompt: "sw1's trunk end has native VLAN 10, sw2's end has native VLAN 20, everything else tagged. What happens to VLAN 10 traffic going from sw1 to sw2?",
+    options: [
+      { text: "It leaves sw1 untagged and sw2 puts it into VLAN 20, so VLAN 10 hosts reach VLAN 20 hosts and lose their own VLAN 10 peers", correct: true,
+        explain: "Right, exactly what ④ step 5 measured: h10a ↔ h20b ok, h10a ↔ h10b broken. No error anywhere; Cisco's CDP would log a mismatch." },
+      { text: "sw2 drops it because the native VLANs differ",
+        explain: "A switch can't see the other end's setting in the frame: there's no tag to compare. It just applies its own PVID." },
+      { text: "The trunk goes down",
+        explain: "802.1Q has no check for this; the link stays up and traffic silently changes VLAN." },
+      { text: "Nothing changes, native VLANs only matter for STP",
+        explain: "They decide which VLAN every untagged frame belongs to, so they matter for all traffic." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend runs a small office in Tehran. After a technician \"set up VLANs\", PCs in VLAN 20 (10.1.20.0/24) can't reach the printer in VLAN 10 (10.1.10.0/24), but every PC reaches others in its own VLAN. Most likely cause?",
+    options: [
+      { text: "No inter-VLAN routing: nothing routes between 10.1.10.0/24 and 10.1.20.0/24 (or the PCs lack a gateway). Add an SVI/router-on-a-stick and the gateways, then allow printing in the ACL", correct: true,
+        explain: "Right. That's VLANs working as designed: separate LANs need a router (④ step 7, ttl=63). Then filter only what's needed, e.g. TCP 9100/631 to the printer." },
+      { text: "A broken cable to the printer",
+        explain: "Then VLAN 10 PCs couldn't print either. The symptom follows the VLAN boundary, not a cable." },
+      { text: "The national filter blocks printers",
+        explain: "This traffic never leaves the office; the ISP never sees it." },
+      { text: "The printer needs to tag its frames with VLAN 20",
+        explain: "The printer is on an access port; making it a trunk member of both VLANs is the wrong fix. Route between them." },
+    ] },
+  { tag: "scenario",
+    prompt: "You audit a switch. <code>bridge vlan show</code> on its trunk says <code>1 PVID Egress Untagged</code> plus tagged 10, 20; user ports are still in VLAN 1; ten ports are unused but up. Which change set is the defensive one?",
+    options: [
+      { text: "Remove VLAN 1 from the trunk (or make the native an unused ID on both ends), move users out of VLAN 1, shut the unused ports, and limit MACs per port (port security / 802.1X)", correct: true,
+        explain: "Right. That removes the untagged path double-tagging relies on, stops native mismatches from mattering, and closes free sockets. Same as ④ step 6 and the Cisco view." },
+      { text: "Turn <code>vlan_filtering</code> off to simplify",
+        explain: "That makes the whole bridge one flat broadcast domain, which is worse." },
+      { text: "Add VLAN 1 to every port so they can all be managed",
+        explain: "Spreading the default VLAN is the opposite of hardening." },
+      { text: "Nothing: as long as the trunk carries tagged 10 and 20, the untagged VLAN 1 is harmless",
+        explain: "An untagged native VLAN shared with users is what enables double-tag hopping and silent mismatch leaks." },
+    ] },
+  { tag: "why",
+    prompt: "VTP saved admins from typing the same VLAN list on 50 switches. Why do many networks run it in transparent mode or turn it off?",
+    hint: "What does a VTP client do when it hears an update with a higher revision number?",
+    reveal: "<p>VTP trusts the <b>highest configuration revision number</b> it hears. A switch taken from a lab (with a higher revision, same domain name, maybe a near-empty VLAN list) could be plugged in and overwrite the VLAN list on every switch in the domain; ports in VLANs that vanished stop forwarding. VTPv3 added a single \"primary server\" and passwords to limit this, but many admins prefer each switch to own its VLANs (transparent/off) and use automation (Ansible, NETCONF) instead.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+PacketLab.markCurrentNav();
+</script>
+</body>
+</html>

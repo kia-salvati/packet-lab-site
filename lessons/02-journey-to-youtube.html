@@ -1,0 +1,1026 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Journey to YouTube</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── Memory hook: the letter with six labels ── */
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } .hook-grid svg { max-width: 300px; margin: 0 auto; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 0; list-style: none; }
+    .hook-list li { display: flex; gap: 10px; align-items: baseline; margin: 5px 0; }
+    .hook-list .n { flex: none; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; text-align: center;
+      font: 700 12px var(--mono); color: #0d1117; background: var(--c); }
+    /* Leak number badge inside stepper text */
+    .leak-badge { display: inline-block; font: 700 11.5px var(--mono); padding: 0 7px; border-radius: 99px;
+      background: color-mix(in srgb, var(--censor) 20%, transparent); border: 1px solid var(--censor); color: var(--text); }
+    .wire-pane { font: 12.5px/1.5 var(--mono); }
+    .wire-pane .sel { background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--text); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L24 · Ch 5 · Journey to YouTube · ~90 min (40 reading + 50 hands-on)</span>
+  <h1>The journey to YouTube, packet by packet</h1>
+  <p class="lede">You type <code>youtube.com</code> and press Enter. Before a single pixel of video shows, your
+    computer sends a dozen small packets. We'll follow each one and, at every step, ask: <b>what can the censor
+    in the middle read?</b> Then you'll capture your own journey with real tools and find every leak yourself.</p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li>name the 4 stages of opening a website: <b>DNS → TCP → TLS → data</b></li>
+        <li>list the <b>6 leak points</b> a censor can read, even with HTTPS</li>
+        <li>explain <b>why</b> DNS, TCP, TLS and SNI were built, and what they were <b>not</b> built for</li>
+        <li>capture your own traffic in <b>Wireshark</b> and find the DNS query, the SNI and the fingerprint</li>
+        <li>use <code>dig</code>, <code>curl -v</code>, <code>openssl s_client</code> and <code>tshark</code> to see each stage</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><b>Wireshark</b> (and its terminal twin <b>tshark</b>)</li>
+        <li><code>dig</code> (DNS questions)</li>
+        <li><code>curl</code> (download a page, show every step)</li>
+        <li><code>openssl s_client</code> (do a TLS handshake by hand)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="01-packets-and-layers.html">Lesson 01</a>: packets, layers (L3 IP, L4 TCP/UDP, L7 app), ports</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">watch the journey, then memorize the leaks</span></h2>
+
+  <div class="callout why">
+    <strong>New words (you'll meet them in the animation)</strong>
+    <b>DNS</b> (Domain Name System): the internet's phone book. It turns a <i>name</i> like <code>youtube.com</code> into an
+    <i>IP address</i> like <code>142.250.185.78</code>. <b>Resolver</b>: the server that answers your DNS questions
+    (for example <code>1.1.1.1</code>). <b>NAT</b>: your home router swaps your private address for its public one.
+    <b>TCP handshake</b>: three small packets that open a reliable connection. <b>TLS</b> (Transport Layer Security):
+    the encryption in HTTPS, the "S". <b>ClientHello</b>: the first TLS message, sent by you. <b>SNI</b> (Server Name
+    Indication): a field in the ClientHello that names the website you want. <b>DPI</b> (Deep Packet Inspection): a
+    censor's machine that reads inside packets, not just their addresses.
+  </div>
+
+  <p>Press <b>Next ▶</b> to walk through it one step at a time, or click any step on the timeline. Watch the red
+    <span class="leak-badge">leak</span> labels and the counter at the top: each leak is something the censor can read.</p>
+  <div id="journey-lane"></div>
+
+  <h3 id="stopwatch">⏱ The same click, with a stopwatch</h3>
+  <p>The animation above shows <i>what</i> travels. This scene adds <b>how long</b> each stage takes, with real numbers
+    measured on one home line in Iran, and a running total at the top. Then two <b>"what if" cases</b> change one thing, the
+    name, and you watch where the censor steps in. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="journey-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: one-day measurements on one home line in Iran,
+    15–16 November 2026 (④ below and <a href="03-censor-toolbox.html#tool-dig">L41 ④</a>): <code>dig @1.1.1.1 example.com</code>
+    (152 ms), one <code>curl -w</code> run to example.com's Cloudflare address (connect 142 ms, TLS done at 304 ms, total
+    451 ms), <code>dig @192.0.2.1 youtube.com</code> (fake answer in 43 ms), and a <code>pasta</code> capture of the
+    youtube.com attempt (round trip 117 ms, RST 46 ms after the ClientHello). The 603 ms total is <b>our sum</b> of the dig and
+    curl runs, not one page load. Your numbers will differ by line, time of day and server.</p>
+
+  <h3 id="leaks">The six leak points</h3>
+  <p>Out of the whole journey, only a few things are visible to the censor. <b>Memorize this table.</b>
+    Every blocking method in lesson 3 and every bypass in lesson 4 maps to one of these rows.</p>
+  <div class="table-scroll"><table>
+    <tr><th>#</th><th>What leaks</th><th>Where</th><th>Layer</th><th>Example</th></tr>
+    <tr><td>1</td><td>The domain you look up</td><td>DNS query (UDP 53)</td><td><span class="chip l7">L7</span></td><td><code>youtube.com?</code></td></tr>
+    <tr><td>2</td><td>The IP you connect to</td><td>every IP header</td><td><span class="chip l3">L3</span></td><td><code>142.250.185.78</code> (Google)</td></tr>
+    <tr><td>3</td><td>The port / protocol</td><td>TCP/UDP header</td><td><span class="chip l4">L4</span></td><td>TCP 443 = HTTPS, UDP 443 = QUIC</td></tr>
+    <tr><td>4</td><td>The hostname, again</td><td>TLS ClientHello <b>SNI</b></td><td><span class="chip l7">L7</span></td><td><code>www.youtube.com</code></td></tr>
+    <tr><td>5</td><td>The client's "fingerprint"</td><td>ClientHello field order (JA3/JA4)</td><td><span class="chip l7">L7</span></td><td>"this is Chrome" vs "this is a Go VPN client"</td></tr>
+    <tr><td>6</td><td>Shape of the traffic</td><td>sizes, timing, direction</td><td><span class="chip secret">meta</span></td><td>video = big bursts downstream</td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>Notice what does NOT leak</strong>
+    Which video you watch, your comments and your messages. After the handshake, all of it is encrypted (🔒).
+    So censors rarely block <i>content</i>. They block <i>destinations</i> and <i>protocols</i>.
+  </div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: HTTPS is a sealed letter, not an invisible one</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 300 200" role="img" aria-label="A sealed envelope with six numbered labels: the phone-book question, the street address, the door number, the name on the front, the handwriting, and the weight of the letter">
+        <rect x="18" y="40" width="264" height="140" rx="10" fill="#171e26" stroke="#9aa7b4" stroke-width="2"/>
+        <path d="M18 50 L150 125 L282 50" fill="none" stroke="#9aa7b4" stroke-width="2"/>
+        <circle cx="150" cy="125" r="13" fill="#6e7681"/><text x="150" y="130" font-size="14" text-anchor="middle">🔒</text>
+        <text x="40" y="155" font-size="13" fill="#e6edf3" font-family="monospace">To: www.youtube.com</text>
+        <text x="40" y="172" font-size="11" fill="#9aa7b4" font-family="monospace">142.250.185.78, door 443</text>
+        <g font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">
+          <circle cx="40" cy="20" r="12" fill="#f0883e"/><text x="40" y="24" fill="#0d1117">1</text>
+          <circle cx="250" cy="172" r="12" fill="#58a6ff"/><text x="250" y="176" fill="#0d1117">2</text>
+          <circle cx="250" cy="140" r="12" fill="#3fb950"/><text x="250" y="144" fill="#0d1117">3</text>
+          <circle cx="24" cy="150" r="12" fill="#f85149"/><text x="24" y="154" fill="#0d1117">4</text>
+          <circle cx="210" cy="95" r="12" fill="#f0883e"/><text x="210" y="99" fill="#0d1117">5</text>
+          <circle cx="270" cy="20" r="12" fill="#6e7681"/><text x="270" y="24" fill="#0d1117">6</text>
+        </g>
+        <text x="58" y="24" font-size="11" fill="#9aa7b4" font-family="sans-serif">asked the phone book</text>
+        <text x="256" y="24" font-size="11" fill="#9aa7b4" font-family="sans-serif" text-anchor="end">weighed</text>
+        <text x="196" y="99" font-size="11" fill="#9aa7b4" font-family="sans-serif" text-anchor="end">handwriting</text>
+      </svg>
+      <ol class="hook-list">
+        <li><span class="n" style="--c:var(--l7)">1</span><span><b>Ask</b>: before writing the letter, you asked the phone-book clerk out loud for the address (DNS).</span></li>
+        <li><span class="n" style="--c:var(--l3)">2</span><span><b>Address</b>: the street address on the envelope (IP).</span></li>
+        <li><span class="n" style="--c:var(--l4)">3</span><span><b>Door</b>: which door of the building (port 443).</span></li>
+        <li><span class="n" style="--c:var(--censor)">4</span><span><b>Name</b>: "To: www.youtube.com" written on the front, so the building's receptionist knows who gets it (SNI).</span></li>
+        <li><span class="n" style="--c:var(--l7)">5</span><span><b>Handwriting</b>: your style of writing the envelope gives away who you are (fingerprint).</span></li>
+        <li><span class="n" style="--c:var(--secret)">6</span><span><b>Weight</b>: how thick the letters are and how often they come (sizes and timing).</span></li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0">The post office (the censor) can't open the envelope. It doesn't need to: <b>Ask · Address · Door ·
+      Name · Handwriting · Weight</b> already say a lot. Only the letter inside (the video, the URL, your messages) is sealed.</p>
+  </div>
+
+  <h3 id="hello-zoom">Zoom in: a real ClientHello</h3>
+  <p>This is a <b>real</b> ClientHello, produced by <code>labs/02_see_the_sni.py www.youtube.com</code> on this
+    machine with the OpenSSL that Python uses. It's 1579 bytes. Hover over (or tap) the bytes. The
+    <span class="chip censor">red</span> bytes are the hostname, sitting in plain text at byte 166.</p>
+  <div class="hex-legend">
+    <span class="chip l2">TLS record header</span><span class="chip l3">handshake header</span>
+    <span class="chip secret">hello fields</span><span class="chip l4">extensions</span>
+    <span class="chip censor">SNI (server_name)</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="hello-hex"></div>
+    <div class="hex-info" id="hello-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view">every red byte. A DPI box only has to find byte <code>0x16</code> (a handshake), skip a few
+    length fields and read the name. No decryption, no keys.</div>
+  <div class="callout real">
+    <strong>Two surprises in these bytes</strong>
+    <p style="margin:.3em 0">① It's <b>1579 bytes</b>, bigger than one normal packet (~1460 bytes of TCP payload). That's because of the
+      huge <code>key_share</code> extension: modern clients send a <i>post-quantum</i> key (X25519MLKEM768, about 1.2 KB).
+      So on a normal network the ClientHello is <i>already</i> split across 2 TCP packets. Some lazy DPI boxes broke when browsers
+      turned this on, which tells you that splitting confuses them (lesson 4).</p>
+    <p style="margin:.3em 0">② The order of cipher suites and extensions is a <b>fingerprint</b>. Python's ClientHello doesn't look
+      like Chrome's. A censor can tell "real browser" from "some tool" without decrypting anything. That's why
+      serious tunnels mimic Chrome's exact fingerprint (uTLS, lesson 6).</p>
+  </div>
+
+  <h3>And Instagram?</h3>
+  <p>Same journey, different names: <code>i.instagram.com</code>, <code>scontent-*.cdninstagram.com</code>.
+    One important difference is <b>who owns the IPs</b>. Instagram runs on Meta's own network (AS32934), so a
+    censor can block a whole range of IPs and hurt only Meta. YouTube shares Google's IPs with Gmail, Maps
+    and Android updates, so blocking them breaks a lot. Censors weigh this <b>collateral damage</b> all the time.
+    It's also why hiding behind a big CDN (Cloudflare, Google, Fastly) is so powerful.</p>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">who built each piece, when, and what it was never meant to do</span></h2>
+  <p>Every leak in the table comes from a decision someone made decades ago, for a good reason, on a very different
+    internet. Knowing the reason tells you <b>where the leak is</b> and <b>why it's hard to fix</b>.</p>
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l4">1981 TCP (RFC 793)</li>
+    <li class="l7">1983 DNS (RFC 882/883)</li>
+    <li class="l7">1987 DNS (RFC 1034/1035)</li>
+    <li class="secret">1994–95 Netscape SSL</li>
+    <li class="l2">1999 TLS 1.0</li>
+    <li class="censor">2003 SNI (RFC 3546)</li>
+    <li class="l2">2018 TLS 1.3</li>
+    <li class="l4">2016–18 DoT / DoH</li>
+    <li class="l4">2026 ECH (RFC 9849)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-dns">
+    <h3>📖 DNS <span class="year">1983 → 1987</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>In the early ARPANET, every computer's name and address lived in <b>one text file, HOSTS.TXT</b>,
+        kept by the Network Information Center at SRI. Every host downloaded the whole file by FTP. As the network grew,
+        the file became too big, too slow to update, and names clashed.</dd>
+      <dt>🔧 Fix</dt><dd>Paul Mockapetris designed a <b>distributed</b> database: RFC 882 and 883 (November 1983), replaced by
+        RFC 1034 and 1035 (November 1987), which are still the core of DNS today. Nobody holds the whole list: the root
+        servers know who runs <code>.com</code>, <code>.com</code> knows who runs <code>example.com</code>, and so on.
+        You'll watch this chain with <code>dig +trace</code> in ④.</dd>
+      <dt>🌍 Used today</dt><dd>Every app, every time it meets a name: your browser, your phone's apps, email servers
+        (MX records), even CDNs, which answer with the server nearest to you.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Privacy or authenticity.</b> It was built for a small, trusted research network. Questions and
+        answers travel as plain text over UDP, with no signature, so anyone on the path can read them, and a censor can
+        answer <i>first</i> with a fake address. RFC 7626 (2015) put it plainly: "Almost all this DNS traffic is currently
+        sent in clear". That's why <b>DoT</b> (DNS over TLS, RFC 7858, 2016) and <b>DoH</b> (DNS over HTTPS, RFC 8484, 2018)
+        were invented later.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc882">RFC 882</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1034">RFC 1034</a> (§2.1 on HOSTS.TXT) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1035">RFC 1035</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7626">RFC 7626</a> · <a href="https://www.rfc-editor.org/rfc/rfc8484">RFC 8484</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-tcp">
+    <h3>🤝 TCP's 3-way handshake <span class="year">1981</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Networks lose, delay and duplicate packets. If an old, delayed "let's connect" packet arrives
+        late, a server could open a connection nobody asked for, or mix up two conversations.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 793 (September 1981, edited by Jon Postel) defines the <b>three-way handshake</b>:
+        <code>SYN</code> ("here's my starting number") → <code>SYN-ACK</code> ("got it, here's mine") →
+        <code>ACK</code> ("got yours"). Both sides prove they are alive <i>now</i> and agree on sequence numbers,
+        so stale duplicates are rejected. TCP's current spec is RFC 9293 (2022), with the same handshake.</dd>
+      <dt>🌍 Used today</dt><dd>Every HTTPS visit over TCP, SSH, email, most app traffic. It's the first thing you'll see
+        in Wireshark with the filter <code>tcp.flags.syn==1</code>.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Secrecy or identity.</b> TCP headers (addresses, ports, flags) are always readable, and nothing
+        proves who sent a packet. That's why a censor can read your destination port and can <b>forge a TCP RST</b>
+        (a "hang up" packet) to kill your connection (lesson 3).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc793">RFC 793 §3.4</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9293">RFC 9293</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-tls">
+    <h3>🔐 SSL → TLS <span class="year">1994 → 1999 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>In the mid-1990s people started typing credit-card numbers into websites. Everything went
+        over the network as plain text, and nothing proved you were talking to the real shop.</dd>
+      <dt>🔧 Fix</dt><dd>Netscape built <b>SSL</b> (Secure Sockets Layer): SSL 1.0 in 1994 was never released, SSL 2.0
+        shipped in Netscape Navigator in 1995, SSL 3.0 followed in 1996. The IETF took it over and renamed it
+        <b>TLS 1.0</b> (RFC 2246, January 1999). <b>TLS 1.3</b> (RFC 8446, August 2018) is today's version: faster, and
+        "all handshake messages after the ServerHello are now encrypted", including the certificate.</dd>
+      <dt>🌍 Used today</dt><dd>The "S" in HTTPS, secure email, VPNs like OpenVPN, and many bypass tools that hide
+        inside it (Trojan, VLESS, REALITY: lessons 8 and 10).</dd>
+      <dt>🚫 NOT for</dt><dd><b>Hiding where you go.</b> TLS protects the <i>content</i> and proves the server's identity.
+        Its first message, the ClientHello, has to go out before any keys exist, so it's plain text: the SNI, the
+        fingerprint and the sizes all show. HTTPS hides the letter, not the envelope.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2246">RFC 2246</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8446">RFC 8446 §1.2</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7568">RFC 7568</a> (SSL 3.0 retired, 2015). SSL 1.0/2.0 dates as
+      reported by TLS histories (e.g. <a href="https://www.acunetix.com/blog/articles/history-of-tls-ssl-part-2/">Acunetix</a>);
+      the SSL 1.0 spec was never published.</p>
+  </div>
+
+  <div class="card origin censor" id="why-sni">
+    <h3>🏷 SNI <span class="year">June 2003</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>By the 2000s, one server (one IP address) was hosting <b>many</b> websites. With plain HTTP
+        that's easy: the request says <code>Host: example.com</code>. With HTTPS the server has to send the right
+        <b>certificate</b> before it sees any request, and the request is encrypted anyway. So which certificate?</dd>
+      <dt>🔧 Fix</dt><dd>RFC 3546 (June 2003) added TLS extensions, including <code>server_name</code>, "to facilitate
+        secure connections to servers that host multiple 'virtual' servers at a single underlying network address".
+        The client writes the hostname into the ClientHello, and the server picks the matching certificate.
+        Today it's defined in RFC 6066 (2011).</dd>
+      <dt>🌍 Used today</dt><dd>Every HTTPS connection. Cloudflare serves millions of sites from shared IPs and routes them
+        by SNI; nginx's <code>server_name</code> and every load balancer work the same way. You can see the need for
+        yourself: in ④, <code>openssl s_client -noservername</code> to example.com gets <b>refused</b>.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Secrecy.</b> SNI is a routing label, never meant to be private. Censors (ab)use it as the
+        easiest place to read your destination, which is why <b>ECH</b> (Encrypted Client Hello) was designed:
+        an outer, public ClientHello carries a harmless name, and the real one is encrypted inside. ECH became
+        RFC 9849 in March 2026. It only helps if both the browser and the website support it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3546">RFC 3546 §3.1</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6066">RFC 6066 §3</a> · <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849</a></p>
+  </div>
+
+  <div class="callout censor">
+    <strong>The pattern: every privacy fix came decades late</strong>
+    DNS (1983) → encrypted DNS (DoT 2016, DoH 2018). SNI (2003) → encrypted ClientHello (ECH 2026). Each original
+    design was about making things <i>work</i>; privacy was bolted on later, and only where both ends upgrade.
+    A censor lives in that gap. So does every bypass idea: if one leak gets fixed, you still have to deal with the IP,
+    the port, the fingerprint and the shape.
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">10 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with the question it trains: what it is, why it was built, where it's used, how it works,
+    what it's NOT for, or a real scenario. Wrong answers are fine. Read every explanation.</p>
+  <div id="journey-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">real tools, on your own machine</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Capture only <b>your own</b> traffic on <b>your own</b> computer. Visit normal sites (<code>example.com</code>,
+    <code>wikipedia.org</code>); you don't need to touch blocked ones to learn this. From inside Iran, keep it small and
+    quiet: a few page loads, no scanning, no loops. Every output below is <b>real</b>, captured on this machine on
+    2026-11-15 (a Fedora PC, wired card <code>eno1</code>, local address <code>192.168.1.153</code>).
+  </div>
+
+  <h3 id="permissions">Step 0 · Can you capture? (permissions)</h3>
+  <p>Capturing packets needs special rights. On Fedora, Wireshark gives them to a small helper program,
+    <code>dumpcap</code>, and only members of the <code>wireshark</code> group may run it. Check:</p>
+  <div class="term">
+    <pre class="cmd">getcap /usr/bin/dumpcap; ls -l /usr/bin/dumpcap; groups</pre>
+    <pre class="out">/usr/bin/dumpcap cap_net_admin,cap_net_raw=ep
+-rwxr-x---. 1 root <mark>wireshark</mark> 161464 Sep 23 20:00 /usr/bin/dumpcap
+user wheel</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>cap_net_raw,cap_net_admin=ep</code></td><td><b>capabilities</b>: small slices of root power. <code>net_raw</code> = read raw packets, <code>net_admin</code> = configure interfaces. So dumpcap can capture without being root.</td></tr>
+    <tr><td><code>-rwxr-x--- root wireshark</code></td><td>only the owner (root) and the <code>wireshark</code> group may <i>execute</i> it. Everyone else: no.</td></tr>
+    <tr><td><code>user wheel</code></td><td>the groups you're in. <code>wireshark</code> is missing, so capture fails:</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">tshark -i any -f "tcp port 443"</pre>
+    <pre class="out">Capturing on 'any'
+tshark: Couldn't run dumpcap in child process: <mark class="leak">Permission denied</mark>
+Are you a member of the 'wireshark' group? Try running
+'usermod -a -G wireshark _your_username_' as root.
+0 packets captured</pre>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <strong>✅ Fix (once, needs your password)</strong>
+      <pre><code>sudo usermod -aG wireshark $USER</code></pre>
+      <p style="margin:.3em 0"><code>usermod</code> changes a user; <code>-a -G wireshark</code> = <b>a</b>ppend the
+        group <code>wireshark</code> (without <code>-a</code> you'd be removed from your other groups!); <code>$USER</code> = you.
+        Then <b>log out and back in</b> (groups are read at login). Check with <code>groups</code>: it should now list
+        <code>wireshark</code>.</p>
+    </div>
+    <div class="card">
+      <strong>🧰 Plan B, no sudo: a private network copy</strong>
+      <p style="margin:.3em 0">Fedora ships <code>pasta</code> (from Podman). It runs a command inside a private copy of your
+        network (a <i>network namespace</i>) and can record everything that command sends to a file:</p>
+      <pre><code>pasta --config-net --pcap ~/journey.pcap -- sh -c \
+  'dig @1.1.1.1 +short example.com; curl -4 -s -o /dev/null https://example.com'</code></pre>
+      <p style="margin:.3em 0">Then open the file: <code>wireshark ~/journey.pcap</code>. <b>Reading</b> a file needs no special
+        rights. Every capture on this page was made this way.</p>
+    </div>
+  </div>
+
+  <h3 id="tool-wireshark">🛠 Tool tour 1 · Wireshark</h3>
+  <p>Wireshark records every packet that passes a network card and shows it layer by layer: the same layers as lesson 1.</p>
+  <ol>
+    <li><b>Start it</b>: <code>wireshark &amp;</code> in a terminal, or from the app menu.</li>
+    <li><b>Pick the right interface</b> (network card). The start screen lists them with a tiny live traffic graph.
+      Pick the one whose graph moves: here <code>eno1</code> (wired). Wi-Fi is usually called <code>wlp…</code>.
+      <code>any</code> = all cards at once. <code>lo</code> = loopback, traffic your computer sends to itself
+      (like <code>127.0.0.53</code>, see below).</li>
+    <li><b>Double-click it</b>. Capture starts. Do your thing (open one site). Press the red ■ square to stop.</li>
+    <li><b>Type a display filter</b> in the bar at the top and press Enter. It hides everything else (nothing is deleted).</li>
+  </ol>
+  <div class="table-scroll"><table>
+    <tr><th>Display filter</th><th>Shows</th><th>Leak #</th></tr>
+    <tr><td><code>dns</code></td><td>DNS questions and answers</td><td>1</td></tr>
+    <tr><td><code>tcp.flags.syn==1</code></td><td>the first two handshake packets (SYN and SYN-ACK): the destination IP and port</td><td>2, 3</td></tr>
+    <tr><td><code>tls.handshake.type == 1</code></td><td>only ClientHellos (handshake type 1 = ClientHello, 2 = ServerHello)</td><td>4, 5</td></tr>
+    <tr><td><code>tls.handshake.extensions_server_name</code></td><td>packets that contain an SNI (any value)</td><td>4</td></tr>
+    <tr><td><code>tls.handshake.extensions_server_name contains "you"</code></td><td>SNIs containing "you"</td><td>4</td></tr>
+    <tr><td><code>quic</code></td><td>QUIC (HTTP/3 over UDP 443), which browsers often use instead of TCP</td><td>all</td></tr>
+  </table></div>
+  <p><b>Capture filter vs display filter.</b> A <i>capture</i> filter (BPF syntax, like <code>tcp port 443</code>) decides
+    what gets <i>recorded</i>. A <i>display</i> filter (Wireshark syntax, like <code>tls.handshake.type == 1</code>)
+    only decides what you <i>see</i>. Beginners: record everything, filter the display.</p>
+
+  <p><b>Finding the SNI in the packet details pane.</b> Filter <code>tls.handshake.type == 1</code>, click the
+    <code>Client Hello</code> row. The middle pane shows the layers as a tree. Open the triangles:
+    <i>Transport Layer Security → TLSv1 Record Layer → Handshake Protocol: Client Hello → Extension: server_name →
+    Server Name Indication extension → Server Name</i>. This is the same tree printed by <code>tshark -V</code> from the real capture:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r journey.pcap -Y "tls.handshake.type == 1" -O tls -V</pre>
+    <pre class="out">Frame 8: Packet, 1629 bytes on wire (13032 bits), 1629 bytes captured (13032 bits)
+Ethernet II, Src: 5e:6d:f9:c6:9d:86, Dst: 9a:55:9a:55:9a:55
+Internet Protocol Version 4, Src: 192.168.1.153, Dst: <mark>104.20.23.154</mark>
+Transport Layer Security
+    TLSv1 Record Layer: Handshake Protocol: Client Hello
+        Content Type: Handshake (22)
+        Version: TLS 1.0 (0x0301)
+        Length: 1570
+        Handshake Protocol: Client Hello
+            Handshake Type: Client Hello (1)
+            Version: TLS 1.2 (0x0303)
+            Cipher Suites (35 suites)
+            …
+            Extension: server_name (len=16) name=example.com
+                Type: server_name (0)
+                Server Name Indication extension
+                    Server Name Type: host_name (0)
+                    Server Name length: 11
+                    Server Name: <mark class="leak">example.com</mark>
+            …
+            [JA4: <mark>t13d3513h2_bfa337485184_8d7351bd871b</mark>]
+            [JA3: 42cb4ba4c818da3ce6424cb212377c24]</pre>
+  </div>
+  <p class="muted">Tips: right-click <i>Server Name</i> → <b>Apply as Column</b> to see the SNI of every connection in the
+    packet list. The <code>[JA4: …]</code> line in square brackets isn't in the packet: Wireshark computed it, and it's
+    leak #5, the fingerprint (lesson 6). The "TLS 1.0 / 1.2" labels are old version numbers kept for compatibility;
+    the real version is in the <code>supported_versions</code> extension.</p>
+
+  <h3 id="tool-dig">🛠 Tool tour 2 · <code>dig</code>: ask DNS yourself</h3>
+  <div class="term">
+    <pre class="cmd">dig youtube.com</pre>
+    <pre class="out">;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 38954
+;; flags: qr rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+
+;; QUESTION SECTION:
+;youtube.com.			IN	A
+
+;; ANSWER SECTION:
+youtube.com.		418	IN	A	<mark class="leak">10.10.34.36</mark>
+
+;; Query time: 59 msec
+;; SERVER: <mark>127.0.0.53#53</mark>(127.0.0.53) (UDP)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>QUESTION</code></td><td>what you asked: the <code>A</code> record (IPv4 address) of <code>youtube.com</code>, class <code>IN</code> (internet).</td></tr>
+    <tr><td><code>ANSWER … 418 IN A</code></td><td>the answer. <code>418</code> = TTL, seconds the answer may be cached.</td></tr>
+    <tr><td><code>10.10.34.36</code></td><td>⚠️ not Google! <code>10.x.x.x</code> is a private address that exists only inside networks. This is the address Iran's firewall <b>injects</b> for blocked names (lesson 3).</td></tr>
+    <tr><td><code>SERVER: 127.0.0.53</code></td><td>who answered: <b>systemd-resolved</b>, a small DNS cache on your own computer. It forwards your question to the real resolver.</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">dig @1.1.1.1 youtube.com</pre>
+    <pre class="out">;; flags: qr rd ra ad; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0
+;; ANSWER SECTION:
+youtube.com.		418	IN	A	<mark class="leak">10.10.34.36</mark>
+;; Query time: 74 msec
+;; SERVER: 1.1.1.1#53(1.1.1.1) (UDP)</pre>
+  </div>
+  <p><code>@1.1.1.1</code> = "ask this server directly" (Cloudflare's resolver). Same fake answer! Your question crossed
+    the border in plain text, and the firewall answered first, pretending to be 1.1.1.1. A clue: <code>ADDITIONAL: 0</code>.
+    dig's question carried an extra EDNS record, a real 1.1.1.1 answer echoes it (<code>ADDITIONAL: 1</code>), and this
+    forged one doesn't. Compare a site that isn't blocked:</p>
+  <div class="term">
+    <pre class="cmd">dig @1.1.1.1 +short example.com</pre>
+    <pre class="out">172.66.147.243
+104.20.23.154</pre>
+  </div>
+  <p><code>+short</code> = print only the answer. Two addresses: both are Cloudflare servers that host example.com.
+    Now the whole chain, from the root of DNS down (<code>-4</code> = IPv4 only, <code>+nodnssec</code> = hide signatures):</p>
+  <div class="term">
+    <pre class="cmd">dig -4 +trace +nodnssec example.com</pre>
+    <pre class="out">.			7187	IN	NS	f.root-servers.net.
+.			7187	IN	NS	c.root-servers.net.
+  … (13 root servers, a. to m.)
+;; Received 239 bytes from 127.0.0.53#53(127.0.0.53) in 0 ms
+com.			172800	IN	NS	a.gtld-servers.net.
+  … (13 .com servers)
+;; Received 836 bytes from <mark>202.12.27.33#53(m.root-servers.net)</mark> in 154 ms
+example.com.		172800	IN	NS	hera.ns.cloudflare.com.
+example.com.		172800	IN	NS	elliott.ns.cloudflare.com.
+;; Received 359 bytes from <mark>192.55.83.30#53(m.gtld-servers.net)</mark> in 154 ms
+example.com.		300	IN	A	188.114.98.0
+example.com.		300	IN	A	188.114.99.0
+;; Received 72 bytes from <mark>172.64.32.162#53(hera.ns.cloudflare.com)</mark> in 155 ms</pre>
+  </div>
+  <p>This is Mockapetris's 1983 design, live: root → <code>.com</code> → <code>example.com</code>'s own servers. Nobody
+    holds the whole phone book; each level points to the next. (The final addresses differ from 1.1.1.1's: Cloudflare
+    hands out different servers to different askers.)</p>
+
+  <h3 id="tool-curl">🛠 Tool tour 3 · <code>curl -v</code>: every stage in words</h3>
+  <div class="term">
+    <pre class="cmd">curl -4 -sv -o /dev/null https://example.com</pre>
+    <pre class="out">* Host example.com:443 was resolved.
+* IPv4: 104.20.23.154, 172.66.147.243            <mark>← ① DNS done</mark>
+*   Trying 104.20.23.154:443...                  <mark>← ② TCP handshake to IP:port</mark>
+* ALPN: curl offers h2,http/1.1
+* TLSv1.3 (OUT), TLS handshake, Client hello (1): <mark class="leak">← ③ ClientHello (SNI inside)</mark>
+* TLSv1.3 (IN), TLS handshake, Server hello (2):
+* TLSv1.3 (IN), TLS handshake, Encrypted Extensions (8):
+* TLSv1.3 (IN), TLS handshake, Certificate (11):  ← encrypted in TLS 1.3
+* TLSv1.3 (IN), TLS handshake, Finished (20):
+* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519MLKEM768 / id-ecPublicKey
+* Server certificate:
+*  subject: CN=example.com
+*  issuer: C=US; O=SSL Corporation; CN=Cloudflare TLS Issuing ECC CA 3
+*  SSL certificate verify ok.
+* Connected to example.com (104.20.23.154) port 443
+&gt; GET / HTTP/2                                   <mark>← ④ the request, inside the tunnel</mark>
+&gt; Host: example.com
+&gt; User-Agent: curl/8.15.0
+&lt; HTTP/2 200
+&lt; server: cloudflare</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-v</code></td><td><b>verbose</b>: print every step (lines with <code>*</code> = info, <code>&gt;</code> = sent, <code>&lt;</code> = received)</td></tr>
+    <tr><td><code>-s</code></td><td><b>silent</b>: no progress bar</td></tr>
+    <tr><td><code>-o /dev/null</code></td><td>throw the page away (we only want the steps)</td></tr>
+    <tr><td><code>-4</code></td><td>use IPv4 only (this machine has no IPv6 route)</td></tr>
+  </table>
+  <p class="muted">(Real output, trimmed: the <code>} [5 bytes data]</code> lines and some headers are cut, and the
+    <code>← …</code> notes are added by this lesson, not printed by curl.) Only lines ①–③ are visible to a censor. Everything from <code>&gt; GET</code> on (the path, the headers,
+    the page) is inside TLS. X25519MLKEM768 is the post-quantum key exchange from the hex view above.</p>
+
+  <h3 id="tool-openssl">🛠 Tool tour 4 · <code>openssl s_client</code>: a TLS handshake by hand</h3>
+  <div class="term">
+    <pre class="cmd">openssl s_client -connect example.com:443 -servername example.com -brief &lt;/dev/null</pre>
+    <pre class="out">Connecting to 104.20.23.154
+CONNECTION ESTABLISHED
+Protocol version: TLSv1.3
+Ciphersuite: TLS_AES_256_GCM_SHA384
+Peer certificate: CN=example.com
+Verification: OK
+Negotiated TLS1.3 group: X25519MLKEM768
+DONE</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>s_client</code></td><td>OpenSSL's test TLS client: does the handshake, prints what happened</td></tr>
+    <tr><td><code>-connect example.com:443</code></td><td>which host and port to open TCP to</td></tr>
+    <tr><td><code>-servername example.com</code></td><td>the <b>SNI</b> to write in the ClientHello. (Since OpenSSL 1.1.1 it defaults to the <code>-connect</code> name.) It can be <i>different</i> from the host you connect to: that's the idea behind domain fronting and REALITY (lesson 4).</td></tr>
+    <tr><td><code>-brief</code></td><td>short summary (leave it out to see the whole certificate chain)</td></tr>
+    <tr><td><code>&lt;/dev/null</code></td><td>send nothing and quit right after the handshake</td></tr>
+  </table>
+  <p><b>Why SNI exists, proved in one command.</b> Tell OpenSSL to send <i>no</i> SNI:</p>
+  <div class="term">
+    <pre class="cmd">openssl s_client -connect example.com:443 -noservername &lt;/dev/null</pre>
+    <pre class="out">Connecting to 172.66.147.243
+0073DD819B7F0000:error:0A000410:SSL routines:ssl3_read_bytes:<mark class="leak">ssl/tls alert handshake failure</mark>:ssl/record/rec_layer_s3.c:918:SSL alert number 40
+CONNECTED(00000003)
+---
+no peer certificate available</pre>
+  </div>
+  <p>Cloudflare's server hosts thousands of sites on that IP. Without a name it has no idea which certificate to send,
+    so it refuses (alert 40 = handshake failure). That's the exact 2003 problem RFC 3546 solved.</p>
+
+  <h3 id="tool-tshark">🛠 Tool tour 5 · <code>tshark</code>: Wireshark in the terminal</h3>
+  <div class="term">
+    <pre class="cmd">tshark -i any -f "tcp port 443" -Y "tls.handshake.type==1" -T fields -e tls.handshake.extensions_server_name</pre>
+    <pre class="out">example.com
+www.wikipedia.org</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-i any</code></td><td>capture on <b>i</b>nterface <code>any</code> (all cards)</td></tr>
+    <tr><td><code>-f "tcp port 443"</code></td><td><b>capture</b> filter (BPF): record only TCP port 443</td></tr>
+    <tr><td><code>-Y "tls.handshake.type==1"</code></td><td><b>display</b> filter: print only ClientHellos</td></tr>
+    <tr><td><code>-T fields -e …</code></td><td>output <b>T</b>ype "fields": instead of a summary line, print just the field(s) named with <code>-e</code></td></tr>
+    <tr><td><code>-r file.pcap</code></td><td>(instead of <code>-i</code>) <b>r</b>ead a saved capture</td></tr>
+  </table>
+  <p class="muted">Output above: a live run while curl opened example.com and www.wikipedia.org. It was made inside
+    <code>pasta</code> (Plan B) with <code>tcpdump -w</code> feeding the same filters, because this account isn't in the
+    <code>wireshark</code> group yet. After the fix in step 0, run the command as is and leave it running while you browse:
+    you get a live list of every site name your computer contacts. That list is exactly what an SNI-filtering censor sees.</p>
+
+  <h3 id="build">🏗 Build scenario · Capture your own journey</h3>
+  <p>Goal: one capture of one HTTPS visit, with all <b>6 leak points</b> found and labelled by you.</p>
+  <ol>
+    <li><b>Start a capture</b>: Wireshark → double-click <code>eno1</code> (or your Wi-Fi). <i>Or</i> use Plan B:
+      <pre><code>pasta --config-net --pcap ~/journey.pcap -- sh -c \
+  'dig @1.1.1.1 +short example.com; curl -4 -s -o /dev/null https://example.com'
+wireshark ~/journey.pcap</code></pre></li>
+    <li><b>Open one HTTPS site</b>: <code>curl -4 -s -o /dev/null https://example.com</code> (simplest, always TCP), or the
+      browser (see the QUIC note below).</li>
+    <li><b>Stop the capture</b> (red ■) and save it: <i>File → Save As</i> → <code>journey.pcapng</code>.</li>
+    <li><b>Hunt the leaks</b> with the checklist. Write the real value you find next to each one.</li>
+  </ol>
+  <p>Here is the whole real capture (Plan B command above), 20 packets. Your numbers will differ; the shape won't:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r journey.pcap</pre>
+    <pre class="out wire-pane">    3 0.009036 192.168.1.153 → 1.1.1.1        DNS 94 Standard query 0x79e9 A <mark class="leak">example.com</mark> OPT
+    4 0.140601        1.1.1.1 → 192.168.1.153 DNS 114 Standard query response 0x79e9 A example.com A 104.20.23.154 A 172.66.147.243 OPT
+    5 0.155768 192.168.1.153 → <mark>104.20.23.154</mark>  TCP 74 49210 → <mark>443</mark> [SYN] Seq=0 Win=65480 Len=0 MSS=65480 …
+    6 0.312701  104.20.23.154 → 192.168.1.153 TCP 62 443 → 49210 [SYN, ACK] Seq=0 Ack=1 Win=65535 Len=0 MSS=61440 WS=256
+    7 0.312717 192.168.1.153 → 104.20.23.154  TCP 54 49210 → 443 [ACK] Seq=1 Ack=1 Win=65536 Len=0
+    8 0.314126 192.168.1.153 → 104.20.23.154  TLSv1.2 1629 Client Hello (<mark class="leak">SNI=example.com</mark>)
+    9 0.314175  104.20.23.154 → 192.168.1.153 TCP 60 [TCP ZeroWindow] 443 → 49210 [ACK] Seq=1 Ack=1 Win=0 Len=0
+   10 0.485455  104.20.23.154 → 192.168.1.153 TLSv1.3 5133 Server Hello, Change Cipher Spec, Application Data
+   11 0.485480 192.168.1.153 → 104.20.23.154  TCP 54 49210 → 443 [ACK] Seq=1576 Ack=5080 Win=73728 Len=0
+   12 0.486916 192.168.1.153 → 104.20.23.154  TLSv1.3 134 Change Cipher Spec, Application Data
+   13 0.486920 192.168.1.153 → 104.20.23.154  TLSv1.3 177 Application Data
+   …
+   19 0.658908  104.20.23.154 → 192.168.1.153 TLSv1.3 693 [TCP ZeroWindow] , Application Data, Application Data
+   20 0.658941 192.168.1.153 → 104.20.23.154  TCP 54 49210 → 443 [ACK] Seq=1810 Ack=6463 Win=77824 Len=0</pre>
+  </div>
+  <p class="muted">Packets 1–2 (an IPv6 router question and an ARP reply) are the namespace waking up; ignore them.
+    "ZeroWindow" lines are a quirk of pasta's helper, not of the real network.</p>
+
+  <h4>✅ Checklist: the 6 leaks in your capture</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><b>1 · DNS query</b>. Filter <code>dns</code>. Real: packet 3,
+      <code>192.168.1.153 → 1.1.1.1</code>, <code>A example.com</code>. The reply (4) carries both addresses in plain text.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>2 · Destination IP</b>. Filter <code>tcp.flags.syn==1</code>. Real: packet 5 goes to
+      <code>104.20.23.154</code>, one of the two addresses DNS returned.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>3 · Port / protocol</b>. Same packet: <code>49210 → 443</code>, TCP.
+      443 over TCP = HTTPS. (Your side's port, 49210, is random.)</span></label></li>
+    <li><label><input type="checkbox"> <span><b>4 · SNI</b>. Filter <code>tls.handshake.type == 1</code>. Real: packet 8,
+      <code>Client Hello (SNI=example.com)</code>. Open the tree down to <i>Server Name</i>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>5 · Fingerprint</b>. Same packet, at the bottom of the Client Hello:
+      <code>[JA4: t13d3513h2_bfa337485184_8d7351bd871b]</code>. Do it again with your browser: the JA4 changes. That's how a
+      censor tells curl from Firefox.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>6 · Sizes and timing</b>. <i>Statistics → Conversations → TCP</i>. Real:</span></label>
+      <div class="term"><pre class="cmd">tshark -r journey.pcap -q -z conv,tcp</pre>
+      <pre class="out">                                       |       &lt;-      | |       -&gt;      | |     Total     |
+                                       | Frames  Bytes | | Frames  Bytes | | Frames  Bytes |
+192.168.1.153:49210 &lt;-&gt; 104.20.23.154:443  8 6,920 bytes   8 2,261 bytes   16 9,181 bytes</pre></div>
+      <span class="muted">About 2.3 KB up and 6.9 KB down in half a second: "a small web page". A video would be megabytes
+      down per second; a tunnel full of browsing has its own rhythm too (lesson 10).</span></li>
+  </ul>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>No DNS packets at all on eno1</strong>
+      Three common reasons. ① Fedora's apps don't send DNS themselves: they ask <b>systemd-resolved</b> through a
+      local socket or <code>127.0.0.53</code>, and resolved sends the real query from your machine, so try filter <code>dns</code>
+      on <code>any</code>. Check where it sends them: <code>resolvectl status</code> (here: <code>DNS Servers: 1.1.1.1 1.0.0.1
+      192.168.1.1</code>, <code>-DNSOverTLS</code> = plain DNS). ② The answer was already <b>cached</b>: pick a name you
+      haven't visited, or run <code>resolvectl flush-caches</code>. ③ Your browser uses <b>DoH</b> (DNS inside HTTPS to
+      e.g. 1.1.1.1:443), or resolved uses <b>DoT</b> (TCP 853). Then the question is invisible: that's leak #1 fixed.
+      Firefox: <i>Settings → Privacy &amp; Security → DNS over HTTPS</i>.</div>
+    <div class="card"><strong>No Client Hello from the browser, but lots of UDP 443</strong>
+      The browser used <b>QUIC</b> (HTTP/3). Filter <code>quic</code>: the SNI is still there, inside the QUIC Initial
+      packet, and Wireshark decrypts it for you (lesson 9). To see the TCP version instead, turn QUIC off: Firefox
+      <code>about:config</code> → <code>network.http.http3.enable</code> = <code>false</code>; Chrome
+      <code>chrome://flags/#enable-quic</code> → Disabled. Or just use curl, which uses TCP here.</div>
+    <div class="card"><strong>The Client Hello says "TLSv1.2" but curl said TLS 1.3</strong>
+      Normal. The Info column shows the old version number in the record header, kept so old middleboxes don't break.
+      The real version is negotiated in the <code>supported_versions</code> extension; the ServerHello row shows TLSv1.3.</div>
+    <div class="card"><strong>"[TCP segment of a reassembled PDU]" or the Client Hello spans two packets</strong>
+      On a real card (MTU 1500) a ~1.6 KB ClientHello doesn't fit in one packet, so TCP splits it and Wireshark glues it
+      back ("Reassembled TCP Segments"). In the pasta capture it's one 1629-byte frame because pasta's virtual card allows
+      huge packets (<code>MSS=65480</code>). Splitting matters: lesson 7.</div>
+    <div class="card"><strong>The SNI is a name you didn't visit (like <code>cloudflare-ech.com</code>)</strong>
+      That's <b>ECH</b>: the outer ClientHello carries a public name, and the real one is encrypted inside. Firefox with
+      DoH enabled does this with sites that support it. Leak #4 fixed, but leaks 2, 3, 5 and 6 remain.</div>
+    <div class="card"><strong><code>dig</code> returns <code>10.10.34.36</code></strong>
+      An injected DNS answer from the firewall (Iran). Not a bug in your machine. Lesson 3 explains it; lab 01 measures it.</div>
+    <div class="card"><strong>The capture is empty</strong>
+      Wrong interface (check which one's graph moves), or a capture filter that matches nothing. Start with no capture filter.</div>
+    <div class="card"><strong>"Permission denied" / no interfaces listed</strong>
+      You're not in the <code>wireshark</code> group yet, or you haven't logged out and in since adding it. See step 0.</div>
+  </div>
+
+  <h3 id="exact-bytes">🧪 Optional: the exact bytes (Python labs)</h3>
+  <p>Wireshark shows you the fields. These two labs show you how the bytes are <b>built</b> (stdlib Python, from the
+    <code>packet-lab/</code> folder):</p>
+  <pre><code>python3 labs/01_dns_by_hand.py youtube.com --send 1.1.1.1   # build a DNS query byte by byte, spot the injected answer
+python3 labs/02_see_the_sni.py www.youtube.com --fields       # make a real ClientHello, highlight the plain-text SNI</code></pre>
+  <p class="muted">Lab 01 with <code>--send</code> sends one real DNS query. Lab 02 runs offline. Lesson 5 walks through both.</p>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: the journey and its leaks</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The journey</h3>
+        <ul>
+          <li><b>DNS</b> name → IP (UDP 53, plain text) · 1983/1987</li>
+          <li><b>TCP</b> SYN → SYN-ACK → ACK to IP:443 · 1981</li>
+          <li><b>TLS</b> ClientHello (SNI, fingerprint) → ServerHello → 🔒 · TLS 1.3 = 2018</li>
+          <li><b>Data</b> GET /path, video: all encrypted</li>
+        </ul>
+        <h3>6 leaks: Ask · Address · Door · Name · Handwriting · Weight</h3>
+        <ul>
+          <li>1 DNS query · 2 IP · 3 port · 4 SNI · 5 JA3/JA4 · 6 sizes/timing</li>
+          <li>Fixes: DoH/DoT → 1 · ECH → 4 · tunnels/CDNs → 2, 3 · uTLS → 5 · padding → 6</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Wireshark display filters</h3>
+        <ul>
+          <li><code>dns</code> · <code>tcp.flags.syn==1</code> · <code>quic</code></li>
+          <li><code>tls.handshake.type == 1</code> (ClientHello)</li>
+          <li><code>tls.handshake.extensions_server_name</code></li>
+          <li>SNI path: TLS → Handshake → Extension: server_name → Server Name</li>
+        </ul>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>dig example.com</code> · <code>@1.1.1.1</code> · <code>+short</code> · <code>-4 +trace</code></li>
+          <li><code>curl -4 -sv -o /dev/null https://example.com</code></li>
+          <li><code>openssl s_client -connect H:443 -servername H -brief &lt;/dev/null</code></li>
+          <li><code>tshark -i any -f "tcp port 443" -Y "tls.handshake.type==1" -T fields -e tls.handshake.extensions_server_name</code></li>
+          <li>Capture rights: <code>sudo usermod -aG wireshark $USER</code>, log out/in</li>
+          <li>No sudo: <code>pasta --config-net --pcap f.pcap -- CMD</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://tls13.xargs.org/">The Illustrated TLS 1.3 Connection</a> (every byte of a handshake, explained) ·
+    <a href="https://www.wireshark.org/docs/wsug_html_chunked/">Wireshark User's Guide</a> ·
+    HPBN chapters "Building Blocks of TCP" and "Transport Layer Security".
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L04-wireshark-basics.html"><small>← previous</small>L04 · Wireshark basics</a>
+    <a class="next" href="03-censor-toolbox.html"><small>next →</small>L41 · The censor's toolbox</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+  const IP = ["IP", "l3"];
+  const leak = (n) => `<span class="leak-badge">leak #${n}</span>`;
+  const NO_TIMES = { kind: "illustrative", text: "addresses from the example; no timings here" };
+  /* ── ① The journey: what travels and what the censor reads (times come in the stopwatch scene below) ── */
+  PacketLab.createScene(document.getElementById("journey-lane"), {
+    title: "Your computer 192.168.1.10, your home router (NAT), the ISP and national firewall (DPI) in the path, the DNS resolver 1.1.1.1 and a YouTube server 142.250.185.78",
+    nodes: [
+      { id: "you", kind: "laptop", label: "Your computer", sub: "192.168.1.10", x: 60, y: 320, compact: { x: 40, y: 360 } },
+      { id: "nat", kind: "router", label: "Home router", sub: "NAT", x: 210, y: 230, compact: { x: 150, y: 220 } },
+      { id: "fw", kind: "censor", label: "ISP + national firewall", sub: "DPI, in the path", x: 370, y: 320, compact: { x: 250, y: 380 } },
+      { id: "dns", kind: "resolver", label: "DNS resolver", sub: "1.1.1.1", x: 540, y: 190, compact: { x: 380, y: 200 } },
+      { id: "yt", kind: "server", label: "YouTube server", sub: "142.250.185.78", x: 560, y: 410, compact: { x: 390, y: 490 } },
+    ],
+    links: [["you", "nat"], ["nat", "fw"], ["fw", "dns"], ["fw", "yt"]],
+    metrics: [
+      { id: "leaks", label: "Leaks so far", unit: "of 6", bar: false },
+      { id: "reads", label: "The firewall can read", bar: false },
+    ],
+    steps: [
+      { title: "0 · You press Enter", short: "Enter", highlight: ["you"], badge: NO_TIMES,
+        text: "<p>Your computer knows the <i>name</i> <code>youtube.com</code>, but packets need an <i>IP address</i>, a number like a street address. Step one is to look it up, like using a phone book.</p><p>Every packet on its way out crosses your home router and then your ISP, where the national firewall sits <b>in the path</b>: it reads each packet as it goes by. Watch the red <span class=\"leak-badge\">leak</span> labels.</p>",
+        metrics: { leaks: 0, reads: "nothing yet" } },
+      { title: "1 · DNS question", short: "DNS ?", badge: NO_TIMES,
+        text: `<p>A tiny UDP packet to port 53: “what's the IP of youtube.com?” ${leak(1)}. On the way out, your router's <b>NAT</b> swaps your private address 192.168.1.10 for your public ISP address. That's why many devices can share one public IP.</p>`,
+        censor: "the full domain name <code>youtube.com</code>, in plain text, plus that you asked 1.1.1.1.",
+        notes: { nat: "NAT: 192.168.1.10 → your public IP" },
+        packets: [{ from: "you", to: "dns", hold: 450, layers: [IP, ["UDP 53", "l4"], ["DNS: youtube.com?", "l7"]],
+          caption: "The firewall holds it for a moment and reads the name in the question." }],
+        metrics: { leaks: 1, reads: { value: "youtube.com", tone: "censor", note: "the DNS question" } },
+        changed: [["+", "leak #1: the name, in the DNS question"]] },
+      { title: "2 · DNS answer", short: "DNS answer", badge: NO_TIMES,
+        text: "<p>The resolver replies: “youtube.com = 142.250.185.78”. Your computer caches it for a few minutes (the <b>TTL</b>).</p><p class='muted'>In Iran the firewall answers <i>first</i>, with a fake <code>10.10.34.36</code>. You'll see this with <code>dig</code> in step ④, and in case 1 of the stopwatch scene below.</p>",
+        censor: "the answer too. DNS over UDP has no encryption and no signature.",
+        packets: [{ from: "dns", to: "you", type: "response", layers: [IP, ["UDP", "l4"], ["DNS: 142.250.185.78", "l7"]] }],
+        metrics: { reads: { value: "youtube.com = 142.250.185.78", tone: "censor", note: "question and answer" } },
+        changed: [["+", "your computer now knows the address"]] },
+      { title: "3 · TCP handshake (SYN → SYN-ACK → ACK)", short: "TCP", badge: NO_TIMES,
+        text: `<p>Now we open a TCP connection to port <b>443</b> (HTTPS). Three packets agree on starting numbers so both sides can count bytes (lesson 1). ${leak(2)} ${leak(3)}</p>`,
+        censor: "you're connecting to <b>142.250.185.78:443</b>. That's a Google IP, but not <i>which</i> Google site yet.",
+        packets: [
+          { from: "you", to: "yt", type: "handshake", layers: [IP, ["TCP SYN :443", "l4"]], caption: "SYN: “let's talk, my counter starts here”." },
+          { from: "yt", to: "you", type: "handshake", layers: [IP, ["TCP SYN-ACK", "l4"]], caption: "SYN-ACK: “OK, and mine starts here”." },
+          { from: "you", to: "yt", type: "handshake", layers: [IP, ["TCP ACK", "l4"]], caption: "ACK: “got it”. The connection is open." },
+        ],
+        metrics: { leaks: 3, reads: { value: "142.250.185.78:443", tone: "censor", note: "+ the name from DNS" } },
+        changed: [["+", "leaks #2 and #3: the server's IP address and port"]] },
+      { title: "4 · TLS ClientHello ⚠️ the most important packet", short: "ClientHello", highlight: ["fw"], badge: NO_TIMES,
+        text: `<p>First message of TLS (the “S” in HTTPS). It offers encryption settings and says <b>which website</b> you want, in the <b>SNI</b> field ${leak(4)}. Why? One Google IP hosts thousands of sites, so the server must know which certificate to show. No keys exist yet, so this message <b>cannot be encrypted</b>. The way it's written, the order of its lists, is a fingerprint ${leak(5)}.</p>`,
+        censor: "<b>SNI = www.youtube.com</b> in plain text, plus the client's fingerprint. This is where most blocking in Iran and China happens.",
+        notes: { fw: "reads SNI: www.youtube.com" },
+        packets: [{ from: "you", to: "yt", type: "handshake", hold: 900, layers: [IP, ["TCP", "l4"], ["TLS ClientHello · SNI: www.youtube.com", "l7"]],
+          caption: "The DPI box holds the ClientHello and reads the SNI before letting it go on." }],
+        metrics: { leaks: 5, reads: { value: "SNI www.youtube.com", tone: "censor", note: "+ the client's fingerprint" } },
+        changed: [["+", "leak #4: the site's name again, in the SNI"], ["+", "leak #5: the ClientHello's fingerprint"]] },
+      { title: "5 · ServerHello → keys agreed", short: "ServerHello", badge: NO_TIMES,
+        text: "<p>The server picks settings and sends its half of the key exchange. From now on <b>everything is encrypted</b>, including the certificate (in TLS 1.3).</p>",
+        censor: "that the handshake succeeded, plus sizes. The certificate is hidden in TLS 1.3 (it wasn't in TLS 1.2).",
+        packets: [{ from: "yt", to: "you", type: "handshake", layers: [IP, ["TCP", "l4"], ["TLS ServerHello", "l7"], ["🔒 cert", "secret"]] }],
+        metrics: { reads: { value: "handshake OK + sizes", tone: "secret", note: "the certificate is encrypted" } },
+        changed: [["+", "keys agreed: the rest is encrypted"]] },
+      { title: "6 · The actual request", short: "Request", badge: NO_TIMES,
+        text: "<p>Inside the encrypted tunnel: <code>GET /watch?v=dQw4w9WgXcQ</code>. Which video you watch is completely hidden.</p>",
+        censor: "only “~600 bytes of encrypted data”. Not the URL, not the video.",
+        packets: [{ from: "you", to: "yt", type: "encrypted", layers: [IP, ["TCP", "l4"], ["🔒 GET /watch?v=…", "secret"]] }],
+        metrics: { reads: { value: "~600 encrypted bytes", tone: "secret", note: "not the URL" } },
+        changed: [["~", "the firewall sees sizes only"]] },
+      { title: "7 · Video streams down", short: "Video", badge: NO_TIMES,
+        text: `<p>Thousands of big encrypted packets flow back ${leak(6)}. (In reality YouTube prefers <b>QUIC</b>/HTTP-3 over UDP 443. Its first packet also contains the SNI, and it's encrypted with keys anyone can compute. China started decrypting QUIC to read SNI in 2024: lesson 9.)</p>`,
+        censor: "big, steady bursts downstream. Even encrypted, the <i>shape</i> says “video”. Throttling targets this.",
+        packets: [0, 1, 2, 3].map((n) => ({ from: "yt", to: "you", type: "encrypted", parallel: true, duration: 1400, layers: [IP, ["🔒 video", "secret"]],
+          caption: n === 0 ? "Big encrypted packets, one after another: the shape of a video." : undefined }))
+          .flatMap((flight) => [flight, { wait: 280 }]),
+        metrics: { leaks: 6, reads: { value: "big, steady bursts", tone: "censor", note: "the traffic's shape" } },
+        changed: [["+", "leak #6: size and timing of the flow"]] },
+    ],
+  });
+
+  /* ── ⏱ The same click, with a stopwatch: one scene, real numbers, two "what if" cases ── */
+  const MEASURED_DNS = { kind: "measured", text: "dig, 16 Nov 2026" };
+  const MEASURED_CURL = { kind: "measured", text: "curl -w, 16 Nov 2026" };
+  PacketLab.createScene(document.getElementById("journey-scene"), {
+    title: "Your computer, home router, Iranian ISP with an on-path DPI box, the 1.1.1.1 resolver and a Cloudflare server in Frankfurt",
+    nodes: [
+      { id: "you", kind: "laptop", label: "Your computer", sub: "192.168.1.153", x: 60, y: 330, compact: { x: 40, y: 390 } },
+      { id: "router", kind: "router", label: "Home router", sub: "NAT", x: 200, y: 250, compact: { x: 140, y: 290 }, ghostUntil: 1 },
+      { id: "isp", kind: "isp", label: "Your ISP", sub: "Iran", x: 350, y: 320, compact: { x: 250, y: 380 }, ghostUntil: 1 },
+      { id: "censor", kind: "censor", label: "DPI box", sub: "on-path: gets a copy", x: 350, y: 150, compact: { x: 250, y: 200 }, ghostUntil: 1 },
+      { id: "dns", kind: "resolver", label: "Resolver", sub: "1.1.1.1", x: 520, y: 200, compact: { x: 400, y: 270 }, ghostUntil: 1 },
+      { id: "cf", kind: "server", label: "Cloudflare", sub: "104.20.23.154 · Frankfurt", x: 650, y: 330, compact: { x: 400, y: 460 }, ghostUntil: 2 },
+    ],
+    links: [["you", "router"], ["router", "isp"], { from: "isp", to: "censor", style: "tap" }, ["isp", "dns"], ["isp", "cf"]],
+    metrics: [
+      { id: "dns", label: "DNS lookup", unit: "ms" },
+      { id: "tcp", label: "TCP connect", unit: "ms" },
+      { id: "tls", label: "TLS handshake", unit: "ms" },
+      { id: "http", label: "Request → reply", unit: "ms" },
+    ],
+    total: { label: "Total", unit: "ms" },
+    steps: [
+      { title: "You press Enter", short: "Enter", highlight: ["you"], camera: { fit: ["you", "router"] },
+        badge: { kind: "measured", text: "one home line in Iran, 15–16 Nov 2026" },
+        text: "<p>The browser has a <i>name</i> and needs a <i>number</i> (an IP address). Four stages follow: DNS, TCP, TLS, then the request. The clock starts now.</p><p>To get <b>real</b> times we use a site that works from here, <code>example.com</code>, served by Cloudflare. A YouTube visit runs the same stages; from a home line in Iran it never finishes them. The two <b>cases</b> at the end show where it stops.</p>",
+        keyIdea: "Most of the waiting is <b>distance</b>: every “there and back” to a far server costs the same, however fast that server is.",
+        changed: [["+", "you, typing <code>example.com</code>"]] },
+      { title: "Ask DNS: what is example.com's address?", short: "DNS",
+        highlight: ["dns"], badge: MEASURED_DNS,
+        text: "<p>One small UDP packet to port 53 of the resolver <code>1.1.1.1</code>, and one answer back. On the way out, the router's NAT swaps your private address for the ISP's.</p><p>The ISP's <b>DPI box</b> sits <i>beside</i> the path (on-path): it gets a <b>copy</b> of every packet and reads it.</p>",
+        censor: "the name <code>example.com</code> in plain text (leak #1). It's not on the list, so nothing happens.",
+        notes: { censor: "reads: example.com ✓ allowed" },
+        packets: [
+          { from: "you", to: "dns", type: "request", label: "A? example.com" },
+          { from: "isp", to: "censor", type: "copy", label: "copy", parallel: true },
+          { from: "dns", to: "you", type: "response", label: "104.20.23.154" },
+        ],
+        metrics: { dns: { value: 152, note: "dig @1.1.1.1" } },
+        keyIdea: "Plain DNS is one question and one answer: one round trip, plus the resolver's own work.",
+        changed: [["+", "home router, ISP, DPI box, resolver"], ["+", "answer: <code>104.20.23.154</code> (and <code>172.66.147.243</code>)"], ["~", "DNS: – → <b>152 ms</b>"]] },
+      { title: "TCP handshake: SYN → SYN-ACK → ACK", short: "TCP", highlight: ["cf"], badge: MEASURED_CURL,
+        text: "<p>Three packets open a connection to <code>104.20.23.154</code> port 443. The first two make one full <b>round trip</b> to Frankfurt and back.</p><p>curl's connect timer for example.com: <b>142 ms</b>. In a capture of the same kind of connection (L41), SYN → SYN-ACK took <b>117 ms</b>. Keep that number: case 2 needs it.</p>",
+        censor: "your connection to <b>104.20.23.154:443</b> (leaks #2 and #3): a Cloudflare address shared by thousands of sites.",
+        packets: [
+          { from: "you", to: "cf", type: "handshake", label: "SYN :443" },
+          { from: "cf", to: "you", type: "handshake", label: "SYN-ACK" },
+          { from: "you", to: "cf", type: "handshake", label: "ACK" },
+        ],
+        metrics: { tcp: { value: 142, note: "curl time_connect" } },
+        keyIdea: "<b>RTT</b> (round-trip time) = there and back. Here ≈ 117 ms. It comes from distance and the path, not from how fast the server is.",
+        changed: [["+", "Cloudflare server (Frankfurt)"], ["~", "TCP connect: – → <b>142 ms</b>"], ["~", "total: 152 → 294 ms"]] },
+      { title: "TLS: the ClientHello names the site", short: "TLS", highlight: ["censor"], badge: MEASURED_CURL,
+        text: "<p>The ClientHello leaves <b>before any key exists</b>, so the name inside it, the <b>SNI</b>, is plain text. The server answers with its ServerHello; from then on everything is encrypted.</p><p>curl: TLS finished at 304 ms, so the handshake took <b>162 ms</b> (about one more round trip).</p>",
+        censor: "<b>SNI = example.com</b> (leak #4) and the client's fingerprint (leak #5). Allowed, so the box lets it be.",
+        notes: { censor: "reads SNI: example.com ✓" },
+        packets: [
+          { from: "you", to: "cf", type: "handshake", label: "ClientHello · SNI example.com" },
+          { from: "isp", to: "censor", type: "copy", label: "copy", parallel: true },
+          { from: "cf", to: "you", type: "handshake", label: "ServerHello + 🔒" },
+          { from: "you", to: "cf", type: "encrypted", label: "🔒 Finished" },
+        ],
+        metrics: { tls: { value: 162, note: "appconnect − connect" } },
+        keyIdea: "Remember this packet: the ClientHello is the second place the <b>name</b> travels in plain text.",
+        changed: [["~", "TLS handshake: – → <b>162 ms</b>"], ["+", "the DPI box has now read the name twice (DNS and SNI)"], ["~", "total: 294 → 456 ms"]] },
+      { title: "The request and the page", short: "Request", badge: { kind: "measured", text: "parts measured; total = our sum" },
+        text: "<p>Inside the encrypted tunnel: <code>GET /</code>, and the page comes back (<code>HTTP/2 200</code>). curl: 147 more ms until the whole reply was in.</p><p>Total: <b>603 ms</b>, about five round trips. Notice how little of it is the server “working”.</p>",
+        censor: "only sizes and timing (leak #6). The path <code>/</code> and the page are encrypted.",
+        packets: [
+          { from: "you", to: "cf", type: "encrypted", label: "🔒 GET /" },
+          { from: "cf", to: "you", type: "response", label: "🔒 200 OK + page" },
+        ],
+        metrics: { http: { value: 147, note: "total − appconnect" } },
+        keyIdea: "To make a page faster, cut round trips (TLS 1.3, QUIC, keeping connections open) or move the server closer (a CDN).",
+        changed: [["~", "request → reply: – → <b>147 ms</b>"], ["~", "total: 456 → <b>603 ms</b>"], ["+", "the page is on your screen"]] },
+      { kind: "case", title: "Case 1 · same click, youtube.com: a forged DNS answer", short: "Case: DNS", reset: true,
+        highlight: ["censor"], camera: { fit: ["you", "isp", "censor", "dns"] },
+        badge: { kind: "measured", text: "dig, 16 Nov 2026 (L41)" },
+        text: "<p>Change <b>one</b> thing: the name. The DPI box gets its copy of the question, sees <code>youtube.com</code> on its list and <b>answers first</b>, pretending to be the resolver.</p><p>Measured: asking <code>192.0.2.1</code>, an address where <i>no DNS server exists</i>, still “answered” <code>10.10.34.36</code> in <b>43 ms</b>. Asking 1.1.1.1 gave the same fake answer (56 and 74 ms on two runs). <code>10.10.34.36</code> is a private address, not Google, so the page can't load from there.</p>",
+        censor: "the name <code>youtube.com</code>: on the list.",
+        notes: { censor: "youtube.com → answer first!" },
+        packets: [
+          { from: "you", to: "dns", type: "request", label: "A? youtube.com" },
+          { from: "isp", to: "censor", type: "copy", label: "copy", parallel: true },
+          { wait: 250 },
+          { from: "censor", to: "you", type: "forged", label: "A 10.10.34.36" },
+        ],
+        metrics: { dns: { value: 43, tone: "censor", note: "forged answer" },
+                   total: { value: "stuck", tone: "censor", note: "wrong address after 43 ms" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "Too fast (43 ms, while the real resolver took 152), from an address with no server, with a private IP for a public name: the reply came from the <b>path</b>, not from the resolver.",
+        changed: [["~", "name: <code>example.com</code> → <code>youtube.com</code>"], ["~", "answer: <code>104.20.23.154</code> → <code>10.10.34.36</code> (fake, private)"],
+                  ["~", "DNS: 152 → <b>43 ms</b>, faster than a real round trip"], ["-", "TCP, TLS and the request never reach YouTube"]] },
+      { kind: "case", title: "Case 2 · DNS fixed, but the SNI gets a forged reset", short: "Case: SNI", reset: true,
+        highlight: ["censor"], camera: { fit: ["you", "isp", "censor", "cf"] },
+        badge: { kind: "measured", text: "curl + pasta capture, 16 Nov 2026 (L41)" },
+        text: "<p>Suppose DNS works: we hand curl the right address with <code>--resolve</code>, the <b>same Cloudflare server</b> as example.com. Only the SNI changes.</p><p>TCP works (125 ms), so the IP isn't blocked. The ClientHello leaves with <code>www.youtube.com</code> inside. <b>46 ms</b> later a TCP <b>RST</b> (“hang up”) arrives, claiming to come from Cloudflare. But a round trip to Cloudflare takes 117 ms: a real reply can't be back in 46. curl stops after 184 ms: <i>Connection reset by peer</i>.</p>",
+        censor: "<b>SNI = www.youtube.com</b>: on the list.",
+        notes: { censor: "SNI www.youtube.com → forge a RST" },
+        packets: [
+          { from: "you", to: "cf", type: "handshake", label: "SYN" },
+          { from: "cf", to: "you", type: "handshake", label: "SYN-ACK" },
+          { from: "you", to: "cf", type: "handshake", label: "ACK" },
+          { from: "you", to: "cf", type: "handshake", label: "ClientHello · SNI www.youtube.com" },
+          { from: "isp", to: "censor", type: "copy", label: "copy", parallel: true },
+          { wait: 250 },
+          { from: "censor", to: "you", type: "forged", label: "RST “from” 104.20.23.154" },
+        ],
+        metrics: { dns: { value: "pinned", note: "curl --resolve" }, tcp: { value: 125, note: "curl time_connect" },
+                   tls: { value: 46, tone: "censor", note: "then a forged RST" },
+                   total: { value: 184, tone: "censor", note: "curl: reset, exit 35" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "Faster than physics: a “server” reply sooner than one round trip (46 ms &lt; 117 ms) was sent by something <b>between</b> you and the server.",
+        changed: [["~", "SNI: <code>example.com</code> → <code>www.youtube.com</code> (same IP)"], ["+", "a forged RST, 46 ms after the ClientHello"],
+                  ["~", "TLS: 162 ms → never finishes"], ["~", "total: 603 ms page → <b>184 ms</b> error"]] },
+      { kind: "recap", title: "Recap: one name, two places it leaks, two forged packets", short: "Recap", reset: true,
+        highlight: ["censor"], badge: { kind: "measured", text: "one home line in Iran, 15–16 Nov 2026" },
+        text: "<p>Same computer, same cable, same Cloudflare server. Only the <b>name</b> changed, and the censor acted exactly where the name travels in plain text: the <b>DNS question</b> (leak #1) and the <b>SNI</b> (leak #4).</p><p>Both blocks here were <b>forged packets</b> that raced the real ones: a fake DNS answer, then a fake RST. Lesson 3 (L41) measures both step by step.</p>",
+        metrics: { dns: 152, tcp: 142, tls: 162, http: 147 },
+        keyIdea: "Two tells to remember: an answer that comes back <b>too fast</b>, and a <b>private address</b> for a public name.",
+        changed: [["+", "example.com: 152 + 142 + 162 + 147 = <b>603 ms</b>, the page loads"],
+                  ["-", "youtube.com, plain DNS: stops at the answer (<code>10.10.34.36</code> after 43 ms)"],
+                  ["-", "youtube.com, right IP: stops at the ClientHello (RST after 46 ms; 184 ms in all)"]] },
+    ],
+  });
+
+  /* ── Real ClientHello hex ── */
+  const hello = {"hex": "16030106260100062203037c165813ba8772b299fd819cb17ae6faec4a922955a78cd56df63627b38880c22043bb779fb3958ffc9705c319c5a90dfe335b4a98ffb93cbfb63be9d0671aa7b300461302130313011304c02cc030cca9cca8c0adc02bc02fc0acc023c027c00ac014c009c013009dc09d009cc09c003d003c0035002f009fccaac09f009ec09e006b00670039003301000593ff0100010000000014001200000f7777772e796f75747562652e636f6d000b000403000102000a001c001a11ec11eb11ed001d0017001e0019001801000101010201030104002300000010000e000c02683208687474702f312e310016000000170000000d00280026090409050906040305030603080708080809080a080b08040805080604010501060103030301002b00050403040303002d00020101003304ea04e811ec04c0aed229237bba06956381419054e54bbfc98723dbc79a716a27a40a4eb04de78ccf0385317e403e32d5c3d1b040dd0a48fb4240b0fc54b1310b4d8b67e6dc0f8624b1010cb6c696526bb3bde4d3550123ba45637eb8829ad42b5d8fa08235a0a9ace51842e54f7619bca53a5c38bb2ce9f36426a7990d44ceb409b2242bb35e68aa8b6574b51aa5e5ab713ebb28ac72c376f74d126bb0e318c20a492d3ff637238c00da294a2dba22e4f80600da8c4795957e6ccea718cbfc6bacf4f2accc140a8d9c88cc25c2528c7e69d96666604dc0503dfdb798952b5d2a2373e88aaf33e4a9a01b3a42b1b63a037aae1565578479857887382268d0a12221e3831319147c6b11d541be4d8870a8e1249e5329653238bc8c092b1009af1c5a85b6144d8138b5724ef7e7427f9325253786601634db80b2d2293921db7e5499c91c051a6334672b85789b712e5ab863dbc4aeab0215fa54318b7c41da2b0d3d74691ef766688a7e71807f73080c55e7912eb220e3f8793e902fd192a009ba09a0f619d0c40485d5bc45f09b6e1a9e9f55a4f6321d8e17c53a54c47751b69e3967c91cbeea40c34d3859a02b2dbaf26af460454824a2211376b1576d07d66df101accd3952e884cd3a17a0dc2ac173d8a85a3193a6a7c1f2c0c5a04c2e714baffb073e6ce9cb77c762b6929589fc3d27f709eafb268d23a0904554c82722169523dd917cbd94a31459a7b7c131bc806d45b62ce70a263e71706230ccc37b781a8baae0581d30500d43ac3564851a2ad6a1e079b6a49b979e291447050aed1c0fd3607e8bca699a05c6edc88bf73861b3a095c8796eadcbc06d8205ef97378830c376563a7a88b978f13dca697a50c94f6311a14a1a358be75db4007cf4c442df601f20159720721979ac6686174952c2022834a007a56033c0a849f0cb6c1b7b133c14dd632b5f010255936a254922ad58baa6254d92ca4f72d5bc98468951b31de7c12e8962bab94415adf89f1e673da4475064f5699b8914cf0c90e488cfeb2521ef12350024c681dc5e6ca8b3d6b83c79da8ebce9aada06cd9c16883c179710e8082a6ac672b20e31b3a78dac56ff93251a71b1139b61f4cb5cc4557ef094ca22c9a5c1e66807e89e62d18bc9484abe7a117900b1c835088fe783f2d17e99f23524e6a2fcd12453a4b13a16765586678f560c8d152eb0045e5c4383997b16a89cc02f829d70c199f5212600888be877b181d84b9232c0a718443454107ae45a500a0a0992cfe6b769b9f50c4ef00b0c077914f3214b17c1c29c19c5d98d7e26019024abc20b81ecea7801175159cb12975113f2770ff52c51c3a07dbab9163f6904273726da3ab67f9c6f8ad953b488ca2a480619667e137800df8464b3444079fc83f5e5996d8700676340ff305717a3a7d02b758d04126c329e6e98a9987870e3d0a67b4260c20ac5c6a052766c6435ac7cdfd02d797b44ebb2b2f3530206b29db69ba291ba7be82288dc4b758e2526b8d0c278c69d18554331e2909356019e3933714a28ad160b4269633c0b17813007afc93ff7e78fe26b6f725204e36424274c06ddf1a71cc2a879339d83b0c13a513a32514c906b884bd42dd12897f3d851231b6266e139be1a9ad168be831c4e58b44089c9c17c669398864670b459e7b00a2625460c2b9ff093ce59073e6f4552d5a0867b5bfcc64c1efbf5fd84c15ac392f841001d00200ba4423c7a1d48d61dc49eb305ee7fbe23b4586ff1898dbc5438e7127d376d63001b0003020001", "sni": "www.youtube.com", "fields": [{"name": "content_type", "start": 0, "end": 1, "meaning": "0x16 = Handshake. DPI boxes look for this byte first.", "group": "record"}, {"name": "record_version", "start": 1, "end": 3, "meaning": "Legacy version 0x0301 (kept for old middleboxes).", "group": "record"}, {"name": "record_length", "start": 3, "end": 5, "meaning": "1574 bytes of handshake data follow.", "group": "record"}, {"name": "handshake_type", "start": 5, "end": 6, "meaning": "0x01 = ClientHello.", "group": "handshake"}, {"name": "handshake_length", "start": 6, "end": 9, "meaning": "Length of the ClientHello body.", "group": "handshake"}, {"name": "client_version", "start": 9, "end": 11, "meaning": "0x0303 (TLS 1.2 label; real version is in supported_versions).", "group": "hello"}, {"name": "random", "start": 11, "end": 43, "meaning": "32 random bytes. Different on every connection.", "group": "hello"}, {"name": "session_id", "start": 43, "end": 76, "meaning": "Length + legacy session id (random-looking in TLS 1.3).", "group": "hello"}, {"name": "cipher_suites", "start": 76, "end": 148, "meaning": "35 encryption algorithms the client supports. The list ORDER is part of the client's fingerprint (JA3/JA4).", "group": "hello"}, {"name": "compression", "start": 148, "end": 150, "meaning": "Always 'null' today.", "group": "hello"}, {"name": "extensions_length", "start": 150, "end": 152, "meaning": "1427 bytes of extensions follow.", "group": "hello"}, {"name": "ext:renegotiation_info", "start": 152, "end": 157, "meaning": "Extension 'renegotiation_info' (1 bytes).", "group": "extension"}, {"name": "ext:server_name header", "start": 157, "end": 161, "meaning": "Extension type 0x0000 = server_name, then its length.", "group": "sni"}, {"name": "sni list/type", "start": 161, "end": 164, "meaning": "List length + name type 0 (= hostname).", "group": "sni"}, {"name": "sni length", "start": 164, "end": 166, "meaning": "Hostname is 15 bytes long.", "group": "sni"}, {"name": "SNI hostname", "start": 166, "end": 181, "meaning": "'www.youtube.com' in PLAIN TEXT. This is what SNI filtering reads.", "group": "sni"}, {"name": "ext:ec_point_formats", "start": 181, "end": 189, "meaning": "Extension 'ec_point_formats' (4 bytes).", "group": "extension"}, {"name": "ext:supported_groups", "start": 189, "end": 221, "meaning": "Extension 'supported_groups' (28 bytes).", "group": "extension"}, {"name": "ext:session_ticket", "start": 221, "end": 225, "meaning": "Extension 'session_ticket' (0 bytes).", "group": "extension"}, {"name": "ext:alpn", "start": 225, "end": 243, "meaning": "Extension 'alpn' (14 bytes).", "group": "extension"}, {"name": "ext:encrypt_then_mac", "start": 243, "end": 247, "meaning": "Extension 'encrypt_then_mac' (0 bytes).", "group": "extension"}, {"name": "ext:extended_master_secret", "start": 247, "end": 251, "meaning": "Extension 'extended_master_secret' (0 bytes).", "group": "extension"}, {"name": "ext:signature_algorithms", "start": 251, "end": 295, "meaning": "Extension 'signature_algorithms' (40 bytes).", "group": "extension"}, {"name": "ext:supported_versions", "start": 295, "end": 304, "meaning": "Extension 'supported_versions' (5 bytes).", "group": "extension"}, {"name": "ext:psk_key_exchange_modes", "start": 304, "end": 310, "meaning": "Extension 'psk_key_exchange_modes' (2 bytes).", "group": "extension"}, {"name": "ext:key_share", "start": 310, "end": 1572, "meaning": "Extension 'key_share' (1258 bytes).", "group": "extension"}, {"name": "ext:compress_certificate", "start": 1572, "end": 1579, "meaning": "Extension 'compress_certificate' (3 bytes).", "group": "extension"}]};
+  const groupClass = { record: "l2", handshake: "l3", hello: "secret", extension: "l4", sni: "censor" };
+  const helloFields = hello.fields.map((field) => ({
+    ...field, cls: groupClass[field.group], big: field.name === "SNI hostname",
+  }));
+  const helloView = PacketLab.createHexView(document.getElementById("hello-hex"),
+    document.getElementById("hello-info"), helloFields, hello.hex);
+  helloView.select(helloFields.findIndex((field) => field.name === "SNI hostname"));
+
+  /* ── ③ Check it ── */
+  PacketLab.createQuiz(document.getElementById("journey-quiz"), [
+    { tag: "what",
+      prompt: "What is the SNI?",
+      options: [
+        { text: "A field in the TLS ClientHello that names the website you want, in plain text.", correct: true,
+          explain: "Right. SNI = Server Name Indication, the <code>server_name</code> extension. It travels before encryption starts." },
+        { text: "The encrypted part of an HTTPS request that holds the URL.",
+          explain: "No. The URL path (<code>/watch?v=…</code>) is inside the encrypted part. The SNI holds only the hostname, and it is <i>not</i> encrypted." },
+        { text: "A DNS record that maps a name to an IP.",
+          explain: "That's an <code>A</code> record in DNS. SNI is in TLS, a different protocol, sent later in the journey." },
+        { text: "A TCP flag, like SYN or ACK.",
+          explain: "TCP flags are L4 and say nothing about names. SNI lives at L7, inside the TLS ClientHello." },
+      ] },
+    { tag: "why",
+      prompt: "Why was SNI added to TLS in 2003 (RFC 3546)?",
+      options: [
+        { text: "So censors could filter websites more easily.",
+          explain: "No. Censors abuse it, but that was never the goal. It was designed for a practical server problem." },
+        { text: "So one IP address could host many HTTPS sites: the server needs the name to pick the right certificate before encryption starts.", correct: true,
+          explain: "Right. The certificate must be sent before any encrypted request arrives, so the name has to come first, in plain text. You saw it: <code>-noservername</code> → handshake failure." },
+        { text: "To make TLS faster.",
+          explain: "Speed wasn't the point. TLS 1.3 (2018) made the handshake faster; SNI is about choosing a certificate." },
+        { text: "To encrypt the hostname.",
+          explain: "The opposite: SNI sends the hostname in plain text. Encrypting it is what ECH (RFC 9849, 2026) does." },
+      ] },
+    { tag: "why",
+      prompt: "Why does TCP open with a three-way handshake (RFC 793, 1981) instead of just sending data?",
+      options: [
+        { text: "To encrypt the connection.",
+          explain: "TCP has no encryption at all. Encryption comes later, from TLS." },
+        { text: "So both sides agree on starting sequence numbers and old, delayed duplicate requests can't open a phantom connection.", correct: true,
+          explain: "Right. Packets get lost, delayed and duplicated. SYN → SYN-ACK → ACK proves both sides are alive now and synchronizes the byte counters." },
+        { text: "To tell the server which website you want.",
+          explain: "TCP knows only IPs and ports. The website name comes later, in the TLS SNI." },
+      ] },
+    { tag: "where",
+      prompt: "Where is SNI used every day, besides your browser?",
+      options: [
+        { text: "Only in old servers; modern sites don't use it.",
+          explain: "The opposite: virtually every HTTPS connection today sends an SNI." },
+        { text: "CDNs and reverse proxies: Cloudflare, or nginx's <code>server_name</code>, route each connection to the right site by its SNI.", correct: true,
+          explain: "Right. Shared IPs only work because of SNI. That's also why a CDN can be a hiding place: thousands of sites share the same IPs." },
+        { text: "In DNS servers, to answer questions faster.",
+          explain: "DNS doesn't use SNI. (DoH does use TLS, and so it sends an SNI like <code>cloudflare-dns.com</code>.)" },
+      ] },
+    { tag: "how",
+      prompt: "Put the journey in order. Which sequence is right for an HTTPS visit over TCP?",
+      options: [
+        { text: "TCP handshake → DNS → ClientHello → encrypted data",
+          explain: "You can't open TCP before you know the IP, and DNS is how you learn it." },
+        { text: "DNS → ClientHello → TCP handshake → encrypted data",
+          explain: "TLS runs <i>inside</i> a TCP connection, so the TCP handshake must come first." },
+        { text: "DNS → TCP handshake → ClientHello (SNI) → ServerHello → encrypted data", correct: true,
+          explain: "Right. Name → address → connection → TLS greeting → keys → secrets. Exactly what <code>curl -v</code> printed." },
+        { text: "ClientHello → DNS → TCP handshake → encrypted data",
+          explain: "The ClientHello needs a TCP connection, which needs an IP, which needs DNS." },
+      ] },
+    { tag: "how",
+      prompt: "In your own words: why can't the ClientHello be encrypted, even though TLS is all about encryption?",
+      hint: "What do two strangers need before they can share secrets?",
+      reveal: "<p>Encryption needs a shared key, and the ClientHello is the message that <i>starts</i> agreeing on one. It carries your half of the key exchange (<code>key_share</code>), so there's no key yet to protect it with. Everything in it, including the SNI and the fingerprint, goes out in plain text. ECH gets around this by encrypting the inner ClientHello with a public key the website published in DNS beforehand.</p>" },
+    { tag: "notfor",
+      prompt: "DNS was designed in 1983. Which of these was it NOT designed to provide?",
+      options: [
+        { text: "A way to find a computer's address by its name.",
+          explain: "That's exactly what DNS is for." },
+        { text: "A distributed directory, so no single file has to list every host.",
+          explain: "That was the main goal: replacing the single HOSTS.TXT file." },
+        { text: "Privacy: hiding which names you ask about, and proof that answers are genuine.", correct: true,
+          explain: "Right. Classic DNS is plain text with no signatures. Anyone on the path can read it, and a censor can answer first with <code>10.10.34.36</code>. DoT (2016) and DoH (2018) came much later." },
+      ] },
+    { tag: "scenario",
+      prompt: "Your friend in Tehran says: “HTTPS encrypts everything, so the government can't see which sites I visit.” What's the best reply?",
+      options: [
+        { text: "“You're right, HTTPS hides everything.”",
+          explain: "The ClientHello goes out before encryption exists, and its SNI names the site. Plus the DNS query and the IP." },
+        { text: "“HTTPS hides what you do on the site, but not which site: the name leaks in DNS and the SNI, and the IP shows too.”", correct: true,
+          explain: "Right. HTTPS was built to protect content and prove the server's identity, not to hide the destination. That's why DoH (for DNS) and ECH (for SNI) were invented later." },
+        { text: "“Only your IP address leaks.”",
+          explain: "The IP leaks too, but so do the DNS name and the SNI: three leaks of the destination, not one. Plus the fingerprint and the traffic shape." },
+        { text: "“HTTPS doesn't encrypt anything in Iran.”",
+          explain: "The encryption works fine. The URL, the video and the messages stay secret. The problem is the metadata around it." },
+      ] },
+    { tag: "scenario",
+      prompt: "You turn on DoH (encrypted DNS) in Firefox in Iran. YouTube is still blocked. Why?",
+      options: [
+        { text: "DoH is broken.",
+          explain: "DoH probably works: your DNS question is now hidden. But that fixes only leak #1." },
+        { text: "The censor still sees the SNI <code>www.youtube.com</code> and Google's IPs, and can block on those.", correct: true,
+          explain: "Right. DoH fixes leak #1 only. Leaks #2 (IP) and #4 (SNI) remain, and those are what Iran filters most. Bypassing them needs ECH, a tunnel or a CDN trick (lesson 4)." },
+        { text: "YouTube doesn't support DoH.",
+          explain: "DoH is between you and the DNS resolver. The website doesn't need to support anything." },
+      ] },
+    { tag: "scenario",
+      prompt: "You run <code>dig youtube.com</code> and get <code>10.10.34.36</code>. What happened, and how could you check it with the tools from this lesson?",
+      hint: "Is 10.x.x.x a public address? Who answered first?",
+      reveal: "<p><code>10.10.34.36</code> is a <b>private</b> address (the 10.0.0.0/8 range exists only inside networks), so it can't be Google. The firewall saw your plain-text DNS question for a blocked name and <b>injected</b> a fake answer that arrived before the real one.</p><p>Checks: <code>dig @1.1.1.1 youtube.com</code> gives the same fake answer, so it isn't your resolver lying. In the real <code>dig</code> output in ④, the fake reply had <code>ADDITIONAL: 0</code> while a real 1.1.1.1 reply echoes dig's EDNS record. In Wireshark, filter <code>dns</code> and compare a blocked and an unblocked name side by side. Lesson 3 and lab 01 go deeper.</p>" },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

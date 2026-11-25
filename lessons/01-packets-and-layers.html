@@ -1,0 +1,1218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Packets and Layers</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* Extra layer colors for the three OSI layers the shared palette doesn't have (L1, L5, L6). */
+    :root { --l1: #39c5cf; --l5: #db61a2; --l6: #e3b341; }
+    .l1 { --c: var(--l1); } .l5 { --c: var(--l5); } .l6 { --c: var(--l6); }
+
+    /* ── Layer explorer (7 buttons + detail panel) ── */
+    .osi-explorer { display: grid; gap: 12px; grid-template-columns: minmax(0, 230px) minmax(0, 1fr); }
+    @media (max-width: 700px) { .osi-explorer { grid-template-columns: 1fr; } }
+    .osi-stack { display: flex; flex-direction: column; gap: 5px; }
+    .osi-stack button { display: flex; gap: 8px; align-items: center; text-align: left; min-height: 44px;
+      border: 1px solid var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); color: var(--text); }
+    .osi-stack button[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 32%, transparent); outline: 2px solid var(--c); }
+    .osi-stack .num { font: 700 13px var(--mono); color: var(--c); width: 22px; flex: none; }
+    .osi-stack .pdu { margin-left: auto; font: 11px var(--mono); color: var(--text-dim); }
+    .osi-detail { border-left: 4px solid var(--c); padding: 4px 14px; min-width: 0; }
+    .osi-detail h4 { margin: 0 0 6px; color: var(--c); }
+    .osi-detail dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 14.5px; }
+    .osi-detail dt { font-weight: 700; }
+    .osi-detail dd { margin: 0; }
+    @media (max-width: 560px) { .osi-detail dl { grid-template-columns: 1fr; } .osi-detail dd { margin-bottom: 6px; } }
+
+    /* ── OSI ↔ TCP/IP side by side ── */
+    .model-map { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: repeat(7, minmax(40px, auto));
+      gap: 4px; font-size: 14px; }
+    .model-map > div { border: 1px solid var(--c, var(--line)); border-radius: 8px; padding: 5px 8px; display: flex; flex-direction: column;
+      justify-content: center; background: color-mix(in srgb, var(--c, transparent) 12%, transparent); min-width: 0; overflow-wrap: anywhere; }
+    .model-map .head { border: 0; background: none; font: 700 12px var(--mono); color: var(--text-dim); text-transform: uppercase; }
+    .model-map small { color: var(--text-dim); font-size: 12px; line-height: 1.3; }
+    .model-map b { font-size: 14px; }
+    @media (max-width: 560px) { .model-map { font-size: 12.5px; } .model-map b { font-size: 12.5px; } .model-map > div { padding: 4px 5px; }
+      .model-map small { font-size: 11px; } }
+
+    /* ── PDU ladder inside the stepper ── */
+    .pdu-ladder { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; font: 12.5px var(--mono); }
+    .pdu-ladder span.chip { font-size: 12px; }
+    .pdu-ladder .arrow { color: var(--text-dim); }
+    .wrap-stage { align-items: center; }
+    .bits-strip { font: 12px var(--mono); color: var(--l1); overflow-wrap: anywhere; word-break: break-all; border: 1px dashed var(--l1);
+      border-radius: 8px; padding: 6px 10px; margin: 8px 0 0; }
+    /* Phones: stack each header above its payload so 4 nested boxes fit in 390 px. */
+    @media (max-width: 560px) { .wrap-stage { padding: 12px 0; } .wrap-stage > .wrap-box { width: 100%; }
+      .wrap-box { flex-direction: column; align-items: stretch; padding: 4px 6px 6px; gap: 4px; min-width: 0; }
+      .wrap-box > .wrap-label { writing-mode: horizontal-tb; transform: none; }
+      .wrap-box > .wrap-header { max-width: none; font-size: 11px; }
+      .wrap-core { font-size: 12px; padding: 8px; text-align: center; } }
+
+    /* ── Memory hook ── */
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } .hook-grid svg { max-width: 340px; margin: 0 auto; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 0; list-style: none; }
+    .hook-list li { display: flex; gap: 10px; align-items: baseline; margin: 4px 0; }
+    .hook-list .n { flex: none; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; text-align: center;
+      font: 700 12px var(--mono); color: #0d1117; background: var(--c); }
+
+    /* ── Annotated tshark tree ── */
+    .tree-out .lay { font-weight: 700; }
+    .tree-out .t1 { color: var(--l1); } .tree-out .t2 { color: var(--l2); } .tree-out .t3 { color: var(--l3); }
+    .tree-out .t4 { color: var(--l4); } .tree-out .t7 { color: var(--l7); } .tree-out .note { color: var(--warn); }
+    .hex-switch { margin: 4px 0 8px; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L03 · Ch 1 · Packets &amp; layers · ~60 min (30 reading + 30 hands-on)</span>
+  <h1>Packets and layers: the OSI and TCP/IP models</h1>
+  <p class="lede">Everything you do online, whether a YouTube video, an Instagram photo or a WhatsApp message, is chopped
+    into small pieces called <b>packets</b> and wrapped in several <b>headers</b>, one per <b>layer</b>. In this lesson you'll
+    learn all seven layers of the OSI model, the four-layer TCP/IP model that the internet really runs on, and how to
+    find every layer in a packet you capture yourself. The question we keep asking: <b>which layer is this, and who reads it?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> all 7 OSI layers in order, say what each one does, and give example protocols and devices for each</li>
+        <li><b>match</b> each layer to its PDU name: bits, frame, packet, segment/datagram, data</li>
+        <li><b>map</b> the OSI model onto the TCP/IP (DoD) model, and explain why the internet uses TCP/IP</li>
+        <li><b>explain</b> encapsulation and decapsulation, and which headers a switch, a router and a censor read</li>
+        <li><b>label</b> every layer of a DNS query you captured yourself, in Wireshark and in <code>tshark -V</code></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><b>Wireshark</b> and <b>tshark</b> (read a capture, layer by layer)</li>
+        <li><code>pasta --pcap</code> (capture without sudo)</li>
+        <li><code>dig</code>, <code>ip</code>, <code>ss</code>, <code>ethtool</code> (one tool per layer)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L01-binary-hex.html">L01 · Bits, bytes, binary &amp; hex</a>: reading <code>0x45</code>, bytes and bits</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">seven layers, four layers, one packet</span></h2>
+
+  <div class="callout why">
+    <strong>New words (you'll meet them all below)</strong>
+    <b>Packet</b>: a small piece of data (usually under 1500 bytes) that travels on its own. <b>Protocol</b>: an agreed set of
+    rules for talking, like "first say hello, then ask". <b>Header</b>: a few bytes of labels put in front of the data
+    (addresses, lengths, flags). <b>Payload</b>: whatever sits after a header, carried for the layer above.
+    <b>Layer</b>: one job in networking, done by one protocol, which only talks to the layers right above and below it.
+    <b>Encapsulation</b>: wrapping data in a header (and sometimes a trailer) on the way down; <b>decapsulation</b>: removing
+    them on the way up. <b>PDU</b> (Protocol Data Unit): the name of "one piece" at a given layer (bits, frame, packet, segment,
+    data). <b>OSI model</b>: the 7-layer reference model from ISO. <b>TCP/IP model</b> (also called the DoD model): the 4-layer
+    model the internet is built on. <b>Host</b>: any computer at the end of a conversation (your laptop, a server).
+    <b>NIC</b> (Network Interface Card): the network chip in your computer. <b>Switch</b>: joins devices on one local network.
+    <b>Router</b>: joins different networks together. <b>Kernel</b>: the core of the operating system (Linux), where TCP and IP run.
+  </div>
+
+  <div class="callout why">
+    <strong>Why chop data up at all?</strong>
+    One wire is shared by millions of people. Small pieces can take turns on the wire, and if one piece is lost, only that
+    piece is resent, not the whole video. This is <b>packet switching</b>, the core idea of the internet.
+  </div>
+
+  <h3 id="osi">The 7 OSI layers: one job each</h3>
+  <p>A network has to solve many problems at once: turn bits into electricity, find the next device on the cable, find a
+    computer on the other side of the world, find the right program on that computer, and agree on what the bytes mean.
+    The <b>OSI model</b> gives each problem its own <b>layer</b>, numbered from the cable (1) up to the app (7).
+    <b>Click a layer</b> to see what it does.</p>
+  <div class="card osi-explorer" id="osi-explorer">
+    <div class="osi-stack" id="osi-stack" role="group" aria-label="OSI layers"></div>
+    <div class="osi-detail" id="osi-detail" aria-live="polite"></div>
+  </div>
+
+  <p>The same thing as one table (good for review; the cheat-sheet at the end has a short version):</p>
+  <div class="table-scroll"><table id="osi-table">
+    <tr><th>#</th><th>Layer</th><th>Its job</th><th>PDU</th><th>Address</th><th>Protocols</th><th>Devices</th></tr>
+    <tr><td><span class="chip l7">7</span></td><td>Application</td><td>the program's own conversation</td><td>data</td><td>names, URLs</td><td>HTTP, DNS, SMTP, SSH, FTP, DHCP, SNMP, NTP</td><td>proxies, L7 load balancers, WAFs, DPI boxes</td></tr>
+    <tr><td><span class="chip l6">6</span></td><td>Presentation</td><td>how data is written: format, characters, compression, encryption</td><td>data</td><td>none</td><td>UTF-8/ASCII, JPEG, MPEG, gzip, TLS (often placed here)</td><td>none (software)</td></tr>
+    <tr><td><span class="chip l5">5</span></td><td>Session</td><td>open, keep, checkpoint and close a conversation</td><td>data</td><td>session IDs</td><td>NetBIOS session, RPC, SOCKS, SMB session setup</td><td>none (software)</td></tr>
+    <tr><td><span class="chip l4">4</span></td><td>Transport</td><td>program-to-program delivery; TCP adds reliability</td><td>segment (TCP) / datagram (UDP)</td><td>port</td><td>TCP, UDP, SCTP</td><td>stateful firewalls, L4 load balancers</td></tr>
+    <tr><td><span class="chip l3">3</span></td><td>Network</td><td>computer-to-computer delivery across many networks (routing)</td><td>packet</td><td>IP address</td><td>IPv4, IPv6, ICMP, IPsec</td><td>routers, L3 switches</td></tr>
+    <tr><td><span class="chip l2">2</span></td><td>Data link</td><td>delivery to the next device on the same local link</td><td>frame</td><td>MAC address</td><td>Ethernet (802.3), Wi-Fi (802.11), PPP, 802.1Q VLAN, ARP*</td><td>switches, bridges, NICs, Wi-Fi access points</td></tr>
+    <tr><td><span class="chip l1">1</span></td><td>Physical</td><td>turn bits into signals (voltage, light, radio) and back</td><td>bits</td><td>none</td><td>1000BASE-T, fiber, 802.11 radio, DSL</td><td>cables, connectors, hubs, repeaters, transceivers, media converters, modems</td></tr>
+  </table></div>
+  <p class="muted">* ARP finds the MAC address for an IP address, so it glues layer 2 to layer 3; people put it at "L2" or "L2.5".
+    A NIC does both layers 1 and 2. Many protocols don't fit one box exactly: the model is a map, not the territory (see ②).</p>
+
+  <h3 id="tcpip">OSI ↔ TCP/IP, side by side</h3>
+  <p>The internet doesn't actually use seven layers. It uses the <b>TCP/IP model</b>: four layers, written down for the
+    US Department of Defense's ARPANET (that's why exam books also call it the <b>DoD model</b>) and later in RFC 1122.
+    Here is how the two line up, and <b>where each layer lives on your Linux machine</b>:</p>
+  <div class="model-map" id="model-map" role="img" aria-label="OSI layers 7, 6 and 5 map to the TCP/IP Application layer, which runs inside your program. OSI 4 maps to Transport and OSI 3 to Internet, both in the Linux kernel. OSI 2 and 1 map to the Link layer, in the driver, the NIC and the cable.">
+    <div class="head" style="grid-row:1;grid-column:1">OSI (7)</div>
+    <div class="head" style="grid-row:1;grid-column:2">TCP/IP (4) <small>DoD name</small></div>
+    <div class="head" style="grid-row:1;grid-column:3">Lives in Linux</div>
+    <div class="l7" style="grid-row:2;grid-column:1"><b>7 Application</b></div>
+    <div class="l6" style="grid-row:3;grid-column:1"><b>6 Presentation</b></div>
+    <div class="l5" style="grid-row:4;grid-column:1"><b>5 Session</b></div>
+    <div class="l4" style="grid-row:5;grid-column:1"><b>4 Transport</b></div>
+    <div class="l3" style="grid-row:6;grid-column:1"><b>3 Network</b></div>
+    <div class="l2" style="grid-row:7;grid-column:1"><b>2 Data link</b></div>
+    <div class="l1" style="grid-row:8;grid-column:1"><b>1 Physical</b></div>
+    <div class="l7" style="grid-row:2 / 5;grid-column:2"><b>Application</b><small>Process / Application</small><small>HTTP, DNS, TLS, SSH</small></div>
+    <div class="l4" style="grid-row:5;grid-column:2"><b>Transport</b><small>Host-to-Host</small></div>
+    <div class="l3" style="grid-row:6;grid-column:2"><b>Internet</b><small>Internet</small></div>
+    <div class="l2" style="grid-row:7 / 9;grid-column:2"><b>Link</b><small>Network Access</small><small>Ethernet, Wi-Fi</small></div>
+    <div class="l7" style="grid-row:2 / 5;grid-column:3"><b>your program</b><small>user space: <code>dig</code>, <code>curl</code>, a browser, plus libraries like OpenSSL (TLS), zlib</small></div>
+    <div class="secret" style="grid-row:5 / 7;grid-column:3"><b>the kernel</b><small>TCP, UDP, IP, routing table, <code>nft</code> firewall</small></div>
+    <div class="l2" style="grid-row:7;grid-column:3"><b>driver + NIC</b><small>MAC, frames</small></div>
+    <div class="l1" style="grid-row:8;grid-column:3"><b>NIC chip + cable</b><small>signals</small></div>
+  </div>
+  <p class="muted">Some textbooks draw a 5-layer "hybrid" (Physical, Data link, Network, Transport, Application), splitting
+    TCP/IP's Link layer in two. Same idea, different cut. RFC 1122 itself names four: Link, Internet, Transport, Application.</p>
+
+  <div class="callout censor">
+    <strong>Notice the line between "your program" and "the kernel"</strong>
+    Layers 5, 6 and 7 are all inside your program. That's why a censor's DPI box, which wants your website name, must
+    read <i>past</i> the kernel's headers (IP, UDP/TCP) and into the app's bytes: the DNS question, the TLS SNI, the HTTP
+    <code>Host</code>. Routers never need to look that deep. "Deep" in Deep Packet Inspection means "above layer 4".
+  </div>
+
+  <h3 id="wrap">▶ Try it: build a packet (encapsulation)</h3>
+  <p>Your computer wants to ask "what is the IP of youtube.com?". Press <b>Wrap</b> to watch each layer add its header on
+    the way <b>down</b>, and the PDU name change. Then press <b>Unwrap</b> to play the receiver: each layer removes its own
+    header on the way <b>up</b> (decapsulation).</p>
+  <div class="card">
+    <div class="wrap-stage" id="wrap-stage"></div>
+    <div class="btn-row">
+      <button class="primary" id="wrap-next">Wrap next layer ➜</button>
+      <button id="wrap-unwrap">⬆ Unwrap (receiver)</button>
+      <button id="wrap-reset">↺ Start over</button>
+      <span class="chip" id="wrap-pdu">PDU: data</span>
+    </div>
+    <p id="wrap-explain" class="muted"></p>
+    <div class="bits-strip" id="wrap-bits" hidden></div>
+  </div>
+  <div class="censor-view">a censor sitting on the cable gets the whole wrapped thing: every header, plus the plain-text
+    <code>youtube.com</code> in the middle. Wrapping is <b>labelling</b>, not hiding. Nothing here is encrypted.</div>
+
+  <h3 id="pdu-journey">▶ Watch the PDU change names on the way</h3>
+  <p>The same bytes get a different name depending on which layer is looking at them. Follow one DNS question from the
+    <code>dig</code> program down your computer's stack (each layer adds its header: the chip grows), across a switch and a
+    router to the resolver <code>1.1.1.1</code>, and the answer back up the stack (each layer peels its header off). The
+    bar on top counts the bytes each layer adds. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="pdu-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: the real query you'll capture in ④ (frame 3 of
+    <code>dns.pcap</code>, <code>tshark</code>, 15 Nov 2026): 29 B of DNS + 8 B UDP + 20 B IPv4 + 14 B Ethernet = 71 B; the
+    answer (frame 7) is 103 B. The switch, router, ISP and DPI box are the usual path of a home line, drawn to show who reads
+    which layer; in the capture itself the "router" is <code>pasta</code>'s virtual one.</p>
+
+  <h3 id="hex-section">Read a real packet, byte by byte</h3>
+  <p>Here are the same layers as raw bytes: 71 bytes, as Wireshark shows them. <b>Hover or tap any byte</b> to see what it
+    means. Colors match the layers. The first tab is a teaching example (made-up MACs, <code>youtube.com</code>); the second
+    is the <b>real query you'll capture in ④</b> (<code>example.com</code>, captured on this machine). The names are both
+    11 letters, so every field sits at the same offset.</p>
+  <div class="btn-row hex-switch" role="group" aria-label="Which packet">
+    <button id="hex-show-example" aria-pressed="true">📘 Teaching example (youtube.com)</button>
+    <button id="hex-show-real" aria-pressed="false">🔬 Real capture (example.com)</button>
+  </div>
+  <div class="hex-legend">
+    <span class="chip l2">L2 Ethernet 14 B</span><span class="chip l3">L3 IPv4 20 B</span>
+    <span class="chip l4">L4 UDP 8 B</span><span class="chip l7">L7 DNS 29 B</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="hex"></div>
+    <div class="hex-info" id="hex-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="callout">
+    <strong>Spot these yourself</strong>
+    Find the source IP (<code>c0 a8 …</code> = 192.168.x.x, you) and <code>01 01 01 01</code> (1.1.1.1, Cloudflare DNS).
+    Find <code>00 35</code> (port 53 = DNS). Then find the name: <code>79 6f 75 74 75 62 65</code> = <b>y o u t u b e</b>
+    (or <code>65 78 61 6d 70 6c 65</code> = <b>e x a m p l e</b> in the real one). Anyone on the path can read them.
+    Need a refresher on hex? <a href="L01-binary-hex.html">L01</a>.
+  </div>
+  <div class="censor-view">all 71 bytes. Byte 23 says "UDP" (17), bytes 36–37 say "port 53, DNS", bytes 54–66 say the
+    name. A DPI box can match those three facts with no decryption at all.</div>
+  <p class="muted">Where are layer 1 and the end of the frame? The NIC adds an 8-byte <b>preamble</b> before the frame
+    (a "wake up, a frame is coming" pattern) and a 4-byte <b>FCS</b> (Frame Check Sequence, a checksum) at the end, then sends it all
+    as bits. Most NICs strip both before Wireshark sees the frame, so captures usually show neither.</p>
+
+  <h3 id="tcp">Layer 4 up close: TCP's handshake</h3>
+  <div class="grid">
+    <div class="card"><span class="chip l4">UDP · datagram</span>
+      <p><b>"Fire and forget."</b> Ports + length + checksum, nothing more. No setup, no guarantee. Used by DNS, games,
+        video calls and QUIC (HTTP/3).</p></div>
+    <div class="card"><span class="chip l4">TCP · segment</span>
+      <p><b>"A phone call."</b> First a 3-step setup (the <i>handshake</i>), then numbered, acknowledged bytes, resent if
+        lost. Used by classic HTTPS, SSH and most VPN-over-TLS tunnels.</p></div>
+  </div>
+  <div id="tcp-scene"></div>
+  <div class="callout why">
+    <strong>Why it matters for censorship</strong>
+    A TCP connection is just shared state: "we're talking, I'm at byte 1000". If a third party sends a forged segment with the
+    <b>RST</b> (reset) flag and the right numbers, both sides believe the other hung up. China's Great Firewall has done this for
+    about 20 years (lesson 3). TCP's full details (windows, retransmission, flags) come in a later lesson (L20).
+  </div>
+
+  <h3 id="ttl">TTL: layer 3's countdown timer</h3>
+  <p>Byte 22 is <b>TTL = 64</b> (Time To Live). Every router subtracts 1, and at 0 the packet is thrown away, so a packet can't
+    loop forever. <code>traceroute</code> uses it to map the path, and some bypass tools send <i>fake</i> packets with a TTL just big
+    enough to reach the censor but too small to reach the server. The censor sees a decoy that the server never gets.</p>
+
+  <h3 id="shorthand">Why people say "L2", "L3", "L4", "L7"</h3>
+  <p>Engineers use the OSI <b>numbers</b> as shorthand for "what does this device or rule look at?", even though the stack is
+    TCP/IP. Each number tells you how deep something reads:</p>
+  <div class="table-scroll"><table>
+    <tr><th>You'll hear…</th><th>It means</th><th>It looks at</th></tr>
+    <tr><td><span class="chip l2">L2 switch</span></td><td>forwards frames by MAC address</td><td>Ethernet header only</td></tr>
+    <tr><td><span class="chip l3">L3 switch / router</span></td><td>forwards packets by IP address</td><td>+ IP header</td></tr>
+    <tr><td><span class="chip l4">L4 load balancer / firewall</span></td><td>spreads or blocks connections by IP + port</td><td>+ TCP/UDP header</td></tr>
+    <tr><td><span class="chip l7">L7 firewall / WAF / DPI</span></td><td>blocks by name, URL, SNI or protocol</td><td>+ the app's bytes</td></tr>
+    <tr><td><span class="chip l3">L3 VPN</span> vs <span class="chip l2">L2 VPN</span></td><td>WireGuard carries IP packets; OpenVPN in <code>tap</code> mode carries whole Ethernet frames</td><td>what it tunnels</td></tr>
+    <tr><td><span class="chip l7">"L7 DDoS"</span> vs <span class="chip l3">"L3/L4 DDoS"</span></td><td>flood of real HTTP requests vs flood of raw packets</td><td>what the attack exhausts</td></tr>
+  </table></div>
+  <p>You almost never hear "L5" or "L6". In the TCP/IP world those jobs happen inside the application (next section, ②).</p>
+
+  <h3 id="tunnel-layers">Real world: a VPN is encapsulation done twice</h3>
+  <p>Exam books stop at one stack per packet. Real bypass work doesn't: a <b>tunnel</b> takes a whole finished packet and
+    treats it as <b>data</b> for another stack. Here is a WireGuard packet leaving your computer (IPv4 outside):</p>
+  <div class="table-scroll"><table>
+    <tr><th>Outer layers (what the censor sees)</th><th>Bytes</th><th>Inner layers (encrypted payload)</th></tr>
+    <tr><td><span class="chip l2">Ethernet</span> to your router</td><td>14</td><td rowspan="4"><span class="chip secret">🔒</span> your original
+      <span class="chip l3">IP</span> <span class="chip l4">TCP/UDP</span> <span class="chip l7">DNS, TLS…</span> packet, whole, plus a 16-byte authentication tag</td></tr>
+    <tr><td><span class="chip l3">IP</span> → the VPN server's address</td><td>20</td></tr>
+    <tr><td><span class="chip l4">UDP</span> → the server's WireGuard port</td><td>8</td></tr>
+    <tr><td><span class="chip l7">WireGuard header</span> (type, receiver, counter)</td><td>16</td></tr>
+  </table></div>
+  <p>Two consequences you'll meet again and again:</p>
+  <ul>
+    <li><b>The censor only sees the outer layers</b>: the server's IP, UDP, a WireGuard-shaped header. Your DNS names and SNIs are
+      inside the 🔒. So blocking moves to the outer layers: the server IP (L3), the port and protocol shape (L4/L7).</li>
+    <li><b>Headers cost room.</b> Your card's MTU (largest L3 packet per frame) is 1500 here (<code>ip link</code> says <code>mtu 1500</code>).
+      The tunnel adds 20 + 8 + 16 + 16 = 60 bytes (80 with an IPv6 outside), so the inner packet must be smaller. That's why the
+      <code>wg-quick</code> script on this machine sets the tunnel's MTU to <code>mtu - 80</code> = <b>1420</b>. Proxy tunnels
+      (TLS inside TCP inside IP) stack layers the same way: lessons 8 and 10.</li>
+  </ul>
+  <p class="muted">Sources: the WireGuard data message format (<a href="https://www.wireguard.com/protocol/">wireguard.com/protocol</a>);
+    <code>grep -n 80 $(which wg-quick)</code> on this machine prints <code>ip link set mtu $(( mtu - 80 ))</code>.</p>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: "Persian Dates Never Taste Sour, Pistachios Always"</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 340 250" role="img" aria-label="A stack of seven boxes of sweets, numbered 1 at the bottom to 7 at the top, each labelled with a word of the sentence Persian Dates Never Taste Sour, Pistachios Always, and the PDU name on the right: bits, frame, packet, segment, then data for the top three.">
+        <g font-family="monospace" font-size="13">
+          <rect x="10" y="10"  width="230" height="30" rx="6" fill="#f0883e" fill-opacity=".22" stroke="#f0883e"/>
+          <text x="20" y="30" fill="#f0883e" font-weight="700">7</text><text x="40" y="30" fill="#e6edf3"><tspan font-weight="700">A</tspan>lways → Application</text>
+          <rect x="10" y="44"  width="230" height="30" rx="6" fill="#e3b341" fill-opacity=".22" stroke="#e3b341"/>
+          <text x="20" y="64" fill="#e3b341" font-weight="700">6</text><text x="40" y="64" fill="#e6edf3"><tspan font-weight="700">P</tspan>istachios → Presentation</text>
+          <rect x="10" y="78"  width="230" height="30" rx="6" fill="#db61a2" fill-opacity=".22" stroke="#db61a2"/>
+          <text x="20" y="98" fill="#db61a2" font-weight="700">5</text><text x="40" y="98" fill="#e6edf3"><tspan font-weight="700">S</tspan>our → Session</text>
+          <rect x="10" y="112" width="230" height="30" rx="6" fill="#3fb950" fill-opacity=".22" stroke="#3fb950"/>
+          <text x="20" y="132" fill="#3fb950" font-weight="700">4</text><text x="40" y="132" fill="#e6edf3"><tspan font-weight="700">T</tspan>aste → Transport</text>
+          <rect x="10" y="146" width="230" height="30" rx="6" fill="#58a6ff" fill-opacity=".22" stroke="#58a6ff"/>
+          <text x="20" y="166" fill="#58a6ff" font-weight="700">3</text><text x="40" y="166" fill="#e6edf3"><tspan font-weight="700">N</tspan>ever → Network</text>
+          <rect x="10" y="180" width="230" height="30" rx="6" fill="#b083f0" fill-opacity=".22" stroke="#b083f0"/>
+          <text x="20" y="200" fill="#b083f0" font-weight="700">2</text><text x="40" y="200" fill="#e6edf3"><tspan font-weight="700">D</tspan>ates → Data link</text>
+          <rect x="10" y="214" width="230" height="30" rx="6" fill="#39c5cf" fill-opacity=".22" stroke="#39c5cf"/>
+          <text x="20" y="234" fill="#39c5cf" font-weight="700">1</text><text x="40" y="234" fill="#e6edf3"><tspan font-weight="700">P</tspan>ersian → Physical</text>
+          <path d="M248 12 h8 v94 h-8" fill="none" stroke="#9aa7b4"/><text x="262" y="64" fill="#9aa7b4">data</text>
+          <text x="252" y="132" fill="#3fb950">segment</text>
+          <text x="252" y="166" fill="#58a6ff">packet</text>
+          <text x="252" y="200" fill="#b083f0">frame</text>
+          <text x="252" y="234" fill="#39c5cf">bits</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><span class="n" style="--c:var(--l1)">1</span><span><b>P</b>ersian → <b>Physical</b> · bits</span></li>
+        <li><span class="n" style="--c:var(--l2)">2</span><span><b>D</b>ates → <b>Data link</b> · frame</span></li>
+        <li><span class="n" style="--c:var(--l3)">3</span><span><b>N</b>ever → <b>Network</b> · packet</span></li>
+        <li><span class="n" style="--c:var(--l4)">4</span><span><b>T</b>aste → <b>Transport</b> · segment (TCP) / datagram (UDP)</span></li>
+        <li><span class="n" style="--c:var(--l5)">5</span><span><b>S</b>our → <b>Session</b> · data</span></li>
+        <li><span class="n" style="--c:var(--l6)">6</span><span><b>P</b>istachios → <b>Presentation</b> · data</span></li>
+        <li><span class="n" style="--c:var(--l7)">7</span><span><b>A</b>lways → <b>Application</b> · data</span></li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0">Read it <b>bottom-up</b>, like a box of sweets packed from the tray up. For the PDUs, read
+      <b>top-down</b>: <b>"Dates Ship in Packets From Bazaars"</b> = <b>D</b>ata · <b>S</b>egment · <b>P</b>acket · <b>F</b>rame · <b>B</b>its.
+      And for TCP/IP, just four: <b>Link · Internet · Transport · Application</b>, "the LITA stack".</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">two models, one winner, and why we still count to seven</span></h2>
+  <p>Two groups tried to design "how computers talk" in the 1970s. One wrote a careful standard on paper; the other shipped
+    working code. Knowing the story explains why you learn OSI's numbers but run TCP/IP's code.</p>
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l4">1974 Cerf &amp; Kahn paper</li>
+    <li class="l7">1977 ISO starts OSI</li>
+    <li class="l7">1980 Zimmermann's 7-layer paper</li>
+    <li class="l3">1981 IPv4 + TCP (RFC 791/793)</li>
+    <li class="l4">1 Jan 1983 ARPANET → TCP/IP</li>
+    <li class="l7">1984 ISO 7498 (OSI model)</li>
+    <li class="l3">1989 RFC 1122 (4 layers)</li>
+    <li class="l7">1994 ISO/IEC 7498-1 · X.200</li>
+  </ul>
+
+  <div class="card origin l7" id="why-osi">
+    <h3>🏛 The OSI reference model <span class="year">1977 → 1984</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>In the 1970s every computer maker had its own network system (IBM's SNA, DEC's DECnet…). An IBM
+        machine couldn't talk to a DEC machine. Buyers and governments wanted <b>open systems</b>: any vendor's computer
+        talking to any other.</dd>
+      <dt>🔧 Fix</dt><dd>In 1977 ISO (the International Organization for Standardization) set up a committee on Open Systems
+        Interconnection. Hubert Zimmermann described its seven-layer architecture in <i>IEEE Transactions on Communications</i>
+        (April 1980). The model became the international standard <b>ISO 7498</b> in 1984 (one historian's timeline says May 1983
+        for approval; the published standard is dated 1984). Its second edition, <b>ISO/IEC 7498-1:1994</b>, is identical to
+        ITU-T <b>X.200</b>. The plan: first agree on the layers, then write one set of OSI protocols for each.</dd>
+      <dt>🌍 Used today</dt><dd>As a <b>vocabulary</b>, everywhere: "L2 switch", "L7 firewall", "it's a layer 1 problem" (a bad
+        cable). Exams, vendor docs, troubleshooting ("start at layer 1 and work up"). A few OSI protocols survive too: IS-IS
+        routing in ISP backbones, and X.509 certificates (from the OSI X.500 directory family) in every HTTPS connection.</dd>
+      <dt>🚫 NOT for</dt><dd><b>A blueprint for real code.</b> Nobody's network stack has seven separate parts. In Linux, layers
+        3 and 4 are one piece (the kernel); layers 5, 6 and 7 are one piece (your program and its libraries). <b>Layers 5 and 6
+        live inside apps</b>: TLS does "presentation" jobs (encryption) and "session" jobs (session resumption) from a library like
+        OpenSSL, HTTP cookies keep "sessions", and UTF-8, JSON and gzip are just how the app writes its bytes. That's why the
+        internet's own architecture RFC says "strict layering is an imperfect model" (RFC 1122 §1.3.1) and a later one is
+        titled "Layering Considered Harmful" (RFC 3439 §3). For censorship it means: <b>a layer boundary is not a privacy
+        boundary</b>. A DPI box reads every layer it can parse.</dd>
+    </dl>
+    <p class="source">Sources: H. Zimmermann, "OSI Reference Model", <a href="https://doi.org/10.1109/TCOM.1980.1094702">IEEE Trans. Commun. 28(4), 1980</a> ·
+      <a href="https://www.itu.int/rec/T-REC-X.200">ITU-T X.200</a> (= ISO/IEC 7498-1) ·
+      A. L. Russell, <a href="https://spectrum.ieee.org/osi-the-internet-that-wasnt">"OSI: The Internet That Wasn't"</a>, IEEE Spectrum, 2013 (1977 committee; 1983/1984 dates; 1988 US mandate) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122 §1.3.1</a> · <a href="https://www.rfc-editor.org/rfc/rfc3439">RFC 3439 §3</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-tcpip">
+    <h3>🚀 TCP/IP (the DoD model) <span class="year">1974 → 1983 → 1989</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The US Department of Defense's ARPANET (from 1969) used a host protocol called <b>NCP</b>, which
+        assumed one single, reliable network. ARPA also had radio and satellite packet networks, and needed to join
+        <b>different</b> networks into one "internet" where packets could get lost.</dd>
+      <dt>🔧 Fix</dt><dd>Vint Cerf and Bob Kahn published "A Protocol for Packet Network Intercommunication" (1974). It was split
+        into <b>IP</b> (RFC 791) and <b>TCP</b> (RFC 793), both September 1981. RFC 801 (November 1981) set the goal of "a complete
+        switch over from the NCP to IP/TCP by 1 January 1983", and on that "flag day" every ARPANET host had to switch at
+        once. RFC 1122 (October 1989) later wrote down the four layers: Link, Internet, Transport, Application.</dd>
+      <dt>🌍 Used today</dt><dd>It <b>is</b> the internet: every phone, laptop, server and router speaks it. It won because it
+        <b>shipped working code</b> years before OSI's protocols were finished: a free TCP/IP came with Berkeley Unix (4.2BSD,
+        1983), and engineers kept building on what already ran. Even a 1988 US government rule requiring OSI in federal purchases
+        couldn't turn that around; by the mid-1990s OSI's protocols had lost (Russell 2013).</dd>
+      <dt>🚫 NOT for</dt><dd><b>Security or privacy.</b> TCP/IP was built for a trusted research network: every header (addresses,
+        ports, TTL) is plain text, and nothing proves who sent a packet. Encryption was bolted on later, at different layers:
+        IPsec (L3), TLS (inside the app), WireGuard (L3 tunnel). Its four layers are also only a guide: QUIC, for example, puts
+        transport jobs (reliability, ordering) inside an app-level library running over UDP.</dd>
+    </dl>
+    <p class="source">Sources: Cerf &amp; Kahn, <a href="https://doi.org/10.1109/TCOM.1974.1092259">IEEE Trans. Commun. 22(5), 1974</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> · <a href="https://www.rfc-editor.org/rfc/rfc793">RFC 793</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc801">RFC 801</a> (NCP/TCP transition plan) ·
+      <a href="https://www.internetsociety.org/internet/history-internet/brief-history-internet/">Internet Society, "Brief History of the Internet"</a> (1 January 1983 flag day) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122 §1.1.3</a> · 4.2BSD release year as reported in Unix histories.</p>
+  </div>
+
+  <div class="card origin l3" id="why-encap">
+    <h3>📦 Encapsulation (layering) <span class="year">1974</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>If every program had to know how to drive every kind of cable, radio and router, nothing would ever
+        get built, and every new kind of network would break every program.</dd>
+      <dt>🔧 Fix</dt><dd>Wrap, don't merge. Each layer adds its own header and treats everything inside as an opaque payload.
+        Cerf and Kahn's 1974 design already had gateways (today: routers) that read only the internetwork header and passed the
+        rest along untouched. RFC 1122 calls layering "an organizing principle in implementing network software".</dd>
+      <dt>🌍 Used today</dt><dd>Wi-Fi replaced cables without changing a single app. IPv6 runs over the same Ethernet as IPv4.
+        Tunnels and VPNs are just encapsulation twice: a whole IP packet becomes the payload of another (WireGuard: IP in UDP;
+        a VLESS proxy: TCP data inside TLS inside TCP).</dd>
+      <dt>🚫 NOT for</dt><dd><b>Hiding.</b> A header is a label, readable by anyone who parses it. The opaque-payload idea is only a
+        promise between honest layers; a DPI box breaks the promise on purpose and reads inside. Layering also costs bytes: every
+        tunnel adds headers, which is why VPN packets get fragmented or need a smaller MTU (lesson 8).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://doi.org/10.1109/TCOM.1974.1092259">Cerf &amp; Kahn 1974</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122 §1.3.1</a> (quote)</p>
+  </div>
+
+  <div class="callout censor">
+    <strong>The pattern for bypass thinking</strong>
+    Each layer was designed to be read by someone: L2 by the switch, L3 by every router, L4 by firewalls, L7 by the other app.
+    A censor simply reads <b>more layers than it needs to</b>. Every bypass tool decides which layers to show (a normal-looking
+    IP, port 443) and which to hide inside an encrypted payload.
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">10 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with what it trains: what it is, why it was built, where it's used, how it works, what it's NOT
+    for, or a real scenario. Wrong answers are fine. Read every explanation.</p>
+  <div id="layers-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">find every layer in a packet you capture yourself</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Capture only <b>your own</b> traffic on <b>your own</b> computer. This whole section sends exactly <b>one DNS question</b>
+    (for <code>example.com</code>) to the internet. No scanning, no loops. Every output below is <b>real</b>, captured on this
+    machine on 2026-11-15 (Fedora, wired card <code>eno1</code>, tshark 4.6.9, dig 9.18).
+  </div>
+
+  <h3 id="permissions">Step 0 · Can you capture?</h3>
+  <p>Live capture needs the <code>wireshark</code> group (the fix, <code>sudo usermod -aG wireshark $USER</code> and log out/in, is
+    explained in <a href="02-journey-to-youtube.html#permissions">lesson 02, step 0</a>). This lesson uses the <b>no-sudo route</b>
+    instead: <code>pasta</code> runs one command in a private copy of your network and records everything it sends. Reading a
+    capture file (<code>tshark -r</code>, <code>wireshark FILE</code>) needs no rights at all.</p>
+
+  <h3 id="tool-layers">🛠 Tool tour 1 · One Linux command per layer</h3>
+  <p>Each layer has its own "address" and its own tool. Run these on your own machine (none needs sudo, none sends anything):</p>
+  <div class="term">
+    <pre class="cmd">ethtool eno1 | grep -E "Speed|Duplex|Port|Link detected"</pre>
+    <pre class="out">	Speed: 2500Mb/s
+	Duplex: Full
+	Port: Twisted Pair
+	Link detected: <mark>yes</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">ip -br link</pre>
+    <pre class="out">lo               UNKNOWN        00:00:00:00:00:00 &lt;LOOPBACK,UP,LOWER_UP&gt;
+eno1             UP             <mark>00:00:5e:00:53:01</mark> &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">ip -br -4 addr; ip route</pre>
+    <pre class="out">lo               UNKNOWN        127.0.0.1/8
+eno1             UP             <mark>192.168.1.153/24</mark>
+default via <mark>192.168.1.1</mark> dev eno1 proto dhcp src 192.168.1.153 metric 100
+192.168.1.0/24 dev eno1 proto kernel scope link src 192.168.1.153 metric 100</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">ss -tuln</pre>
+    <pre class="out">Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+udp   UNCONN 0      0        224.0.0.251:5353       0.0.0.0:*
+udp   UNCONN 0      0         127.0.0.54:53         0.0.0.0:*
+udp   UNCONN 0      0      <mark>127.0.0.53%lo:53</mark>         0.0.0.0:*
+udp   UNCONN 0      0          127.0.0.1:323        0.0.0.0:*
+tcp   LISTEN 0      10         127.0.0.1:40805      0.0.0.0:*
+…</pre>
+  </div>
+  <p class="muted">(Real output; the <code>ss</code> list is trimmed to 5 of its 11 lines, and the <code>ethtool</code> one is filtered by grep.)</p>
+  <table class="parts">
+    <tr><td><span class="chip l1">L1</span> <code>ethtool eno1</code></td><td>the physical link: speed (2.5 Gb/s), duplex, cable type, and whether a signal is detected. "Link detected: no" = a layer 1 problem (cable, port).</td></tr>
+    <tr><td><span class="chip l2">L2</span> <code>ip -br link</code></td><td><code>ip</code> = Linux's network tool, <code>link</code> = network cards (L2), <code>-br</code> = <b>br</b>ief, one line each. Shows each card's <b>MAC address</b> and state. <code>LOWER_UP</code> = the cable/radio below is up.</td></tr>
+    <tr><td><span class="chip l3">L3</span> <code>ip -br -4 addr</code></td><td><code>addr</code> = IP addresses, <code>-4</code> = IPv4 only. <code>/24</code> = the size of the local network (subnets come later).</td></tr>
+    <tr><td><span class="chip l3">L3</span> <code>ip route</code></td><td>the routing table: "anything not local goes <b>via</b> the router 192.168.1.1". That's layer 3's whole job in one line.</td></tr>
+    <tr><td><span class="chip l4">L4</span> <code>ss -tuln</code></td><td><b>s</b>ocket <b>s</b>tatistics: <code>-t</code> TCP, <code>-u</code> UDP, <code>-l</code> listening only, <code>-n</code> numbers (no names). Shows which <b>ports</b> programs listen on. <code>127.0.0.53:53</code> is systemd-resolved, your local DNS helper.</td></tr>
+    <tr><td><span class="chip l7">L7</span> <code>dig</code></td><td>speaks DNS itself (used in the build below). Layers 5–6 have no tool of their own: they're inside programs.</td></tr>
+  </table>
+
+  <h3 id="tool-wireshark">🛠 Tool tour 2 · Wireshark's three panes are the layers</h3>
+  <p>Open any capture in Wireshark (<code>wireshark dns.pcap</code>). The window has three panes:</p>
+  <ol>
+    <li><b>Packet list</b> (top): one line per frame. The <i>Protocol</i> column shows the <b>highest</b> layer Wireshark understood (here <code>DNS</code>).</li>
+    <li><b>Packet details</b> (middle): a tree with <b>one line per layer</b>, from the bottom of the stack (top line) to the top of the stack (last line).
+      Click a triangle ▸ to open a layer's fields.</li>
+    <li><b>Packet bytes</b> (bottom): the raw hex. Click a tree line and its bytes light up, like the hex view in ①.</li>
+  </ol>
+  <p>Here is how each line of the packet-details pane maps to a layer:</p>
+  <div class="table-scroll"><table>
+    <tr><th>Details-pane line</th><th>OSI</th><th>TCP/IP</th><th>What it really is</th></tr>
+    <tr><td><code>Frame 3: 71 bytes on wire (568 bits)</code></td><td><span class="chip l1">L1</span>-ish</td><td>-</td><td><b>Not a header.</b> Wireshark's own notes: arrival time, length in bytes and bits. The closest thing to layer 1 you'll see.</td></tr>
+    <tr><td><code>Ethernet II, Src: …, Dst: …</code></td><td><span class="chip l2">L2</span></td><td>Link</td><td>the 14-byte Ethernet header: MACs + type <code>0x0800</code> (IPv4 inside)</td></tr>
+    <tr><td><code>Internet Protocol Version 4, Src: …, Dst: …</code></td><td><span class="chip l3">L3</span></td><td>Internet</td><td>the 20-byte IP header: addresses, TTL, protocol 17 (UDP inside)</td></tr>
+    <tr><td><code>User Datagram Protocol, Src Port: …, Dst Port: 53</code></td><td><span class="chip l4">L4</span></td><td>Transport</td><td>the 8-byte UDP header: ports, length, checksum</td></tr>
+    <tr><td><code>Domain Name System (query)</code></td><td><span class="chip l7">L7</span> (5–7)</td><td>Application</td><td>the DNS message itself. No separate L5/L6 lines: DNS does those jobs itself (or doesn't need them).</td></tr>
+  </table></div>
+  <p class="muted">For an HTTPS packet you'd see <code>Transmission Control Protocol</code> at L4 and <code>Transport Layer Security</code>
+    at the top: Wireshark draws TLS as its own line, but on your computer it runs inside the app (lesson 02 shows that tree).</p>
+
+  <h3 id="build">🏗 Build scenario · Capture one DNS query and label every layer</h3>
+  <ol>
+    <li><b>Capture</b> one DNS question, no sudo. <code>+noedns</code> keeps the query small (no extra "EDNS" record), so it's exactly 71 bytes like the hex view:
+      <div class="term">
+        <pre class="cmd">pasta --config-net --pcap dns.pcap -- dig @1.1.1.1 +noedns example.com A</pre>
+        <pre class="out">No interfaces with usable IPv6 routes
+IPv6: no external interface as template, use local mode
+Saving packet capture to dns.pcap
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: <mark>39769</mark>
+;; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 0
+;; QUESTION SECTION:
+;example.com.			IN	A
+;; ANSWER SECTION:
+example.com.		43	IN	A	104.20.23.154
+example.com.		43	IN	A	172.66.147.243
+;; Query time: 143 msec
+;; SERVER: 1.1.1.1#53(1.1.1.1) (UDP)</pre>
+      </div>
+      <p class="muted">(Real output, trimmed: dig's banner and the last two lines are cut.)</p>
+      <table class="parts">
+        <tr><td><code>pasta</code></td><td>a small helper from Podman that gives one command its own private network (a <b>network namespace</b>) with internet access</td></tr>
+        <tr><td><code>--config-net</code></td><td>copy your real addresses and routes into that private network, so the command works as normal</td></tr>
+        <tr><td><code>--pcap dns.pcap</code></td><td>write every frame the command sends and receives to <code>dns.pcap</code> (a standard capture file)</td></tr>
+        <tr><td><code>--</code></td><td>"end of pasta's options; everything after this is the command to run"</td></tr>
+        <tr><td><code>dig @1.1.1.1</code></td><td>ask Cloudflare's resolver directly (skip your local helper)</td></tr>
+        <tr><td><code>+noedns</code></td><td>don't add the EDNS extra record (keeps the query to 29 DNS bytes)</td></tr>
+        <tr><td><code>example.com A</code></td><td>the question: the IPv4 address (record type <code>A</code>) of <code>example.com</code></td></tr>
+      </table>
+    </li>
+    <li><b>List the frames</b>:
+      <div class="term">
+        <pre class="cmd">tshark -r dns.pcap</pre>
+        <pre class="out">    1   0.000000 fe80::45f:c1ff:fed6:fc0b → ff02::2      ICMPv6 70 Router Solicitation from 06:5f:c1:d6:fc:0b
+    2   0.000004 06:5f:c1:d6:fc:0b → 9a:55:9a:55:9a:55 ARP 42 192.168.1.153 is at 06:5f:c1:d6:fc:0b
+    3   0.006884 192.168.1.153 → 1.1.1.1      <mark>DNS 71 Standard query 0x9b59 A example.com</mark>
+    4   0.092443 fe80::45f:c1ff:fed6:fc0b → ff02::16     ICMPv6 90 Multicast Listener Report Message v2
+    5   0.092459 fe80::45f:c1ff:fed6:fc0b → ff02::2      ICMPv6 70 Router Solicitation from 06:5f:c1:d6:fc:0b
+    6   0.096375 fe80::45f:c1ff:fed6:fc0b → ff02::16     ICMPv6 90 Multicast Listener Report Message v2
+    7   0.150465      1.1.1.1 → 192.168.1.153 DNS 103 Standard query response 0x9b59 A example.com A 104.20.23.154 A 172.66.147.243</pre>
+      </div>
+      <p><code>-r</code> = <b>r</b>ead a file. Frame 3 is our question, frame 7 the answer. <code>0x9b59</code> is dig's id <code>39769</code> in hex
+        (<a href="L01-binary-hex.html">L01</a>). Frames 1, 2 and 4–6 are the private network waking up (see "if you see X" below).</p>
+    </li>
+    <li><b>Print every layer of frame 3</b>, the same tree as Wireshark's middle pane:
+      <div class="term">
+        <pre class="cmd">tshark -r dns.pcap -Y "frame.number==3" -V</pre>
+        <pre class="out tree-out"><span class="lay t1">Frame 3: Packet, 71 bytes on wire (568 bits), 71 bytes captured (568 bits)</span>   <span class="note">← L1-ish: capture notes, 568 bits</span>
+    Arrival Time: Nov 15, 2026 21:26:02.069869000 UTC
+    Frame Length: 71 bytes (568 bits)
+    [Protocols in frame: <mark>eth:ethertype:ip:udp:dns</mark>]                     <span class="note">← the whole stack in one line</span>
+<span class="lay t2">Ethernet II, Src: 06:5f:c1:d6:fc:0b (06:5f:c1:d6:fc:0b), Dst: 9a:55:9a:55:9a:55 (9a:55:9a:55:9a:55)</span>   <span class="note">← L2 · frame</span>
+    Destination: 9a:55:9a:55:9a:55 (9a:55:9a:55:9a:55)
+    Source: 06:5f:c1:d6:fc:0b (06:5f:c1:d6:fc:0b)
+    Type: IPv4 (0x0800)                                                  <span class="note">← "L3 inside is IPv4"</span>
+<span class="lay t3">Internet Protocol Version 4, Src: 192.168.1.153, Dst: 1.1.1.1</span>     <span class="note">← L3 · packet</span>
+    0100 .... = Version: 4
+    .... 0101 = Header Length: 20 bytes (5)
+    Total Length: 57                                                     <span class="note">← 20 IP + 8 UDP + 29 DNS</span>
+    Time to Live: 64
+    Protocol: UDP (17)                                                   <span class="note">← "L4 inside is UDP"</span>
+    Source Address: 192.168.1.153
+    Destination Address: <mark class="leak">1.1.1.1</mark>
+<span class="lay t4">User Datagram Protocol, Src Port: 37664, Dst Port: 53</span>             <span class="note">← L4 · datagram</span>
+    Source Port: 37664
+    Destination Port: <mark class="leak">53</mark>                                                 <span class="note">← "the app inside is DNS"</span>
+    Length: 37
+    UDP payload (29 bytes)
+<span class="lay t7">Domain Name System (query)</span>                                           <span class="note">← L7 · data</span>
+    Transaction ID: 0x9b59
+    Flags: 0x0120 Standard query
+    Questions: 1
+    Queries
+        example.com: type A, class IN
+            Name: <mark class="leak">example.com</mark>
+            Type: A (1) (Host Address)
+            Class: IN (0x0001)</pre>
+      </div>
+      <p class="muted">(Real output, trimmed: bit-by-bit flag lines, GeoIP guesses, checksum status and "[Stream index]" lines are cut.
+        Colors and <code>← notes</code> are added by this lesson.)</p>
+      <table class="parts">
+        <tr><td><code>-r dns.pcap</code></td><td>read this capture file</td></tr>
+        <tr><td><code>-Y "frame.number==3"</code></td><td>a <b>display filter</b> (Wireshark syntax): show only frame 3</td></tr>
+        <tr><td><code>-V</code></td><td><b>V</b>erbose: print the full packet-details tree, every layer opened</td></tr>
+      </table>
+      <p>Notice how each header <b>names the next one</b>: Ethernet's <code>Type 0x0800</code> says "IPv4 inside", IP's
+        <code>Protocol 17</code> says "UDP inside", UDP's <code>port 53</code> hints "DNS inside". That chain is how both
+        Wireshark and a censor's DPI box decode a packet, layer by layer.</p>
+    </li>
+    <li><b>One line per layer</b>: <code>-O dns</code> opens only the DNS layer and prints the others as their one summary line, a quick way to see the stack:
+      <div class="term">
+        <pre class="cmd">tshark -r dns.pcap -Y "frame.number==3" -O dns</pre>
+        <pre class="out">Frame 3: Packet, 71 bytes on wire (568 bits), 71 bytes captured (568 bits)
+Ethernet II, Src: 06:5f:c1:d6:fc:0b (06:5f:c1:d6:fc:0b), Dst: 9a:55:9a:55:9a:55 (9a:55:9a:55:9a:55)
+Internet Protocol Version 4, Src: 192.168.1.153, Dst: 1.1.1.1
+User Datagram Protocol, Src Port: 37664, Dst Port: 53
+Domain Name System (query)
+    Transaction ID: 0x9b59
+    …</pre>
+      </div>
+      <p class="muted">(Real output, trimmed after the transaction ID.)</p>
+    </li>
+    <li><b>Same in Wireshark</b>: <code>wireshark dns.pcap</code>, click frame 3, and click each line of the details pane in turn. Watch
+      the matching bytes light up in the bottom pane: 14, then 20, then 8, then 29 bytes.</li>
+    <li><b>Compare the answer</b> (frame 7) layer by layer:
+      <div class="term">
+        <pre class="cmd">tshark -r dns.pcap -Y dns -T fields -e frame.number -e frame.protocols -e eth.dst -e ip.ttl -e udp.dstport -e dns.qry.name</pre>
+        <pre class="out">3	eth:ethertype:ip:udp:dns	9a:55:9a:55:9a:55	64	53	example.com
+7	eth:ethertype:ip:udp:dns	06:5f:c1:d6:fc:0b	<mark>255</mark>	37664	example.com</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>-Y dns</code></td><td>only DNS frames</td></tr>
+        <tr><td><code>-T fields</code></td><td>print chosen fields as columns, instead of the tree</td></tr>
+        <tr><td><code>-e NAME</code></td><td>one field per <code>-e</code>: the protocol chain, the L2 destination MAC, the L3 TTL, the L4 destination port, the L7 name</td></tr>
+      </table>
+      <p>The answer comes back with the layers mirrored: the MAC goes to <i>you</i>, the port goes back to 37664.</p>
+    </li>
+  </ol>
+
+  <h4>✅ Checklist: label every layer of your query</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><b>L1 · bits</b>. Top line of the tree. Real: <code>71 bytes on wire (568 bits)</code>: 71 × 8 = 568.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>L2 · frame</b>. Filter <code>eth</code>. Real: <code>Src 06:5f:c1:d6:fc:0b → Dst 9a:55:9a:55:9a:55</code>, <code>Type: IPv4 (0x0800)</code>, 14 bytes.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>L3 · packet</b>. Filter <code>ip.dst == 1.1.1.1</code>. Real: <code>192.168.1.153 → 1.1.1.1</code>, <code>TTL 64</code>, <code>Protocol: UDP (17)</code>, 20 bytes.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>L4 · datagram</b>. Filter <code>udp.port == 53</code>. Real: <code>37664 → 53</code>, <code>Length: 37</code> (8 header + 29 payload).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>L5–L7 · data</b>. Filter <code>dns.qry.name == "example.com"</code>. Real: <code>Transaction ID 0x9b59</code>, <code>example.com: type A, class IN</code>, 29 bytes.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Sum check</b>. 14 + 20 + 8 + 29 = <b>71</b>, the frame length. Every byte belongs to exactly one layer.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>The chain</b>. Write down the three "what's inside" fields: <code>eth.type 0x0800</code> → <code>ip.proto 17</code> → <code>udp.dstport 53</code>.</span></label></li>
+  </ul>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>ICMPv6 "Router Solicitation" and ARP lines you didn't ask for</strong>
+      The private network pasta made is waking up: the system asks for an IPv6 router (L3) and answers an <b>ARP</b> question
+      ("who has 192.168.1.153?", L2/L3 glue). Not your query; ignore them, or filter <code>dns</code>.</div>
+    <div class="card"><strong>The query is 94 bytes, not 71, with "OPT" at the end</strong>
+      You left out <code>+noedns</code>. dig then adds an EDNS "OPT" record (an extra record that announces bigger replies,
+      here with a DNS cookie inside): lesson 02's capture on this machine shows exactly <code>DNS 94 … OPT</code>. Still one
+      L7 message, just longer.</div>
+    <div class="card"><strong>The answer's TTL is 255, not something like 55</strong>
+      In a pasta capture the reply frame is written by pasta itself, not copied hop by hop from the internet. On a real card
+      (<code>tshark -i eno1</code>, needs the wireshark group) the TTL would show how many routers it crossed.</div>
+    <div class="card"><strong>No "Ethernet II" line; the tree starts with "Linux cooked capture"</strong>
+      You captured on <code>-i any</code>. Linux then records a fake 16- or 20-byte "SLL" header instead of the real L2 one
+      (the "any" pseudo-interface has no single MAC). Capture on a real interface to see Ethernet.</div>
+    <div class="card"><strong>"802.11" or "Radiotap" lines above IP</strong>
+      You're on Wi-Fi in monitor mode: L2 is Wi-Fi (IEEE 802.11) and L1 radio details (signal strength, channel) appear. In normal
+      mode Linux hands Wi-Fi frames to you as if they were Ethernet.</div>
+    <div class="card"><strong>The name is <code>10.10.34.36</code> in the answer</strong>
+      A blocked name: the answer was <b>injected</b> by Iran's firewall at L7, using the L3/L4 details it read from your query
+      (lesson 3). Use <code>example.com</code> for this exercise.</div>
+    <div class="card"><strong>"Couldn't run dumpcap … Permission denied"</strong>
+      Live capture (<code>-i</code>) without the wireshark group. Use the pasta route above, or see lesson 02 step 0.</div>
+    <div class="card"><strong>No frames at all in dns.pcap</strong>
+      The command inside pasta failed (check its output), or it got its answer from a cache instead of the network. Asking
+      <code>@1.1.1.1</code> directly avoids your local cache.</div>
+  </div>
+
+  <h3 id="exact-bytes">🧪 Optional: the exact bytes</h3>
+  <p>Print the hex of frame 3 and compare it with the "Real capture" tab of the hex view in ①:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r dns.pcap -Y "frame.number==3" -x</pre>
+    <pre class="out">0000  9a 55 9a 55 9a 55 06 5f c1 d6 fc 0b 08 00 45 00   .U.U.U._......E.
+0010  00 39 cd 7d 00 00 40 11 e8 f3 c0 a8 01 99 01 01   .9.}..@.........
+0020  01 01 93 20 00 35 00 25 3d 24 9b 59 01 20 00 01   ... .5.%=$.Y. ..
+0030  00 00 00 00 00 00 07 65 78 61 6d 70 6c 65 03 63   .......example.c
+0040  6f 6d 00 00 01 00 01                              om.....</pre>
+  </div>
+  <p><code>-x</code> = print the bytes as hex + ASCII, like Wireshark's bottom pane. To build such a query byte by byte in Python, see
+    <code>python3 labs/01_dns_by_hand.py example.com</code> (lesson 5 walks through it).</p>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: layers, PDUs, models</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>OSI (bottom-up: "Persian Dates Never Taste Sour, Pistachios Always")</h3>
+        <ul>
+          <li><b>7 Application</b> · data · HTTP, DNS, SMTP, SSH · proxy, WAF, DPI</li>
+          <li><b>6 Presentation</b> · data · UTF-8, JPEG, gzip, encryption (TLS)</li>
+          <li><b>5 Session</b> · data · NetBIOS, RPC, SOCKS</li>
+          <li><b>4 Transport</b> · segment (TCP) / datagram (UDP) · ports · L4 firewall, load balancer</li>
+          <li><b>3 Network</b> · packet · IP address · IPv4/6, ICMP · router</li>
+          <li><b>2 Data link</b> · frame · MAC · Ethernet, Wi-Fi, ARP · switch, NIC, AP</li>
+          <li><b>1 Physical</b> · bits · cables, hub, repeater, transceiver, modem</li>
+        </ul>
+        <h3>TCP/IP (DoD) model, RFC 1122</h3>
+        <ul>
+          <li>Application (Process) = OSI 5–7 · Transport (Host-to-Host) = 4</li>
+          <li>Internet = 3 · Link (Network Access) = 1–2</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Encapsulation</h3>
+        <ul>
+          <li>Down (send): data → +TCP/UDP = segment → +IP = packet → +Ethernet = frame → bits</li>
+          <li>Up (receive): strip in reverse; each layer reads only its own header</li>
+          <li>Next-header chain: <code>eth.type 0x0800</code> → <code>ip.proto 6/17</code> → port</li>
+          <li>Switch reads L2 · router reads L3 (rewrites L2, TTL−1) · DPI reads L7</li>
+        </ul>
+        <h3>History</h3>
+        <ul>
+          <li>ISO OSI committee 1977 · ISO 7498 1984 · ISO/IEC 7498-1 = X.200 (1994)</li>
+          <li>Cerf/Kahn 1974 · RFC 791/793 1981 · ARPANET flag day 1 Jan 1983 · RFC 1122 1989</li>
+        </ul>
+        <h3>Commands</h3>
+        <ul>
+          <li>L1 <code>ethtool eno1</code> · L2 <code>ip -br link</code> · L3 <code>ip -br addr</code>, <code>ip route</code> · L4 <code>ss -tuln</code></li>
+          <li><code>pasta --config-net --pcap f.pcap -- dig @1.1.1.1 +noedns example.com</code></li>
+          <li><code>tshark -r f.pcap -Y "frame.number==3" -V</code> (tree) · <code>-O dns</code> · <code>-x</code> (hex)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122 §1.1.3</a> (the four Internet layers, in the IETF's own words) ·
+    <a href="https://spectrum.ieee.org/osi-the-internet-that-wasnt">"OSI: The Internet That Wasn't"</a> (the standards war) ·
+    <a href="https://www.wireshark.org/docs/wsug_html_chunked/ChUsePacketDetailsPaneSection.html">Wireshark User's Guide: the Packet Details pane</a> ·
+    <code>man tshark</code>.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L01-binary-hex.html"><small>← previous</small>L01 · Bits, bytes, binary &amp; hex</a>
+    <a class="next" href="L04-wireshark-basics.html"><small>next →</small>L04 · Wireshark basics</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+
+  /* ── ① Layer explorer ── */
+  const osiLayers = [
+    { n: 7, cls: "l7", name: "Application", pdu: "data",
+      job: "The program's own conversation: what is asked and answered (\"give me the IP of example.com\", \"GET /index.html\").",
+      protocols: "HTTP, DNS, SMTP/IMAP (email), SSH, FTP, DHCP, SNMP, NTP",
+      devices: "the end hosts; proxies, L7 load balancers, WAFs (web application firewalls), DPI boxes",
+      address: "names and URLs, e.g. <code>example.com</code>",
+      linux: "your program (<code>dig</code>, <code>curl</code>, the browser), in user space",
+      censor: "the juicy part: DNS names, the TLS SNI, HTTP <code>Host</code> headers. DPI = reading up to here." },
+    { n: 6, cls: "l6", name: "Presentation", pdu: "data",
+      job: "How the data is written down so both sides understand it: character sets, file formats, compression, encryption.",
+      protocols: "UTF-8 / ASCII, JPEG, PNG, MPEG, gzip, ASN.1; TLS encryption is often placed here",
+      devices: "none: it's software",
+      address: "none",
+      linux: "libraries inside the program: OpenSSL (TLS), zlib (gzip), libjpeg",
+      censor: "if this layer encrypts (TLS), everything above it is hidden. That's the point of HTTPS." },
+    { n: 5, cls: "l5", name: "Session", pdu: "data",
+      job: "Open, keep, checkpoint and close a conversation between two programs (\"log in, resume where we stopped\").",
+      protocols: "NetBIOS session service, RPC, SMB session setup, SOCKS; TLS session resumption does this job too",
+      devices: "none: it's software",
+      address: "session IDs, cookies, tickets",
+      linux: "inside the program or its libraries",
+      censor: "rarely matters on its own; session tickets can link two visits together." },
+    { n: 4, cls: "l4", name: "Transport", pdu: "segment (TCP) · datagram (UDP)",
+      job: "Program-to-program delivery using <b>ports</b>. TCP adds a handshake, ordering, acknowledgements and resends; UDP adds only ports, a length and a checksum.",
+      protocols: "TCP, UDP, SCTP (QUIC does transport jobs on top of UDP)",
+      devices: "stateful firewalls, L4 load balancers, NAT routers (they rewrite ports)",
+      address: "port numbers, e.g. <code>53</code> DNS, <code>443</code> HTTPS",
+      linux: "the kernel; see it with <code>ss -tuln</code>",
+      censor: "the port and protocol (TCP 443 = HTTPS, UDP 53 = DNS), plus TCP flags it can forge (RST)." },
+    { n: 3, cls: "l3", name: "Network", pdu: "packet",
+      job: "Computer-to-computer delivery across <b>many</b> networks: logical addresses and <b>routing</b> (choosing the next hop).",
+      protocols: "IPv4, IPv6, ICMP (ping), IPsec",
+      devices: "routers, layer 3 switches",
+      address: "IP addresses, e.g. <code>1.1.1.1</code>",
+      linux: "the kernel; see it with <code>ip addr</code> and <code>ip route</code>",
+      censor: "who you talk to (destination IP). Enough to block by IP, without reading anything else." },
+    { n: 2, cls: "l2", name: "Data link", pdu: "frame",
+      job: "Delivery to the <b>next device on the same link</b> (one cable, one Wi-Fi). Adds MAC addresses and a checksum (FCS). Rebuilt at every hop.",
+      protocols: "Ethernet (IEEE 802.3), Wi-Fi (802.11), PPP, VLAN tags (802.1Q); ARP glues it to L3",
+      devices: "switches, bridges, NICs, Wi-Fi access points",
+      address: "MAC addresses, e.g. <code>00:00:5e:00:53:01</code>",
+      linux: "the driver + NIC; see it with <code>ip link</code>",
+      censor: "only on your local network. The national firewall never sees your laptop's MAC: your router replaced it." },
+    { n: 1, cls: "l1", name: "Physical", pdu: "bits",
+      job: "Turn bits into signals and back: voltage on copper, light in fiber, radio waves. Defines cables, connectors, speeds.",
+      protocols: "1000BASE-T / 2.5GBASE-T (copper Ethernet), fiber standards, 802.11 radio, DSL",
+      devices: "cables, connectors (RJ45), hubs, repeaters, transceivers (SFP), media converters, modems",
+      address: "none",
+      linux: "the NIC chip; see link speed with <code>ethtool eno1</code>",
+      censor: "nothing useful, unless it taps the cable or fiber to copy every bit (that's how big DPI boxes get the traffic)." },
+  ];
+  const osiStack = document.getElementById("osi-stack");
+  const osiDetail = document.getElementById("osi-detail");
+  osiLayers.forEach((layer, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = layer.cls;
+    button.setAttribute("aria-pressed", "false");
+    button.innerHTML = `<span class="num">${layer.n}</span><span>${layer.name}</span><span class="pdu">${layer.pdu.split(" ")[0]}</span>`;
+    button.addEventListener("click", () => showOsiLayer(index));
+    osiStack.append(button);
+  });
+  function showOsiLayer(index) {
+    const layer = osiLayers[index];
+    osiStack.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+    osiDetail.className = `osi-detail ${layer.cls}`;
+    osiDetail.innerHTML = `<h4>Layer ${layer.n} · ${layer.name}</h4>
+      <dl><dt>Job</dt><dd>${layer.job}</dd>
+      <dt>PDU</dt><dd>${layer.pdu}</dd>
+      <dt>Address</dt><dd>${layer.address}</dd>
+      <dt>Protocols</dt><dd>${layer.protocols}</dd>
+      <dt>Devices</dt><dd>${layer.devices}</dd>
+      <dt>In Linux</dt><dd>${layer.linux}</dd></dl>
+      <div class="censor-view">${layer.censor}</div>`;
+  }
+  showOsiLayer(0);
+
+  /* ── ① Encapsulation builder (wrap and unwrap) ── */
+  const wrapSteps = [
+    { cls: "l7", label: "DNS", header: "id 0x1234<br>question: youtube.com?", pdu: "data",
+      text: "<b>Layer 7 – the message.</b> A DNS question: “what is the IP of youtube.com?”. 29 bytes, plain readable text. At layers 5–7 the PDU is just called <b>data</b>." },
+    { cls: "l4", label: "UDP", header: "src port 54321<br>dst port 53", pdu: "datagram (TCP: segment)",
+      text: "<b>Layer 4 – UDP adds ports</b> (+8 bytes). Port 53 means “deliver to the DNS program”; 54321 is random so the answer finds <i>this</i> app. Now it's a <b>datagram</b> (with TCP it would be a <b>segment</b>)." },
+    { cls: "l3", label: "IPv4", header: "src 192.168.1.10<br>dst 1.1.1.1<br>TTL 64 · proto UDP", pdu: "packet",
+      text: "<b>Layer 3 – IP adds computer addresses</b> (+20 bytes): from you to Cloudflare's resolver 1.1.1.1. Every router reads this part. Now it's a <b>packet</b>." },
+    { cls: "l2", label: "Ethernet", header: "to: router MAC<br>from: my MAC<br>type 0x0800", pdu: "frame",
+      text: "<b>Layer 2 – Ethernet gets it to your home router</b> (+14 bytes, plus a 4-byte FCS trailer the NIC adds). Valid for one hop only. Now it's a <b>frame</b>: 71 bytes as Wireshark shows it." },
+    { cls: "l1", label: "bits", pdu: "bits", bits: true,
+      text: "<b>Layer 1 – the NIC sends it as bits</b>: a preamble, then 71 × 8 = 568 bits of frame, then the FCS, as voltage changes on the cable (or light, or radio). At layer 1 there are no fields, only <b>bits</b>." },
+  ];
+  const wrapHex = "a4b1c2d3e4f53c22fb1122330800450000391a2b400040115cd5c0a8010a01010101d4310035002591ba12340100000100000000000007796f757475626503636f6d0000010001";
+  const wrapBitsText = PacketLab.hexToBytes(wrapHex).slice(0, 24)
+    .reduce((text, byte) => text + byte.toString(2).padStart(8, "0") + " ", "") + "… (568 bits)";
+  let wrapLevel = 0;
+  let unwrapping = false;
+  const stage = document.getElementById("wrap-stage");
+  const explain = document.getElementById("wrap-explain");
+  const nextButton = document.getElementById("wrap-next");
+  const unwrapButton = document.getElementById("wrap-unwrap");
+  const pduChip = document.getElementById("wrap-pdu");
+  const bitsStrip = document.getElementById("wrap-bits");
+
+  function renderWrap() {
+    let inner = `<div class="wrap-core">❓ youtube.com</div>`;
+    const boxes = Math.min(wrapLevel, 4) - 1; // the L1 step adds a bit strip, not another box
+    for (let i = 1; i <= boxes; i += 1) {
+      const step = wrapSteps[i];
+      inner = `<div class="wrap-box ${step.cls}"><span class="wrap-label">${step.label}</span>
+                 <span class="wrap-header">${step.header}</span>${inner}</div>`;
+    }
+    stage.innerHTML = inner;
+    const current = wrapLevel === 0 ? null : wrapSteps[wrapLevel - 1];
+    explain.innerHTML = current ? (unwrapping ? unwrapText(wrapLevel) : current.text) : "Just the question in your head, no message yet. Press <b>Wrap</b>.";
+    pduChip.className = `chip ${current ? current.cls : ""}`;
+    pduChip.textContent = `PDU: ${current ? current.pdu : "-"}`;
+    bitsStrip.hidden = wrapLevel < 5;
+    bitsStrip.textContent = wrapBitsText;
+    nextButton.disabled = wrapLevel === wrapSteps.length;
+    unwrapButton.disabled = wrapLevel === 0;
+  }
+  function unwrapText(level) {
+    const names = { 4: "The receiver's NIC turned the bits back into a <b>frame</b>, checked the FCS and read the MAC: “it's for me”. Ethernet's type 0x0800 says “give it to IPv4”.",
+      3: "The kernel's IP code read the <b>packet</b> header: “destination is me, protocol 17 = UDP”, and removed it.",
+      2: "UDP read the <b>datagram</b> header: “port 53”, and handed the payload to the DNS server program.",
+      1: "Only the <b>data</b> is left: the DNS server reads the question. Each layer only ever read its own header. That's <b>decapsulation</b>." };
+    return names[level] || wrapSteps[level - 1].text;
+  }
+  nextButton.addEventListener("click", () => { unwrapping = false; wrapLevel += 1; renderWrap(); });
+  unwrapButton.addEventListener("click", () => { unwrapping = true; wrapLevel -= 1; renderWrap(); });
+  document.getElementById("wrap-reset").addEventListener("click", () => { unwrapping = false; wrapLevel = 0; renderWrap(); });
+  renderWrap();
+
+  /* ── ① PDU journey: one scene, the chip grows on the way down and shrinks on the way up ── */
+  const DNS = ["DNS: example.com?", "l7"];
+  const DNS_ANSWER = ["DNS: A 104.20.23.154", "l7"];
+  const UDP = ["UDP :53", "l4"];
+  const ipLayer = (ttl) => [`IP →1.1.1.1 TTL ${ttl}`, "l3"];
+  const pduName = (name) => [name, "secret"];
+  const CAPTURE_BADGE = { kind: "measured", text: "byte sizes: tshark, dns.pcap, 15 Nov 2026" };
+  const ladder = (...chips) => `<div class='pdu-ladder'>${chips.map(([cls, text]) => `<span class='chip ${cls}'>${text}</span>`).join("<span class='arrow'>→</span>")}</div>`;
+  PacketLab.createScene(document.getElementById("pdu-scene"), {
+    title: "Inside your computer, a staircase going down: the dig program, the UDP layer, the IP layer and the network card. Then a switch, a router, your ISP with a DPI box getting copies, and the resolver 1.1.1.1.",
+    nodes: [
+      { id: "app", kind: "box", tone: "l7", glyph: "L7", label: "dig", sub: "the app", x: 40, y: 60, compact: { x: 40, y: 40 } },
+      { id: "udp", kind: "box", tone: "l4", glyph: "L4", label: "UDP", sub: "kernel", x: 150, y: 160, compact: { x: 150, y: 130 } },
+      { id: "ip", kind: "box", tone: "l3", glyph: "L3", label: "IP", sub: "kernel", x: 260, y: 260, compact: { x: 260, y: 220 } },
+      { id: "nic", kind: "laptop", label: "NIC", sub: "L2 → L1 bits", x: 370, y: 360, compact: { x: 260, y: 350 } },
+      { id: "sw", kind: "switch", tone: "l2", glyph: "L2", label: "Switch", sub: "reads L2", x: 520, y: 360, compact: { x: 150, y: 450 } },
+      { id: "rt", kind: "router", label: "Router", sub: "reads L3", x: 670, y: 360, compact: { x: 40, y: 550 } },
+      { id: "isp", kind: "isp", label: "Your ISP", x: 820, y: 360, compact: { x: 150, y: 650 }, ghostUntil: 5 },
+      { id: "censor", kind: "censor", label: "DPI box", sub: "gets a copy", x: 820, y: 210, compact: { x: 270, y: 560 }, ghostUntil: 5 },
+      { id: "dns", kind: "resolver", label: "Resolver", sub: "1.1.1.1", x: 970, y: 360, compact: { x: 40, y: 750 }, ghostUntil: 5 },
+    ],
+    links: [["app", "udp"], ["udp", "ip"], ["ip", "nic"], ["nic", "sw"], ["sw", "rt"], ["rt", "isp"], ["isp", "dns"],
+            { from: "isp", to: "censor", style: "tap" }],
+    metrics: [
+      { id: "l7", label: "DNS data", unit: "B" },
+      { id: "l4", label: "UDP header", unit: "B" },
+      { id: "l3", label: "IP header", unit: "B" },
+      { id: "l2", label: "Ethernet header", unit: "B" },
+    ],
+    total: { label: "Size", unit: "B" },
+    steps: [
+      { title: "Data (L7): the app writes its message", short: "Data", highlight: ["app", "udp"], camera: { fit: ["app", "udp", "ip"] },
+        badge: CAPTURE_BADGE,
+        text: "<p><code>dig</code> builds a 29-byte DNS question and hands it to the kernel through a <b>socket</b> (a program's door into the network stack). At layers 5–7 this PDU is called <b>data</b>.</p>" + ladder(["l7", "data"]),
+        censor: "nothing yet: the message hasn't left your computer.",
+        packets: [{ from: "app", to: "udp", type: "request", layers: [pduName("data"), DNS] }],
+        metrics: { l7: 29 },
+        keyIdea: "Each layer only adds its <b>own</b> header in front and passes the whole thing down.",
+        changed: [["+", "DNS question: 29 B"]] },
+      { title: "+ UDP header (L4): now it's a datagram", short: "+UDP", highlight: ["udp", "ip"], camera: { fit: ["app", "udp", "ip"] },
+        badge: CAPTURE_BADGE,
+        text: "<p>The UDP code puts an 8-byte header in front: source port 37664 (random, so the answer finds dig), destination port 53 (DNS), length and checksum. With UDP the PDU is a <b>datagram</b>; with TCP it would be a <b>segment</b>.</p>" + ladder(["l7", "data"], ["l4", "segment / datagram"]),
+        censor: "still nothing: this all happens inside the kernel in a few microseconds.",
+        packets: [{ from: "udp", to: "ip", type: "request", layers: [pduName("datagram"), UDP, DNS] }],
+        metrics: { l4: 8 },
+        changed: [["+", "UDP header: ports 37664 → 53 (8 B)"], ["~", "size: 29 → 37 B"]] },
+      { title: "+ IP header (L3): now it's a packet", short: "+IP", highlight: ["ip", "nic"], camera: { fit: ["udp", "ip", "nic"] },
+        badge: CAPTURE_BADGE,
+        text: "<p>The IP code adds 20 bytes: who it's from (you), who it's for (<code>1.1.1.1</code>), TTL 64, and “protocol 17 = UDP” so the receiver knows what's inside. Now it's a <b>packet</b>.</p>" + ladder(["l7", "data"], ["l4", "datagram"], ["l3", "packet"]),
+        censor: "still inside your computer. But the address <code>1.1.1.1</code> you just added is what IP blocking matches on.",
+        packets: [{ from: "ip", to: "nic", type: "request", layers: [pduName("packet"), ipLayer(64), UDP, DNS] }],
+        metrics: { l3: 20 },
+        changed: [["+", "IP header: you → 1.1.1.1, TTL 64 (20 B)"], ["~", "size: 37 → 57 B"]] },
+      { title: "+ Ethernet header (L2): a frame, sent as bits (L1)", short: "+Eth → bits", highlight: ["nic", "sw"], camera: { fit: ["ip", "nic", "sw"] },
+        badge: CAPTURE_BADGE,
+        text: "<p>The NIC driver adds 14 bytes: the router's MAC, your MAC and “type 0x0800 = IPv4 inside”. That's a <b>frame</b>. The NIC sends it down the cable as <b>bits</b>.</p>" + ladder(["l7", "data"], ["l4", "datagram"], ["l3", "packet"], ["l2", "frame"], ["l1", "bits"]),
+        censor: "a tap on your cable would get all of it: 568 bits that decode into every header and the name.",
+        packets: [{ from: "nic", to: "sw", type: "request", layers: [pduName("bits"), ["0101 1010 0101 0101 …", "l1"]] }],
+        metrics: { l2: 14 },
+        keyIdea: "Wrapping is <b>labelling</b>, not hiding: 71 bytes, and every one is readable.",
+        changed: [["+", "Ethernet header: → router's MAC (14 B)"], ["~", "size: 57 → <b>71 B</b>, sent as 568 bits"]] },
+      { title: "The switch reads only the frame (L2)", short: "Switch", highlight: ["sw"], camera: { fit: ["nic", "sw", "rt"] },
+        badge: CAPTURE_BADGE,
+        text: "<p>The switch turns the bits back into a <b>frame</b>, reads the destination MAC (your router's) and sends it out the right port. It doesn't open the packet inside.</p>",
+        censor: "the same 71 bytes as on your cable: a switch port mirrored to a monitor would see them all.",
+        notes: { sw: "reads: router's MAC" },
+        packets: [{ from: "sw", to: "rt", type: "request", layers: [pduName("frame"), ["Eth →router MAC", "l2"], ipLayer(64), UDP, DNS] }],
+        changed: [["~", "nothing in the bytes: the switch only <i>reads</i> L2"]] },
+      { title: "The router reads the packet (L3) and builds a new frame", short: "Router", highlight: ["rt", "censor"],
+        badge: CAPTURE_BADGE,
+        text: "<p>The router strips the old Ethernet header, reads the <b>packet</b>'s destination IP, looks up its routing table, lowers TTL 64 → 63, and wraps the same packet in a <b>new frame</b> for the next link. (A home router also does NAT here: it rewrites your private source address.)</p>",
+        censor: "from here on: the destination IP, UDP port 53, and the plain-text question <code>example.com</code>. The ISP's DPI box reads all the way up to L7.",
+        notes: { rt: "TTL 64 → 63", censor: "reads L3, L4 and L7: example.com" },
+        packets: [
+          { from: "rt", to: "dns", type: "request", layers: [pduName("frame"), ["Eth (new)", "l2"], ipLayer(63), UDP, DNS] },
+          { from: "isp", to: "censor", type: "copy", label: "copy", parallel: true },
+        ],
+        changed: [["~", "Ethernet header: replaced (new MACs for the next link)"], ["~", "TTL: 64 → 63"], ["+", "your ISP, its DPI box and the resolver"]] },
+      { title: "The resolver unwraps, then answers", short: "Answer", highlight: ["dns"], reset: true,
+        badge: { kind: "measured", text: "frame 7 of dns.pcap: 103 B" },
+        text: "<p>1.1.1.1's NIC and kernel strip frame → packet → datagram and hand the <b>data</b> to the DNS program. Its answer is wrapped the same way and comes back, with the addresses and ports swapped.</p>" + ladder(["l1", "bits"], ["l2", "frame"], ["l3", "packet"], ["l4", "datagram"], ["l7", "data"]),
+        censor: "the answer too: <code>example.com A 104.20.23.154</code>, in plain text, on its way back.",
+        notes: { censor: "reads: example.com → 104.20.23.154" },
+        packets: [
+          { from: "dns", to: "nic", type: "response", layers: [pduName("frame"), ["Eth", "l2"], ["IP →you", "l3"], ["UDP →37664", "l4"], DNS_ANSWER] },
+          { from: "isp", to: "censor", type: "copy", label: "copy", parallel: true },
+        ],
+        metrics: { l7: 61, l4: 8, l3: 20, l2: 14 },
+        keyIdea: "Same four layers, mirrored: the MAC now points at <i>you</i>, the port back to 37664.",
+        changed: [["~", "DNS data: question 29 B → answer 61 B (two addresses)"], ["~", "size: 71 → 103 B"]] },
+      { title: "Your computer peels it: frame → packet → datagram → data", short: "Unwrap", highlight: ["nic", "ip", "udp", "app"],
+        camera: { fit: ["app", "udp", "ip", "nic"] }, badge: { kind: "measured", text: "frame 7 of dns.pcap: 103 B" },
+        text: "<p>Going <b>up</b>: the NIC checks the frame is for you and removes the Ethernet header; IP checks “destination is me, protocol 17” and removes its header; UDP reads “port 37664” and hands the bare <b>data</b> to <code>dig</code>. Each layer only ever read its own header. That's <b>decapsulation</b>.</p>",
+        censor: "nothing new: the unwrapping happens inside your computer. Everything it could read, it read on the way.",
+        packets: [
+          { from: "nic", to: "ip", type: "response", layers: [pduName("packet"), ["IP →you", "l3"], ["UDP →37664", "l4"], DNS_ANSWER] },
+          { from: "ip", to: "udp", type: "response", layers: [pduName("datagram"), ["UDP →37664", "l4"], DNS_ANSWER] },
+          { from: "udp", to: "app", type: "response", layers: [pduName("data"), DNS_ANSWER] },
+        ],
+        metrics: { l2: 0, l3: 0, l4: 0 },
+        keyIdea: "Down the stack each layer <b>adds</b> its header; up the stack each layer <b>removes</b> its own. dig gets back exactly the 61 bytes the resolver wrote.",
+        changed: [["-", "Ethernet header (14 B)"], ["-", "IP header (20 B)"], ["-", "UDP header (8 B)"], ["~", "size: 103 → 61 B: just the data"]] },
+    ],
+  });
+
+  /* ── ① TCP handshake (layer 4): three steps and one "what if" ── */
+  const TCP_BADGE = { kind: "illustrative", text: "made-up sequence numbers" };
+  PacketLab.createScene(document.getElementById("tcp-scene"), {
+    title: "Your phone, your ISP with a DPI box beside the path, and a server on port 443",
+    nodes: [
+      { id: "you", kind: "laptop", label: "Your phone", x: 60, y: 300, compact: { x: 40, y: 300 } },
+      { id: "isp", kind: "isp", label: "Your ISP", x: 260, y: 300, compact: { x: 150, y: 200 } },
+      { id: "censor", kind: "censor", label: "DPI box", sub: "on-path: gets a copy", x: 260, y: 150, compact: { x: 260, y: 90 }, ghostUntil: 3 },
+      { id: "srv", kind: "server", label: "Server", sub: ":443", x: 460, y: 300, compact: { x: 260, y: 300 } },
+    ],
+    links: [["you", "isp"], ["isp", "srv"], { from: "isp", to: "censor", style: "tap" }],
+    metrics: [{ id: "state", label: "Connection" }, { id: "counters", label: "Counters" }],
+    steps: [
+      { title: "SYN: “I'd like to talk. My counter starts at 100.”", short: "SYN", highlight: ["you"], badge: TCP_BADGE,
+        text: "<p>The first <b>segment</b> has only the <b>SYN</b> flag and your starting number (the sequence number, <code>seq</code>). No data yet.</p>",
+        packets: [{ from: "you", to: "srv", type: "handshake", layers: [["IP", "l3"], ["TCP SYN seq=100", "l4"]] }],
+        metrics: { state: "SYN sent", counters: "you: 100" },
+        changed: [["+", "your counter: 100"]] },
+      { title: "SYN-ACK: “OK! Mine starts at 300, and I got your 100.”", short: "SYN-ACK", highlight: ["srv"], badge: TCP_BADGE,
+        text: "<p>The server answers with <b>SYN</b> + <b>ACK</b>: its own starting number (300) and <code>ack=101</code>, “the next byte I expect from you”.</p>",
+        packets: [{ from: "srv", to: "you", type: "handshake", layers: [["IP", "l3"], ["TCP SYN+ACK seq=300 ack=101", "l4"]] }],
+        metrics: { state: "SYN received", counters: "you: 100 · server: 300" },
+        changed: [["+", "server's counter: 300"], ["~", "the server has acknowledged yours (ack=101)"]] },
+      { title: "ACK: “Got yours.” Connection open", short: "ACK", highlight: ["you", "srv"], badge: TCP_BADGE,
+        text: "<p>The <b>ACK</b> (<code>ack=301</code>) closes the handshake. Both sides now share state: two counters. Data (e.g. the TLS ClientHello) comes next. ✅</p>",
+        packets: [{ from: "you", to: "srv", type: "handshake", layers: [["IP", "l3"], ["TCP ACK ack=301", "l4"]] }],
+        metrics: { state: { value: "open", note: "ESTABLISHED" }, counters: "you: 101 · server: 301" },
+        keyIdea: "A TCP connection is just <b>shared state</b>: two counters both ends agree on.",
+        changed: [["~", "connection: opening → <b>open</b>"]] },
+      { kind: "case", title: "Case · a third party forges a RST", short: "Case: RST", highlight: ["censor"],
+        badge: { kind: "illustrative", text: "the mechanism; L41 shows a measured one" },
+        text: "<p>Change <b>one</b> thing: a box on the path doesn't like what it read. It knows both counters (it saw them in plain text), so it sends you a segment with the <b>RST</b> (reset) flag, the right numbers and the <i>server's</i> address as the sender. Your phone believes the server hung up.</p>",
+        censor: "the handshake and its counters, in plain text: everything it needs to forge a believable RST.",
+        notes: { censor: "forge: RST from “the server”" },
+        packets: [
+          { from: "you", to: "srv", type: "request", layers: [["IP", "l3"], ["TCP seq=101", "l4"], ["data", "l7"]] },
+          { from: "isp", to: "censor", type: "copy", label: "copy", parallel: true },
+          { wait: 250 },
+          { from: "censor", to: "you", type: "forged", layers: [["IP from server", "l3"], ["TCP RST seq=301", "l4"]] },
+        ],
+        metrics: { state: { value: "reset", tone: "censor", note: "“Connection reset by peer”" } },
+        keyLabel: "🔍 Why it works",
+        keyIdea: "TCP has no way to check <i>who</i> sent a segment: right addresses + right numbers = believed. That's the trick behind the Great Firewall's resets (lesson 3).",
+        changed: [["+", "a DPI box beside the path"], ["~", "connection: open → <b>reset</b>"]] },
+    ],
+  });
+
+  /* ── ① Hex viewer: the 71-byte DNS packet (teaching example + real capture) ── */
+  const exampleHex = wrapHex;
+  const realHex = "9a559a559a55065fc1d6fc0b080045000039cd7d00004011e8f3c0a80199010101019320003500253d249b59012000010000000000000765" +
+    "78616d706c6503636f6d0000010001"; // frame 3 of dns.pcap (tshark -x), captured on this machine
+  function dnsFields(real) {
+    return [
+      { name: "L2 Ethernet: destination MAC", start: 0, end: 6, cls: "l2", meaning: real ? "9a:55:9a:55:9a:55, pasta's virtual router. Only valid on this one link." : "Your home router's hardware address. Only valid on this one link." },
+      { name: "L2 Ethernet: source MAC", start: 6, end: 12, cls: "l2", meaning: real ? "06:5f:c1:d6:fc:0b, the private network's virtual card." : "Your laptop's Wi-Fi/Ethernet card." },
+      { name: "L2 Ethernet: type", start: 12, end: 14, cls: "l2", meaning: "0x0800 = “an IPv4 packet is inside”. This is how L2 names L3." },
+      { name: "L3 IP: version + header length", start: 14, end: 15, cls: "l3", meaning: "0x45 → version 4, header is 5×4 = 20 bytes." },
+      { name: "L3 IP: type of service", start: 15, end: 16, cls: "l3", meaning: "Priority hints (DSCP/ECN). Usually 0." },
+      { name: "L3 IP: total length", start: 16, end: 18, cls: "l3", meaning: "0x0039 = 57 bytes (20 IP + 8 UDP + 29 DNS)." },
+      { name: "L3 IP: identification", start: 18, end: 20, cls: "l3", meaning: "ID used to rebuild a packet if it gets fragmented." },
+      { name: "L3 IP: flags + fragment offset", start: 20, end: 22, cls: "l3", meaning: real ? "0x0000: no flags. (Many systems set 0x4000 = “Don't Fragment”.)" : "0x4000 = “Don't Fragment”. IP-level fragmentation is also an old evasion trick." },
+      { name: "L3 IP: TTL", start: 22, end: 23, cls: "l3", big: true, meaning: "64 hops left. Each router subtracts 1. Used by traceroute, and by bypass tools to send decoys that die before reaching the server." },
+      { name: "L3 IP: protocol", start: 23, end: 24, cls: "l3", meaning: "17 = UDP (6 would mean TCP). This is how L3 names L4." },
+      { name: "L3 IP: header checksum", start: 24, end: 26, cls: "l3", meaning: "Detects corrupted headers. Recomputed at each hop because TTL changes." },
+      { name: "L3 IP: source address", start: 26, end: 30, cls: "l3", big: true, meaning: real ? "c0 a8 01 99 = 192.168.1.153, this machine." : "192.168.1.10, you. (Your router's NAT will swap it for your public ISP address.)" },
+      { name: "L3 IP: destination address", start: 30, end: 34, cls: "l3", big: true, meaning: "1.1.1.1, the DNS resolver. <b>A censor can block by this field alone (IP blocking).</b>" },
+      { name: "L4 UDP: source port", start: 34, end: 36, cls: "l4", meaning: real ? "0x9320 = 37664, a random port so the answer comes back to dig." : "54321, a random port so the answer comes back to this app." },
+      { name: "L4 UDP: destination port", start: 36, end: 38, cls: "l4", big: true, meaning: "53 = DNS. Censors watch port 53 and can answer first with a fake reply." },
+      { name: "L4 UDP: length", start: 38, end: 40, cls: "l4", meaning: "37 = 8 (UDP header) + 29 (DNS)." },
+      { name: "L4 UDP: checksum", start: 40, end: 42, cls: "l4", meaning: "Detects corruption of the UDP data." },
+      { name: "L7 DNS: transaction id", start: 42, end: 44, cls: "l7", meaning: real ? "0x9b59 = 39769, the id dig printed. The reply must carry the same id; an injector copies it from your plain-text query." : "0x1234. The reply must carry the same id. An injector copies it from your query, which is easy because it's plain text." },
+      { name: "L7 DNS: flags", start: 44, end: 46, cls: "l7", meaning: real ? "0x0120 = standard query, recursion desired, AD bit set (dig asks “tell me if DNSSEC checked it”)." : "0x0100 = standard query, recursion desired." },
+      { name: "L7 DNS: counts", start: 46, end: 54, cls: "l7", meaning: "1 question, 0 answers, 0 authority, 0 additional." },
+      { name: "L7 DNS: the question name", start: 54, end: 67, cls: "l7", big: true, meaning: real ? "<b>07</b> example <b>03</b> com <b>00</b>: length-prefixed labels. <b>This is the plain-text domain the censor reads.</b>" : "<b>07</b> youtube <b>03</b> com <b>00</b>: length-prefixed labels. <b>This is the plain-text domain the censor reads.</b>" },
+      { name: "L7 DNS: type + class", start: 67, end: 71, cls: "l7", meaning: "Type A (IPv4 address), class IN (Internet)." },
+    ];
+  }
+  const hexContainer = document.getElementById("hex");
+  const hexInfo = document.getElementById("hex-info");
+  const showExampleButton = document.getElementById("hex-show-example");
+  const showRealButton = document.getElementById("hex-show-real");
+  function showHex(real) {
+    PacketLab.createHexView(hexContainer, hexInfo, dnsFields(real), real ? realHex : exampleHex);
+    hexInfo.innerHTML = `<span class="muted">← hover a byte (${real ? "real capture, frame 3 of dns.pcap" : "teaching example"})</span>`;
+    showExampleButton.setAttribute("aria-pressed", String(!real));
+    showRealButton.setAttribute("aria-pressed", String(real));
+  }
+  showExampleButton.addEventListener("click", () => showHex(false));
+  showRealButton.addEventListener("click", () => showHex(true));
+  showHex(false);
+
+  /* ── ③ Check it ── */
+  PacketLab.createQuiz(document.getElementById("layers-quiz"), [
+    { tag: "what",
+      prompt: "A switch receives a <b>frame</b>, a router forwards a <b>packet</b>, TCP sends a <b>segment</b>. Which list puts the PDU names in order from layer 1 up to layer 7?",
+      options: [
+        { text: "bits → frame → packet → segment → data", correct: true,
+          explain: "Right. L1 bits, L2 frame, L3 packet, L4 segment (TCP) or datagram (UDP), L5–7 data. Top-down: “Dates Ship in Packets From Bazaars”." },
+        { text: "bits → packet → frame → segment → data",
+          explain: "Frame and packet are swapped. The <b>frame</b> is the outer L2 wrapper (MACs) that carries the L3 <b>packet</b> (IPs) inside." },
+        { text: "data → segment → packet → frame → bits",
+          explain: "Right names, wrong direction: that's layer 7 down to layer 1, the order you <i>wrap</i> in when sending." },
+        { text: "frame → bits → segment → packet → data",
+          explain: "Bits are the very bottom (layer 1): a frame is made <i>of</i> bits, so bits come first going up." },
+      ] },
+    { tag: "what",
+      prompt: "What is layer 3's (the Network layer's) job?",
+      options: [
+        { text: "Deliver to the next device on the same cable or Wi-Fi, using MAC addresses.",
+          explain: "That's layer 2 (Data link). Its frame is rebuilt at every hop." },
+        { text: "Deliver from one computer to another across many networks, using IP addresses and routing.", correct: true,
+          explain: "Right. Layer 3 is the only layer every router must read: the destination IP decides the next hop. You saw it in <code>ip route</code>." },
+        { text: "Deliver to the right program on the computer, using ports.",
+          explain: "That's layer 4 (Transport): ports like 53 and 443." },
+        { text: "Turn bits into voltage or light.",
+          explain: "That's layer 1 (Physical)." },
+      ] },
+    { tag: "why",
+      prompt: "OSI was an official international standard (ISO 7498, 1984). Why does the internet run on TCP/IP instead?",
+      options: [
+        { text: "OSI was secret and only governments could read it.",
+          explain: "No: OSI was public and was even required by some governments, like a 1988 US rule for federal purchases." },
+        { text: "TCP/IP shipped working, freely available code first: ARPANET switched to it on 1 January 1983 and it came with Berkeley Unix, so people built on what already ran.", correct: true,
+          explain: "Right. OSI agreed on layers first and wrote protocols later; TCP/IP had running networks years earlier. By the mid-1990s OSI's protocols had lost." },
+        { text: "TCP/IP has more layers, so it's more precise.",
+          explain: "The opposite: TCP/IP has 4 layers, OSI has 7. Fewer, simpler layers were part of why it was easy to implement." },
+        { text: "OSI couldn't carry IP addresses.",
+          explain: "OSI had its own network protocol (CLNP) and addresses. The problem wasn't capability, it was timing and adoption." },
+      ] },
+    { tag: "why",
+      prompt: "Why split networking into layers at all? Think about Wi-Fi replacing cables, then reveal.",
+      hint: "What had to change in your browser when your laptop moved from a cable to Wi-Fi?",
+      reveal: "<p>Nothing. Each layer only talks to the ones right above and below it and treats the rest as an opaque payload. So you can replace one layer (Ethernet → Wi-Fi at L1/L2, IPv4 → IPv6 at L3) without touching the others. Cerf and Kahn's 1974 gateways already worked this way: they read only the internetwork header. The cost: every layer adds header bytes, and a layer boundary hides nothing from a censor who parses all of them.</p>" },
+    { tag: "where",
+      prompt: "Your company's cloud has an \"L4 load balancer\" in front of its web servers. What can it base its decisions on?",
+      options: [
+        { text: "The URL path, like <code>/login</code>.",
+          explain: "That's in the HTTP request, layer 7, and inside TLS it's encrypted anyway. You'd need an <b>L7</b> load balancer that ends the TLS." },
+        { text: "IP addresses and TCP/UDP ports (plus the connection state).", correct: true,
+          explain: "Right. “L4” says how deep it reads: up to the transport header. It forwards whole connections without looking at what's inside." },
+        { text: "Only MAC addresses.",
+          explain: "That would be a layer 2 device, like a switch." },
+        { text: "The cable's signal strength.",
+          explain: "That's layer 1. No load balancer works there." },
+      ] },
+    { tag: "how",
+      prompt: "Your packet crosses a router on its way to 1.1.1.1. What does the router change?",
+      options: [
+        { text: "Nothing: routers forward packets untouched.",
+          explain: "Routers do change things: the L2 frame is replaced and the TTL goes down." },
+        { text: "It removes the old Ethernet header and builds a new one for the next link, and lowers the IP TTL by 1 (fixing the checksum). UDP and DNS stay the same.", correct: true,
+          explain: "Right. Decapsulate to L3, decide, re-encapsulate at L2. A home router also does NAT, which rewrites the source IP and port." },
+        { text: "It rewrites the DNS question to make it faster.",
+          explain: "A plain router never reads L7. (A censor's box does, and Iran's can answer DNS with a fake reply: lesson 3.)" },
+        { text: "It changes the destination IP to the next router's IP.",
+          explain: "No: the destination IP stays 1.1.1.1 the whole way. The <i>next hop</i> is chosen by the routing table and expressed only in the new L2 frame (its destination MAC)." },
+      ] },
+    { tag: "how",
+      prompt: "In your capture, IP's <code>Protocol</code> field says <code>17</code>. What does that tell the receiver?",
+      options: [
+        { text: "The packet has crossed 17 routers.",
+          explain: "That's what TTL tracks (by counting down), not the Protocol field." },
+        { text: "The payload inside this IP packet is a UDP datagram, so hand it to the UDP code.", correct: true,
+          explain: "Right. Each header names the next one: Ethernet type 0x0800 → IPv4, IP protocol 17 → UDP (6 = TCP), UDP port 53 → DNS. Decapsulation follows this chain." },
+        { text: "The DNS name is 17 letters long.",
+          explain: "IP doesn't know anything about DNS names. The name's length is inside the DNS message (a length byte before each label)." },
+        { text: "It's the 17th packet of the conversation.",
+          explain: "IP doesn't number conversations. TCP has sequence numbers; IP's <code>Identification</code> field is only for fragments." },
+      ] },
+    { tag: "notfor",
+      prompt: "A friend says: \"TLS is OSI layer 6, so there must be a separate layer-6 program on my computer doing encryption.\" What's wrong?",
+      options: [
+        { text: "Nothing. Linux has a separate presentation-layer service.",
+          explain: "There's no such service. The kernel does L3–L4; there's no L5 or L6 part of the stack." },
+        { text: "OSI is a reference model, not how stacks are coded. TLS runs inside the app, from a library like OpenSSL; in TCP/IP, OSI layers 5–7 are all one Application layer.", correct: true,
+          explain: "Right. People argue whether TLS is L4, L5, L6 or L7 because it does jobs from several. In practice it's code inside your program, which is why each app can bring its own TLS (and its own fingerprint, lesson 6)." },
+        { text: "TLS is actually layer 2.",
+          explain: "No. TLS runs over TCP, well above layer 2. (MACsec is the layer-2 encryption.)" },
+        { text: "TLS doesn't encrypt anything.",
+          explain: "It does encrypt everything after the handshake. The point is <i>where</i> it runs, not whether it works." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran types a blocked site and gets a wrong DNS answer within milliseconds. Which layers did the firewall need to read to do that?",
+      options: [
+        { text: "Only layer 2, the MAC addresses.",
+          explain: "Your MAC never leaves your home network; the firewall sees your ISP's frames. And MACs say nothing about the site." },
+        { text: "Only layer 3, the destination IP 1.1.1.1.",
+          explain: "The IP tells it you asked 1.1.1.1, but not <i>which name</i>. Blocking all of 1.1.1.1 would be IP blocking, a different method." },
+        { text: "Layers 3, 4 and 7: IPs and UDP port 53 to spot a DNS question, then the name inside the DNS message (and its id, to forge a matching reply).", correct: true,
+          explain: "Right. That's why it's called <b>deep</b> packet inspection: it reads past L4 into the app's data. Its fake reply copies your IPs, ports and transaction id, so your computer accepts it." },
+        { text: "None: it guessed.",
+          explain: "It answers only for blocked names, so it must read the name. The name is in plain text at bytes 54–66." },
+      ] },
+    { tag: "scenario",
+      prompt: "In your <code>tshark -V</code> output, the top line reads <code>Frame 3: Packet, 71 bytes on wire (568 bits)</code>. Which header is that line?",
+      options: [
+        { text: "The Ethernet header.",
+          explain: "Ethernet is the <i>next</i> line, <code>Ethernet II, Src … Dst …</code>." },
+        { text: "None. It's Wireshark's own metadata about the capture (time, length in bytes and bits), the closest thing to layer 1 you'll see.", correct: true,
+          explain: "Right. No bytes of the packet belong to it. The packet's 71 bytes split 14 (Ethernet) + 20 (IP) + 8 (UDP) + 29 (DNS)." },
+        { text: "The IP header, because it shows the length.",
+          explain: "IP has its own <code>Total Length</code> field (57 here), shown under <code>Internet Protocol Version 4</code>." },
+        { text: "A layer 5 session header.",
+          explain: "DNS over UDP has no separate session header. Wireshark never shows an L5 line for this packet." },
+      ] },
+  ]);
+</script>
+</body>
+</html>

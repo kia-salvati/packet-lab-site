@@ -1,0 +1,1373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IPv4 addresses</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* IPv4 header field colours (blue L3 family), Ethernet purple, ICMP green */
+    .f-eth { --c: #b083f0; } .f-eth2 { --c: #d2a8ff; } .f-type { --c: #f778ba; }
+    .f-ver { --c: #79c0ff; } .f-tos { --c: #a5d6ff; } .f-len { --c: #58a6ff; } .f-id { --c: #8b949e; }
+    .f-frag { --c: #d29922; } .f-ttl { --c: #f0883e; } .f-proto { --c: #e3b341; } .f-sum { --c: #6e7681; }
+    .f-src { --c: #3fb9f0; } .f-dst { --c: #56d4dd; } .f-icmp { --c: #3fb950; } .f-data { --c: #2ea043; }
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .pkt-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .pkt-pick button[aria-pressed="true"] { border-color: var(--accent); background: #1c2a3d; }
+    /* bits strip */
+    .bits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 10px 0; font-family: var(--mono); }
+    .bits .oct { border: 1px solid var(--line); border-radius: 8px; padding: 6px; text-align: center; background: var(--bg-sunken); }
+    .bits .oct .d { font-size: 20px; font-weight: 700; }
+    .bits .oct .b { font-size: 12px; color: var(--text-dim); letter-spacing: .5px; overflow-wrap: anywhere; }
+    .bits .oct.net { border-color: #58a6ff; } .bits .oct.net .d { color: #58a6ff; }
+    .bits .oct.host { border-color: #f0883e; } .bits .oct.host .d { color: #f0883e; }
+    /* special-ranges map */
+    .amap { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; max-width: 640px; margin: 10px 0; }
+    .amap button { min-height: 0; height: auto; aspect-ratio: 1 / 1; padding: 0; margin: 0; font: 9.5px var(--mono); border-radius: 3px;
+      border: 1px solid transparent; color: #0d1117; background: #3a4350; cursor: pointer; line-height: 1; }
+    .amap button.pub { background: #2b3a4c; color: #9aa7b4; }
+    .amap button.priv { background: #3fb950; } .amap button.loop { background: #f0883e; }
+    .amap button.mc { background: #b083f0; } .amap button.res { background: #6e7681; }
+    .amap button.zero { background: #d29922; }
+    .amap button.part { background: repeating-linear-gradient(45deg, #2b3a4c 0 4px, var(--pc) 4px 8px); color: #e6edf3; font-weight: 700; }
+    .amap button:focus-visible, .amap button[aria-pressed="true"] { outline: 2px solid #fff; outline-offset: 1px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--text-dim); margin: 6px 0; }
+    .legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px;
+      vertical-align: -2px; background: var(--sw); }
+    /* classifier */
+    .classify { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px 14px; margin: 12px 0; }
+    .classify .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .classify input { font: 16px var(--mono); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--bg-sunken); color: var(--text); width: 100%; max-width: 260px; min-height: 44px; }
+    .classify .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .classify .chips button { font: 13px var(--mono); }
+    .clsv { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border-left: 4px solid var(--vc, var(--accent));
+      background: var(--bg-sunken); }
+    .clsv h4 { margin: 0 0 4px; color: var(--vc, var(--accent)); }
+    .clsv dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 6px 0 0; font-size: 14px; }
+    .clsv dt { color: var(--text-dim); } .clsv dd { margin: 0; overflow-wrap: anywhere; }
+    .clsv.bad { --vc: var(--censor); }
+    .ranges { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .ranges th, .ranges td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+    .ranges th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .ranges thead { display: none; }
+      .ranges tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .ranges td { display: block; border: 0; padding: 2px 4px; }
+      .ranges td:first-child { font-weight: 700; font-family: var(--mono); }
+    }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L10 · Ch 3 · IPv4 addresses · ~80 min (35 reading + 45 hands-on)</span>
+  <h1>IPv4 addresses</h1>
+  <p class="lede">Every packet on the internet carries two 32-bit numbers: where it came from and where it's going. In this
+    lesson we take those numbers apart: how 32 bits become <code>10.0.10.1</code>, which part names the <b>network</b> and which
+    names the <b>host</b>, why the old "classes" died, which ranges are <b>special</b> (private, loopback, link-local, CGNAT,
+    documentation, multicast, broadcast), who hands addresses out, and why they ran out in 2011. Then we give four namespaces
+    addresses and shout at them with unicast, broadcast and multicast pings. The question we keep asking: <b>who is this address
+    for, and who will actually answer?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>convert</b> an IPv4 address between dotted decimal, binary and hex, and split it into network and host parts</li>
+        <li><b>recognise</b> every special range on sight (RFC 1918, 127/8, 169.254/16, 100.64/10, TEST-NETs, 224/4, 240/4, 0/8, broadcast)</li>
+        <li><b>explain</b> the old classes A–E, why they were abandoned, and what replaced them</li>
+        <li><b>tell apart</b> unicast, broadcast (limited vs directed), multicast and anycast, and L2 vs L3 broadcast</li>
+        <li><b>read</b> an IPv4 header field by field from real bytes, and say who assigned a public address (IANA → RIR → ISP)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip -br a</code>, <code>ip -4 addr</code>, <code>ip route show table local</code> (iproute2 6.14)</li>
+        <li><code>ping</code>, <code>ping -b</code>, <code>ping -I</code> (iputils 20250605), <code>sysctl</code></li>
+        <li><code>tcpdump</code> 4.99 + <code>tshark</code> 4.6 for captures, Python 3.14 <code>ipaddress</code>, <code>ipcalc</code></li>
+        <li><code>whois</code> and RDAP (one lookup each, optional)</li>
+        <li>rootless namespaces: <code>unshare -rnm</code> + <code>ip netns</code> (the L00 pattern), four hosts on a bridge</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L01-binary-hex.html">L01 Bits, bytes, binary &amp; hex</a>: you'll convert octets to bits</li>
+        <li><a href="L07-arp.html">L07 ARP</a>: broadcast frames and the "same subnet?" rule</li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces) and <a href="L04-wireshark-basics.html">L04 Wireshark basics</a> (captures)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">32 bits, a street and a house number, and a map of the special places</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>IPv4 address</b>: a 32-bit number that names one network interface (not one computer: a laptop with Wi-Fi and cable has two).
+    <b>Octet</b>: 8 bits (one byte); an IPv4 address is 4 octets.
+    <b>Dotted decimal</b>: writing each octet as a number 0–255, separated by dots: <code>10.0.10.1</code>.
+    <b>Network part / host part</b>: the left bits name the network (the "street"), the right bits name the host on it (the "house").
+    <b>Prefix length</b> (<code>/24</code>): how many left bits are the network part. <b>Subnet mask</b>: the same thing written as
+    an address (<code>255.255.255.0</code> = /24). L11 goes deep on both.
+    <b>Subnet</b>: one network part = one LAN; everything on it reaches everything else without a router.
+    <b>Unicast</b>: to one interface. <b>Broadcast</b>: to everyone on the LAN. <b>Multicast</b>: to everyone who joined a group.
+    <b>Anycast</b>: to the nearest of several machines sharing one address.
+    <b>Private address</b>: from a range anyone may use inside their own network, never routed on the public internet.
+    <b>RIR</b> (Regional Internet Registry): the five organisations that hand out addresses per region; Iran's is <b>RIPE NCC</b>.
+    <b>CGNAT</b> (carrier-grade NAT): the ISP hides many customers behind one public address (L14).
+  </div>
+
+  <h3 id="bits">1 · 32 bits, written as four numbers</h3>
+  <p>The computer only sees 32 bits. Humans can't read <code>00001010000000000000101000000001</code>, so we cut it into four
+    octets and write each as a decimal number (L01). Each octet can be 0–255, because 8 bits hold 2<sup>8</sup> = 256 values. In
+    total there are 2<sup>32</sup> = <b>4,294,967,296</b> IPv4 addresses: fewer than one per person on Earth.</p>
+  <div class="bits" aria-label="10.0.10.1 as four octets">
+    <div class="oct net"><div class="d">10</div><div class="b">00001010</div><div class="b">0x0a</div></div>
+    <div class="oct net"><div class="d">0</div><div class="b">00000000</div><div class="b">0x00</div></div>
+    <div class="oct net"><div class="d">10</div><div class="b">00001010</div><div class="b">0x0a</div></div>
+    <div class="oct host"><div class="d">1</div><div class="b">00000001</div><div class="b">0x01</div></div>
+  </div>
+  <p>Inside a packet the same address is just 4 bytes: <code>0a 00 0a 01</code> (you'll find them in the hex view in §7). As one
+    big integer it's 167,774,721 (Python printed that in ④). All four forms are the same address.</p>
+
+  <h3 id="street">2 · A street address: network part and host part</h3>
+  <p>An address has a <b>left part</b> that says which network (the street) and a <b>right part</b> that says which interface on
+    that network (the house). <code>10.0.10.1/24</code> means "the first 24 bits are the street". Routers only look at the street
+    to forward a packet; only the last LAN cares about the house number. This is the <b>hierarchy</b> that makes the internet
+    scale: a router in Frankfurt needs one line for a whole Iranian ISP, not one line per phone.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 660 230" role="img" aria-label="Zooming into 10.0.10.1/24: the first three octets are the network part, the street 10.0.10; the last octet is the host part, house number 1. On the street are houses .1 to .254; .0 names the street itself and .255 is the loudspeaker that reaches every house.">
+      <g font-family="sans-serif" fill="#e6edf3">
+        <text x="330" y="28" text-anchor="middle" font-family="monospace" font-size="26" font-weight="700"><tspan fill="#58a6ff">10.0.10</tspan><tspan fill="#9aa7b4">.</tspan><tspan fill="#f0883e">1</tspan><tspan fill="#9aa7b4" font-size="18"> /24</tspan></text>
+        <path d="M232,38 L120,74" stroke="#58a6ff" stroke-width="1.5"/><path d="M386,38 L440,74" stroke="#58a6ff" stroke-width="1.5"/>
+        <path d="M402,38 L540,74" stroke="#f0883e" stroke-width="1.5"/>
+        <rect x="20" y="76" width="420" height="34" rx="8" fill="#16304d" stroke="#58a6ff"/>
+        <text x="230" y="98" text-anchor="middle" font-size="14">🛣 network part: 24 bits = the street "10.0.10"</text>
+        <rect x="450" y="76" width="190" height="34" rx="8" fill="#3d2614" stroke="#f0883e"/>
+        <text x="545" y="98" text-anchor="middle" font-size="14">🏠 host part: 8 bits = house 1</text>
+        <rect x="20" y="150" width="620" height="16" rx="4" fill="#2b3a4c"/>
+        <text x="30" y="144" font-size="12" fill="#9aa7b4">the street 10.0.10.0/24 (256 numbers)</text>
+        <g font-family="monospace" font-size="11" text-anchor="middle">
+          <rect x="24" y="172" width="58" height="40" rx="6" fill="#1f2630" stroke="#6e7681" stroke-dasharray="4 3"/><text x="53" y="188">.0</text><text x="53" y="204" font-family="sans-serif" font-size="10" fill="#9aa7b4">street sign</text>
+          <rect x="92" y="172" width="58" height="40" rx="6" fill="#1f2630" stroke="#f0883e"/><text x="121" y="188">🏠 .1</text><text x="121" y="204" font-family="sans-serif" font-size="10" fill="#9aa7b4">h1</text>
+          <rect x="160" y="172" width="58" height="40" rx="6" fill="#1f2630" stroke="#f0883e"/><text x="189" y="188">🏠 .2</text><text x="189" y="204" font-family="sans-serif" font-size="10" fill="#9aa7b4">h2</text>
+          <rect x="228" y="172" width="58" height="40" rx="6" fill="#1f2630" stroke="#f0883e"/><text x="257" y="188">🏠 .3</text><text x="257" y="204" font-family="sans-serif" font-size="10" fill="#9aa7b4">h3</text>
+          <rect x="296" y="172" width="58" height="40" rx="6" fill="#1f2630" stroke="#f0883e"/><text x="325" y="188">🏠 .4</text><text x="325" y="204" font-family="sans-serif" font-size="10" fill="#9aa7b4">h4</text>
+          <text x="410" y="196" font-size="16" fill="#9aa7b4">· · ·</text>
+          <rect x="468" y="172" width="64" height="40" rx="6" fill="#1f2630" stroke="#f0883e"/><text x="500" y="188">🏠 .254</text><text x="500" y="204" font-family="sans-serif" font-size="10" fill="#9aa7b4">last house</text>
+          <rect x="542" y="172" width="94" height="40" rx="6" fill="#1f2630" stroke="#d29922"/><text x="589" y="188">📢 .255</text><text x="589" y="204" font-family="sans-serif" font-size="10" fill="#9aa7b4">loudspeaker</text>
+        </g>
+      </g>
+    </svg>
+    <figcaption>The bench in ④ uses exactly this street. With /24, host bits all 0 (<code>.0</code>) name the network itself, host bits
+      all 1 (<code>.255</code>) are the <b>directed broadcast</b>: neither is given to a house, so 256 − 2 = <b>254</b> usable hosts.</figcaption>
+  </figure>
+  <p>The boundary doesn't have to sit between octets: <code>/20</code> or <code>/26</code> cut through the middle of one. Moving that
+    boundary is subnetting, the whole of L11. In this lesson every example uses /8, /16 or /24 so you can see the parts by eye.</p>
+
+  <h3 id="classes">3 · The old classes A–E (and why they died)</h3>
+  <p>From 1981 the boundary was <b>not</b> written anywhere: it was read from the <b>first bits</b> of the address itself. That was
+    "classful" addressing. A router saw <code>0…</code> and knew "8 network bits", <code>10…</code> meant 16, <code>110…</code> meant 24.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 660 210" role="img" aria-label="Number line of the first octet from 0 to 255. Class A 0 to 127 starts with bit 0, slash 8. Class B 128 to 191 starts with 10, slash 16. Class C 192 to 223 starts with 110, slash 24. Class D 224 to 239 starts with 1110, multicast. Class E 240 to 255 starts with 1111, reserved.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <text x="20" y="22" fill="#9aa7b4">first octet →</text>
+        <!-- scale: x = 20 + v*(620/256) -->
+        <rect x="20" y="34" width="310" height="44" fill="#16304d" stroke="#58a6ff"/>
+        <rect x="330" y="34" width="155" height="44" fill="#173a26" stroke="#3fb950"/>
+        <rect x="485" y="34" width="77.5" height="44" fill="#3d2614" stroke="#f0883e"/>
+        <rect x="562.5" y="34" width="38.75" height="44" fill="#2c1f45" stroke="#b083f0"/>
+        <rect x="601.25" y="34" width="38.75" height="44" fill="#2b2f36" stroke="#6e7681"/>
+        <g font-weight="700" text-anchor="middle"><text x="175" y="54">Class A</text><text x="407" y="54">Class B</text><text x="523" y="54">C</text><text x="582" y="54">D</text><text x="620" y="54">E</text></g>
+        <g font-family="monospace" font-size="11" text-anchor="middle" fill="#9aa7b4"><text x="175" y="70">first bit 0</text><text x="407" y="70">10…</text><text x="523" y="70">110…</text><text x="582" y="70">1110</text><text x="620" y="70">1111</text></g>
+        <g font-family="monospace" font-size="11" fill="#9aa7b4"><text x="16" y="94">0</text><text x="320" y="94">128</text><text x="474" y="94">192</text><text x="552" y="94">224</text><text x="594" y="94">240</text><text x="624" y="94">255</text></g>
+        <g font-size="12">
+          <text x="20" y="122"><tspan fill="#58a6ff" font-weight="700">A</tspan> 1–126 · /8 (255.0.0.0) · 126 networks × 16,777,214 hosts (0 and 127 are special)</text>
+          <text x="20" y="142"><tspan fill="#3fb950" font-weight="700">B</tspan> 128–191 · /16 (255.255.0.0) · 16,384 networks × 65,534 hosts</text>
+          <text x="20" y="162"><tspan fill="#f0883e" font-weight="700">C</tspan> 192–223 · /24 (255.255.255.0) · 2,097,152 networks × 254 hosts</text>
+          <text x="20" y="182"><tspan fill="#b083f0" font-weight="700">D</tspan> 224–239 · multicast groups, no network/host split</text>
+          <text x="20" y="202"><tspan fill="#8b949e" font-weight="700">E</tspan> 240–255 · reserved "for future use" since 1989; still unused on the internet</text>
+        </g>
+      </g>
+    </svg>
+    <figcaption>Half of all addresses were class A: only 126 networks, each with 16.7 million hosts. Drawn to scale.</figcaption>
+  </figure>
+  <p><b>Why they were abandoned (1993):</b> the sizes jumped from 254 to 65,534 to 16.7 million with nothing in between. A company
+    with 2,000 machines couldn't use a C, so it got a B and wasted 63,000 addresses. Class B ran short, and giving out many Cs instead
+    made the routers' tables explode (one line per C). <b>CIDR</b> (Classless Inter-Domain Routing) fixed both: the prefix length is
+    written explicitly (<code>/22</code> = 1,024 addresses) and any boundary is allowed. Today "class" survives only in exam
+    questions and in habits ("a /24 is a class C"). Linux, routers and every protocol since 1993 ignore classes completely.</p>
+
+  <h3 id="map">4 · The map of special places</h3>
+  <p>Most of the 4.3 billion addresses are ordinary public unicast. But some blocks are reserved for special jobs, recorded in
+    IANA's <b>IPv4 Special-Purpose Address Registry</b> (RFC 6890). Each square below is one first octet (a /8 = 16.7 million
+    addresses). Striped squares contain a special block inside them. <b>Tap a square</b> to send an example to the classifier in §8.</p>
+  <div class="legend">
+    <span style="--sw:#2b3a4c">public unicast</span><span style="--sw:#3fb950">private (RFC 1918)</span>
+    <span style="--sw:#f0883e">loopback 127/8</span><span style="--sw:#d29922">0/8 "this network"</span>
+    <span style="--sw:#b083f0">multicast 224/4</span><span style="--sw:#6e7681">reserved 240/4</span>
+    <span style="--sw:repeating-linear-gradient(45deg,#2b3a4c 0 3px,#56d4dd 3px 6px)">contains a special block</span>
+  </div>
+  <div class="amap" id="amap" role="group" aria-label="The 256 first-octet blocks of IPv4"></div>
+  <table class="ranges">
+    <thead><tr><th>Block</th><th>Name</th><th>What it's for</th><th>On the internet?</th></tr></thead>
+    <tbody>
+      <tr><td>10.0.0.0/8</td><td>Private-Use (RFC 1918)</td><td>big company and cloud networks (Google Cloud's default VPC uses 10.128.0.0/9), Kubernetes pods, Iran's forged DNS answers</td><td>✗ never routed</td></tr>
+      <tr><td>172.16.0.0/12</td><td>Private-Use</td><td>172.16.0.0–172.31.255.255; Docker's default bridge is 172.17.0.0/16, AWS's default VPC 172.31.0.0/16</td><td>✗</td></tr>
+      <tr><td>192.168.0.0/16</td><td>Private-Use</td><td>home routers (192.168.0.x / 192.168.1.x); this machine's LAN is 192.168.1.0/24</td><td>✗</td></tr>
+      <tr><td>100.64.0.0/10</td><td>Shared Address Space (RFC 6598)</td><td>between an ISP's CGNAT box and its customers; Tailscale also uses it</td><td>✗</td></tr>
+      <tr><td>127.0.0.0/8</td><td>Loopback</td><td>"this machine": all 16.7 M addresses loop back, not just 127.0.0.1</td><td>✗ never leaves the host</td></tr>
+      <tr><td>169.254.0.0/16</td><td>Link-local (APIPA, RFC 3927)</td><td>self-assigned when DHCP fails; cloud metadata at 169.254.169.254</td><td>✗ never leaves the link</td></tr>
+      <tr><td>0.0.0.0/8</td><td>"This network"</td><td><code>0.0.0.0</code> as a source before you have an address (DHCP, L12); "any address" when a server listens</td><td>✗</td></tr>
+      <tr><td>192.0.2.0/24 · 198.51.100.0/24 · 203.0.113.0/24</td><td>Documentation TEST-NET-1/2/3 (RFC 5737)</td><td>examples in books and docs, like "555" phone numbers in films</td><td>✗</td></tr>
+      <tr><td>198.18.0.0/15</td><td>Benchmarking (RFC 2544)</td><td>lab tests of network gear</td><td>✗</td></tr>
+      <tr><td>224.0.0.0/4</td><td>Multicast (old class D)</td><td>224.0.0.x link-local groups (224.0.0.1 all hosts, 224.0.0.5 OSPF, 224.0.0.251 mDNS); 239/8 private groups</td><td>only where multicast routing is on</td></tr>
+      <tr><td>240.0.0.0/4</td><td>Reserved (old class E)</td><td>unused; most stacks refuse it</td><td>✗</td></tr>
+      <tr><td>255.255.255.255/32</td><td>Limited broadcast</td><td>"everyone on this link", e.g. a DHCP Discover</td><td>✗ never forwarded</td></tr>
+    </tbody>
+  </table>
+  <p class="muted" style="font-size:13.5px">Source: <a href="https://www.iana.org/assignments/iana-ipv4-special-registry/">IANA IPv4 Special-Purpose Address Registry</a>
+    and <a href="https://www.iana.org/assignments/multicast-addresses/">IANA multicast registry</a> (checked 2026-11-16). A few small
+    protocol blocks (192.0.0.0/24, 192.88.99.0/24, 192.31.196.0/24 …) are left out of the table; the classifier knows them.</p>
+  <div class="censor-view">a private source or destination address tells an observer "this is inside someone's network".
+    When Iran's DNS injector answers a blocked name with <code>10.10.34.36</code> (measured on this machine in
+    <a href="02-journey-to-youtube.html">L24</a>), any tool that knows the private ranges spots the forgery instantly: no real
+    website can live at a 10.x address on the public internet. More in §8 and ②.</div>
+
+  <h3 id="cast">5 · Four ways to address a packet: unicast, broadcast, multicast, anycast</h3>
+  <p>The bench from ④: four hosts on one switch, all on 10.0.10.0/24. <code>h1</code> pings in each style. These are the <b>real
+    results</b> from the captures (Linux defaults, then with broadcast answering switched on in h2 and h3). The counters at the top
+    say who <b>got</b> the frame, who <b>answered</b>, and what <code>ping</code> printed. The three <b>cases</b> change one thing each.
+    Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="cast-scene"></div>
+
+  <figure class="fig">
+    <svg viewBox="0 0 660 200" role="img" aria-label="Anycast: one address 1.1.1.1 is announced from Frankfurt, Dubai and Singapore. A user in Tehran reaches the nearest by routing, the one in Dubai or Frankfurt. Unicast, broadcast and multicast are about who on a link receives; anycast is about which of several identical servers the internet picks.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="330" y="22" font-weight="700">Anycast: one address, many places; routing picks the nearest</text>
+        <rect x="40" y="60" width="140" height="50" rx="8" fill="#1f2630" stroke="#56d4dd"/><text x="110" y="82">🖥 Frankfurt</text><text x="110" y="100" font-family="monospace" fill="#56d4dd">1.1.1.1</text>
+        <rect x="260" y="60" width="140" height="50" rx="8" fill="#1f2630" stroke="#56d4dd"/><text x="330" y="82">🖥 Dubai</text><text x="330" y="100" font-family="monospace" fill="#56d4dd">1.1.1.1</text>
+        <rect x="480" y="60" width="140" height="50" rx="8" fill="#1f2630" stroke="#56d4dd"/><text x="550" y="82">🖥 Singapore</text><text x="550" y="100" font-family="monospace" fill="#56d4dd">1.1.1.1</text>
+        <rect x="260" y="148" width="140" height="40" rx="8" fill="#1f2630" stroke="#f0883e"/><text x="330" y="173">📱 you in Tehran</text>
+        <path d="M330,146 L330,114" stroke="#3fb950" stroke-width="3"/><text x="370" y="135" fill="#3fb950" font-size="11">shortest route</text>
+        <path d="M300,148 L120,114" stroke="#5b6876" stroke-dasharray="4 4"/><path d="M360,148 L540,114" stroke="#5b6876" stroke-dasharray="4 4"/>
+      </g>
+    </svg>
+    <figcaption>Anycast isn't a special address range: it's an ordinary unicast address announced by BGP from many places (L18).
+      Which site "nearest" means depends on routing, not kilometres. Illustration; sites are examples, not measured.</figcaption>
+  </figure>
+
+  <h3 id="l2l3">6 · Layer 2 broadcast vs layer 3 broadcast</h3>
+  <p>"Broadcast" means two different things, at two layers, and they usually travel together:</p>
+  <ul>
+    <li><b>L2 broadcast</b>: the Ethernet destination MAC <code>ff:ff:ff:ff:ff:ff</code> (L06). The <b>switch</b> floods it out of every
+      port in the VLAN, and every network card accepts it. ARP requests are L2 broadcasts that carry no IP at all (L07).</li>
+    <li><b>L3 broadcast</b>: an IP destination of <code>255.255.255.255</code> (<b>limited broadcast</b>: "this link, whatever it is")
+      or the subnet's all-ones host address like <code>10.0.10.255</code> (<b>directed broadcast</b>: "every host on network
+      10.0.10.0/24"). The <b>IP stack</b> of each receiver decides whether that address is "for me".</li>
+  </ul>
+  <p>An L3 broadcast is sent inside an L2 broadcast frame. But the decisions are separate: in ④ we moved h4 to
+    <code>10.0.20.4/24</code> on the <i>same</i> switch. The frame to <code>ff:ff:ff:ff:ff:ff</code> still arrived at h4 (L2 says
+    "everyone"), and h4's IP layer dropped it, because <code>10.0.10.255</code> isn't the broadcast of <i>its</i> subnet. Multicast
+    works the same way with group MACs <code>01:00:5e:…</code>: the low 23 bits of the group address are copied into the MAC
+    (<code>224.0.0.1</code> → <code>01:00:5e:00:00:01</code>, <code>239.1.1.1</code> → <code>01:00:5e:01:01:01</code>).</p>
+  <p><b>Routers stop L3 broadcasts.</b> Limited broadcast is never forwarded. Directed broadcast could once be sent from far away
+    and "exploded" by the last router into a LAN broadcast; that powered the 1998 <b>smurf</b> attack, so since RFC 2644 (1999)
+    routers drop it by default. A router is where the broadcast domain ends (L08, L15).</p>
+
+  <h3 id="hex">7 · The IPv4 header, byte by byte (real captures)</h3>
+  <p>Four real frames from the bench in ④. The first 14 bytes are Ethernet (row 1, since the rows are 14 bytes wide), then
+    <b>20 bytes of IPv4 header</b> (offset <code>000e</code> to <code>0021</code>), then ICMP. Hover or tap a byte; switch frames to see
+    which fields change.</p>
+  <div class="pkt-pick" id="pkt-pick" role="group" aria-label="Choose a captured frame"></div>
+  <div class="hex-wrap">
+    <div class="hex" id="ip-hex"></div>
+    <div class="hex-info" id="ip-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p id="pkt-say" class="muted" style="font-size:14px"></p>
+  <figure class="fig">
+    <svg viewBox="0 0 660 230" role="img" aria-label="The IPv4 header as five rows of 32 bits: version, IHL, DSCP and ECN, total length; identification, flags, fragment offset; TTL, protocol, header checksum; source address; destination address; then optional options.">
+      <g font-family="sans-serif" font-size="12" fill="#0d1117" text-anchor="middle" font-weight="700">
+        <text x="330" y="16" fill="#9aa7b4" font-weight="400">bit 0 ……………………………………………………………… 31 (one row = 4 bytes)</text>
+        <rect x="20" y="24" width="77" height="34" fill="#79c0ff"/><text x="58" y="45">Version 4</text>
+        <rect x="97" y="24" width="77" height="34" fill="#79c0ff"/><text x="135" y="45">IHL 5</text>
+        <rect x="174" y="24" width="155" height="34" fill="#a5d6ff"/><text x="251" y="45">DSCP 6 · ECN 2</text>
+        <rect x="329" y="24" width="311" height="34" fill="#58a6ff"/><text x="484" y="45">Total length (16)</text>
+        <rect x="20" y="60" width="309" height="34" fill="#8b949e"/><text x="174" y="81">Identification (16)</text>
+        <rect x="329" y="60" width="58" height="34" fill="#d29922"/><text x="358" y="81">Flags 3</text>
+        <rect x="387" y="60" width="253" height="34" fill="#d29922"/><text x="513" y="81">Fragment offset (13)</text>
+        <rect x="20" y="96" width="155" height="34" fill="#f0883e"/><text x="97" y="117">TTL (8)</text>
+        <rect x="175" y="96" width="154" height="34" fill="#e3b341"/><text x="252" y="117">Protocol (8)</text>
+        <rect x="329" y="96" width="311" height="34" fill="#6e7681"/><text x="484" y="117">Header checksum (16)</text>
+        <rect x="20" y="132" width="620" height="34" fill="#3fb9f0"/><text x="330" y="153">Source address (32)</text>
+        <rect x="20" y="168" width="620" height="34" fill="#56d4dd"/><text x="330" y="189">Destination address (32)</text>
+        <rect x="20" y="204" width="620" height="22" fill="#1f2630" stroke="#5b6876" stroke-dasharray="4 3"/><text x="330" y="219" fill="#9aa7b4" font-weight="400">Options (0–40 bytes, almost never used) · then the payload (ICMP, TCP, UDP…)</text>
+      </g>
+    </svg>
+    <figcaption>RFC 791's layout, with DSCP/ECN as redefined by RFC 2474 and RFC 3168. Colours match the hex view.</figcaption>
+  </figure>
+
+  <h3 id="classifier">8 · What kind of address is this?</h3>
+  <p>Type any IPv4 address (optionally with <code>/prefix</code>, e.g. <code>10.0.10.255/24</code>) or tap an example. The classifier
+    checks it against the special-purpose blocks, most specific first, exactly like <code>ipcalc</code> does in ④.</p>
+  <div class="classify">
+    <div class="row">
+      <label for="cls-in" class="muted" style="font-size:14px">Address</label>
+      <input id="cls-in" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="10.10.34.36" aria-describedby="cls-out">
+      <button type="button" id="cls-go" class="primary">Classify</button>
+    </div>
+    <div class="chips" id="cls-chips" aria-label="Examples"></div>
+    <div id="cls-out" aria-live="polite"></div>
+  </div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: a city of street addresses</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 200" role="img" aria-label="A city map: a street name and house number make an address. Gated compounds are private (10, 172.16, 192.168). Your own mirror is loopback 127. A chalk number on a door is link-local 169.254. A loudspeaker is broadcast. A club mailing list is multicast. A chain of shops with one phone number is anycast. Film addresses are documentation ranges.">
+        <rect x="0" y="0" width="420" height="200" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11.5" fill="#e6edf3">
+          <text x="14" y="26" font-size="13" font-weight="700"><tspan fill="#58a6ff">Street 10.0.10</tspan> · <tspan fill="#f0883e">house 1</tspan></text>
+          <text x="14" y="52">🏘 gated compounds: 10 · 172.16 · 192.168</text>
+          <text x="14" y="74">🪞 your own mirror: 127</text>
+          <text x="14" y="96">🖍 chalk number on the door: 169.254</text>
+          <text x="14" y="118">🏢 one big shared courtyard: 100.64 (CGNAT)</text>
+          <text x="14" y="140">📢 street loudspeaker: .255 and 255.255.255.255</text>
+          <text x="14" y="162">📬 club mailing list: 224–239</text>
+          <text x="14" y="184">🏪 shop chain, one number, nearest branch answers: anycast</text>
+          <text x="300" y="74" font-size="40">🏙</text>
+          <text x="290" y="108" font-size="11" fill="#9aa7b4">🎬 film addresses:</text>
+          <text x="290" y="124" font-size="11" fill="#9aa7b4">192.0.2 · 198.51.100</text>
+          <text x="290" y="140" font-size="11" fill="#9aa7b4">· 203.0.113</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Street + house</b>: network part + host part; postmen (routers) read only the street</li>
+        <li><b>Gated compounds</b>: private ranges; the same "house 10.0.0.5" exists in millions of compounds, so the outside world can't deliver to it (→ NAT, L14)</li>
+        <li><b>Mirror</b>: 127.x always means yourself</li>
+        <li><b>Chalk</b>: 169.254.x, written by the host itself when nobody gave it a number</li>
+        <li><b>Loudspeaker / mailing list / shop chain</b>: broadcast, multicast, anycast</li>
+        <li><b>Film addresses</b>: TEST-NETs, for examples only</li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Street · House · Compound · Mirror · Chalk · Loudspeaker · Mailing list · Shop chain</b>. A forged
+      DNS answer pointing into a gated compound (10.10.34.x) is a fake address in a real letter.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">32 bits picked in 1981, then 40 years of patches</span></h2>
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l3">1981 IPv4 + classes (RFC 791)</li>
+    <li class="l3">1984 broadcast rules (RFC 919/922)</li>
+    <li class="l3">1989 multicast class D, 240/4 reserved (RFC 1112)</li>
+    <li class="l3">1993 CIDR (RFC 1519) · anycast (RFC 1546)</li>
+    <li class="l3">1994 → 1996 private ranges (RFC 1597 → 1918)</li>
+    <li class="censor">1998 smurf attack → 1999 RFC 2644</li>
+    <li class="l3">2005 link-local (RFC 3927)</li>
+    <li class="l3">2011 IANA pool empty</li>
+    <li class="l3">2012 CGNAT space (RFC 6598)</li>
+    <li class="l3">2019 RIPE NCC runs out</li>
+  </ul>
+
+  <div class="card origin l3" id="why-ipv4">
+    <h3>🔢 The 32-bit IPv4 address <span class="year">September 1981</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>ARPANET hosts had 8-bit addresses (at most 256 machines). Connecting many different networks (the
+        "internet") needed one address format that said both <i>which network</i> and <i>which host</i>.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 791 (Jon Postel, ed., September 1981): a fixed 32-bit address, "network number" + "local address", with
+        the split read from the first bits (classes A, B, C). 2<sup>32</sup> looked enormous for a research network of a few hundred hosts.</dd>
+      <dt>🌍 Used today</dt><dd>every IPv4 packet you send, including this machine's <code>192.168.1.153</code>; still the majority of
+        internet traffic in Iran and most places, next to IPv6 (L13).</dd>
+      <dt>🚫 NOT for</dt><dd>identifying a <i>person</i> or even a <i>device</i>: addresses are per interface, change with DHCP and are
+        shared behind NAT. And 32 bits were never meant for billions of phones: that's why the rest of this timeline exists.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> (§2.3 Addressing, §3.1 header) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc760">RFC 760</a> (the January 1980 predecessor)</p>
+  </div>
+
+  <div class="card origin l3" id="why-classes">
+    <h3>🏷 Classes A–E → CIDR <span class="year">1981 → September 1993</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Three sizes only (/8, /16, /24). Class B space was running out fast, and handing out many class Cs instead
+        made the global routing table grow too. RFC 1519 §1 lists them: "Exhaustion of the class B network address space", "Growth of routing tables in Internet routers beyond the ability of current software, hardware, and people to effectively manage", and, eventually, "exhaustion of the 32-bit IP address space".</dd>
+      <dt>🔧 Fix</dt><dd>RFC 1519 (Fuller, Li, Yu, Varadhan, September 1993), updated by RFC 4632 (2006): <b>Classless Inter-Domain
+        Routing</b>. Any prefix length, written explicitly; neighbouring blocks summarised into one route. Class D (multicast) and E
+        (reserved) came from RFC 1112 (1989).</dd>
+      <dt>🌍 Used today</dt><dd>every route on the internet is classless (<code>ip route</code> shows <code>/24</code>, <code>/22</code>…);
+        RIRs hand out blocks like a /22 (1,024 addresses).</dd>
+      <dt>🚫 NOT for</dt><dd>don't use "class" to work out a mask today: <code>10.0.10.1/24</code> is a perfectly normal network even though
+        10 was "class A". Classes only survive as vocabulary.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1519">RFC 1519</a> · <a href="https://www.rfc-editor.org/rfc/rfc4632">RFC 4632</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1112">RFC 1112</a> §4 (class D; "Class E IP addresses, i.e., those with &quot;1111&quot; as their high-order four bits, are reserved for future addressing modes")</p>
+  </div>
+
+  <div class="card origin l3" id="why-private">
+    <h3>🏘 Private addresses (RFC 1918) <span class="year">March 1994 → February 1996</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Companies numbered internal machines (printers, factory PCs) with public addresses they'd never route,
+        or with random addresses that later collided with real ones. Both wasted or broke the shared space.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 1597 (1994), replaced by RFC 1918 (Rekhter et al., February 1996): three blocks anyone may use internally,
+        <code>10/8</code>, <code>172.16/12</code>, <code>192.168/16</code>, which "have no global meaning": routing information about them "shall not be propagated on inter-enterprise links". NAT (L14) then let
+        private hosts reach the internet through one public address.</dd>
+      <dt>🌍 Used today</dt><dd>almost every home LAN (192.168.x.x), office, cloud VPC (10.x, or 172.31.x on AWS) and Docker (172.17.x); the bench in ④.</dd>
+      <dt>🚫 NOT for</dt><dd>being reachable from the internet: nobody can send <i>to</i> 10.0.10.1 from outside, because millions of
+        networks use it. Not a security feature either (that's the firewall's job). Two merged companies both using 10.0.0.0/8 collide.
+        And that's exactly why a censor uses one as a <b>fake answer</b>: a 10.x address leads nowhere (next card).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1918">RFC 1918</a> · <a href="https://www.rfc-editor.org/rfc/rfc1597">RFC 1597</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-iran">
+    <h3>🚧 Iran's forged DNS answers: 10.10.34.x <span class="year">reported since ≈2012</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>(for the censor) a filter must stop a browser from reaching a blocked site, cheaply, for millions of users.</dd>
+      <dt>🔧 Fix</dt><dd>DPI boxes watch plain DNS (UDP 53) and answer first with a private address. Researchers reported
+        <code>10.10.34.34</code> in 2013; 2025 studies report <code>10.10.34.36</code> as the most common answer with <code>.34</code>
+        and <code>.35</code> also seen (reported). L24 measured <code>youtube.com → 10.10.34.36</code> on this machine.</dd>
+      <dt>🌍 Used today</dt><dd>on Iranian ISPs for many blocked names; the browser connects to 10.10.34.36, which (outside the
+        operator's own network) goes nowhere or to a block page, so the site "doesn't load".</dd>
+      <dt>🚫 NOT for</dt><dd>hiding: a private answer for a public name is a tell-tale forgery that any script can flag with
+        <code>ipaddress.ip_address(x).is_private</code>. It also does nothing against encrypted DNS (DoH/DoT), which is why censors
+        then block DoH servers instead (L41).</dd>
+    </dl>
+    <p class="source">Sources (reported, not measured here except L24): <a href="https://arxiv.org/abs/1209.6398">Aryan, Aryan &amp; Halderman, "Internet Censorship in Iran: A First Look" (FOCI 2013)</a> ·
+      <a href="https://arxiv.org/abs/2507.14183">"Iran's Stealth Internet Blackout" (2025)</a> · <a href="03-censor-toolbox.html">L41 The censor's toolbox</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-special">
+    <h3>🪞 Loopback, link-local, CGNAT &amp; documentation <span class="year">1981 · 2005 · 2010 · 2012</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Programs need to talk to themselves; hosts need <i>some</i> address when no DHCP server answers; ISPs out of
+        public addresses need a block for CGNAT that won't clash with customers' own 10.x/192.168.x; books need example addresses that
+        never belong to anyone.</dd>
+      <dt>🔧 Fix</dt><dd><b>127/8 loopback</b> (in the registry since 1981, RFC 1122 §3.2.1.3) · <b>169.254/16 link-local</b>, called APIPA
+        by Microsoft (RFC 3927, May 2005): pick a random address, check it with ARP probes (L07) · <b>TEST-NET-1/2/3</b> (RFC 5737, January
+        2010) · <b>100.64/10 shared address space</b> for CGNAT (RFC 6598, April 2012) · all collected in RFC 6890 (2013).</dd>
+      <dt>🌍 Used today</dt><dd><code>127.0.0.1</code> for local databases and dev servers · 169.254.x on a laptop whose DHCP failed, and
+        <code>169.254.169.254</code> as the cloud metadata service · 100.64.x on many mobile networks and in Tailscale · TEST-NETs in RFCs and
+        man pages.</dd>
+      <dt>🚫 NOT for</dt><dd>a 169.254 address is a <b>symptom</b>, not a fix: "DHCP failed" (L12). 100.64/10 is not for your home LAN.
+        Documentation ranges must never appear in real configs; if you see one in a log, someone copied an example.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122</a> · <a href="https://www.rfc-editor.org/rfc/rfc3927">RFC 3927</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5737">RFC 5737</a> · <a href="https://www.rfc-editor.org/rfc/rfc6598">RFC 6598</a> · <a href="https://www.rfc-editor.org/rfc/rfc6890">RFC 6890</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-cast">
+    <h3>📢 Broadcast, multicast &amp; anycast <span class="year">1984 · 1989 · 1993</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Some questions are for "anyone on this wire" (where's a DHCP server?), some for "everyone in a group"
+        (routers running OSPF, a TV stream), and some for "the nearest copy of a service" (DNS root servers).</dd>
+      <dt>🔧 Fix</dt><dd><b>Broadcast</b>: RFC 919 and RFC 922 (Mogul, October 1984) defined 255.255.255.255 and directed broadcast.
+        <b>Multicast</b>: Steve Deering's RFC 1112 (August 1989), class D and IGMP. <b>Anycast</b>: RFC 1546 (November 1993), operated as
+        in RFC 4786. After smurf attacks (CERT CA-1998-01), RFC 2644 (1999) made routers drop directed broadcasts by default.</dd>
+      <dt>🌍 Used today</dt><dd>DHCP and ARP use broadcast · mDNS (224.0.0.251), OSPF (224.0.0.5), IPTV use multicast · 1.1.1.1, 8.8.8.8 and
+        the 13 DNS root names are anycast from hundreds of sites.</dd>
+      <dt>🚫 NOT for</dt><dd>broadcast doesn't cross routers and IPv6 dropped it entirely (multicast instead). Multicast doesn't work across
+        the public internet. Linux ignores pings to broadcast/multicast by default (<code>icmp_echo_ignore_broadcasts = 1</code>), so
+        "nobody answered" doesn't mean nobody's there.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc919">RFC 919</a> · <a href="https://www.rfc-editor.org/rfc/rfc922">RFC 922</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1112">RFC 1112</a> · <a href="https://www.rfc-editor.org/rfc/rfc1546">RFC 1546</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2644">RFC 2644</a> · <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-registry">
+    <h3>🏛 Who hands out addresses, and the 2011 run-out <span class="year">IANA → RIRs (1992 →) → 2011</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Public addresses must be unique worldwide, so someone has to keep the list. One person (Jon Postel, "IANA")
+        did it by hand in the early years.</dd>
+      <dt>🔧 Fix</dt><dd>A hierarchy: <b>IANA</b> gives big blocks (/8s) to five <b>RIRs</b>: RIPE NCC (Europe, Middle East incl. Iran,
+        Central Asia; founded 1992), ARIN, APNIC, LACNIC, AFRINIC. RIRs give smaller blocks to <b>LIRs</b> (mostly ISPs, like Iranian
+        operators), which assign them to customers. <code>whois</code>/RDAP shows that chain (④).</dd>
+      <dt>🌍 Used today</dt><dd>IANA allocated its last five /8s, one per RIR, on <b>3 February 2011</b>. APNIC hit its last /8 in April
+        2011, RIPE NCC in September 2012, and RIPE NCC made its <b>final</b> /22 allocation on 25 November 2019. Since then IPv4 is bought
+        and sold on transfer markets, and ISPs share addresses with CGNAT.</dd>
+      <dt>🚫 NOT for</dt><dd>a whois record says who holds a block, not where a user physically is, and "country" in geo-IP databases is
+        a guess. For Iran, sanctions make RIPE NCC membership and transfers complicated (reported); the long-term fix is IPv6 (L13).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.iana.org/numbers">IANA number resources</a> · <a href="https://www.nro.net/ipv4-free-pool-depleted/">NRO: "Free Pool of IPv4 Address Space Depleted" (3 Feb 2011)</a> ·
+      <a href="https://www.ripe.net/publications/news/the-ripe-ncc-has-run-out-of-ipv4-addresses/">RIPE NCC: "The RIPE NCC has run out of IPv4 Addresses" (25 Nov 2019)</a> ·
+      <a href="https://blog.apnic.net/2019/12/13/keep-calm-and-carry-on-the-status-of-ipv4-address-allocation/">APNIC blog (2019)</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
+  <div id="ipv4-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">your own addresses, then four namespaces and three kinds of ping</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    The build runs inside <b>private network namespaces</b> with no internet: four "virtual computers" on one virtual switch. Broadcast
+    and multicast pings there reach only those four. <b>Never ping a broadcast address on a real network you don't run</b>: every host
+    may answer, and IDS tools flag it as reconnaissance. The only internet traffic in this lesson is one optional <code>whois</code>
+    (IANA, then RIPE) and one RDAP request, both about RIPE NCC's own address. Every output below is <b>real</b>, made on this machine
+    on <b>2026-11-16</b> (Fedora 43, kernel 7.3.3, iproute2 6.14, iputils 20250605, tcpdump 4.99.6, tshark 4.6.9, Python 3.14.10).
+    MACs are random per run.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? No</h3>
+  <p>Reading your addresses (<code>ip a</code>) and pinging loopback need no rights. Adding addresses and changing
+    <code>sysctl</code>s on your <i>real</i> interfaces would need root (<code>sudo ip addr add …</code>), so we don't. Instead
+    <code>unshare -rnm</code> gives us a private user + network + mount namespace where we're "root" over our own virtual network.
+    Inside it we mount a private <code>/run</code> so <code>ip netns add</code> works without sudo (the L00 pattern, also used by
+    <code>labs/bench/star.sh</code>). Capturing inside the namespace needs <code>tcpdump -Z root</code> (L06).</p>
+
+  <h3 id="tool-ip">🛠 Tool tour 1 · <code>ip -br a</code> and <code>ip -4 addr</code>: your own addresses</h3>
+  <div class="term">
+    <pre class="cmd">ip -br a</pre>
+    <pre class="out">lo               UNKNOWN        <mark>127.0.0.1/8</mark> ::1/128
+eno1             UP             <mark>192.168.1.153/24</mark> fe80::db8:6c1:2f3a:9e10/64</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip</code></td><td>iproute2, the modern Linux network tool (replaces <code>ifconfig</code>)</td></tr>
+    <tr><td><code>-br</code></td><td>"brief": one line per interface: name, state, addresses</td></tr>
+    <tr><td><code>a</code></td><td>short for <code>address</code> (<code>show</code> is the default)</td></tr>
+    <tr><td><code>127.0.0.1/8</code></td><td>loopback: the whole 127/8 belongs to <code>lo</code></td></tr>
+    <tr><td><code>192.168.1.153/24</code></td><td>this machine's LAN address: private (RFC 1918), network part 192.168.1, host .153</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">ip -4 addr show</pre>
+    <pre class="out">1: lo: &lt;LOOPBACK,UP,LOWER_UP&gt; mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    inet 127.0.0.1/8 <mark>scope host</mark> lo
+       valid_lft forever preferred_lft forever
+2: eno1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    altname enp5s0
+    altname enx00005e005301
+    inet 192.168.1.153/24 <mark>brd 192.168.1.255</mark> scope global <mark>dynamic</mark> noprefixroute eno1
+       valid_lft 85825sec preferred_lft 85825sec</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-4</code></td><td>IPv4 only (hide IPv6 lines)</td></tr>
+    <tr><td><code>BROADCAST,MULTICAST</code></td><td>the card can send L2 broadcast and multicast frames (loopback can't)</td></tr>
+    <tr><td><code>brd 192.168.1.255</code></td><td>the directed broadcast of this subnet (host bits all 1)</td></tr>
+    <tr><td><code>scope host / global</code></td><td>host = only meaningful on this machine; global = usable anywhere it routes</td></tr>
+    <tr><td><code>dynamic</code>, <code>valid_lft 85825sec</code></td><td>given by DHCP, lease ends in ~24 h (L12)</td></tr>
+  </table>
+  <p>No public address appears: this machine is behind a home router doing NAT (L14). Your public address is whatever that router (or
+    your ISP's CGNAT) shows to the world.</p>
+
+  <h3 id="tool-loopback">🛠 Tool tour 2 · <code>ping 127.0.0.1</code>: loopback, in a brand-new namespace</h3>
+  <div class="term">
+    <pre class="cmd">unshare -rnm bash        # a fresh network namespace, you are "root" inside it
+ip -br a</pre>
+    <pre class="out">lo               <mark>DOWN</mark></pre>
+    <pre class="cmd">ping -c1 -W1 127.0.0.1</pre>
+    <pre class="out">ping: connect: <mark class="leak">Network is unreachable</mark></pre>
+    <pre class="cmd">ip link set lo up
+ping -c1 -W1 127.0.0.1</pre>
+    <pre class="out">PING 127.0.0.1 (127.0.0.1) 56(84) bytes of data.
+64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.075 ms</pre>
+    <pre class="cmd">ping -c1 -W1 127.42.7.9</pre>
+    <pre class="out">PING 127.42.7.9 (127.42.7.9) 56(84) bytes of data.
+64 bytes from <mark>127.42.7.9</mark>: icmp_seq=1 ttl=64 time=0.042 ms</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(statistics lines trimmed.)</p>
+  <table class="parts">
+    <tr><td><code>unshare -rnm</code></td><td><code>-r</code> map you to root in a new user namespace, <code>-n</code> new network namespace, <code>-m</code> new mount namespace</td></tr>
+    <tr><td><code>-c1</code></td><td>send one echo request</td></tr>
+    <tr><td><code>-W1</code></td><td>wait at most 1 s for the reply</td></tr>
+  </table>
+  <p>Two lessons: loopback is a real interface that can be down (then even 127.0.0.1 fails), and <b>any</b> 127.x.y.z answers, because
+    the kernel owns the whole /8.</p>
+
+  <h3 id="tool-python">🛠 Tool tour 3 · Python <code>ipaddress</code> and <code>ipcalc</code>: classify like a program</h3>
+  <div class="term">
+    <pre class="cmd">python3 -c "
+import ipaddress
+for a in ['10.10.34.35','192.168.1.10','172.20.0.5','100.64.3.7','127.0.0.1','169.254.10.20',
+          '192.0.2.44','224.0.0.1','255.255.255.255','8.8.8.8','240.0.0.1']:
+    ip = ipaddress.ip_address(a)
+    print(f'{a:16} private={ip.is_private!s:5} global={ip.is_global!s:5} loopback={ip.is_loopback!s:5} '
+          f'link_local={ip.is_link_local!s:5} multicast={ip.is_multicast!s:5} reserved={ip.is_reserved!s:5}')
+"</pre>
+    <pre class="out">10.10.34.35      private=True  global=False loopback=False link_local=False multicast=False reserved=False
+192.168.1.10     private=True  global=False loopback=False link_local=False multicast=False reserved=False
+172.20.0.5       private=True  global=False loopback=False link_local=False multicast=False reserved=False
+<mark>100.64.3.7       private=False global=False</mark> loopback=False link_local=False multicast=False reserved=False
+127.0.0.1        private=True  global=False loopback=True  link_local=False multicast=False reserved=False
+169.254.10.20    private=True  global=False loopback=False link_local=True  multicast=False reserved=False
+<mark>192.0.2.44       private=True</mark>  global=False loopback=False link_local=False multicast=False reserved=False
+<mark>224.0.0.1        private=False global=True</mark>  loopback=False link_local=False multicast=True  reserved=False
+255.255.255.255  private=True  global=False loopback=False link_local=False multicast=False reserved=True
+8.8.8.8          private=False global=True  loopback=False link_local=False multicast=False reserved=False
+240.0.0.1        private=True  global=False loopback=False link_local=False multicast=False reserved=True</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip_address(a)</code></td><td>parses a string into an <code>IPv4Address</code> (raises <code>ValueError</code> for <code>300.1.1.1</code>)</td></tr>
+    <tr><td><code>is_private</code></td><td>Python's meaning: "not globally reachable" per IANA's registry. Broader than RFC 1918: it's also True for 127/8, 169.254/16, TEST-NETs, 240/4</td></tr>
+    <tr><td><code>is_global</code></td><td>"globally reachable"; note 100.64/10 is neither private nor global (CGNAT is its own category)</td></tr>
+    <tr><td><code>is_loopback / is_link_local / is_multicast / is_reserved</code></td><td>127/8, 169.254/16, 224/4, 240/4 (+ 255.255.255.255)</td></tr>
+    <tr><td><code>!s:5</code></td><td>f-string formatting: print the value with <code>str()</code>, padded to 5 characters</td></tr>
+  </table>
+  <p>Watch the <mark>highlighted</mark> quirks: Python's <code>is_private</code> is <b>not</b> "RFC 1918" (TEST-NET 192.0.2.44 says True), and
+    <code>224.0.0.1</code> says <code>global=True</code> although 224.0.0.x never leaves the link. Programs disagree at the edges: always check
+    the registry when it matters.</p>
+  <div class="term">
+    <pre class="cmd">python3 -c "import ipaddress; n=ipaddress.ip_network('10.0.10.0/24'); print(n.network_address, n.broadcast_address, n.netmask, n.num_addresses)"</pre>
+    <pre class="out">10.0.10.0 10.0.10.255 255.255.255.0 256</pre>
+    <pre class="cmd">python3 -c "import ipaddress; a=ipaddress.ip_address('10.0.10.1'); print(int(a), format(int(a),'032b'), a.packed.hex())"</pre>
+    <pre class="out">167774721 00001010000000000000101000000001 0a000a01</pre>
+    <pre class="cmd">ipcalc 10.0.10.1/24</pre>
+    <pre class="out">Address:	10.0.10.1
+Network:	10.0.10.0/24
+Netmask:	255.255.255.0 = 24
+Broadcast:	10.0.10.255
+
+Address space:	<mark>Private Use</mark>
+HostMin:	10.0.10.1
+HostMax:	10.0.10.254
+Hosts/Net:	254</pre>
+    <pre class="cmd">ipcalc --info 100.64.3.7</pre>
+    <pre class="out">Address:	100.64.3.7
+Address space:	<mark>Shared Address Space</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip_network('10.0.10.0/24')</code></td><td>a whole network; <code>.broadcast_address</code> = host bits all 1</td></tr>
+    <tr><td><code>int(a)</code> / <code>format(…,'032b')</code> / <code>.packed.hex()</code></td><td>the same address as an integer, 32 bits, and the 4 wire bytes</td></tr>
+    <tr><td><code>ipcalc ADDR/PREFIX</code></td><td>Fedora's ipcalc: network, mask, broadcast, first/last host and the IANA "address space" name</td></tr>
+    <tr><td><code>--info</code></td><td>describe one address (without a prefix it prints only the address space)</td></tr>
+  </table>
+
+  <h3 id="tool-whois">🛠 Tool tour 4 (optional, 2 small queries) · <code>whois</code> and RDAP: who holds a public address?</h3>
+  <div class="term">
+    <pre class="cmd">whois -h whois.iana.org 193.0.6.139</pre>
+    <pre class="out">refer:        whois.ripe.net
+inetnum:      <mark>193.0.0.0 - 193.255.255.255</mark>
+organisation: <mark>RIPE NCC</mark>
+status:       ALLOCATED
+whois:        whois.ripe.net
+changed:      1993-05
+source:       IANA
+Found a referral to whois.ripe.net.
+inetnum:        <mark>193.0.0.0 - 193.0.7.255</mark>
+netname:        RIPE-NCC
+descr:          RIPE Network Coordination Centre
+remarks:        Used for RIPE NCC infrastructure.
+country:        NL
+status:         <mark>ASSIGNED PA</mark>
+mnt-by:         RIPE-NCC-MNT
+created:        2003-03-17T12:15:57Z
+source:         RIPE
+…</pre>
+    <pre class="cmd">curl -s https://rdap.db.ripe.net/ip/193.0.6.139 | python3 -c "import json,sys; d=json.load(sys.stdin); print({k:d.get(k) for k in ['startAddress','endAddress','name','type','country','parentHandle']})"</pre>
+    <pre class="out">{'startAddress': '193.0.0.0', 'endAddress': '193.0.7.255', 'name': 'RIPE-NCC', 'type': 'ASSIGNED PA', 'country': 'NL', 'parentHandle': '193.0.0.0 - 193.0.23.255'}</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(whois: comment lines, contacts and the organisation's postal address removed; the RIPE part kept in order.
+    The curl command was run as <code>curl -o</code> + a separate Python step; same output.)</p>
+  <table class="parts">
+    <tr><td><code>whois -h whois.iana.org</code></td><td>ask IANA first: it names the RIR for the /8 and the client follows the <code>refer:</code></td></tr>
+    <tr><td><code>193.0.6.139</code></td><td>RIPE NCC's own web server: a neutral public address to look up</td></tr>
+    <tr><td><code>ALLOCATED</code> / <code>ASSIGNED PA</code></td><td>IANA → RIR is an allocation; an LIR's block assigned to a user from its "provider aggregatable" space</td></tr>
+    <tr><td>RDAP</td><td>the JSON, HTTPS replacement for whois (RFC 7480–7484, 2015; now RFC 9082/9083)</td></tr>
+  </table>
+  <p>Read it as the chain from ②: <b>IANA</b> gave 193/8 to RIPE NCC in 1993 → RIPE's database shows the smaller block and who holds it.
+    An Iranian ISP's block would show an Iranian LIR in the same place.</p>
+
+  <h3 id="build">🏗 Build scenario · Four hosts, three kinds of ping: who answers?</h3>
+  <p>Topology: a bridge <code>br0</code> in a namespace <code>sw</code>, and four hosts <code>h1</code>–<code>h4</code> at
+    <code>10.0.10.1</code>–<code>.4/24</code>, each on its own veth "cable". It's <code>labs/bench/star.sh</code> with a fourth host, typed
+    by hand so you see every step. Captures run in all four hosts at once, so we can see who <b>received</b> each packet, not only who
+    answered.</p>
+  <ol>
+    <li><span><b>Enter a private world and build the switch with four hosts.</b>
+      <div class="term"><pre class="cmd">unshare -rnm bash
+mount -t tmpfs l10-run /run &amp;&amp; mkdir -p /run/netns
+for ns in sw h1 h2 h3 h4; do ip netns add $ns; ip -n $ns link set lo up; done
+ip -n sw link add br0 type bridge; ip -n sw link set br0 up
+for i in 1 2 3 4; do
+  ip link add eth0 netns h$i type veth peer name port$i netns sw
+  ip -n sw link set port$i master br0; ip -n sw link set port$i up
+  ip -n h$i addr add 10.0.10.$i/24 dev eth0; ip -n h$i link set eth0 up
+done
+for i in 1 2 3 4; do ip -n h$i -br a; done</pre>
+      <pre class="out">lo               UNKNOWN        127.0.0.1/8 ::1/128
+eth0@if3         UP             <mark>10.0.10.1/24</mark> fe80::f0ff:d2ff:feda:d134/64
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+eth0@if4         UP             <mark>10.0.10.2/24</mark> fe80::8cf9:47ff:fe34:a2ef/64
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+eth0@if5         UP             <mark>10.0.10.3/24</mark> fe80::c8bf:8dff:fe21:3c95/64
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+eth0@if6         UP             <mark>10.0.10.4/24</mark> fe80::881c:3dff:fe41:3694/64</pre></div>
+      <table class="parts">
+        <tr><td><code>mount -t tmpfs … /run</code></td><td>a private, writable <code>/run</code> so <code>ip netns add</code> can create <code>/run/netns</code></td></tr>
+        <tr><td><code>ip netns add NAME</code></td><td>create a named network namespace (a "computer")</td></tr>
+        <tr><td><code>ip -n NAME …</code></td><td>run an <code>ip</code> command inside that namespace</td></tr>
+        <tr><td><code>type bridge</code></td><td>a virtual switch (L08)</td></tr>
+        <tr><td><code>type veth peer name portN netns sw</code></td><td>a virtual cable: <code>eth0</code> in the host, <code>portN</code> in the switch</td></tr>
+        <tr><td><code>master br0</code></td><td>plug that cable end into the switch</td></tr>
+        <tr><td><code>addr add 10.0.10.$i/24</code></td><td>give the host its address <b>and</b> its prefix length</td></tr>
+      </table></span></li>
+    <li><span><b>What did <code>/24</code> create?</b> Routes, including a broadcast route, though <code>ip addr</code> shows no <code>brd</code>.
+      <div class="term"><pre class="cmd">ip -n h1 route
+ip -n h1 route show table local</pre>
+      <pre class="out">10.0.10.0/24 dev eth0 proto kernel scope link src 10.0.10.1
+local 10.0.10.1 dev eth0 proto kernel scope host src 10.0.10.1
+<mark>broadcast 10.0.10.255</mark> dev eth0 proto kernel scope link src 10.0.10.1</pre>
+      <pre class="cmd">ip route get 10.0.10.255; ip route get 255.255.255.255</pre>
+      <pre class="out">broadcast 10.0.10.255 dev eth0 src 10.0.10.1 uid 0
+    cache &lt;local,brd&gt;
+RTNETLINK answers: <mark class="leak">Network is unreachable</mark></pre></div>
+      <span class="muted" style="font-size:13.5px">(The <code>table local</code> and <code>route get</code> lines were captured in a one-host copy of the same setup, 10.0.10.1/24 on a veth;
+      same kernel, same result.)</span> The subnet route says "10.0.10.x is on this wire". The <b>local</b> table marks 10.0.10.255 as a
+      broadcast. <code>255.255.255.255</code> has no route at all here, because there's no default route: remember that for step 5.</span></li>
+    <li><span><b>Start four captures, then unicast.</b>
+      <div class="term"><pre class="cmd">for i in 1 2 3 4; do ip netns exec h$i timeout 30 tcpdump -i eth0 -nn -U -Z root -w cap-h$i.pcap icmp &amp; done
+ip netns exec h1 ping -c2 -W1 10.0.10.3</pre>
+      <pre class="out">PING 10.0.10.3 (10.0.10.3) 56(84) bytes of data.
+64 bytes from 10.0.10.3: icmp_seq=1 ttl=64 time=0.094 ms
+64 bytes from 10.0.10.3: icmp_seq=2 ttl=64 time=0.081 ms</pre></div>
+      <span class="muted" style="font-size:13.5px">(statistics trimmed. This unicast ping ran just before the captures started; the unicast bytes in §7
+      come from a separate capture.)</span> Unicast: one sender, one receiver. The switch knows h3's port, so h2 and h4 never see it.</span></li>
+    <li><span><b>Directed broadcast, Linux defaults.</b>
+      <div class="term"><pre class="cmd">ip netns exec h1 sysctl net.ipv4.icmp_echo_ignore_broadcasts    # same in h2, h3, h4
+ip netns exec h1 ping -b -c2 -W1 10.0.10.255</pre>
+      <pre class="out">net.ipv4.icmp_echo_ignore_broadcasts = <mark>1</mark>
+WARNING: pinging broadcast address
+PING 10.0.10.255 (10.0.10.255) 56(84) bytes of data.
+
+--- 10.0.10.255 ping statistics ---
+2 packets transmitted, <mark class="leak">0 received</mark>, 100% packet loss, time 1050ms</pre></div>
+      <table class="parts">
+        <tr><td><code>sysctl net.ipv4.icmp_echo_ignore_broadcasts</code></td><td>kernel switch: "ignore all ICMP ECHO and TIMESTAMP requests sent to it via broadcast/multicast", default 1</td></tr>
+        <tr><td><code>-b</code></td><td>allow pinging a broadcast address (ping refuses without it)</td></tr>
+      </table>
+      Every host <b>received</b> both requests (the captures below), and every host stayed silent. That default exists because of smurf
+      amplification.</span></li>
+    <li><span><b>Let h2 and h3 answer; try both broadcasts and multicast.</b>
+      <div class="term"><pre class="cmd">ip netns exec h2 sysctl -w net.ipv4.icmp_echo_ignore_broadcasts=0
+ip netns exec h3 sysctl -w net.ipv4.icmp_echo_ignore_broadcasts=0
+ip netns exec h1 ping -b -c2 -W1 10.0.10.255</pre>
+      <pre class="out">WARNING: pinging broadcast address
+PING 10.0.10.255 (10.0.10.255) 56(84) bytes of data.
+64 bytes from <mark>10.0.10.3</mark>: icmp_seq=1 ttl=64 time=0.131 ms
+64 bytes from <mark>10.0.10.2</mark>: icmp_seq=1 ttl=64 time=0.157 ms
+64 bytes from 10.0.10.3: icmp_seq=2 ttl=64 time=0.126 ms
+
+--- 10.0.10.255 ping statistics ---
+2 packets transmitted, 2 received, <mark>+1 duplicates</mark>, 0% packet loss, time 1030ms</pre>
+      <pre class="cmd">ip netns exec h1 ping -b -c2 -W1 255.255.255.255
+ip netns exec h1 ping -b -I eth0 -c2 -W1 255.255.255.255</pre>
+      <pre class="out">ping: connect: <mark class="leak">Network is unreachable</mark>
+WARNING: pinging broadcast address
+PING 255.255.255.255 (255.255.255.255) from 10.0.10.1 eth0: 56(84) bytes of data.
+64 bytes from 10.0.10.3: icmp_seq=1 ttl=64 time=0.105 ms
+64 bytes from 10.0.10.2: icmp_seq=1 ttl=64 time=0.106 ms
+64 bytes from 10.0.10.3: icmp_seq=2 ttl=64 time=0.101 ms</pre>
+      <pre class="cmd">ip netns exec h1 ping -I eth0 -c2 -W1 224.0.0.1</pre>
+      <pre class="out">PING 224.0.0.1 (224.0.0.1) from 10.0.10.1 eth0: 56(84) bytes of data.
+64 bytes from 10.0.10.3: icmp_seq=1 ttl=64 time=0.415 ms
+64 bytes from 10.0.10.2: icmp_seq=1 ttl=64 time=0.417 ms
+64 bytes from 10.0.10.3: icmp_seq=2 ttl=64 time=0.123 ms</pre></div>
+      <span class="muted" style="font-size:13.5px">(statistics trimmed for the last two.)</span>
+      <table class="parts">
+        <tr><td><code>sysctl -w KEY=0</code></td><td>write a kernel setting (per namespace: only h2 and h3 changed)</td></tr>
+        <tr><td><code>-I eth0</code></td><td>send out of this interface. Needed for 255.255.255.255 and 224.0.0.1 here because there is no default route</td></tr>
+        <tr><td><code>+1 duplicates</code></td><td>more than one reply for the same sequence number: the sign of a broadcast/multicast ping</td></tr>
+      </table>
+      <b>Why does seq 2 show only h3?</b> <code>ping -c2</code> stops as soon as it has 2 replies counted. The capture on h1 shows h2 <i>did</i>
+      answer seq 2, 2 µs after h3. Trust the capture, not the summary. The same rule covers <code>224.0.0.1</code> (all hosts): only the
+      hosts with the sysctl off answered.</span></li>
+    <li><span><b>Multicast to a group only h4 joined.</b>
+      <div class="term"><pre class="cmd">ip netns exec h4 sysctl -w net.ipv4.icmp_echo_ignore_broadcasts=0
+ip -n h4 addr add 239.1.1.1/32 dev eth0 autojoin
+ip -n h4 maddr show dev eth0</pre>
+      <pre class="out">2:	eth0
+	link  33:33:00:00:00:01
+	link  01:00:5e:00:00:01
+	link  33:33:ff:41:36:94
+	link  <mark>01:00:5e:01:01:01</mark>
+	inet  <mark>239.1.1.1</mark>
+	inet  224.0.0.1
+	inet6 ff02::1:ff41:3694
+	inet6 ff02::1
+	inet6 ff01::1</pre>
+      <pre class="cmd">ip netns exec h1 ping -I eth0 -c2 -W1 -t 1 239.1.1.1</pre>
+      <pre class="out">PING 239.1.1.1 (239.1.1.1) from 10.0.10.1 eth0: 56(84) bytes of data.
+64 bytes from <mark>10.0.10.4</mark>: icmp_seq=1 ttl=64 time=0.076 ms
+64 bytes from 10.0.10.4: icmp_seq=2 ttl=64 time=0.053 ms</pre></div>
+      <table class="parts">
+        <tr><td><code>239.1.1.1/32 … autojoin</code></td><td>join the multicast group 239.1.1.1 (239/8 = "administratively scoped", the private multicast range)</td></tr>
+        <tr><td><code>ip maddr show</code></td><td>the groups and the multicast MACs the card now accepts; every host is in 224.0.0.1 automatically</td></tr>
+        <tr><td><code>-t 1</code></td><td>IP TTL 1, so the packet can't pass a router (ping already uses TTL 1 for multicast by default)</td></tr>
+      </table>
+      Only the <b>member</b> answered. h2 and h3 had answering switched on but weren't in the group.</span></li>
+    <li><span><b>L2 vs L3 broadcast: move h4 to another subnet on the same switch.</b>
+      <div class="term"><pre class="cmd">ip -n h4 addr flush dev eth0
+ip -n h4 addr add 10.0.20.4/24 dev eth0
+ip netns exec h1 ping -c1 -W1 10.0.20.4
+ip netns exec h1 ping -b -c1 -W1 10.0.10.255</pre>
+      <pre class="out">ping: connect: <mark class="leak">Network is unreachable</mark>
+WARNING: pinging broadcast address
+PING 10.0.10.255 (10.0.10.255) 56(84) bytes of data.
+64 bytes from 10.0.10.3: icmp_seq=1 ttl=64 time=0.044 ms</pre></div>
+      Same wire, but h1 can't reach 10.0.20.4: it's a different network part, and h1 has no router for it (L15). The broadcast still reached
+      h4 at L2 (last line of the h4 capture below) and h4 didn't answer, even with answering on: 10.0.10.255 isn't <i>its</i> broadcast.</span></li>
+    <li><span><b>Read the four captures.</b>
+      <div class="term"><pre class="cmd">tshark -r cap-h4.pcap -T fields -e frame.time_relative -e eth.dst -e ip.src -e ip.dst -e ip.ttl -e icmp.type -e icmp.seq</pre>
+      <pre class="out">0.000000000	ff:ff:ff:ff:ff:ff	10.0.10.1	10.0.10.255	64	8	1
+1.049676000	ff:ff:ff:ff:ff:ff	10.0.10.1	10.0.10.255	64	8	2
+2.068882000	ff:ff:ff:ff:ff:ff	10.0.10.1	10.0.10.255	64	8	1
+3.098587000	ff:ff:ff:ff:ff:ff	10.0.10.1	10.0.10.255	64	8	2
+3.113175000	ff:ff:ff:ff:ff:ff	10.0.10.1	255.255.255.255	64	8	1
+4.121606000	ff:ff:ff:ff:ff:ff	10.0.10.1	255.255.255.255	64	8	2
+4.138761000	<mark>01:00:5e:00:00:01</mark>	10.0.10.1	224.0.0.1	<mark>1</mark>	8	1
+5.145586000	01:00:5e:00:00:01	10.0.10.1	224.0.0.1	1	8	2
+5.169277000	<mark>01:00:5e:01:01:01</mark>	10.0.10.1	239.1.1.1	1	8	1
+5.169309000	f2:ff:d2:da:d1:34	<mark>10.0.10.4</mark>	10.0.10.1	64	0	1
+6.170538000	01:00:5e:01:01:01	10.0.10.1	239.1.1.1	1	8	2
+6.170558000	f2:ff:d2:da:d1:34	10.0.10.4	10.0.10.1	64	0	2
+6.178726000	ff:ff:ff:ff:ff:ff	10.0.10.1	<mark class="leak">10.0.10.255</mark>	64	8	1</pre>
+      <pre class="cmd">tshark -r cap-h2.pcap -T fields -e frame.time_relative -e eth.dst -e ip.src -e ip.dst -e ip.ttl -e icmp.type -e icmp.seq | sed -n '11,16p'</pre>
+      <pre class="out">4.138762000	01:00:5e:00:00:01	10.0.10.1	224.0.0.1	1	8	1
+4.138810000	f2:ff:d2:da:d1:34	10.0.10.2	10.0.10.1	64	0	1
+5.145586000	01:00:5e:00:00:01	10.0.10.1	224.0.0.1	1	8	2
+5.145634000	f2:ff:d2:da:d1:34	10.0.10.2	10.0.10.1	64	0	2
+5.169289000	<mark>01:00:5e:01:01:01</mark>	10.0.10.1	239.1.1.1	1	8	1
+6.170536000	01:00:5e:01:01:01	10.0.10.1	239.1.1.1	1	8	2</pre></div>
+      <table class="parts">
+        <tr><td><code>-T fields -e …</code></td><td>print only these fields, tab-separated: time, destination MAC, IP src/dst, TTL, ICMP type (8 request, 0 reply), seq</td></tr>
+        <tr><td><code>sed -n '11,16p'</code></td><td>print lines 11–16 only (the multicast part of h2's capture)</td></tr>
+      </table>
+      <b>h4 received everything sent to broadcast or multicast</b>, including the 224.0.0.1 pings it ignored (sysctl still 1 then) and
+      the final broadcast after its move. <b>h2 received the 239.1.1.1 frames too</b> without being a member: a plain Linux bridge with no
+      IGMP querier floods multicast to every port, and h2's card/IP stack dropped them. That's why switches do <b>IGMP snooping</b> (L08).
+      Notice too: multicast pings go out with <b>TTL 1</b>, broadcast and unicast with 64.</span></li>
+    <li><span><b>Clean up:</b> <code>exit</code> the <code>unshare</code> shell. The kernel frees every namespace, the bridge and the cables;
+      the captures stay in the folder you were in.</span></li>
+  </ol>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><code>ip -br a</code> on the real machine: one private address (192.168.1.153/24 here) and loopback 127.0.0.1/8</span></label></li>
+    <li><label><input type="checkbox"> <span>Fresh namespace: <code>ping 127.0.0.1</code> fails until <code>lo</code> is up; 127.42.7.9 also answers</span></label></li>
+    <li><label><input type="checkbox"> <span>Four hosts with <code>10.0.10.1–4/24</code>; <code>table local</code> shows <code>broadcast 10.0.10.255</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Defaults (<code>icmp_echo_ignore_broadcasts = 1</code>): broadcast ping, 0 received, but every capture got the request</span></label></li>
+    <li><label><input type="checkbox"> <span>h2 + h3 set to 0: replies from both, "+1 duplicates"; 255.255.255.255 needs <code>-I eth0</code> here</span></label></li>
+    <li><label><input type="checkbox"> <span>239.1.1.1: only member h4 answered; non-members still received the frames (<code>01:00:5e:01:01:01</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>h4 moved to 10.0.20.4/24: "Network is unreachable" from h1; the L2 broadcast still arrived at h4, no reply</span></label></li>
+    <li><label><input type="checkbox"> <span><code>ipcalc</code>/Python agree: 10.x Private Use, 100.64.x Shared Address Space; Python calls 192.0.2.44 "private"</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Your address starts with <code>169.254.</code></strong>
+      DHCP failed and the OS picked its own link-local address (APIPA). You'll only reach other 169.254 hosts on the same link. Check the
+      cable/Wi-Fi and the DHCP server (L12).</div>
+    <div class="card"><strong>Your router's WAN address is <code>100.64.x.x</code>–<code>100.127.x.x</code> (or 10.x)</strong>
+      Your ISP uses CGNAT: you share a public address with other customers, so incoming connections and port-forwarding won't work (L14).
+      Common on Iranian mobile networks (reported).</div>
+    <div class="card"><strong><code>dig</code> returns <code>10.10.34.34/.35/.36</code> for a public site</strong>
+      A forged answer from the national DNS injector: a private address can't be a real web server. Use DoH/DoT or a tunnel (L24, L41).</div>
+    <div class="card"><strong><code>ping -b</code> shows "0 received" on Linux</strong>
+      Normal: every Linux host ignores broadcast/multicast echo by default (<code>icmp_echo_ignore_broadcasts = 1</code>). A capture proves
+      the packets arrived. Don't conclude the LAN is empty.</div>
+    <div class="card"><strong><code>ping: connect: Network is unreachable</code></strong>
+      No route for that destination: a different subnet with no gateway, 255.255.255.255 / 224.x without a default route (add
+      <code>-I IFACE</code>), or <code>lo</code> down for 127.x.</div>
+    <div class="card"><strong>"Do you want to ping broadcast? Then -b. If not, check your local firewall rules"</strong>
+      ping noticed the target is a broadcast address (like 10.0.10.255 with /24) and refused. Either you meant it (add <code>-b</code>) or the
+      host has a wrong prefix length and a "normal" address is actually the broadcast of its subnet (L11).</div>
+    <div class="card"><strong>A config or log contains <code>192.0.2.x</code>, <code>198.51.100.x</code> or <code>203.0.113.x</code></strong>
+      Someone pasted a documentation example. These ranges belong to nobody; replace them with real addresses.</div>
+    <div class="card"><strong>Python says <code>is_private=True</code> for something that isn't RFC 1918</strong>
+      Python's "private" means "not globally reachable" (IANA registry). For RFC 1918 specifically, check membership in the three networks.</div>
+    <div class="card"><strong><code>RTNETLINK answers: Operation not permitted</code></strong>
+      You ran <code>ip addr add</code> or <code>sysctl -w</code> on the real machine as a normal user. Use the <code>unshare -rnm</code> world,
+      or <code>sudo</code> on a machine you own.</div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: IPv4 addresses</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The address</h3>
+        <ul>
+          <li>32 bits = 4 octets 0–255 · 2<sup>32</sup> = 4,294,967,296 addresses</li>
+          <li><code>10.0.10.1</code> = <code>0a 00 0a 01</code> = 00001010.00000000.00001010.00000001</li>
+          <li>/24: network = first 24 bits, host = last 8 · host all-0 = network, all-1 = directed broadcast · 254 hosts</li>
+          <li>Classes (dead since CIDR 1993): A 1–126 /8 · B 128–191 /16 · C 192–223 /24 · D 224–239 multicast · E 240–255</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Special ranges</h3>
+        <ul>
+          <li>Private: <code>10/8</code> · <code>172.16/12</code> · <code>192.168/16</code> (RFC 1918)</li>
+          <li>CGNAT <code>100.64/10</code> · loopback <code>127/8</code> · link-local/APIPA <code>169.254/16</code> · "this net" <code>0/8</code></li>
+          <li>Docs <code>192.0.2/24</code> · <code>198.51.100/24</code> · <code>203.0.113/24</code> · bench <code>198.18/15</code></li>
+          <li>Multicast <code>224/4</code> (224.0.0.1 all hosts, 239/8 private) · reserved <code>240/4</code> · <code>255.255.255.255</code> limited bcast</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Casts &amp; broadcast</h3>
+        <ul>
+          <li>Unicast one · broadcast all on link · multicast group members · anycast nearest of many (BGP)</li>
+          <li>L2 bcast <code>ff:ff:ff:ff:ff:ff</code> (switch floods) · L3 bcast = IP dst 255.255.255.255 or subnet .255</li>
+          <li>Routers never forward limited bcast; directed bcast off by default (RFC 2644)</li>
+          <li>Multicast MAC <code>01:00:5e</code> + low 23 bits · Linux ignores bcast/mcast echo: <code>icmp_echo_ignore_broadcasts=1</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Header (20 bytes) &amp; commands</h3>
+        <ul>
+          <li>Ver/IHL · DSCP/ECN · Total len · ID · Flags/Frag off · TTL · Protocol (1 ICMP, 6 TCP, 17 UDP) · Checksum · Src · Dst</li>
+          <li><code>ip -br a</code> · <code>ip -4 addr</code> · <code>ip route show table local</code> · <code>ip maddr</code></li>
+          <li><code>ping -b BCAST</code> · <code>ping -I IF 224.0.0.1</code> · <code>ipcalc A/P</code> · <code>python3 -c "import ipaddress…"</code></li>
+          <li><code>whois -h whois.iana.org IP</code> · RDAP · IANA → RIR (RIPE NCC for Iran) → LIR/ISP · IANA empty 3 Feb 2011</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> (IPv4, the header) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc1918">RFC 1918</a> (private addresses, short) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc6890">RFC 6890</a> + <a href="https://www.iana.org/assignments/iana-ipv4-special-registry/">IANA special-purpose registry</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4632">RFC 4632</a> (CIDR) ·
+    <a href="https://docs.python.org/3/library/ipaddress.html">Python <code>ipaddress</code></a> ·
+    <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl</a> ·
+    <code>man ip-address</code>, <code>man ping</code>, <code>man ipcalc</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L07-arp.html"><small>← previous</small>L07 · ARP: finding your neighbours</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① Scene: unicast, broadcast, multicast (real results from ④) ══════════ */
+(function castScene() {
+  const UNI = [["to h3's MAC", "l2"], ["→ 10.0.10.3", "l3"]];
+  const BC = [["to ff:ff:ff:ff:ff:ff", "l2"], ["→ 10.0.10.255", "l3"]];
+  const MC = [["to 01:00:5e:01:01:01", "l2"], ["→ 239.1.1.1", "l3"]];
+  const REPLY = (who) => [["to h1's MAC", "l2"], [`10.0.10.${who} → .1`, "l3"]];
+  /* The switch floods a broadcast/multicast frame out of every other port: three copies leave at once. */
+  const fanOut = (layers) => ["h2", "h3", "h4"].map((to, i) => ({ from: "h1", to, type: "request", layers, parallel: i > 0 }));
+  const reply = (who, parallel = false) => ({ from: `h${who}`, to: "h1", type: "response", layers: REPLY(who), parallel });
+  const BENCH = { kind: "measured", text: "ping + tcpdump in the ④ namespaces, 16 Nov 2026" };
+  const DEFAULT_SUBS = { h2: "10.0.10.2 · ignore=1", h3: "10.0.10.3 · ignore=1", h4: "10.0.10.4 · ignore=1" };
+  PacketLab.createScene(document.getElementById("cast-scene"), {
+    title: "Four hosts h1 to h4 on one Linux bridge, all in 10.0.10.0/24; h1 pings by unicast, broadcast and multicast",
+    nodes: [
+      { id: "h1", kind: "laptop", label: "h1", sub: "10.0.10.1 · sender", x: 60, y: 260, compact: { x: 40, y: 250 } },
+      { id: "sw", kind: "switch", glyph: "SW", label: "switch", sub: "Linux bridge br0", x: 270, y: 260, compact: { x: 180, y: 250 } },
+      { id: "h2", kind: "laptop", label: "h2", sub: DEFAULT_SUBS.h2, x: 480, y: 110, compact: { x: 330, y: 90 } },
+      { id: "h3", kind: "laptop", label: "h3", sub: DEFAULT_SUBS.h3, x: 520, y: 260, compact: { x: 350, y: 250 } },
+      { id: "h4", kind: "laptop", label: "h4", sub: DEFAULT_SUBS.h4, x: 480, y: 410, compact: { x: 330, y: 410 } },
+    ],
+    links: [["h1", "sw"], ["sw", "h2"], ["sw", "h3"], ["sw", "h4"]],
+    legend: ["request", "response"],
+    metrics: [
+      { id: "got", label: "Got the frame" },
+      { id: "answered", label: "Answered" },
+      { id: "ping", label: "ping says" },
+    ],
+    steps: [
+      { title: "Unicast: one sender, one receiver", short: "Unicast", highlight: ["h3"], badge: BENCH,
+        labels: DEFAULT_SUBS,
+        text: "<p><code>ping 10.0.10.3</code>. Same street (10.0.10.0/24), so h1 ARPs for h3 (L07) and sends a frame to h3's MAC. The switch knows h3's port and sends it only there. h3 replies.</p>",
+        censor: "on a real path, a unicast packet is seen by every router and middlebox between the two ends, and nobody else.",
+        packets: [
+          { from: "h1", to: "h3", type: "request", label: "echo request", layers: UNI },
+          reply(3),
+        ],
+        metrics: { got: "h3 only", answered: "h3", ping: { value: "2 received", note: "0.094 ms" } },
+        keyIdea: "Unicast = one destination MAC and one destination IP. h2 and h4 never see it.",
+        changed: [["+", "h1 → h3, one frame each way"]] },
+      { title: "Directed broadcast, Linux defaults: everyone hears, nobody answers", short: "Broadcast", badge: BENCH,
+        highlight: ["h2", "h3", "h4"], labels: DEFAULT_SUBS,
+        text: "<p><code>ping -b 10.0.10.255</code>. The frame goes to <code>ff:ff:ff:ff:ff:ff</code>, the switch floods it, and all three hosts receive it (proved by their captures). All three have <code>icmp_echo_ignore_broadcasts = 1</code>, so: <b>0 received</b>.</p>",
+        censor: "everyone on the LAN sees who is pinging the whole subnet. Broadcasts never leave the LAN.",
+        notes: { h2: "ignore", h3: "ignore", h4: "ignore" },
+        packets: fanOut(BC),
+        metrics: { got: "h2 · h3 · h4", answered: { value: "nobody", tone: "censor" }, ping: { value: "0 received", tone: "censor", note: "100% loss" } },
+        keyIdea: "Received is not answered: the kernel switch <code>icmp_echo_ignore_broadcasts = 1</code> keeps every Linux host silent (a smurf-attack defence).",
+        changed: [["~", "destination: h3's MAC → <code>ff:ff:ff:ff:ff:ff</code>, 10.0.10.3 → 10.0.10.255"], ["~", "got the frame: h3 → <b>all three</b>"], ["-", "no reply at all"]] },
+      { kind: "case", title: "Case · same broadcast, answering switched on in h2 and h3", short: "Case: sysctl", reset: true,
+        highlight: ["h2", "h3"], badge: BENCH,
+        labels: { h2: "10.0.10.2 · ignore=0", h3: "10.0.10.3 · ignore=0", h4: DEFAULT_SUBS.h4 },
+        text: "<p>After <code>sysctl -w net.ipv4.icmp_echo_ignore_broadcasts=0</code> in h2 and h3, both reply with <b>unicast</b> from their own address. ping prints <b>+1 duplicates</b>. h4 still ignores it. <code>255.255.255.255</code> (with <code>-I eth0</code>) gave the same picture.</p>",
+        censor: "one packet in, many packets out: that ratio is what smurf attacks abused, hence the default.",
+        notes: { h4: "ignore (still 1)" },
+        packets: [...fanOut(BC), reply(3), reply(2, true)],
+        metrics: { got: "h2 · h3 · h4", answered: "h3 + h2", ping: { value: "+1 duplicates", note: "2 received" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "<b>Duplicates</b> in ping's summary = more than one host answered the same request: a broadcast or multicast ping.",
+        changed: [["~", "h2, h3: <code>icmp_echo_ignore_broadcasts</code> 1 → <b>0</b>"], ["+", "two unicast replies per request"], ["~", "ping: 0 received → <b>+1 duplicates</b>"]] },
+      { kind: "case", title: "Case · multicast to group 239.1.1.1: only the member answers", short: "Case: multicast", reset: true,
+        highlight: ["h4"], badge: BENCH,
+        labels: { h2: "10.0.10.2 · ignore=0", h3: "10.0.10.3 · ignore=0", h4: "joined 239.1.1.1" },
+        text: "<p>Only h4 joined 239.1.1.1 (and allowed answering). The frame goes to the group MAC <code>01:00:5e:01:01:01</code>. This plain bridge has no IGMP snooping, so it <b>floods</b> it to h2 and h3 too, and they drop it: not members. h4 replies. TTL was 1.</p>",
+        censor: "multicast stays inside the LAN unless routers run multicast routing; on the internet you won't see it.",
+        notes: { h2: "not a member: drop", h3: "not a member: drop" },
+        packets: [...fanOut(MC), reply(4)],
+        metrics: { got: "h2 · h3 · h4", answered: "h4 only", ping: { value: "2 received", note: "-t 1, from 10.0.10.4" } },
+        keyIdea: "Multicast = only the hosts that <b>joined</b> the group act on it. Without IGMP snooping, the switch still floods it like a broadcast.",
+        changed: [["+", "h4 joins 239.1.1.1 (MAC 01:00:5e:01:01:01)"], ["~", "destination: 10.0.10.255 → <b>239.1.1.1</b>"], ["~", "answered: h3 + h2 → <b>h4 only</b>, though h2 and h3 still have answering on"]] },
+      { kind: "case", title: "Case · L2 vs L3: h4 moves to 10.0.20.4/24", short: "Case: subnet", reset: true,
+        highlight: ["h4"], badge: BENCH,
+        labels: { h2: "10.0.10.2 · ignore=0", h3: "10.0.10.3 · ignore=0", h4: "10.0.20.4/24 · ignore=0" },
+        text: "<p>Same wire, different network part. h1's broadcast to <code>10.0.10.255</code> still reaches h4 at <b>layer 2</b> (it's an <code>ff:ff…</code> frame), but h4's <b>IP layer</b> drops it: that isn't its subnet's broadcast. And h1 can't even unicast to 10.0.20.4: <i>Network is unreachable</i>, no router.</p>",
+        censor: "same as the broadcast step: the frame is visible to every port; the IP addresses inside decide who acts on it.",
+        notes: { h4: "not my network: drop", h1: "→ 10.0.20.4: unreachable" },
+        packets: [...fanOut(BC), reply(3)],
+        metrics: { got: "h2 · h3 · h4", answered: { value: "h3", note: "first reply; ping -c1 stops there" }, ping: { value: "unreachable", tone: "censor", note: "for 10.0.20.4" } },
+        keyIdea: "Layer 2 decides who <b>receives</b> a frame; layer 3 (the subnet) decides who <b>acts</b> on it.",
+        changed: [["~", "h4: 10.0.10.4/24 → <b>10.0.20.4/24</b> (same cable)"], ["~", "h4 still gets the broadcast, but no longer answers it"], ["-", "h1 → 10.0.20.4: <i>Network is unreachable</i>"]] },
+    ],
+  });
+})();
+
+/* ══════════ ① Hex view: four real frames (captured 2026-11-16 in the namespaces of ④) ══════════ */
+function ipFields(p) {
+  return [
+    { name: "Ethernet destination MAC", start: 0, end: 6, cls: "f-eth", meaning: p.dmac },
+    { name: "Ethernet source MAC", start: 6, end: 12, cls: "f-eth2", meaning: "h1's (random) MAC, or h3's in the reply." },
+    { name: "EtherType", start: 12, end: 14, cls: "f-type", meaning: "<code>08 00</code> = IPv4. The IPv4 header starts at the next byte (offset 14)." },
+    { name: "Version + IHL", start: 14, end: 15, cls: "f-ver", big: true, meaning: "<code>45</code>: high nibble <b>4</b> = IPv4; low nibble <b>5</b> = header length in 32-bit words, 5 × 4 = <b>20 bytes</b> (no options)." },
+    { name: "DSCP + ECN", start: 15, end: 16, cls: "f-tos", meaning: "<code>00</code>: 6 bits DSCP (priority class, L26 QoS) = 0 default, 2 bits ECN (congestion signal) = 0 not used. Once called \"Type of Service\" in RFC 791." },
+    { name: "Total length", start: 16, end: 18, cls: "f-len", meaning: "<code>00 54</code> = 84 bytes: 20 IP header + 8 ICMP header + 56 data. ping's \"56(84) bytes\" means exactly this." },
+    { name: "Identification", start: 18, end: 20, cls: "f-id", meaning: p.id },
+    { name: "Flags + fragment offset", start: 20, end: 22, cls: "f-frag", meaning: p.flags },
+    { name: "TTL (time to live)", start: 22, end: 23, cls: "f-ttl", big: true, meaning: p.ttl },
+    { name: "Protocol", start: 23, end: 24, cls: "f-proto", meaning: "<code>01</code> = ICMP. (6 = TCP, 17 = UDP, 47 = GRE, 50 = ESP.) Tells the receiver which code gets the payload." },
+    { name: "Header checksum", start: 24, end: 26, cls: "f-sum", meaning: p.sum },
+    { name: "Source address", start: 26, end: 30, cls: "f-src", big: true, meaning: p.src },
+    { name: "Destination address", start: 30, end: 34, cls: "f-dst", big: true, meaning: p.dst },
+    { name: "ICMP header", start: 34, end: 42, cls: "f-icmp", meaning: p.icmp },
+    { name: "ICMP data (ping payload)", start: 42, end: 98, cls: "f-data", meaning: "56 bytes: an 8-byte timestamp, then the counting pattern <code>08 09 0a … 37</code> that Linux ping always sends." },
+  ];
+}
+const PAYLOAD = "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637";
+const PACKETS = [
+  { label: "① Unicast request", hex: "6e61e703238b8e2d95ad153008004500005440e440004001d1c10a000a010a000a0308004e96307200018f3efb6a00000000277a080000000000" + PAYLOAD,
+    say: "h1 → h3 echo request (separate two-host capture, same addresses).",
+    dmac: "h3's MAC <code>6e:61:e7:03:23:8b</code>: unicast, learnt with ARP.",
+    id: "<code>40 e4</code> = 16612: a number to glue fragments back together. Every packet gets one; it matters only if the packet is fragmented (L16).",
+    flags: "<code>40 00</code>: bits <code>010</code> = <b>DF</b> (don't fragment) set, MF clear, offset 0. Linux sets DF on most packets (path MTU discovery, L16).",
+    ttl: "<code>40</code> = 64, Linux's default. Each router subtracts 1; at 0 the packet dies (L15, L16). Windows starts at 128.",
+    sum: "<code>d1 c1</code>: one's-complement sum of the 20 header bytes. Recomputed by hand in Python: <code>0xd1c1</code> ✔. Routers recompute it at every hop because TTL changes.",
+    src: "<code>0a 00 0a 01</code> = <b>10.0.10.1</b> (h1). Private (RFC 1918).",
+    dst: "<code>0a 00 0a 03</code> = <b>10.0.10.3</b> (h3): unicast.",
+    icmp: "type <code>08</code> = echo request, code 0, checksum, identifier <code>30 72</code>, sequence <code>00 01</code>." },
+  { label: "② Unicast reply", hex: "8e2d95ad15306e61e703238b0800450000547a4200004001d8630a000a030a000a0100005696307200018f3efb6a00000000277a080000000000" + PAYLOAD,
+    say: "h3 → h1 echo reply. Compare: addresses swapped, a new ID, DF clear, a new checksum.",
+    dmac: "h1's MAC <code>8e:2d:95:ad:15:30</code>.",
+    id: "<code>7a 42</code> = 31298: h3 picked its own ID; the IDs of request and reply are unrelated.",
+    flags: "<code>00 00</code>: DF <b>not</b> set here. The kernel's echo reply doesn't ask for it; perfectly legal.",
+    ttl: "<code>40</code> = 64: h3 is also Linux. Replies \"from far away\" arrive with 64 minus the hops (L16).",
+    sum: "<code>d8 63</code>: different, because ID, flags and the addresses changed.",
+    src: "<code>0a 00 0a 03</code> = 10.0.10.3.", dst: "<code>0a 00 0a 01</code> = 10.0.10.1.",
+    icmp: "type <code>00</code> = echo reply; same identifier and sequence as the request, so ping can match them." },
+  { label: "③ Directed broadcast", hex: "fffffffffffff2ffd2dad13408004500005400004000400111aa0a000a010a000aff08006314296f0001583efb6a0000000053ff050000000000" + PAYLOAD,
+    say: "h1 → 10.0.10.255, from the four-host bench (frame 1 of cap-h1.pcap).",
+    dmac: "<code>ff:ff:ff:ff:ff:ff</code>: an <b>L2 broadcast</b> carrying an L3 broadcast. No ARP needed: everyone gets it.",
+    id: "<code>00 00</code>: ID 0 on this one (DF set, so it can't be fragmented and the ID is never used).",
+    flags: "<code>40 00</code>: DF set.", ttl: "<code>40</code> = 64.",
+    sum: "<code>11 aa</code>.", src: "<code>0a 00 0a 01</code> = 10.0.10.1.",
+    dst: "<code>0a 00 0a ff</code> = <b>10.0.10.255</b>: the host part all ones = directed broadcast of 10.0.10.0/24.",
+    icmp: "type 08, echo request." },
+  { label: "④ Multicast 224.0.0.1", hex: "01005e000001f2ffd2dad13408004500005400004000010185a70a000a01e0000001080089dc298a00015c3efb6a00000000261c080000000000" + PAYLOAD,
+    say: "h1 → 224.0.0.1, \"all hosts on this link\" (frame 15 of cap-h1.pcap).",
+    dmac: "<code>01:00:5e:00:00:01</code>: the IPv4 multicast MAC prefix <code>01:00:5e</code> + the low 23 bits of 224.0.0.1.",
+    id: "<code>00 00</code>.", flags: "<code>40 00</code>: DF set.",
+    ttl: "<code>01</code> = <b>1</b>: ping uses TTL 1 for multicast, so the first router would drop it. 224.0.0.x groups are link-local anyway.",
+    sum: "<code>85 a7</code>: differs from ③ mainly because TTL and destination changed.",
+    src: "<code>0a 00 0a 01</code> = 10.0.10.1. A source is always unicast; only destinations can be broadcast/multicast.",
+    dst: "<code>e0 00 00 01</code> = <b>224.0.0.1</b>: first byte <code>e0</code> = 1110 0000, the class D pattern.",
+    icmp: "type 08, echo request." },
+];
+const pick = document.getElementById("pkt-pick");
+function showPacket(index) {
+  const packet = PACKETS[index];
+  PacketLab.createHexView(document.getElementById("ip-hex"), document.getElementById("ip-info"), ipFields(packet), packet.hex, 14);
+  document.getElementById("ip-info").innerHTML = '<span class="muted">← hover or tap a byte</span>';
+  document.getElementById("ip-info").className = "hex-info";
+  document.getElementById("pkt-say").innerHTML = packet.say;
+  pick.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+}
+PACKETS.forEach((packet, index) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = packet.label;
+  button.addEventListener("click", () => showPacket(index));
+  pick.append(button);
+});
+showPacket(0);
+
+/* ══════════ ① Classifier: special-purpose blocks, most specific first ══════════ */
+const BLOCKS = [
+  // [cidr, title, kind, rfc, internet, explanation]
+  ["255.255.255.255/32", "Limited broadcast", "bcast", "RFC 919 · RFC 8190", "never forwarded",
+    "Everyone on <i>this</i> link, whatever its subnet. Used before a host knows its network, e.g. a DHCP Discover (L12). Routers never forward it."],
+  ["0.0.0.0/32", "Unspecified (\"this host\")", "zero", "RFC 1122", "never as a destination",
+    "\"No address yet\" as a source (DHCP, ARP probes). When a server listens on 0.0.0.0 it means \"all my addresses\"."],
+  ["0.0.0.0/8", "\"This network\"", "zero", "RFC 791 · RFC 1122", "not routable",
+    "Reserved since 1981 to mean \"hosts on this network\". Not usable as a normal address."],
+  ["10.10.34.32/29", "Private (RFC 1918): Iran's DNS-injection answers", "priv", "RFC 1918", "not routable",
+    "Part of 10/8. <b>10.10.34.34, .35 and .36</b> are the forged answers Iran's DNS injector returns for blocked names (reported; .36 measured in L24). A public name resolving here = censorship."],
+  ["10.0.0.0/8", "Private-Use (RFC 1918)", "priv", "RFC 1918", "not routable",
+    "Anyone may use it inside their network: offices, cloud VPCs, VPN tunnels, the bench in ④. Reaches the internet only through NAT (L14)."],
+  ["100.64.0.0/10", "Shared Address Space (CGNAT)", "cgnat", "RFC 6598", "not routable",
+    "For the link between an ISP's carrier-grade NAT and its customers. If your router's WAN address is here, you share a public IP (L14). Also used by Tailscale."],
+  ["127.0.0.0/8", "Loopback", "loop", "RFC 1122", "never leaves the host",
+    "This machine itself. All 16.7 million 127.x addresses loop back on Linux (127.42.7.9 answered in ④)."],
+  ["169.254.169.254/32", "Link-local: cloud metadata service", "ll", "RFC 3927", "never leaves the link",
+    "Inside 169.254/16. AWS, GCP, Azure and others answer instance metadata (and credentials!) here, which is why SSRF attacks aim at it."],
+  ["169.254.0.0/16", "Link-local (APIPA)", "ll", "RFC 3927", "never leaves the link",
+    "Self-assigned when no DHCP server answers. A host here usually means \"DHCP failed\" (L12). Routers never forward it."],
+  ["172.16.0.0/12", "Private-Use (RFC 1918)", "priv", "RFC 1918", "not routable",
+    "172.16.0.0–172.31.255.255. Docker's default bridge is 172.17.0.0/16. Note 172.32.x is <i>public</i>."],
+  ["192.0.0.0/24", "IETF protocol assignments", "res", "RFC 6890", "mostly not routable",
+    "Small special-use addresses for protocols (e.g. 192.0.0.8 dummy, 192.0.0.9 PCP anycast)."],
+  ["192.0.2.0/24", "Documentation (TEST-NET-1)", "doc", "RFC 5737", "not routable",
+    "For examples in books, RFCs and man pages. Never in a real config."],
+  ["192.88.99.0/24", "Deprecated 6to4 relay anycast", "res", "RFC 7526", "deprecated",
+    "Was the anycast address of 6to4 IPv6 relays (L13). Deprecated in 2015."],
+  ["192.168.0.0/16", "Private-Use (RFC 1918)", "priv", "RFC 1918", "not routable",
+    "The home-router range. This machine's LAN in ④ is 192.168.1.0/24."],
+  ["198.18.0.0/15", "Benchmarking", "doc", "RFC 2544", "not routable",
+    "For lab tests of network devices (198.18.0.0–198.19.255.255). Some VPN/proxy apps borrow it for fake-IP DNS."],
+  ["198.51.100.0/24", "Documentation (TEST-NET-2)", "doc", "RFC 5737", "not routable", "Example addresses only."],
+  ["203.0.113.0/24", "Documentation (TEST-NET-3)", "doc", "RFC 5737", "not routable", "Example addresses only."],
+  ["224.0.0.0/24", "Multicast: local network control", "mc", "RFC 5771", "never leaves the link",
+    "Link-local groups: 224.0.0.1 all hosts, 224.0.0.2 all routers, 224.0.0.5/6 OSPF, 224.0.0.9 RIPv2, 224.0.0.18 VRRP, 224.0.0.251 mDNS. Sent with TTL 1."],
+  ["239.0.0.0/8", "Multicast: administratively scoped (private)", "mc", "RFC 2365", "inside an organisation only",
+    "The private multicast range, like RFC 1918 for groups. The bench used 239.1.1.1."],
+  ["224.0.0.0/4", "Multicast (old class D)", "mc", "RFC 1112 · RFC 5771", "only with multicast routing",
+    "A group address: delivered to every interface that joined the group. Never a source address."],
+  ["240.0.0.0/4", "Reserved (old class E)", "res", "RFC 1112", "not routable",
+    "Reserved \"for future use\" since 1989; most operating systems and routers refuse it."],
+];
+function parseIp(text) {
+  const match = /^\s*(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\s*\/\s*(\d{1,2}))?\s*$/.exec(text);
+  if (!match) return null;
+  const octets = match.slice(1, 5).map(Number);
+  if (octets.some((o) => o > 255)) return null;
+  const prefix = match[5] === undefined ? null : Number(match[5]);
+  if (prefix !== null && prefix > 32) return null;
+  return { octets, prefix, value: ((octets[0] << 24) >>> 0) + (octets[1] << 16) + (octets[2] << 8) + octets[3] };
+}
+const toDotted = (v) => [v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, v & 255].join(".");
+const maskOf = (bits) => (bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0);
+function inBlock(value, cidr) {
+  const [base, bits] = cidr.split("/");
+  const b = parseIp(base).value, m = maskOf(Number(bits));
+  return ((value & m) >>> 0) === ((b & m) >>> 0);
+}
+function historicClass(first) {
+  if (first < 128) return "A (first bit 0, /8)";
+  if (first < 192) return "B (first bits 10, /16)";
+  if (first < 224) return "C (first bits 110, /24)";
+  if (first < 240) return "D (1110, multicast)";
+  return "E (1111, reserved)";
+}
+const KIND_COLOR = { priv: "#3fb950", cgnat: "#56d4dd", loop: "#f0883e", ll: "#e3b341", doc: "#a5d6ff", mc: "#b083f0",
+  res: "#8b949e", zero: "#d29922", bcast: "#d29922", pub: "#58a6ff" };
+function classify(text) {
+  const out = document.getElementById("cls-out");
+  const ip = parseIp(text);
+  if (!ip) {
+    out.innerHTML = '<div class="clsv bad"><h4>Not an IPv4 address</h4><p style="margin:0">Use four numbers 0–255 separated by dots, optionally <code>/0</code>–<code>/32</code>. Example: <code>192.168.1.10/24</code>. (Python would raise <code>ValueError</code> too.)</p></div>';
+    return;
+  }
+  const block = BLOCKS.find((b) => inBlock(ip.value, b[0]));
+  const [cidr, title, kind, rfc, internet, explain] = block ||
+    ["(none)", "Public unicast", "pub", "allocated by IANA → an RIR → an ISP", "✔ globally routable",
+      "An ordinary internet address. <code>whois</code> or RDAP shows which RIR and which organisation hold it (④). Unicast unless someone announces it from many places (anycast, like 1.1.1.1 or 8.8.8.8)."];
+  const bits = ip.octets.map((o) => o.toString(2).padStart(8, "0")).join(".");
+  const hex = ip.octets.map((o) => o.toString(16).padStart(2, "0")).join(" ");
+  let subnet = "";
+  if (ip.prefix !== null) {
+    const m = maskOf(ip.prefix);
+    const net = (ip.value & m) >>> 0, bcast = (net | (~m >>> 0)) >>> 0;
+    let role = "a host address on this subnet";
+    if (ip.prefix <= 30 && ip.value === net) role = "<b>the network address</b> itself (host bits all 0): not given to a host";
+    else if (ip.prefix <= 30 && ip.value === bcast) role = "<b>the directed broadcast</b> of this subnet (host bits all 1): reaches every host on it";
+    else if (ip.prefix === 31) role = "one end of a /31 point-to-point link (RFC 3021: no network/broadcast address)";
+    else if (ip.prefix === 32) role = "a single host route (/32)";
+    const hosts = ip.prefix >= 31 ? (ip.prefix === 31 ? 2 : 1) : Math.pow(2, 32 - ip.prefix) - 2;
+    subnet = `<dt>With /${ip.prefix}</dt><dd>network ${toDotted(net)}/${ip.prefix} · mask ${toDotted(m)} · ${ip.prefix <= 30 ? `broadcast ${toDotted(bcast)}` : "no broadcast address"} · ${hosts.toLocaleString("en")} usable hosts. This address is ${role}.</dd>`;
+  }
+  out.innerHTML = `<div class="clsv" style="--vc:${KIND_COLOR[kind]}">
+    <h4>${title}</h4><p style="margin:0">${explain}</p>
+    <dl><dt>Block</dt><dd><code>${cidr}</code> · ${rfc}</dd>
+    <dt>On the internet?</dt><dd>${internet}</dd>
+    <dt>Bits</dt><dd><code>${bits}</code></dd>
+    <dt>Wire bytes</dt><dd><code>${hex}</code> · integer ${ip.value.toLocaleString("en")}</dd>
+    <dt>Old class</dt><dd>${historicClass(ip.octets[0])} (history only)</dd>${subnet}</dl></div>`;
+}
+const input = document.getElementById("cls-in");
+document.getElementById("cls-go").addEventListener("click", () => classify(input.value));
+input.addEventListener("keydown", (event) => { if (event.key === "Enter") classify(input.value); });
+["10.10.34.36", "192.168.1.153/24", "10.0.10.255/24", "100.64.3.7", "127.42.7.9", "169.254.10.20",
+ "203.0.113.5", "224.0.0.1", "239.1.1.1", "255.255.255.255", "240.0.0.1", "8.8.8.8", "172.32.0.1"].forEach((example) => {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.textContent = example;
+  chip.addEventListener("click", () => { input.value = example; classify(example); });
+  document.getElementById("cls-chips").append(chip);
+});
+classify(input.value);
+
+/* ══════════ ① Special-ranges map: 256 first octets ══════════ */
+const PARTIAL = { 100: ["100.64.0.1", "#56d4dd", "contains 100.64.0.0/10 (CGNAT)"], 169: ["169.254.0.1", "#e3b341", "contains 169.254.0.0/16 (link-local)"],
+  172: ["172.16.0.1", "#3fb950", "contains 172.16.0.0/12 (private)"], 192: ["192.168.0.1", "#3fb950", "contains 192.168/16 (private), 192.0.2/24 (docs), 192.0.0/24"],
+  198: ["198.51.100.1", "#a5d6ff", "contains 198.18.0.0/15 (benchmark) and 198.51.100.0/24 (docs)"], 203: ["203.0.113.1", "#a5d6ff", "contains 203.0.113.0/24 (docs)"] };
+const amap = document.getElementById("amap");
+for (let first = 0; first < 256; first += 1) {
+  const cell = document.createElement("button");
+  cell.type = "button";
+  cell.textContent = String(first);
+  let cls = "pub", example = `${first}.1.2.3`, label = `${first}.0.0.0/8: public unicast (mostly)`;
+  if (first === 0) { cls = "zero"; example = "0.0.0.0"; label = "0.0.0.0/8: this network"; }
+  else if (first === 10) { cls = "priv"; example = "10.0.10.1"; label = "10.0.0.0/8: private"; }
+  else if (first === 127) { cls = "loop"; example = "127.0.0.1"; label = "127.0.0.0/8: loopback"; }
+  else if (first >= 224 && first <= 239) { cls = "mc"; example = `${first}.0.0.1`; label = `${first}.0.0.0/8: multicast`; }
+  else if (first >= 240) { cls = "res"; example = first === 255 ? "255.255.255.255" : `${first}.0.0.1`; label = `${first}.0.0.0/8: reserved${first === 255 ? " (contains limited broadcast)" : ""}`; }
+  else if (PARTIAL[first]) { cls = "part"; example = PARTIAL[first][0]; label = `${first}.0.0.0/8: ${PARTIAL[first][2]}`; cell.style.setProperty("--pc", PARTIAL[first][1]); }
+  cell.className = cls;
+  cell.title = label;
+  cell.setAttribute("aria-label", label);
+  cell.addEventListener("click", () => {
+    amap.querySelectorAll("button[aria-pressed]").forEach((b) => b.removeAttribute("aria-pressed"));
+    cell.setAttribute("aria-pressed", "true");
+    input.value = example;
+    classify(example);
+    document.getElementById("classifier").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  amap.append(cell);
+}
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("ipv4-quiz"), [
+  { tag: "what",
+    prompt: "What is <code>10.0.10.1</code>, really?",
+    options: [
+      { text: "Four separate numbers the router reads one at a time", explain: "The dots are only for humans. On the wire it's one 32-bit number, 4 bytes (<code>0a 00 0a 01</code>), and routers compare bit prefixes, not octets." },
+      { text: "One 32-bit number, written as four 8-bit octets in decimal", correct: true, explain: "Right. 00001010.00000000.00001010.00000001 = 167,774,721. Dotted decimal is just a readable way to write it." },
+      { text: "A name that DNS translates into a MAC address", explain: "DNS turns names into IP addresses; ARP turns IPv4 addresses into MACs (L07). An IP address is not a name." },
+      { text: "A hardware address burnt into the network card", explain: "That's a MAC (48 bits, L06). An IP address is logical: configured or given by DHCP, and it changes when you move networks." },
+    ] },
+  { tag: "how",
+    prompt: "With <code>10.0.10.77/24</code>, which part is the network and which is the host?",
+    options: [
+      { text: "Network 10.0.10, host 77", correct: true, explain: "Right. /24 = first 24 bits (three octets) are the network, the last 8 the host. The network is written 10.0.10.0/24." },
+      { text: "Network 10, host 0.10.77", explain: "That would be /8 (the old class A reading of 10.x). The /24 says explicitly: 24 network bits. Since CIDR the prefix, not the first octet, decides." },
+      { text: "Network 77, host 10.0.10", explain: "Backwards: the network part is always the left (high) bits." },
+      { text: "There's no network part without a router", explain: "Every address has a network part as soon as it has a prefix length. Hosts use it to decide \"same LAN, or send to the gateway?\" (L07, L15)." },
+    ] },
+  { tag: "why",
+    prompt: "Why were classes A, B and C abandoned in 1993?",
+    options: [
+      { text: "IPv6 replaced them", explain: "IPv6 was standardised later (1995 onward) and is a different protocol. CIDR replaced classes inside IPv4." },
+      { text: "Only three sizes existed, so space was wasted and routing tables exploded; CIDR allowed any prefix length", correct: true, explain: "Right. A 2,000-host company needed a B (65,534 addresses) or many Cs (many routes). CIDR (RFC 1519) fixed both: right-sized blocks and route summarisation." },
+      { text: "Class D and E addresses ran out", explain: "D is multicast and E was never used. The shortage was class B, plus routing-table growth." },
+      { text: "Routers couldn't read the first bits fast enough", explain: "Reading the first bits was trivially fast. The problem was waste and scale, not speed." },
+    ] },
+  { tag: "what",
+    prompt: "Which of these is <b>not</b> an RFC 1918 private address?",
+    options: [
+      { text: "<code>172.31.200.1</code>", explain: "Private: 172.16.0.0/12 runs from 172.16.0.0 to 172.31.255.255." },
+      { text: "<code>192.168.0.254</code>", explain: "Private: inside 192.168.0.0/16, the home-router range." },
+      { text: "<code>172.32.0.1</code>", correct: true, explain: "Right: 172.32 is just past the /12 (172.16–172.31), so it's public. A classic trap: \"172.x is private\" is wrong." },
+      { text: "<code>10.255.255.1</code>", explain: "Private: all of 10.0.0.0/8 (10.0.0.0–10.255.255.255)." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your cousin in Shiraz says: \"<code>nslookup instagram.com</code> gave me <code>10.10.34.36</code>. Is Instagram down?\" Best answer?",
+    options: [
+      { text: "\"Yes, their server at 10.10.34.36 is down.\"", explain: "No public website can be at 10.x: it's RFC 1918 private space, never routed on the internet." },
+      { text: "\"That's a private address, so the answer is forged: your DNS query was intercepted and answered by the filter.\"", correct: true, explain: "Right. Iran's DNS injector answers blocked names with 10.10.34.x (reported; measured in L24). Encrypted DNS (DoH/DoT) avoids the forgery, though other blocking may remain (L41)." },
+      { text: "\"That's Instagram's CDN in Iran.\"", explain: "A CDN node would still have a public, routable address. 10.x can't be reached from outside one private network." },
+      { text: "\"It's an IPv6 address, your phone is fine.\"", explain: "10.10.34.36 is IPv4 (four decimal octets). IPv6 looks like 2001:db8::1 (L13)." },
+    ] },
+  { tag: "where",
+    prompt: "Your home router's status page shows its WAN (internet) address as <code>100.72.14.9</code>. Where are you?",
+    options: [
+      { text: "On a link-local network because DHCP failed", explain: "Link-local is 169.254/16. 100.64/10 is a different, deliberate block." },
+      { text: "Behind your ISP's carrier-grade NAT, sharing a public address with other customers", correct: true, explain: "Right. 100.64.0.0/10 (100.64–100.127) is RFC 6598 shared address space for CGNAT. Port-forwarding on your router won't help: you'd need it on the ISP's NAT (L14)." },
+      { text: "On a public address in the 100.x range, directly on the internet", explain: "Close, but 100.64–100.127 is special: Python even says <code>is_global=False</code>. Other 100.x addresses are public." },
+      { text: "On a documentation network", explain: "Documentation ranges are 192.0.2/24, 198.51.100/24, 203.0.113/24." },
+    ] },
+  { tag: "how",
+    prompt: "In ④, <code>ping -b 10.0.10.255</code> with Linux defaults got 0 replies. What happened?",
+    options: [
+      { text: "The switch dropped the broadcast", explain: "The captures in h2, h3 and h4 all contain the request: the switch flooded it." },
+      { text: "Every host received it and ignored it, because <code>icmp_echo_ignore_broadcasts = 1</code>", correct: true, explain: "Right. Linux ignores echo requests sent to broadcast/multicast by default (a smurf-attack defence). Setting it to 0 in h2 and h3 made exactly those two answer." },
+      { text: "10.0.10.255 isn't a valid address", explain: "It's the directed broadcast of 10.0.10.0/24 (host bits all 1), and the local routing table lists it as <code>broadcast</code>." },
+      { text: "ARP failed for 10.0.10.255", explain: "No ARP happens for a broadcast: the frame goes straight to ff:ff:ff:ff:ff:ff." },
+    ] },
+  { tag: "how",
+    prompt: "What's the difference between <code>255.255.255.255</code> and <code>10.0.10.255</code> (on 10.0.10.0/24)?",
+    options: [
+      { text: "None: both mean \"everyone on the internet\"", explain: "No broadcast reaches the internet. Both stay on one subnet at most." },
+      { text: "255.255.255.255 is the limited broadcast (this link, never forwarded); 10.0.10.255 is the directed broadcast of one named subnet", correct: true, explain: "Right. The directed one names the network, so it could historically be sent from afar and forwarded by the last router; RFC 2644 (1999) turned that off by default." },
+      { text: "255.255.255.255 is multicast", explain: "Multicast is 224/4. 255.255.255.255 is the single limited-broadcast address." },
+      { text: "10.0.10.255 is a normal host address", explain: "With /24, host bits all 1 = broadcast. (With /23 it <i>would</i> be a normal host: that's L11.)" },
+    ] },
+  { tag: "notfor",
+    prompt: "Which statement about anycast is true?",
+    options: [
+      { text: "It's a special range like 224/4", explain: "There's no anycast range: an anycast address is an ordinary unicast address announced from several places." },
+      { text: "It delivers the packet to every server that shares the address", explain: "That's what multicast does for group members. Anycast delivers to <b>one</b>: the one routing considers nearest." },
+      { text: "It sends to one of several servers sharing an address, the nearest by routing; it's not for keeping a conversation pinned to one server if routes change", correct: true, explain: "Right. 1.1.1.1 and DNS roots use it. Short UDP exchanges suit it well; if routing shifts mid-connection, a TCP session can land on another site." },
+      { text: "It only works inside one LAN", explain: "The opposite: anycast is an internet-scale BGP trick (L18)." },
+    ] },
+  { tag: "notfor",
+    prompt: "A friend says: \"My laptop got <code>169.254.33.7</code>, so it's online with a backup address.\" What's wrong?",
+    options: [
+      { text: "Nothing, 169.254 is a fine internet address", explain: "169.254/16 never leaves the link; routers don't forward it." },
+      { text: "It means DHCP failed: the laptop self-assigned a link-local address that only reaches neighbours on the same link", correct: true, explain: "Right. APIPA/link-local (RFC 3927) is for talking to other hosts on the same wire without a server, not for the internet. Fix DHCP (L12)." },
+      { text: "It's a CGNAT address", explain: "CGNAT is 100.64/10." },
+      { text: "It's a loopback address", explain: "Loopback is 127/8." },
+    ] },
+  { tag: "what",
+    prompt: "In the IPv4 header, what does the byte <code>45</code> right after EtherType <code>08 00</code> mean?",
+    options: [
+      { text: "TTL 69", explain: "TTL is byte 9 of the IP header (here <code>40</code> = 64)." },
+      { text: "Version 4, header length 5 × 4 = 20 bytes", correct: true, explain: "Right. High nibble = version, low nibble = IHL in 32-bit words. 5 = the minimum, no options." },
+      { text: "Protocol 45", explain: "Protocol is byte 10 of the IP header (<code>01</code> = ICMP in our captures)." },
+      { text: "Total length 0x45 bytes", explain: "Total length is the 16-bit field two bytes later (<code>00 54</code> = 84)." },
+    ] },
+  { tag: "scenario",
+    prompt: "In ④, h4 moved to <code>10.0.20.4/24</code> on the same switch. h1's broadcast ping to 10.0.10.255 reached h4's capture, but h4 didn't reply (answering was on). Why?",
+    hint: "Think about the two layers that both say \"broadcast\".",
+    reveal: "<p>At <b>layer 2</b> the frame was to <code>ff:ff:ff:ff:ff:ff</code>, so the switch delivered it to every port, h4 included. At <b>layer 3</b> h4 checked the destination <code>10.0.10.255</code> against its own addresses and broadcast (<code>10.0.20.255</code>): not for me, drop. Same wire, different subnet = same broadcast domain at L2, different networks at L3. To reach 10.0.20.4 properly, h1 needs a router (L15) or a VLAN design that puts them on separate L2 domains (L09).</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

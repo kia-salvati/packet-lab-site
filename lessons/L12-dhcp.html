@@ -1,0 +1,1690 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DHCP: getting an address</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* DHCP amber for the fields that change between the four DORA messages. */
+    .dh { --c: #e3b341; }
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 620px; }
+      .swipe-hint { display: block; }
+    }
+    .pkt-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .pkt-pick button[aria-pressed="true"] { border-color: var(--accent); background: #1c2a3d; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    /* Lease timer widget */
+    .lease { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .lease-bar { position: relative; height: 34px; border-radius: 8px; margin: 30px 0 34px;
+      background: linear-gradient(90deg, #1d3b2a 0 50%, #3a3217 50% 87.5%, #3d1f22 87.5% 100%); border: 1px solid var(--line); }
+    .lease-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 8px 0 0 8px; background: rgba(88,166,255,.35); }
+    .lease-mark { position: absolute; top: -26px; transform: translateX(-50%); font: 700 12px var(--mono); color: var(--text-dim); white-space: nowrap; }
+    .lease-mark.t1 { left: 50%; } .lease-mark.t2 { left: 87.5%; } .lease-mark.t0 { left: 0; transform: none; } .lease-mark.tx { left: 100%; transform: translateX(-100%); }
+    .lease-tick { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text-dim); }
+    .lease-zone { position: absolute; bottom: -24px; font: 12px var(--mono); transform: translateX(-50%); white-space: nowrap; }
+    .lease-zone.z1 { left: 25%; color: #3fb950; } .lease-zone.z2 { left: 68.75%; color: #e3b341; } .lease-zone.z3 { left: 93.75%; color: #f85149; }
+    .lease-dot { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #58a6ff; left: 0;
+      box-shadow: 0 0 0 3px rgba(88,166,255,.35); }
+    .lease-state { font: 700 15px var(--mono); margin: 6px 0 2px; }
+    .lease-log { font: 13px/1.6 var(--mono); color: var(--text-dim); background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: 8px; padding: 8px 10px; min-height: 7.5em; margin-top: 8px; overflow-wrap: anywhere; }
+    .lease-log .ok { color: #3fb950; } .lease-log .warn { color: #e3b341; } .lease-log .bad { color: #f85149; }
+    @media (max-width: 600px) { .lease-zone { font-size: 10.5px; } .lease-mark { font-size: 10.5px; } .lease-mark .long { display: none; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L12 · Ch 3 · DHCP: getting an address · ~80 min (35 reading + 45 hands-on)</span>
+  <h1>DHCP: getting an address</h1>
+  <p class="lede">In L10 and L11 you typed every address by hand: <code>ip addr add 10.20.0.70/27</code>, then a gateway. Nobody does
+    that for the phone in their pocket. When a device joins a network it knows <b>nothing</b>: not its address, not the mask, not the
+    gateway, not the DNS server. <b>DHCP</b> is the four-message conversation that fixes this in a few milliseconds, every time you
+    join Wi-Fi. In this lesson we watch that conversation byte by byte in a real capture, run our own DHCP server for three
+    clients, pin one client to a fixed address, empty the pool on purpose, and watch a lease's clock tick through renewal and
+    expiry. The question we keep asking: <b>who told this device its address, and why did it believe them?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>walk through</b> DORA (Discover, Offer, Request, Acknowledge) and read each message field by field in Wireshark</li>
+        <li><b>explain</b> scopes, leases, T1/T2 renewal and rebinding, reservations, exclusions and the common options (router, DNS, domain, NTP, MTU…)</li>
+        <li><b>explain</b> why routers block DHCP and how a relay (<code>ip helper-address</code>) carries it across, using <code>giaddr</code></li>
+        <li><b>diagnose</b> "no address": no server, an empty pool (scope exhaustion), APIPA <code>169.254.x.x</code></li>
+        <li><b>run</b> a DHCP server (<code>dnsmasq</code>) and client (<code>dhclient</code>) in namespaces, and know why DHCP trusts anyone and what DHCP snooping does about it</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>dnsmasq</code> 2.92 (DHCP server and relay)</li>
+        <li><code>dhclient</code> (ISC DHCP client 4.4.3, package <code>dhcp-client</code>)</li>
+        <li><code>tcpdump</code> 4.99 and <code>tshark</code> 4.6 (the <code>dhcp</code> display filter)</li>
+        <li><code>ip addr</code> (the <code>dynamic</code> flag and <code>valid_lft</code> countdown)</li>
+        <li><code>unshare -rnm</code> + <code>ip netns</code>: one server, three clients, a relay, no sudo (<code>labs/bench/dhcp.sh</code>)</li>
+        <li>optional 🔷 Cisco Packet Tracer (IOS commands, not run here)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L11-subnetting.html">L11 Subnetting &amp; CIDR</a> (masks, gateways, the wrong-gateway symptoms)</li>
+        <li><a href="L10-ipv4.html">L10 IPv4 addresses</a> (0.0.0.0, 255.255.255.255, 169.254/16) and <a href="L07-arp.html">L07 ARP</a> (broadcasts, no authentication)</li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces without sudo) and <a href="L04-wireshark-basics.html">L04 Wireshark basics</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">four messages, a ticking clock, a messenger between LANs</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>DHCP</b> (Dynamic Host Configuration Protocol): a protocol on UDP ports <b>67</b> (server) and <b>68</b> (client) that hands a
+    device its IP settings. <b>DHCP server</b>: the program that owns a list of addresses and gives them out (your home router
+    runs one). <b>DHCP client</b>: the part of the operating system that asks (<code>dhclient</code>, NetworkManager,
+    <code>systemd-networkd</code>, Windows' "DHCP Client" service).
+    <b>Scope</b> (or <b>pool</b>): the range of addresses a server may hand out on one subnet, e.g. <code>10.12.0.100–150</code>.
+    <b>Lease</b>: an address on loan for a limited time; the client must renew it or give it back.
+    <b>Option</b>: one extra setting inside a DHCP message (router, DNS server, domain name, lease time…), each with a number.
+    <b>DORA</b>: the four messages Discover, Offer, Request, Acknowledge.
+    <b>Transaction ID</b> (<b>xid</b>): a random number that ties the four messages of one conversation together.
+    <b>Reservation</b>: "this MAC always gets this address". <b>Relay</b> (Cisco: <b>IP helper</b>): a router feature that carries
+    DHCP from one LAN to a server on another. <b>IPAM</b> (IP Address Management): the software or spreadsheet where an organisation
+    plans which subnets, scopes and fixed addresses exist.
+  </div>
+
+  <h3 id="problem">1 · The problem: a newcomer who knows nothing</h3>
+  <p>A laptop that just plugged in needs <b>four facts</b> before it can reach anything outside its own cable: its <b>address</b>,
+    the <b>mask</b> (which addresses are local, L11), the <b>default gateway</b> (where everything else goes) and a <b>DNS server</b>.
+    It doesn't even know who to ask. So it does the only thing possible on a LAN with no address: it <b>shouts</b>. It sends from
+    <code>0.0.0.0</code> ("I have no address") to <code>255.255.255.255</code> ("everyone on this wire"), in an Ethernet frame to
+    <code>ff:ff:ff:ff:ff:ff</code>. Any DHCP server on that LAN hears it and answers.</p>
+
+  <h3 id="dora">2 · Watch it: DORA in four messages</h3>
+  <p>Our real bench from ④: client <b>c1</b> (no address yet), a switch, and <b>srv</b> running <code>dnsmasq</code> at
+    <code>10.12.0.1</code>. Every value below (MAC, xid, addresses, timings) comes from the capture <code>dora.pcap</code> taken on this
+    machine. The strip on top is c1's lease as it fills in: state, address, T1, T2 and expiry. After the four messages, three
+    <b>cases</b> from the same bench change one thing each: a pool with no free address (④ step 5), a 2-minute lease renewing at
+    T1, and the server switched off so the client rebinds and loses its address (④ step 6).</p>
+  <div id="dora-scene"></div>
+
+  <h3 id="bytes">3 · DORA byte by byte (a real capture)</h3>
+  <p>Pick a message, then hover or tap any byte. All four are real frames from <code>dora.pcap</code> (④ step 2). Notice how much
+    of each packet is <b>zeros</b>: DHCP is built on top of the 1985 BOOTP format, and its fixed 236-byte header still carries
+    BOOTP's empty "server name" and "boot file" fields. Everything new lives after the <b>magic cookie</b> <code>63 82 53 63</code>,
+    in the <b>options</b>: one byte code, one byte length, then the value.</p>
+  <div class="pkt-pick" role="group" aria-label="Pick a DORA message">
+    <button type="button" data-frame="1" aria-pressed="true">1 · DISCOVER</button>
+    <button type="button" data-frame="2" aria-pressed="false">2 · OFFER</button>
+    <button type="button" data-frame="3" aria-pressed="false">3 · REQUEST</button>
+    <button type="button" data-frame="4" aria-pressed="false">4 · ACK</button>
+  </div>
+  <div class="hex-legend">
+    <span class="chip l2">Ethernet</span><span class="chip l3">IPv4</span><span class="chip l4">UDP 68 ↔ 67</span>
+    <span class="chip l7">BOOTP/DHCP fields</span><span class="chip dh">what changes between messages</span><span class="chip secret">BOOTP leftovers (zeros)</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="dhcp-hex"></div>
+    <div class="hex-info" id="dhcp-info"><div class="muted">Hover or tap a byte. Start with the <b>xid</b> (bytes 46–49): it's identical in all four messages.</div></div>
+  </div>
+  <div class="censor-view">anyone on the same LAN, and whoever runs it, sees it all. DHCP is <b>never encrypted</b>. The DISCOVER and
+    REQUEST are broadcast, so every device on the LAN receives them: your MAC, your <b>host name</b> (option 12, here <code>c1</code>; on a
+    real laptop often your name, like "Sams-MacBook"), the list of options you ask for, and the address you get. A café's Wi-Fi owner or
+    an ISP's access network can log all of this.</div>
+
+  <h3 id="options">4 · Options: the settings that ride along</h3>
+  <p>The address is only half the job. The ACK above carries a little bundle of settings; each is an <b>option</b> with a number
+    (RFC 2132 lists the classic ones; IANA keeps the full registry). The ones you'll meet every day:</p>
+  <table class="tbl">
+    <thead><tr><th>Option</th><th>Name</th><th>What it tells the client</th><th>In our ACK</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td data-h="Name">Subnet mask</td><td data-h="Tells">which addresses are local (L11)</td><td data-h="Ours"><code>255.255.255.0</code></td></tr>
+      <tr><td>3</td><td data-h="Name">Router</td><td data-h="Tells">the <b>default gateway</b></td><td data-h="Ours"><code>10.12.0.1</code></td></tr>
+      <tr><td>6</td><td data-h="Name">Domain name server</td><td data-h="Tells">which DNS resolver to use</td><td data-h="Ours"><code>10.12.0.1</code></td></tr>
+      <tr><td>15</td><td data-h="Name">Domain name</td><td data-h="Tells">the local domain; short names get it appended (search suffix)</td><td data-h="Ours"><code>lab.test</code></td></tr>
+      <tr><td>42</td><td data-h="Name">NTP servers</td><td data-h="Tells">where to get the time (certificates fail if the clock is wrong)</td><td data-h="Ours"><code>10.12.0.1</code></td></tr>
+      <tr><td>26</td><td data-h="Name">Interface MTU</td><td data-h="Tells">the biggest packet on this link (L06; L16 for why it matters)</td><td data-h="Ours"><code>1500</code></td></tr>
+      <tr><td>51 · 58 · 59</td><td data-h="Name">Lease time · T1 · T2</td><td data-h="Tells">how long the loan lasts, when to renew, when to rebind (§5)</td><td data-h="Ours">12 h · 6 h · 10.5 h</td></tr>
+      <tr><td>53 · 54 · 50</td><td data-h="Name">Message type · server ID · requested IP</td><td data-h="Tells">DISCOVER=1 OFFER=2 REQUEST=3 DECLINE=4 ACK=5 NAK=6 RELEASE=7 INFORM=8 · which server · which address</td><td data-h="Ours">5 · <code>10.12.0.1</code> · (in the REQUEST)</td></tr>
+      <tr><td>12 · 60 · 61</td><td data-h="Name">Host name · vendor class · client ID</td><td data-h="Tells">sent by the <b>client</b>: who it is (§10)</td><td data-h="Ours"><code>c1</code> · not sent · not sent</td></tr>
+      <tr><td>55</td><td data-h="Name">Parameter request list</td><td data-h="Tells">the client's wish list of option numbers</td><td data-h="Ours">1 28 2 121 15 6 12 40 41 42 26 119 3</td></tr>
+      <tr><td>66 · 67</td><td data-h="Name">TFTP server · boot file</td><td data-h="Tells">network boot (PXE) and IP phones fetching their config</td><td data-h="Ours">not used</td></tr>
+      <tr><td>82</td><td data-h="Name">Relay agent information</td><td data-h="Tells">added by a <b>relay</b>/switch: which port and switch the request came from (§6)</td><td data-h="Ours">no relay</td></tr>
+      <tr><td>121</td><td data-h="Name">Classless static routes</td><td data-h="Tells">extra routes to install (RFC 3442); powerful, and abused by TunnelVision (§9)</td><td data-h="Ours">not sent</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">The server only answers what it was configured with; a client only uses what it understands. Option 3 does
+    <b>not</b> exist in DHCPv6 (§12): IPv6 hosts learn their gateway from router advertisements instead.</p>
+
+  <h3 id="lease">5 · The lease clock: T1, T2 and expiry</h3>
+  <p>An address is a <b>loan</b>, not a gift. That lets the server re-use addresses of phones that left hours ago. RFC 2131 sets the
+    default clock: at <b>T1 = 50 %</b> of the lease the client quietly asks <b>its own server</b> (unicast) to extend it
+    (<b>RENEWING</b>). If that server stays silent until <b>T2 = 87.5 %</b>, the client <b>broadcasts</b> to <i>any</i> server
+    (<b>REBINDING</b>). If nobody answers by 100 %, the lease <b>expires</b>: the client must stop using the address and start again
+    with a DISCOVER. Servers may send their own T1/T2 (options 58/59); dnsmasq sends exactly these defaults.
+    Press a ▶ button (the times are from ④ step 6: a 2-minute lease, so T1 ≈ 60 s and T2 = 105 s).</p>
+  <div class="lease" id="lease-widget">
+    <div class="btn-row">
+      <button type="button" data-lease="ok">▶ Play: the server answers</button>
+      <button type="button" data-lease="down">▶ Play: the server is switched off</button>
+    </div>
+    <div class="lease-bar" aria-hidden="true">
+      <div class="lease-fill"></div>
+      <span class="lease-mark t0">0 s ACK</span><span class="lease-mark t1">T1<span class="long"> 50 %</span></span><span class="lease-mark t2">T2<span class="long"> 87.5 %</span></span><span class="lease-mark tx">100 %</span>
+      <div class="lease-tick" style="left:50%"></div><div class="lease-tick" style="left:87.5%"></div>
+      <span class="lease-zone z1">BOUND</span><span class="lease-zone z2">RENEWING</span><span class="lease-zone z3">REBIND</span>
+      <div class="lease-dot"></div>
+    </div>
+    <div class="lease-state" aria-live="polite">BOUND · lease 120 s</div>
+    <div class="lease-log" aria-live="polite">Press a ▶ button.</div>
+  </div>
+  <div class="censor-view">(here: whoever runs the LAN) a renewal is one small unicast packet pair every T1, so a network owner gets a
+    heartbeat: "device <code>a6:87:…</code>, host name <code>c1</code>, is still here". Lease logs are how campus and café networks answer
+    "who had 10.12.0.100 at 14:05?"</div>
+
+  <h3 id="relay">6 · Across a router: the relay (IP helper)</h3>
+  <p>The DISCOVER goes to <code>255.255.255.255</code>, the <b>limited broadcast</b>, and routers never forward it (L10). That would mean
+    one DHCP server per LAN. Instead, the router on each LAN runs a <b>relay agent</b>: it catches the broadcast, writes <b>its own
+    LAN-side address</b> into the <code>giaddr</code> field ("gateway IP address"), adds 1 to <code>hops</code>, and sends the message
+    <b>unicast</b> to the central server. The server reads <code>giaddr</code> to pick the right <b>scope</b> (10.12.1.x, not
+    10.12.0.x) and sends the reply back to the relay, which hands it to the client. Cisco calls this <code>ip helper-address</code>;
+    on Linux it's <code>dnsmasq --dhcp-relay</code>, ISC's <code>dhcrelay</code> or Kea. ISPs and campus switches can also add
+    <b>option 82</b> (relay agent information: circuit ID = which port, remote ID = which switch).</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 760 250" role="img" aria-label="Relay diagram. Client c4 on LAN B 10.12.1.0/24 broadcasts a DISCOVER. Router rtr, the relay, has 10.12.1.1 on LAN B and 10.12.0.254 on LAN A. It forwards the DISCOVER unicast to server srv 10.12.0.1 with giaddr 10.12.1.1. The server picks the LAN B scope and replies to 10.12.1.1, and the relay delivers the OFFER to c4.">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e3b341"/></marker>
+        <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#3fb950"/></marker></defs>
+      <g font-family="sans-serif" fill="#e6edf3" font-size="12" text-anchor="middle">
+        <rect x="14" y="40" width="250" height="180" rx="10" fill="#14202b" stroke="#3a4350"/><text x="139" y="60" fill="#9aa7b4">LAN B · 10.12.1.0/24</text>
+        <rect x="496" y="40" width="250" height="180" rx="10" fill="#14202b" stroke="#3a4350"/><text x="621" y="60" fill="#9aa7b4">LAN A · 10.12.0.0/24</text>
+        <text x="70" y="128" font-size="26">💻</text><text x="70" y="150">c4</text><text x="70" y="166" font-size="10.5" fill="#9aa7b4">no address yet</text>
+        <text x="380" y="118" font-size="26">🔀</text><text x="380" y="140">rtr = relay</text>
+        <text x="380" y="156" font-size="10.5" fill="#9aa7b4">10.12.1.1 | 10.12.0.254</text>
+        <text x="690" y="128" font-size="26">🗄</text><text x="690" y="150">srv · dnsmasq</text><text x="690" y="166" font-size="10.5" fill="#9aa7b4">10.12.0.1</text>
+        <line x1="95" y1="100" x2="345" y2="100" stroke="#e3b341" stroke-width="2" marker-end="url(#ar)"/>
+        <text x="215" y="90" font-size="11" fill="#e3b341">① DISCOVER 0.0.0.0 → 255.255.255.255</text>
+        <line x1="415" y1="100" x2="660" y2="100" stroke="#e3b341" stroke-width="2" marker-end="url(#ar)"/>
+        <text x="540" y="84" font-size="11" fill="#e3b341">② unicast 10.12.1.1 → 10.12.0.1</text>
+        <text x="540" y="96" font-size="11" fill="#e3b341">giaddr = 10.12.1.1 · hops = 1</text>
+        <line x1="660" y1="190" x2="415" y2="190" stroke="#3fb950" stroke-width="2" marker-end="url(#ag)"/>
+        <text x="540" y="208" font-size="11" fill="#3fb950">③ OFFER 10.12.1.x → to the relay 10.12.1.1</text>
+        <line x1="345" y1="190" x2="95" y2="190" stroke="#3fb950" stroke-width="2" marker-end="url(#ag)"/>
+        <text x="215" y="208" font-size="11" fill="#3fb950">④ relay hands the OFFER to c4</text>
+        <text x="380" y="30" font-size="11.5" fill="#f0f6fc">a router never forwards 255.255.255.255; the relay re-sends it as a new unicast packet</text>
+        <text x="621" y="240" font-size="10.5" fill="#9aa7b4">server: giaddr is in 10.12.1.0/24 → use scope "lan-b"</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The same four DORA messages, but the middle hop is unicast and carries <code>giaddr</code>. ④ step 7 builds exactly this.</figcaption>
+  </figure>
+  <p>The same trip as a scene, with the real values from <code>relay.pcap</code> (④ step 7). The last step is a case: the same router
+    without a relay.</p>
+  <div id="relay-scene"></div>
+
+  <h3 id="wrong">7 · When it goes wrong: no server, an empty pool, APIPA</h3>
+  <div class="if-then">
+    <div class="card"><strong>Nobody answers the DISCOVER</strong>
+      The client retries with growing gaps (our <code>dhclient</code> waited 7 s, then 9 s) and finally gives up. Windows and macOS
+      then give themselves an <b>APIPA</b> address (Automatic Private IP Addressing, the IPv4 <b>link-local</b> range
+      <code>169.254.0.0/16</code>, RFC 3927): they pick a random one, check with ARP that nobody uses it, and keep asking DHCP in the
+      background. It only reaches other link-local devices on the same cable, never the internet. On Linux, <code>dhclient</code> does
+      <b>not</b> do this; NetworkManager only does it if <code>ipv4.link-local</code> is enabled.</div>
+    <div class="card"><strong>The pool is empty (scope exhaustion)</strong>
+      Every address in the scope is leased. The server <b>stays silent</b> (dnsmasq logs <code>no address available</code>), so the
+      client sees exactly the same thing as "no server". Causes: a scope too small for the number of devices, very long leases on a
+      busy guest Wi-Fi, or a flood of fake MACs (a "DHCP starvation" attack, which DHCP snooping's rate limit stops). ④ step 5 does it.</div>
+    <div class="card"><strong>The server says NAK</strong>
+      The client asked for an address that's wrong for this LAN (you moved the laptop to another network and it asked for its old
+      address). DHCPNAK = "no, start over"; the client goes back to DISCOVER. Normal, and fast.</div>
+    <div class="card"><strong>Two devices with one address</strong>
+      Servers check before they offer: dnsmasq <b>pings</b> the address first (that's the 3-second gap in our capture), Cisco IOS
+      pings it twice. A client may also ARP for its new address, and sends <b>DHCPDECLINE</b> if someone answers. A static
+      address typed by hand <i>inside</i> the scope is the classic cause: keep static addresses outside the scope or exclude them.</div>
+  </div>
+
+  <h3 id="alloc">8 · Reservations, exclusions and IPAM</h3>
+  <p>RFC 2131 describes three ways to allocate: <b>automatic</b> (a permanent address, infinite lease), <b>dynamic</b> (a lease from
+    the pool, what you use every day) and <b>manual</b> (the admin decides: a <b>reservation</b>, also called a static lease or
+    static mapping). A reservation is keyed on the client's <b>MAC</b> (or its client ID, option 61): printers, cameras, a home
+    server, a Raspberry Pi running Pi-hole. The device still uses DHCP, so you change its gateway or DNS in one central place.
+    An <b>exclusion</b> (Cisco: <code>ip dhcp excluded-address</code>) keeps part of the subnet out of the pool, for routers,
+    switches and servers configured by hand. All of that is planned in <b>IPAM</b>: a tool (phpIPAM, NetBox, Infoblox, Windows
+    Server IPAM, or honestly a spreadsheet) that records every subnet, scope, reservation and static address so nobody hands out
+    the same address twice.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 760 120" role="img" aria-label="Plan of 10.12.0.0/24: .1 to .49 static and excluded (router, server, switches), .50 reserved for c2, .100 to .150 the dynamic pool, the rest free for growth, .255 broadcast.">
+      <g font-family="sans-serif" font-size="11.5" fill="#e6edf3" text-anchor="middle">
+        <rect x="20" y="40" width="140" height="36" fill="#2a2f3a" stroke="#6e7681"/><text x="90" y="62">.1–.49 static / excluded</text>
+        <rect x="160" y="40" width="40" height="36" fill="#4a3a12" stroke="#e3b341"/><text x="180" y="62">.50</text>
+        <rect x="200" y="40" width="140" height="36" fill="#1a1f27" stroke="#3a4350"/><text x="270" y="62" fill="#9aa7b4">.51–.99 free</text>
+        <rect x="340" y="40" width="150" height="36" fill="#173326" stroke="#3fb950"/><text x="415" y="62">.100–.150 pool (scope)</text>
+        <rect x="490" y="40" width="230" height="36" fill="#1a1f27" stroke="#3a4350"/><text x="605" y="62" fill="#9aa7b4">.151–.254 free for growth</text>
+        <rect x="720" y="40" width="24" height="36" fill="#3d1f22" stroke="#f85149"/><text x="732" y="62">.255</text>
+        <text x="90" y="96" font-size="10.5" fill="#9aa7b4">srv .1 · rtr .254 (outside)</text>
+        <text x="180" y="96" font-size="10.5" fill="#e3b341">reservation: c2's MAC</text>
+        <text x="415" y="96" font-size="10.5" fill="#3fb950">c1 · c3 · guests</text>
+        <text x="380" y="24" fill="#f0f6fc">10.12.0.0/24 as an IPAM row would describe it (our ④ bench)</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+  </figure>
+
+  <h3 id="trust">9 · DHCP believes the first voice it hears</h3>
+  <p>Look back at the DISCOVER: it asks <b>everyone</b>. Nothing in DHCP proves who answered. A client takes an offer (usually the
+    first) and then trusts every option in it: the address, the <b>gateway</b>, the <b>DNS server</b>, even extra routes. So a
+    second server on the LAN, by accident (someone plugs in a home router backwards, a VM's "NAT network" bridged to the office
+    LAN) or on purpose (a <b>rogue DHCP server</b>), can hand out a wrong gateway and see or break everything. It's the same
+    missing check as ARP in L07. An authentication option was standardised (RFC 3118, 2001) but almost nobody implemented it.</p>
+  <p>The real defence lives in the <b>switch</b>, not in DHCP:</p>
+  <ul>
+    <li><b>DHCP snooping</b>: the switch reads DHCP passing through. Ports are <b>untrusted</b> by default: a server message (OFFER,
+      ACK, NAK) arriving there is <b>dropped</b>. Only the port towards the real server or relay is marked <b>trusted</b>.</li>
+    <li>It builds a <b>binding table</b> (MAC, IP, VLAN, port, lease) from the ACKs it saw, which feeds <b>Dynamic ARP Inspection</b>
+      (L07) and <b>IP Source Guard</b>: a port may only use the address DHCP gave it.</li>
+    <li>A <b>rate limit</b> on untrusted ports stops starvation floods; on Wi-Fi, controllers do the same with "DHCP guard" style
+      features. IPv6 has the twins: <b>DHCPv6 guard</b> and <b>RA guard</b> (L13).</li>
+  </ul>
+  <div class="callout real"><strong>🔐 Why a VPN user should care: TunnelVision (CVE-2024-3661)</strong>
+    In May 2024 Leviathan Security showed that a DHCP server on your LAN can send <b>option 121</b> routes that are more specific
+    than a VPN's "send everything into the tunnel" route, so chosen traffic leaves <i>outside</i> the VPN while the VPN still shows
+    "connected". It works on clients that honour option 121 (Windows, Linux, macOS, iOS; reported not Android). This lesson
+    doesn't reproduce it; the point is the mechanism: <b>whoever answers DHCP controls your routing table</b>. Defences: networks
+    you trust, DHCP snooping on networks you run, VPN clients that firewall everything outside the tunnel (a "kill switch"), or
+    running the VPN in its own network namespace (exactly what L00's namespaces are).</div>
+
+  <h3 id="reveals">10 · What DHCP tells the network about you</h3>
+  <p>The client volunteers more than its MAC. In our capture it said its <b>host name</b> (option 12: <code>c1</code>). Many clients
+    also send a <b>vendor class</b> (option 60: Windows sends <code>MSFT 5.0</code>; Android's older clients sent
+    <code>android-dhcp-…</code> with the version), a <b>client ID</b> (option 61), and the <b>order</b> of their parameter request list
+    (option 55). That order differs between Windows, macOS, iOS, Android, printers and smart TVs, so it works as a
+    <b>fingerprint</b>: tools like Fingerbank identify the device type from DHCP alone. Network access control systems, hotel Wi-Fi
+    and ISPs use it. Privacy fixes: <b>MAC randomisation</b> (per-network random MACs on phones and Windows/Linux) and the
+    <b>anonymity profile</b> of RFC 7844 (send no host name, a minimal request list). On Linux you control it in the client config
+    (<code>send host-name</code> in <code>dhclient.conf</code>, <code>ipv4.dhcp-send-hostname</code> in NetworkManager).</p>
+  <div class="censor-view">DHCP never leaves your LAN (or your ISP's access network), so a national censor
+    doesn't see it directly. But the network you joined does, and it's <b>logged</b>: the lease log connects a MAC and a host name to
+    an IP at a given time. That log is how "who used address X at time T" is answered later. Option 82 at an ISP links that IP to
+    your physical line.</div>
+
+  <h3 id="isp">11 · Your home router and your ISP</h3>
+  <p>A home router plays <b>two roles at once</b>. On the <b>LAN side</b> it's a DHCP <b>server</b>: a scope like
+    <code>192.168.1.100–199</code>, itself as router (option 3) and usually itself as DNS (it forwards your queries), leases of a day
+    or so, and a "DHCP reservation" / "static lease" page in its web interface. On the <b>WAN side</b> it's a <b>client</b> of the
+    ISP. Cable and many fibre ISPs give the WAN address by DHCP, with relays in their access equipment adding option 82 so the
+    server knows which customer line asked (and gives one address per line). DSL lines (reported to be most Iranian fixed-line home
+    connections, ADSL/VDSL) usually use <b>PPPoE</b> instead: a username and password, and the address comes from PPP, not DHCP. Mobile data
+    doesn't use DHCP for the address at all: the cellular network assigns it when the data session starts. With CGNAT (L14) the
+    address your router gets is itself private, e.g. from <code>100.64.0.0/10</code>.</p>
+
+  <h3 id="v6">12 · Preview: DHCPv6</h3>
+  <p>IPv6 (L13) has its own DHCP, standardised as DHCPv6 (now RFC 8415). The ideas carry over with new names: UDP ports <b>546</b>
+    (client) and <b>547</b> (server), multicast to <code>ff02::1:2</code> instead of broadcast, four messages
+    <b>SOLICIT → ADVERTISE → REQUEST → REPLY</b>, and a <b>DUID</b> (DHCP Unique Identifier) instead of the MAC as the client's key.
+    Two big differences: DHCPv6 has <b>no router option</b> (the gateway always comes from router advertisements), and many networks
+    don't use it for addresses at all, because hosts can build their own address (SLAAC). Home routers do use it for one job:
+    <b>prefix delegation</b>, where the ISP hands the router a whole block (say a <code>/56</code>) to split into LANs.</p>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: the hotel front desk</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 190" role="img" aria-label="A hotel lobby. A guest shouts asking for a room; the front desk offers room 109; the guest says I'll take 109; the desk hands over a key card with a checkout time and the Wi-Fi details. A clock shows a call at half time and a lobby call later. A concierge in another building forwards requests.">
+        <rect x="0" y="0" width="420" height="190" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11.5" fill="#e6edf3" text-anchor="middle">
+          <text x="60" y="60" font-size="26">🧳</text><text x="60" y="84">guest</text>
+          <text x="320" y="60" font-size="26">🛎</text><text x="320" y="84">front desk</text>
+          <text x="190" y="34" fill="#e3b341">① "Any rooms?" (shout)</text>
+          <text x="190" y="54" fill="#3fb950">② "Room 109?"</text>
+          <text x="190" y="74" fill="#e3b341">③ "I'll take 109, from you"</text>
+          <text x="190" y="94" fill="#3fb950">④ 🗝 key + checkout + Wi-Fi, breakfast</text>
+          <text x="80" y="130" fill="#9aa7b4">⏰ half-way: call the desk</text>
+          <text x="80" y="148" fill="#9aa7b4">⏰ late: ask any desk</text>
+          <text x="80" y="166" fill="#f85149">⏰ checkout: key stops</text>
+          <text x="310" y="130" fill="#e3b341">⭐ regular → always room 50</text>
+          <text x="310" y="148" fill="#9aa7b4">🏢 concierge forwards from the annex</text>
+          <text x="310" y="166" fill="#f85149">🦹 nobody checks the receptionist's badge</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Shout</b> in the lobby = DISCOVER (broadcast, you know nobody)</li>
+        <li><b>Offer</b> of a room = OFFER (with a ping to check it's empty)</li>
+        <li><b>Take</b> it, from that desk = REQUEST (still shouted, so other desks know)</li>
+        <li><b>Key card</b> with checkout time and hotel info = ACK + lease + options</li>
+        <li><b>Half-way call</b> to your desk = T1 renew; <b>lobby call</b> to any desk = T2 rebind; <b>checkout</b> = expiry</li>
+        <li><b>Regular</b> = reservation; <b>concierge</b> = relay; <b>fake receptionist</b> = rogue server, so the hotel posts a guard who only lets staff behind the desk (DHCP snooping)</li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Shout · Offer · Take · Key · Half-way call · Lobby call · Checkout.</b></p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from typing addresses by hand to a four-message loan</span></h2>
+  <ul class="timeline">
+    <li class="l2">1984 RARP (RFC 903)</li>
+    <li class="l7">1985 BOOTP (RFC 951)</li>
+    <li class="l7">1993 DHCP (RFC 1531) · relay rules (RFC 1542)</li>
+    <li class="l7">1997 DHCP RFC 2131 · options RFC 2132</li>
+    <li class="l7">2001 option 82 (RFC 3046) · auth (RFC 3118)</li>
+    <li class="l3">2002 option 121 routes (RFC 3442)</li>
+    <li class="l3">2003 DHCPv6 (RFC 3315)</li>
+    <li class="l3">2005 IPv4 link-local / APIPA (RFC 3927)</li>
+    <li class="l7">2016 anonymity profiles (RFC 7844)</li>
+    <li class="l3">2018 DHCPv6 RFC 8415</li>
+    <li class="censor">2024 TunnelVision (CVE-2024-3661)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-bootp">
+    <h3>🥾 RARP and BOOTP <span class="year">1984 → 1985</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Diskless workstations in the 1980s booted from the network and had nowhere to store their own IP address.
+        <b>RARP</b> (Reverse ARP, 1984) let a machine ask "here's my MAC, what's my IP?", but it worked only at layer 2 (no router could
+        carry it), returned only the address, and needed a RARP server on every LAN.</dd>
+      <dt>🔧 Fix</dt><dd><b>BOOTP</b>, RFC 951 by Bill Croft (Stanford) and John Gilmore (Sun), September 1985: a UDP protocol on
+        ports 67/68 that returns the address <b>and</b> a boot server and boot file name, and can cross routers through relay
+        agents (the <code>giaddr</code> field). Its tables were <b>static</b>: an admin typed every MAC → IP pair.</dd>
+      <dt>🌍 Used today</dt><dd>As DHCP's skeleton: <code>op</code>, <code>xid</code>, <code>yiaddr</code>, <code>giaddr</code>,
+        <code>chaddr</code>, the 64-byte <code>sname</code> and 128-byte <code>file</code> fields and ports 67/68 in every DHCP packet
+        are BOOTP's. Wireshark still labels the message "Boot Request". Network boot (PXE) uses the boot-file fields.</dd>
+      <dt>🚫 NOT for</dt><dd>BOOTP never handed out addresses for a limited time and had no way to take one back: fine for 50
+        workstations, useless for laptops that come and go.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc903">RFC 903 (RARP, June 1984)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc951">RFC 951 (BOOTP, Sept 1985)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-dhcp">
+    <h3>📇 DHCP <span class="year">1993 → 1997</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>By the early 1990s networks had hundreds of PCs and the first laptops. Configuring each by hand (address,
+        mask, gateway, DNS) caused typos and duplicate addresses, and moving a machine meant reconfiguring it. RFC 2131 states the goal:
+        a protocol that "provides a framework for passing configuration information to hosts on a TCP/IP network".</dd>
+      <dt>🔧 Fix</dt><dd>Ralph Droms (Bucknell University) led the IETF Dynamic Host Configuration working group: RFC 1531 (October
+        1993), RFC 1541 (October 1993), then RFC 2131 (March 1997), still the standard. It extends BOOTP (same format, same ports, so
+        BOOTP relays carry it) with <b>leases</b>, the <b>DORA</b> exchange, <b>T1/T2</b> renewal, DECLINE/NAK/RELEASE/INFORM, and a
+        long list of options (RFC 2132). Default T1 = 0.5 × lease, T2 = 0.875 × lease (RFC 2131 §4.4.5).</dd>
+      <dt>🌍 Used today</dt><dd>Practically every IPv4 device that isn't a router or server: Wi-Fi, office LANs, cloud VMs (AWS, Azure
+        and GCP all hand VM addresses out by DHCP), ISPs' cable and fibre access, IP phones (option 66/150), PXE boot.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Authenticating anyone</b>: any device can answer a DISCOVER, and the client trusts the gateway, DNS
+        and routes it's given (rogue DHCP, §9). Not a security boundary: knowing the scope doesn't stop a static address. Not
+        reliable inventory: MACs are random and spoofable (L06). DHCP is also <b>not IPv6's</b> main address method (SLAAC, L13).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1531">RFC 1531 (Oct 1993)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2131">RFC 2131 (Mar 1997)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2132">RFC 2132 (options)</a> ·
+      <a href="https://www.iana.org/assignments/bootp-dhcp-parameters/bootp-dhcp-parameters.xhtml">IANA BOOTP/DHCP option registry</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-relay">
+    <h3>📮 Relay agents and option 82 <span class="year">1985 → 2001</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>DHCP starts with a broadcast, and routers don't forward broadcasts. One server per LAN doesn't scale for
+        a campus with 200 VLANs or an ISP with a million lines.</dd>
+      <dt>🔧 Fix</dt><dd>BOOTP already had <code>giaddr</code> and <code>hops</code>; RFC 1542 (October 1993) spelled out how relays
+        behave. RFC 3046 (January 2001) added <b>option 82</b>, the Relay Agent Information option, so the relay can tell the server
+        <i>which port and which box</i> the request came from.</dd>
+      <dt>🌍 Used today</dt><dd>Cisco <code>ip helper-address</code> on every VLAN interface pointing at a central Windows/Kea/Infoblox
+        server; ISPs using option 82 to give each customer line its address; data centres relaying to central IPAM-integrated servers.</dd>
+      <dt>🚫 NOT for</dt><dd>A relay doesn't check who is asking; option 82 identifies a port, not a person, and a client can't be
+        trusted to send option 82 itself (snooping switches drop client packets that already contain it).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1542">RFC 1542</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3046">RFC 3046</a> ·
+      <code>man dnsmasq</code> (<code>--dhcp-relay</code>)</p>
+  </div>
+
+  <div class="card origin l3" id="why-apipa">
+    <h3>🏝 APIPA / IPv4 link-local <span class="year">1998 → 2005</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Two laptops joined by one cable, or a home network whose router is off, have no DHCP server. Without an
+        address they can't even talk to each other.</dd>
+      <dt>🔧 Fix</dt><dd>Microsoft shipped "Automatic Private IP Addressing" in Windows 98; the IETF standardised the idea as IPv4
+        link-local addresses in RFC 3927 (May 2005): pick a random address in <code>169.254.1.0–169.254.254.255</code>, probe it with
+        ARP, defend it, and keep looking for a DHCP server.</dd>
+      <dt>🌍 Used today</dt><dd>Windows and macOS when DHCP fails; printers and AV gear on small networks; cloud metadata services use
+        the same range (<code>169.254.169.254</code>, L10).</dd>
+      <dt>🚫 NOT for</dt><dd>Reaching anything beyond the cable: routers must never forward 169.254/16. For a troubleshooter, a
+        169.254 address is a <b>symptom</b>: "DHCP failed".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3927">RFC 3927</a> (the Windows 98 date is from Microsoft's
+      documentation of the feature; treat it as vendor history)</p>
+  </div>
+
+  <div class="card origin censor" id="why-snooping">
+    <h3>🛡 No authentication, and DHCP snooping <span class="year">2001 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>DHCP was designed for friendly LANs. Any device can answer, and a wrong answer redirects a client's gateway
+        and DNS (the same trust gap ARP has, L07). Accidental rogue servers (a home router plugged in backwards) are more common than
+        attacks.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 3118 (June 2001) defined authentication for DHCP messages, but it needs pre-shared keys per client and
+        was almost never deployed. The practical fix came from switch vendors: <b>DHCP snooping</b> (trusted/untrusted ports, a binding
+        table, rate limits), plus DAI and IP Source Guard built on the binding table. It's a vendor feature, not an RFC.</dd>
+      <dt>🌍 Used today</dt><dd>Enterprise and campus switches (Cisco <code>ip dhcp snooping</code>, Juniper, Aruba), Wi-Fi controllers,
+        ISP access networks; RFC 7610 defines the IPv6 equivalent, DHCPv6-Shield.</dd>
+      <dt>🚫 NOT for</dt><dd>Snooping protects a network you control; on someone else's Wi-Fi you're trusting their setup. It also
+        doesn't hide anything: DHCP stays plaintext. TunnelVision (2024) showed the impact for VPN users: whoever answers DHCP can add
+        routes around the tunnel.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3118">RFC 3118</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7610">RFC 7610</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3442">RFC 3442 (option 121)</a> ·
+      <a href="https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960/software/release/12-2_55_se/configuration/guide/scg_2960/swdhcp82.html">Cisco: Configuring DHCP features</a> (vendor doc) ·
+      <a href="https://www.leviathansecurity.com/blog/tunnelvision">Leviathan Security: TunnelVision</a> ·
+      <a href="https://nvd.nist.gov/vuln/detail/CVE-2024-3661">NVD CVE-2024-3661</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-dhcpv6">
+    <h3>6️⃣ DHCPv6 <span class="year">2003 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IPv6 hosts can make their own address (SLAAC), but networks still need to hand out DNS servers, control
+        addressing centrally, and give home routers whole prefixes.</dd>
+      <dt>🔧 Fix</dt><dd>DHCPv6, RFC 3315 (July 2003), consolidated with prefix delegation and others into RFC 8415 (November 2018):
+        UDP 546/547, SOLICIT/ADVERTISE/REQUEST/REPLY, DUIDs.</dd>
+      <dt>🌍 Used today</dt><dd>ISPs delegating prefixes to home routers; enterprises (Windows networks) using stateful DHCPv6. Android
+        famously does not support stateful DHCPv6 addresses (it relies on SLAAC).</dd>
+      <dt>🚫 NOT for</dt><dd>Telling hosts their gateway: that is the router advertisement's job. Lesson L13 builds it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3315">RFC 3315</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8415">RFC 8415</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7844">RFC 7844 (anonymity profiles)</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
+  <div id="dhcp-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">our own DHCP server, three clients, an empty pool and a relay</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Everything here runs inside <b>private network namespaces</b> with no internet and no link to your real network: a Linux bridge as
+    the switch, a server, three clients and a relay, joined by veth cables. You are "root" only inside a private user namespace, so the
+    DHCP server can't answer anyone on your real LAN. <b>Never</b> start a DHCP server on a network you don't run (office, café,
+    university, your ISP's line): it can knock other people offline, and on many networks it's a policy violation. That's also why
+    this lesson explains rogue servers but doesn't stage one. All output below was captured on this machine (Fedora 43, kernel 7.3.3,
+    dnsmasq 2.92, ISC dhclient 4.4.3-P1, tshark 4.6.9) on 2026-11-16. MACs are random per run, so yours will differ, and so will the
+    addresses dnsmasq picks (it hashes the MAC).
+  </div>
+
+  <h3 id="install">0 · What's installed, and the dnf command for the rest</h3>
+  <div class="term">
+    <pre class="cmd">for t in dnsmasq dhclient udhcpc dhcpcd busybox tshark tcpdump; do printf "%s: " $t; command -v $t || echo MISSING; done</pre>
+    <pre class="out">dnsmasq: /usr/bin/dnsmasq
+dhclient: /usr/bin/dhclient
+udhcpc: MISSING
+dhcpcd: MISSING
+busybox: MISSING
+tshark: /usr/bin/tshark
+tcpdump: /usr/bin/tcpdump</pre>
+  </div>
+  <p>We use <code>dnsmasq</code> (server and relay) and ISC <code>dhclient</code> (package <code>dhcp-client</code>), both already
+    here. The other common Linux clients, if you want to compare them (not needed for this lesson; you'd need sudo for dnf):</p>
+  <div class="term"><pre class="cmd">sudo dnf install dhcpcd busybox     # dhcpcd 10.5.2 · busybox 1.37 (contains udhcpc)  ·  dnsmasq dhcp-client if missing</pre></div>
+  <p class="muted">ISC stopped maintaining <code>dhclient</code> in 2022 (it recommends Kea for servers and other clients); Fedora still ships
+    it. NetworkManager uses its own built-in client, and <code>systemd-networkd</code> has another. They all speak the same DORA.</p>
+
+  <h3 id="perm">1 · Permissions: two Fedora surprises (and how the bench solves them)</h3>
+  <p>The first attempt, running the real <code>/usr/sbin/dhclient</code> inside a rootless namespace, failed like this (real output):</p>
+  <div class="term">
+    <pre class="cmd">ip netns exec c1 dhclient -v -1 -lf /run/dhcp/c1.lease -pf /run/dhcp/c1.pid eth0</pre>
+    <pre class="out">RTNETLINK answers: Operation not permitted
+<mark>Open a socket for LPF: Operation not permitted</mark>
+…
+exiting.</pre>
+  </div>
+  <p>You are root in that namespace, so why? <b>SELinux</b>. The file is labelled <code>dhcpc_exec_t</code>, so it runs in the
+    confined <code>dhcpc_t</code> domain, and that domain isn't allowed to use its capabilities inside a <i>user</i> namespace:</p>
+  <div class="term">
+    <pre class="cmd">ls -Z /usr/sbin/dhclient /usr/sbin/dnsmasq; getenforce</pre>
+    <pre class="out">  system_u:object_r:<mark>dhcpc_exec_t</mark>:s0 /usr/sbin/dhclient
+system_u:object_r:dnsmasq_exec_t:s0 /usr/sbin/dnsmasq
+Enforcing</pre>
+  </div>
+  <p><b>Plan B, no sudo:</b> the bench copies the same binary (and <code>dhclient-script</code>) into its private <code>/run</code>. A copy
+    gets an ordinary label, so it runs unconfined like any program you start, and works. (dnsmasq wasn't affected.) The second
+    surprise: <code>dhclient-script</code> said <code>unlink: cannot unlink '/etc/resolv.conf': Permission denied</code>, because on Fedora
+    <code>/etc/resolv.conf</code> is a link to <code>../run/systemd/resolve/stub-resolv.conf</code> and the lab has its own empty <code>/run</code>.
+    The bench creates that file inside the lab's <code>/run</code>, so the DNS server the client learns is written there and your real
+    system file is never touched. With sudo you'd use the original <code>dhclient</code> in a real namespace (<code>sudo ip netns …</code>).</p>
+  <p>dnsmasq had one too: in daemon mode it calls <code>setgroups()</code>, which the kernel forbids after <code>unshare -r</code>
+    (<code>dnsmasq: failed to change group-id to dnsmasq: Operation not permitted</code>). The bench runs it with <code>--no-daemon</code>
+    and puts it in the background itself.</p>
+
+  <h3 id="tool-dnsmasq">🛠 Tool tour 1 · <code>dnsmasq</code>: the DHCP server</h3>
+  <p>dnsmasq is a small DNS forwarder + DHCP server + TFTP server used in most home routers (OpenWrt), libvirt's VM networks and
+    Android's hotspot. The bench writes this config (real file, from <code>dhcp.sh exec srv cat /run/dhcp-lab/dnsmasq.conf</code>):</p>
+  <div class="term"><pre class="out"># written by dhcp.sh: one option per line, the same words as dnsmasq's command-line flags
+port=0
+interface=eth0
+bind-interfaces
+dhcp-authoritative
+dhcp-range=set:lan-a,10.12.0.100,10.12.0.150,255.255.255.0,12h
+dhcp-range=set:lan-b,10.12.1.100,10.12.1.150,255.255.255.0,12h
+dhcp-option=tag:lan-a,option:router,10.12.0.1
+dhcp-option=tag:lan-b,option:router,10.12.1.1
+dhcp-option=option:dns-server,10.12.0.1
+dhcp-option=option:domain-name,lab.test
+dhcp-option=option:ntp-server,10.12.0.1
+dhcp-option=option:mtu,1500
+dhcp-hostsfile=/run/dhcp-lab/reservations
+dhcp-leasefile=/run/dhcp-lab/dnsmasq.leases
+log-dhcp
+user=root</pre></div>
+  <table class="parts">
+    <tr><td><code>port=0</code></td><td>turn dnsmasq's DNS part off: we only want DHCP</td></tr>
+    <tr><td><code>interface=eth0</code> + <code>bind-interfaces</code></td><td>serve only on this interface, and bind the socket to it only</td></tr>
+    <tr><td><code>dhcp-authoritative</code></td><td>"I'm the only server here": answer clients with leases we don't know at once (NAK wrong ones) instead of staying quiet</td></tr>
+    <tr><td><code>dhcp-range=set:lan-a,START,END,MASK,LEASE</code></td><td>the <b>scope</b>: first and last address, mask, lease time; <code>set:lan-a</code> tags clients that get it</td></tr>
+    <tr><td><code>dhcp-option=tag:lan-a,option:router,10.12.0.1</code></td><td>option 3 (gateway) only for clients tagged lan-a; LAN B (relayed) gets its own</td></tr>
+    <tr><td><code>dhcp-option=option:dns-server,…</code> / <code>domain-name</code> / <code>ntp-server</code> / <code>mtu</code></td><td>options 6, 15, 42, 26</td></tr>
+    <tr><td><code>dhcp-hostsfile=…/reservations</code></td><td>a file of <code>MAC,IP,name</code> lines (reservations) re-read on <code>SIGHUP</code>, no restart</td></tr>
+    <tr><td><code>dhcp-leasefile=…</code></td><td>where leases are stored: <code>expiry-epoch MAC IP hostname client-id</code></td></tr>
+    <tr><td><code>log-dhcp</code></td><td>log every option sent and received (the log lines shown below)</td></tr>
+    <tr><td><code>user=root</code></td><td>don't switch to user <code>dnsmasq</code> (that user doesn't exist inside our user namespace)</td></tr>
+  </table>
+
+  <h3 id="tool-dhclient">🛠 Tool tour 2 · <code>dhclient</code>: the client</h3>
+  <div class="term">
+    <pre class="cmd">dhclient -v -1 -H c1 -cf /run/dhcp-lab/dhclient.conf -sf /run/dhcp-lab/bin/dhclient-script -lf /run/dhcp-lab/c1.lease -pf /run/dhcp-lab/c1.pid eth0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-v</code></td><td>verbose: print every DISCOVER/OFFER/REQUEST/ACK</td></tr>
+    <tr><td><code>-1</code></td><td>try once: if no lease within the timeout, exit with code 2 (instead of retrying forever)</td></tr>
+    <tr><td><code>-H c1</code></td><td>send host name <code>c1</code> (option 12). Without it the bench would leak your real machine's name</td></tr>
+    <tr><td><code>-cf …</code></td><td>config file; ours says <code>timeout 15; retry 30;</code> (give up after 15 s, retry after 30 s)</td></tr>
+    <tr><td><code>-sf …</code></td><td>the script that applies the lease: <code>ip addr add</code>, default route, <code>resolv.conf</code></td></tr>
+    <tr><td><code>-lf …</code> / <code>-pf …</code></td><td>lease file (the client remembers its lease, and asks for the same address next time) / PID file</td></tr>
+    <tr><td><code>-r</code> / <code>-x</code></td><td>release the lease (sends DHCPRELEASE) and stop / stop without releasing</td></tr>
+    <tr><td><code>eth0</code></td><td>the interface to configure</td></tr>
+  </table>
+  <p>After the ACK, <code>dhclient</code> forks into the background and wakes up at T1 to renew. What it configured (c2, real):</p>
+  <div class="term">
+    <pre class="cmd">dhcp.sh exec c2 ip -4 addr show eth0; dhcp.sh exec c2 ip route; dhcp.sh exec c2 cat /etc/resolv.conf</pre>
+    <pre class="out">7: eth0@if10: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc noqueue state UP group default qlen 1000 link-netns sw
+    inet 10.12.0.50/24 brd 10.12.0.255 scope global <mark>dynamic</mark> eth0
+       <mark>valid_lft 42855sec</mark> preferred_lft 42855sec
+default via 10.12.0.1 dev eth0
+10.12.0.0/24 dev eth0 proto kernel scope link src 10.12.0.50
+; generated by /usr/sbin/dhclient-script
+search lab.test
+nameserver 10.12.0.1</pre>
+  </div>
+  <p><code>dynamic</code> means the address has a lifetime; <code>valid_lft</code> counts down. Fedora's <code>dhclient-script</code> adds
+    60 s to the lease (a comment in the script: so the address doesn't vanish during a slow renewal), which is why a 2-minute lease
+    shows <code>valid_lft 180sec</code> in step 6.</p>
+
+  <h3 id="tool-tshark">🛠 Tool tour 3 · <code>tshark</code> / Wireshark: reading DHCP</h3>
+  <div class="term">
+    <pre class="cmd">tshark -r dora.pcap -Y 'dhcp.option.dhcp == 5' -T fields -e frame.time_relative -e dhcp.ip.your -e dhcp.option.hostname -e eth.dst</pre>
+    <pre class="out">3.003112000	10.12.0.109	c1	a6:87:f9:be:88:5d
+8.078786000	10.12.0.135	c2	e6:5a:19:47:29:d3
+13.148462000	10.12.0.131	c3	ca:b4:0e:82:49:8e</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-Y 'dhcp.option.dhcp == 5'</code></td><td>display filter: option 53 = 5, only ACKs (1 Discover, 2 Offer, 3 Request, 5 ACK, 6 NAK, 7 Release)</td></tr>
+    <tr><td><code>-T fields -e …</code></td><td>print chosen fields as columns: <code>dhcp.ip.your</code> = yiaddr, <code>dhcp.ip.relay</code> = giaddr, <code>dhcp.ip.client</code> = ciaddr, <code>dhcp.hw.mac_addr</code> = chaddr</td></tr>
+    <tr><td><code>-O dhcp</code></td><td>expand only the DHCP layer in the detailed view (used for the decodes below)</td></tr>
+  </table>
+  <p class="muted">Older Wireshark called the protocol <code>bootp</code>; since 3.0 the filter is <code>dhcp</code>. Capture filter (tcpdump):
+    <code>udp port 67 or udp port 68</code>.</p>
+
+  <!-- ═════════════ BUILD ═════════════ -->
+  <h3 id="build">🏗 Build scenario · a DHCP server for three clients, a reservation, an empty pool, a ticking lease and a relay</h3>
+  <p>The bench is <code>labs/bench/dhcp.sh</code> (same no-sudo holder pattern as the other benches). Run everything from the
+    <code>packet-lab</code> folder; <code>dhcp.sh help</code> lists the commands.</p>
+  <pre class="out" style="font: 12.5px/1.45 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-x: auto;">            srv 10.12.0.1/24  (dnsmasq)
+                 │ eth0
+   c1 ────── [ br0 in "sw" ] ────── c3      c1 c2 c3 start with NO address
+                 │
+                 c2
+   relay-up:  br0 ── rtr 10.12.0.254 | 10.12.1.1 ── c4   (LAN B)</pre>
+
+  <h4>Step 1 · Build it</h4>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh up</pre>
+    <pre class="out">[dhcp] starting holder: unshare -rnm (user + network + mount namespaces)
+[dhcp] holder ready (pid 233700)
+[dhcp] namespace sw: ip netns add sw
+[dhcp] bridge: ip -n sw link add br0 type bridge
+[dhcp] namespace srv: ip netns add srv
+[dhcp] cable: ip link add eth0 netns srv type veth peer name port0 netns sw
+[dhcp] srv/eth0: ip addr add 10.12.0.1/24
+[dhcp] namespace c1: ip netns add c1
+[dhcp] cable: ip link add eth0 netns c1 type veth peer name port1 netns sw
+[dhcp] namespace c2: ip netns add c2
+[dhcp] cable: ip link add eth0 netns c2 type veth peer name port2 netns sw
+[dhcp] namespace c3: ip netns add c3
+[dhcp] cable: ip link add eth0 netns c3 type veth peer name port3 netns sw
+[dhcp] dnsmasq.conf: scope 10.12.0.100–10.12.0.150, lease 12h
+[dhcp] server: ip netns exec srv dnsmasq --no-daemon --conf-file=/run/dhcp-lab/dnsmasq.conf &amp;
+[dhcp] dnsmasq running (pid 233916)
+[dhcp] LAN is up: srv 10.12.0.1, clients c1 c2 c3 have no address yet
+[dhcp] try: dhcp.sh get c1</pre>
+  </div>
+
+  <h4>Step 2 · Capture DORA for three clients</h4>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh capture-start /tmp/dora.pcap
+labs/bench/dhcp.sh get c1     # then c2, then c3
+labs/bench/dhcp.sh capture-stop</pre>
+    <pre class="out">[dhcp] c1: dhclient -v -1 -H c1 -cf … -sf … -lf /run/dhcp-lab/c1.lease -pf /run/dhcp-lab/c1.pid eth0
+Listening on LPF/eth0/a6:87:f9:be:88:5d
+Sending on   LPF/eth0/a6:87:f9:be:88:5d
+Sending on   Socket/fallback
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 4 (xid=0xc5787268)
+DHCPOFFER of 10.12.0.109 from 10.12.0.1
+DHCPREQUEST for 10.12.0.109 on eth0 to 255.255.255.255 port 67 (xid=0xc5787268)
+DHCPACK of 10.12.0.109 from 10.12.0.1 (xid=0xc5787268)
+System has not been booted with systemd as init system (PID 1). Can't operate.
+Failed to connect to system scope bus via local transport: Host is down
+System has not been booted with systemd as init system (PID 1). Can't operate.
+Failed to connect to system scope bus via local transport: Host is down
+bound to 10.12.0.109 -- renewal in 18462 seconds.
+eth0@if9         UP             10.12.0.109/24 </pre>
+  </div>
+  <p class="muted">c2 and c3 look the same (they got <code>10.12.0.135</code> and <code>10.12.0.131</code>). The two "System has not been
+    booted with systemd" lines are <code>dhclient-script</code> trying to tell systemd about the new host name; harmless here and hidden
+    from now on.</p>
+  <div class="term">
+    <pre class="cmd">tshark -r /tmp/dora.pcap</pre>
+    <pre class="out">    1   0.000000      0.0.0.0 → 255.255.255.255 DHCP 342 DHCP Discover - Transaction ID 0xc5787268
+    2   3.002854    10.12.0.1 → 10.12.0.109  DHCP 354 DHCP Offer    - Transaction ID 0xc5787268
+    3   3.002974      0.0.0.0 → 255.255.255.255 DHCP 342 DHCP Request  - Transaction ID 0xc5787268
+    4   3.003112    10.12.0.1 → 10.12.0.109  DHCP 358 DHCP ACK      - Transaction ID 0xc5787268
+    5   5.074931      0.0.0.0 → 255.255.255.255 DHCP 342 DHCP Discover - Transaction ID 0x716ca16d
+    6   8.078231    10.12.0.1 → 10.12.0.135  DHCP 354 DHCP Offer    - Transaction ID 0x716ca16d
+    7   8.078354      0.0.0.0 → 255.255.255.255 DHCP 342 DHCP Request  - Transaction ID 0x716ca16d
+    8   8.078786    10.12.0.1 → 10.12.0.135  DHCP 358 DHCP ACK      - Transaction ID 0x716ca16d
+    9  10.143958      0.0.0.0 → 255.255.255.255 DHCP 342 DHCP Discover - Transaction ID 0xd0013b70
+   10  13.148220    10.12.0.1 → 10.12.0.131  DHCP 354 DHCP Offer    - Transaction ID 0xd0013b70
+   11  13.148334      0.0.0.0 → 255.255.255.255 DHCP 342 DHCP Request  - Transaction ID 0xd0013b70
+   12  13.148462    10.12.0.1 → 10.12.0.131  DHCP 358 DHCP ACK      - Transaction ID 0xd0013b70</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">tshark -r /tmp/dora.pcap -Y 'frame.number&lt;=4' -T fields -e frame.number -e eth.src -e eth.dst -e ip.src -e ip.dst -e udp.srcport -e udp.dstport -e dhcp.flags.bc -e dhcp.option.dhcp</pre>
+    <pre class="out">1	a6:87:f9:be:88:5d	ff:ff:ff:ff:ff:ff	0.0.0.0	255.255.255.255	68	67	False	1
+2	d2:bd:2a:20:9f:f0	a6:87:f9:be:88:5d	10.12.0.1	10.12.0.109	67	68	False	2
+3	a6:87:f9:be:88:5d	ff:ff:ff:ff:ff:ff	0.0.0.0	255.255.255.255	68	67	False	3
+4	d2:bd:2a:20:9f:f0	a6:87:f9:be:88:5d	10.12.0.1	10.12.0.109	67	68	False	5</pre>
+  </div>
+  <p>Read it: the client always sends from <code>0.0.0.0</code> to <code>255.255.255.255</code> and <code>ff:ff:ff:ff:ff:ff</code>, even the
+    REQUEST, so <b>every</b> server learns which offer was chosen. The broadcast flag is <code>False</code>, so dnsmasq replies <b>unicast</b>
+    to the client's MAC and its new IP before the client even owns it. The <b>3-second gap</b> before each OFFER is dnsmasq pinging the
+    address to make sure nobody uses it (<code>man dnsmasq</code>, <code>--no-ping</code>). The full decodes:</p>
+  <div class="side">
+    <div class="term"><pre class="cmd">tshark -r /tmp/dora.pcap -Y frame.number==1 -O dhcp</pre><pre class="out">Dynamic Host Configuration Protocol (Discover)
+    Message type: Boot Request (1)
+    Hardware type: Ethernet (0x01)
+    Hardware address length: 6
+    Hops: 0
+    Transaction ID: 0xc5787268
+    Seconds elapsed: 0
+    Bootp flags: 0x0000 (Unicast)
+        0... .... .... .... = Broadcast flag: Unicast
+        .000 0000 0000 0000 = Reserved flags: 0x0000
+    Client IP address: 0.0.0.0
+    Your (client) IP address: 0.0.0.0
+    Next server IP address: 0.0.0.0
+    Relay agent IP address: 0.0.0.0
+    Client MAC address: a6:87:f9:be:88:5d (a6:87:f9:be:88:5d)
+    Client hardware address padding: 00000000000000000000
+    Server host name not given
+    Boot file name not given
+    Magic cookie: DHCP
+    Option: (53) DHCP Message Type (Discover)
+        Length: 1
+        DHCP: Discover (1)
+    Option: (12) Host Name
+        Length: 2
+        Host Name: c1
+    Option: (55) Parameter Request List
+        Length: 13
+        Parameter Request List Item: (1) Subnet Mask
+        Parameter Request List Item: (3) Router
+        … (13 items; 11 more cut)
+    Option: (255) End
+        Option End: 255
+    Padding: 00000000000000000000000000000000000000000000000000000000000000000000000000</pre></div>
+    <div class="term"><pre class="cmd">tshark -r /tmp/dora.pcap -Y frame.number==4 -O dhcp</pre><pre class="out">Dynamic Host Configuration Protocol (ACK)
+    Message type: Boot Reply (2)
+    Hardware type: Ethernet (0x01)
+    Hardware address length: 6
+    Hops: 0
+    Transaction ID: 0xc5787268
+    Seconds elapsed: 0
+    Bootp flags: 0x0000 (Unicast)
+        0... .... .... .... = Broadcast flag: Unicast
+        .000 0000 0000 0000 = Reserved flags: 0x0000
+    Client IP address: 0.0.0.0
+    Your (client) IP address: 10.12.0.109
+    Next server IP address: 10.12.0.1
+    Relay agent IP address: 0.0.0.0
+    Client MAC address: a6:87:f9:be:88:5d (a6:87:f9:be:88:5d)
+    Client hardware address padding: 00000000000000000000
+    Server host name not given
+    Boot file name not given
+    Magic cookie: DHCP
+    Option: (53) DHCP Message Type (ACK)
+        Length: 1
+        DHCP: ACK (5)
+    Option: (54) DHCP Server Identifier (10.12.0.1)
+        Length: 4
+        DHCP Server Identifier: 10.12.0.1
+    Option: (51) IP Address Lease Time
+        Length: 4
+        IP Address Lease Time: 12 hours (43200)
+    Option: (58) Renewal Time Value
+        Length: 4
+        Renewal Time Value: 6 hours (21600)
+    Option: (59) Rebinding Time Value
+        Length: 4
+        Rebinding Time Value: 10 hours, 30 minutes (37800)
+    Option: (1) Subnet Mask (255.255.255.0)
+        Length: 4
+        Subnet Mask: 255.255.255.0
+    Option: (28) Broadcast Address (10.12.0.255)
+        Length: 4
+        Broadcast Address: 10.12.0.255
+    Option: (12) Host Name
+        Length: 2
+        Host Name: c1
+    Option: (26) Interface MTU
+        Length: 2
+        Interface MTU: 1500
+    Option: (42) Network Time Protocol Servers
+        Length: 4
+        Network Time Protocol Server: 10.12.0.1
+    Option: (15) Domain Name
+        Length: 8
+        Domain Name: lab.test
+    Option: (6) Domain Name Server
+        Length: 4
+        Domain Name Server: 10.12.0.1
+    Option: (3) Router
+        Length: 4
+        Router: 10.12.0.1
+    Option: (255) End
+        Option End: 255</pre></div>
+  </div>
+  <p class="muted">Trimmed: the frame/Ethernet/IP/UDP layers above "Dynamic Host Configuration Protocol" are cut. The hex view in ① §3
+    shows these same four frames byte by byte.</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh leases</pre>
+    <pre class="out">== server lease file (/run/dhcp-lab/dnsmasq.leases): expiry-epoch MAC IP hostname client-id
+1794895863 ca:b4:0e:82:49:8e 10.12.0.131 c3 *
+1794895857 e6:5a:19:47:29:d3 10.12.0.135 c2 *
+1794895852 a6:87:f9:be:88:5d 10.12.0.109 c1 *
+== reservations (/run/dhcp-lab/reservations)
+== c1: eth0@if9         UP             10.12.0.109/24
+== c2: eth0@if10        UP             10.12.0.135/24
+== c3: eth0@if11        UP             10.12.0.131/24</pre>
+  </div>
+
+  <h4>Step 3 · Add a reservation by MAC</h4>
+  <p>c2 should always be <code>10.12.0.50</code> (outside the pool, inside the subnet). <code>reserve</code> reads c2's MAC, writes
+    <code>MAC,IP,name</code> to the hosts file and sends dnsmasq <code>SIGHUP</code>. Then c2 gives its lease back and asks again.</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh reserve c2 10.12.0.50; labs/bench/dhcp.sh release c2; labs/bench/dhcp.sh get c2; labs/bench/dhcp.sh leases</pre>
+    <pre class="out">[dhcp] reservation: e6:5a:19:47:29:d3,10.12.0.50,c2  →  /run/dhcp-lab/reservations, then SIGHUP dnsmasq
+[dhcp] c2: dhclient -r (DHCPRELEASE, then stop)
+DHCPRELEASE of 10.12.0.135 on eth0 to 10.12.0.1 port 67 (xid=0x15abfe21)
+[dhcp] c2: dhclient -v -1 -H c2 -cf … -sf … -lf /run/dhcp-lab/c2.lease -pf /run/dhcp-lab/c2.pid eth0
+Listening on LPF/eth0/e6:5a:19:47:29:d3
+Sending on   LPF/eth0/e6:5a:19:47:29:d3
+Sending on   Socket/fallback
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 7 (xid=0x3947c404)
+DHCPOFFER of 10.12.0.50 from 10.12.0.1
+DHCPREQUEST for 10.12.0.50 on eth0 to 255.255.255.255 port 67 (xid=0x3947c404)
+DHCPACK of 10.12.0.50 from 10.12.0.1 (xid=0x3947c404)
+bound to 10.12.0.50 -- renewal in 17509 seconds.
+eth0@if10        UP             10.12.0.50/24
+== server lease file (/run/dhcp-lab/dnsmasq.leases): expiry-epoch MAC IP hostname client-id
+1794895892 e6:5a:19:47:29:d3 10.12.0.50 c2 *
+1794895863 ca:b4:0e:82:49:8e 10.12.0.131 c3 *
+1794895852 a6:87:f9:be:88:5d 10.12.0.109 c1 *
+== reservations (/run/dhcp-lab/reservations)
+e6:5a:19:47:29:d3,10.12.0.50,c2
+== c1: eth0@if9         UP             10.12.0.109/24
+== c2: eth0@if10        UP             10.12.0.50/24
+== c3: eth0@if11        UP             10.12.0.131/24</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh log 200 | grep -E 'reservations|e6:5a'</pre>
+    <pre class="out">dnsmasq-dhcp: read /run/dhcp-lab/reservations
+dnsmasq-dhcp: 2386866958 DHCPRELEASE(eth0) 10.12.0.135 e6:5a:19:47:29:d3
+dnsmasq-dhcp: 961004548 DHCPDISCOVER(eth0) 10.12.0.135 e6:5a:19:47:29:d3
+dnsmasq-dhcp: 961004548 tags: lan-a, <mark>known</mark>, eth0
+dnsmasq-dhcp: 961004548 DHCPOFFER(eth0) <mark>10.12.0.50</mark> e6:5a:19:47:29:d3</pre>
+  </div>
+  <p class="muted">Trimmed with grep (the earlier lines are c2's first lease). The DISCOVER still asked for its old <code>10.12.0.135</code>
+    (option 50, from the client's lease file), but the reservation wins; the tag <code>known</code> means "this MAC has a dhcp-host
+    entry".</p>
+
+  <h4>Step 4 · Shrink the scope to one address</h4>
+  <p>Release c1 and c3, then make the pool a single address, <code>10.12.0.100</code>.</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh release c1; labs/bench/dhcp.sh release c3
+labs/bench/dhcp.sh scope 10.12.0.100 10.12.0.100</pre>
+    <pre class="out">[dhcp] server: stopping dnsmasq pid 233916
+[dhcp] dnsmasq.conf: scope 10.12.0.100–10.12.0.100, lease 12h
+[dhcp] server: ip netns exec srv dnsmasq --no-daemon --conf-file=/run/dhcp-lab/dnsmasq.conf &amp;
+[dhcp] dnsmasq running (pid 241043)</pre>
+  </div>
+
+  <h4>Step 5 · Exhaust it: the third client gets nothing</h4>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh get c1; time labs/bench/dhcp.sh get c3</pre>
+    <pre class="out">[dhcp] c1: dhclient -v -1 -H c1 -cf … -sf … -lf /run/dhcp-lab/c1.lease -pf /run/dhcp-lab/c1.pid eth0
+Listening on LPF/eth0/a6:87:f9:be:88:5d
+Sending on   LPF/eth0/a6:87:f9:be:88:5d
+Sending on   Socket/fallback
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 8 (xid=0xf2b56869)
+DHCPOFFER of 10.12.0.100 from 10.12.0.1
+DHCPREQUEST for 10.12.0.100 on eth0 to 255.255.255.255 port 67 (xid=0xf2b56869)
+DHCPACK of 10.12.0.100 from 10.12.0.1 (xid=0xf2b56869)
+bound to 10.12.0.100 -- renewal in 16635 seconds.
+eth0@if9         UP             10.12.0.100/24
+[dhcp] c3: dhclient -v -1 -H c3 -cf … -sf … -lf /run/dhcp-lab/c3.lease -pf /run/dhcp-lab/c3.pid eth0
+Listening on LPF/eth0/ca:b4:0e:82:49:8e
+Sending on   LPF/eth0/ca:b4:0e:82:49:8e
+Sending on   Socket/fallback
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 7 (xid=0xbf752d41)
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 9 (xid=0xbf752d41)
+No DHCPOFFERS received.
+Unable to obtain a lease on first try.  Exiting.
+real 16.114 s (zsh time, reformatted)</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh log 200 | grep -E 'ca:b4|no address'</pre>
+    <pre class="out">dnsmasq-dhcp: 3759017063 DHCPRELEASE(eth0) 10.12.0.131 ca:b4:0e:82:49:8e
+dnsmasq-dhcp: 3212127553 DHCPDISCOVER(eth0) 10.12.0.131 ca:b4:0e:82:49:8e no address available
+dnsmasq-dhcp: 3212127553 DHCPDISCOVER(eth0) 10.12.0.131 ca:b4:0e:82:49:8e no address available</pre>
+  </div>
+  <p>The pool's one address went to c1, c2 is on its reservation (reservations don't use the pool), and c3's two DISCOVERs
+    were heard and <b>ignored</b>: <code>no address available</code>. From the client's side that is <b>indistinguishable</b> from "no
+    server at all": silence, then give up after 15 s. A Windows client would now show <code>169.254.x.x</code>. The fix in real life:
+    a bigger scope (or a bigger subnet, L11), shorter leases on guest networks, or finding who's eating the addresses
+    (<code>leases</code>, starvation).</p>
+
+  <h4>Step 6 · A 2-minute lease: watch T1 renew, then switch the server off</h4>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh release c1; labs/bench/dhcp.sh scope 10.12.0.100 10.12.0.150; labs/bench/dhcp.sh lease-time 2m
+labs/bench/dhcp.sh capture-start /tmp/timers.pcap; labs/bench/dhcp.sh get c1
+# watch the countdown every 5 s in another terminal:
+while sleep 5; do labs/bench/dhcp.sh exec c1 ip -4 -o addr show eth0; done
+# ~75 s after the ACK:
+labs/bench/dhcp.sh server-stop</pre>
+    <pre class="out">bound to 10.12.0.100 -- renewal in 50 seconds.</pre>
+  </div>
+  <p>2 minutes is dnsmasq's minimum lease. The countdown (real, condensed to every 5 s by a small loop; seconds since c1 got its ACK):</p>
+  <div class="term"><pre class="out">   0s  10.12.0.100/24 valid_lft 180sec preferred_lft 180sec
+   5s  10.12.0.100/24 valid_lft 175sec preferred_lft 175sec
+  45s  10.12.0.100/24 valid_lft 135sec preferred_lft 135sec
+  50s  10.12.0.100/24 valid_lft 130sec preferred_lft 130sec
+  55s  10.12.0.100/24 valid_lft 177sec preferred_lft 177sec
+  60s  10.12.0.100/24 valid_lft 172sec preferred_lft 172sec
+  65s  10.12.0.100/24 valid_lft 167sec preferred_lft 167sec
+  70s  10.12.0.100/24 valid_lft 162sec preferred_lft 162sec
+…  (server-stop at ~75 s; the countdown just continues)
+ 126s  10.12.0.100/24 valid_lft 106sec preferred_lft 106sec
+ 131s  10.12.0.100/24 valid_lft 101sec preferred_lft 101sec
+ 136s  10.12.0.100/24 valid_lft 96sec preferred_lft 96sec
+ 141s  10.12.0.100/24 valid_lft 91sec preferred_lft 91sec
+ 146s  10.12.0.100/24 valid_lft 86sec preferred_lft 86sec
+ 151s  10.12.0.100/24 valid_lft 81sec preferred_lft 81sec
+ 156s  10.12.0.100/24 valid_lft 76sec preferred_lft 76sec
+ 161s  10.12.0.100/24 valid_lft 71sec preferred_lft 71sec
+ 166s  10.12.0.100/24 valid_lft 66sec preferred_lft 66sec
+ 171s  ← no IPv4 address any more
+ 176s  ← no IPv4 address any more</pre></div>
+  <p class="muted">Trimmed to the interesting rows; the "…" line and the "←" notes are mine. Between 50 s and 55 s the countdown jumps back up: that's the renewal.</p>
+  <div class="term">
+    <pre class="cmd">tshark -r /tmp/timers.pcap -T fields -E header=y -e frame.number -e frame.time_relative -e ip.dst -e dhcp.ip.client -e dhcp.option.dhcp -e dhcp.option.ip_address_lease_time -e dhcp.option.renewal_time_value -e dhcp.option.rebinding_time_value</pre>
+    <pre class="out">frame.number	frame.time_relative	ip.dst	dhcp.ip.client	dhcp.option.dhcp	dhcp.option.ip_address_lease_time	dhcp.option.renewal_time_value	dhcp.option.rebinding_time_value
+1	0.000000000	255.255.255.255	0.0.0.0	1			
+2	3.003301000	10.12.0.100	0.0.0.0	2	120	60	105
+3	3.003483000	255.255.255.255	0.0.0.0	3			
+4	3.003896000	10.12.0.100	0.0.0.0	5	120	60	105
+5	54.891219000	10.12.0.1	10.12.0.100	3			
+6	54.891507000	10.12.0.100	10.12.0.100	5	120	55	100
+7	104.751786000	10.12.0.1	10.12.0.100	3			
+8	109.785937000	10.12.0.1	10.12.0.100	3			
+9	115.853843000	10.12.0.1	10.12.0.100	3			
+10	126.943969000	10.12.0.1	10.12.0.100	3			
+11	138.771769000	10.12.0.1	10.12.0.100	3			
+12	156.860240000	255.255.255.255	10.12.0.100	3			
+13	175.807535000	255.255.255.255	0.0.0.0	1			
+14	180.426820000	255.255.255.255	0.0.0.0	1			
+15	191.159205000	255.255.255.255	0.0.0.0	1			</pre>
+  </div>
+  <p>Frame by frame (times from the capture start; c1's ACK at 3 s):</p>
+  <ul>
+    <li><b>2, 4:</b> lease 120 s, T1 60 s, T2 105 s: exactly RFC 2131's 50 % / 87.5 %.</li>
+    <li><b>5–6 at 54.9 s, T1:</b> a REQUEST <b>unicast</b> to <code>10.12.0.1</code> with <code>ciaddr = 10.12.0.100</code> (RENEWING), answered at
+      once. The countdown jumps from 130 s back to 177 s. (dhclient renews a little before T1 on purpose: it subtracts a random few
+      seconds so thousands of clients don't renew in the same second. The renewed ACK's T1/T2 of 55/100 are dnsmasq's rounding.)</li>
+    <li>Server off at ~75 s. <b>7–11 from 104.8 s:</b> the next T1 (54.9 + ~50 s): unicast REQUESTs, unanswered, retried at 5, 6, 11 and
+      12 s gaps.</li>
+    <li><b>12 at 156.9 s, T2</b> (54.9 + 100 ≈ 155): the same REQUEST, now <b>broadcast</b> to <code>255.255.255.255</code>: REBINDING,
+      "any server, please".</li>
+    <li><b>13 at 175.8 s, expiry</b> (54.9 + 120 ≈ 175): dhclient-script removes the address (the watch shows it vanish even though the
+      kernel's <code>valid_lft</code> still had ~66 s of Fedora's extra minute) and the client starts over with a <b>new xid</b> DISCOVER
+      from <code>0.0.0.0</code>.</li>
+  </ul>
+  <p class="muted">Start the server again with <code>dhcp.sh server-start</code> and <code>dhcp.sh lease-time 12h</code>. With <code>-1</code>, a client that
+    gave up must be started again: <code>dhcp.sh get c1</code>.</p>
+
+  <h4>Step 7 · LAN B through a relay</h4>
+  <div class="term">
+    <pre class="cmd">labs/bench/dhcp.sh relay-up; labs/bench/dhcp.sh capture-start /tmp/relay.pcap; labs/bench/dhcp.sh get c4; labs/bench/dhcp.sh capture-stop; labs/bench/dhcp.sh exec c4 ip route</pre>
+    <pre class="out">[dhcp] namespace rtr: ip netns add rtr
+[dhcp] cable: ip link add eth0 netns rtr type veth peer name port9 netns sw
+[dhcp] rtr/eth0: ip addr add 10.12.0.254/24
+[dhcp] namespace c4: ip netns add c4
+[dhcp] cable: ip link add eth1 netns rtr type veth peer name eth0 netns c4
+[dhcp] rtr/eth1: ip addr add 10.12.1.1/24
+[dhcp] relay: ip netns exec rtr dnsmasq --port=0 --interface=eth1 --dhcp-relay=10.12.1.1,10.12.0.1
+[dhcp] LAN B is up: c4 ── rtr 10.12.1.1 (relay) ── LAN A ── srv. Try: dhcp.sh get c4
+[dhcp] c4: dhclient -v -1 -H c4 -cf … -sf … -lf /run/dhcp-lab/c4.lease -pf /run/dhcp-lab/c4.pid eth0
+Listening on LPF/eth0/fa:aa:38:b3:13:82
+Sending on   LPF/eth0/fa:aa:38:b3:13:82
+Sending on   Socket/fallback
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 7 (xid=0x8f647636)
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 9 (xid=0x8f647636)
+DHCPOFFER of 10.12.1.107 from 10.12.1.1
+DHCPREQUEST for 10.12.1.107 on eth0 to 255.255.255.255 port 67 (xid=0x8f647636)
+DHCPACK of 10.12.1.107 from 10.12.1.1 (xid=0x8f647636)
+bound to 10.12.1.107 -- renewal in 17532 seconds.
+eth0@if8         UP             10.12.1.107/24
+default via 10.12.1.1 dev eth0
+10.12.1.0/24 dev eth0 proto kernel scope link src 10.12.1.107</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">tshark -r /tmp/relay.pcap -T fields -E header=y -e frame.number -e ip.src -e ip.dst -e udp.srcport -e udp.dstport -e dhcp.hops -e dhcp.ip.relay -e dhcp.ip.your -e dhcp.option.router</pre>
+    <pre class="out">frame.number	ip.src	ip.dst	udp.srcport	udp.dstport	dhcp.hops	dhcp.ip.relay	dhcp.ip.your	dhcp.option.router
+1	10.12.1.1	10.12.0.1	67	67	1	10.12.1.1	0.0.0.0	
+2	10.12.0.1	10.12.1.1	67	67	1	10.12.1.1	10.12.1.107	10.12.1.1
+3	10.12.1.1	10.12.0.1	67	67	1	10.12.1.1	0.0.0.0	
+4	10.12.0.1	10.12.1.1	67	67	1	10.12.1.1	10.12.1.107	10.12.1.1
+5	10.12.1.1	10.12.0.1	67	67	1	10.12.1.1	0.0.0.0	
+6	10.12.0.1	10.12.1.1	67	67	1	10.12.1.1	10.12.1.107	10.12.1.1</pre>
+  </div>
+  <p>This capture is on LAN A's switch, so it shows the <b>relay ↔ server</b> leg: unicast <code>10.12.1.1 → 10.12.0.1</code>, UDP
+    <b>67 → 67</b> (server port at both ends: relays talk server-to-server), <code>hops = 1</code>, <code>giaddr = 10.12.1.1</code>. From
+    <code>giaddr</code> dnsmasq picked the LAN B scope (<code>10.12.1.107</code>) and LAN B's router option (<code>10.12.1.1</code>), and the
+    server needed a route back to LAN B (<code>ip route … via 10.12.0.254</code>, done by <code>relay-up</code>). The first OFFER (frame 2)
+    didn't reach c4 in time and dhclient retried; we didn't chase the cause, but one lost round is normal and DHCP is built to retry.</p>
+  <p>When you're done: <code>labs/bench/dhcp.sh down</code> (the kernel frees every namespace, cable, lease file and process).</p>
+
+  <h4>Your checklist</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>DORA: 4 packets per client, same xid (c1 <code>0xc5787268</code>); DISCOVER/REQUEST to <code>255.255.255.255</code>, OFFER/ACK unicast to the new address; ~3 s ping-check gap</span></label></li>
+    <li><label><input type="checkbox"> <span>ACK options: 51 = 43200 s, 58 = 21600 s, 59 = 37800 s, router/DNS/NTP <code>10.12.0.1</code>, domain <code>lab.test</code>, MTU 1500</span></label></li>
+    <li><label><input type="checkbox"> <span>Client side: <code>ip -4 addr</code> shows <code>dynamic</code> + <code>valid_lft</code>; default route via <code>10.12.0.1</code>; <code>resolv.conf</code> has <code>nameserver 10.12.0.1</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Reservation: c2 gets <code>10.12.0.50</code>; log tag <code>known</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Exhaustion: pool of 1, c3 gets nothing (2 DISCOVERs, exit after ~16 s), log <code>no address available</code></span></label></li>
+    <li><label><input type="checkbox"> <span>2-minute lease: renew unicast at 54.9 s (T1), server off, unicast retries, broadcast at 156.9 s (T2), new DISCOVER at 175.8 s (expiry)</span></label></li>
+    <li><label><input type="checkbox"> <span>Relay: <code>giaddr 10.12.1.1</code>, hops 1, ports 67 → 67; c4 gets <code>10.12.1.x</code> and gateway <code>10.12.1.1</code></span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>Open a socket for LPF: Operation not permitted</code></strong>
+      You ran the system <code>/usr/sbin/dhclient</code> in a rootless namespace: SELinux's <code>dhcpc_t</code> domain. Use the bench (it uses a
+      copy) or sudo with a real namespace.</div>
+    <div class="card"><strong><code>No DHCPOFFERS received</code></strong>
+      Nobody answered: server down, wrong interface, a firewall dropping UDP 67/68, no relay between LANs, or the pool is full
+      (check the <b>server's</b> log for <code>no address available</code>).</div>
+    <div class="card"><strong>A laptop shows <code>169.254.x.x</code></strong>
+      APIPA: DHCP failed (same list as above). It's a symptom, not a configuration.</div>
+    <div class="card"><strong>A device keeps a different address than its reservation</strong>
+      Its old lease is still valid; release/renew (<code>dhclient -r</code> then again, Windows <code>ipconfig /release</code> + <code>/renew</code>), or
+      the reservation uses the wrong MAC (phones use a <b>random</b> MAC per Wi-Fi network).</div>
+    <div class="card"><strong>Clients get the wrong gateway or DNS</strong>
+      Two servers are answering (a stray home router, a VM network bridged to the LAN). <code>tshark -Y 'dhcp.option.dhcp == 2' -T fields -e
+      dhcp.option.dhcp_server_id</code> shows every server that offers. Fix: remove it; long term, DHCP snooping.</div>
+    <div class="card"><strong>DHCPNAK right after joining</strong>
+      The client asked for its address from another network (option 50). Normal; it starts over. Repeated NAKs = two servers that
+      disagree.</div>
+    <div class="card"><strong><code>dnsmasq: failed to change group-id</code></strong>
+      dnsmasq in daemon mode inside a user namespace; use <code>--no-daemon</code> (the bench does).</div>
+    <div class="card"><strong>Renewals at 50 % never happen, only DISCOVERs</strong>
+      The client lost its lease file (or was restarted with <code>-x</code>/reboot) and starts from INIT; or a firewall blocks the
+      <b>unicast</b> renewal to the server while broadcasts still pass.</div>
+    <div class="card"><strong>Relay: the client gets an address from the wrong subnet</strong>
+      No scope matches the relay's <code>giaddr</code>, or the relay uses the wrong interface address. And the server needs a route
+      back to <code>giaddr</code>.</div>
+  </div>
+
+  <!-- ═════════════ 🔷 CISCO VIEW ═════════════ -->
+  <h3 id="cisco">🔷 Cisco view (optional) · the same bench in Packet Tracer</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer is Cisco's free simulator.
+      It needs a <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is <b>unconfirmed</b>
+      (Cisco lists Iran as an embargoed destination), so it may not work for you and that's fine: nothing in this course depends on it.
+      On Fedora it runs via Distrobox (the official script is tested only up to Fedora 37); see
+      <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. The outputs below are <b>typical output in the format of
+      Cisco's documentation</b>, not captured on this machine.</p>
+    <p><b>Topology:</b> router R1 (a 2911) is the DHCP server for LAN A (<code>10.12.0.0/24</code>, Gi0/0, a 2960 switch with PCs c1–c3). Router
+      R2 joins LAN A (Gi0/0 <code>10.12.0.254</code>) and LAN B (Gi0/1 <code>10.12.1.1</code>, PC c4) and relays. In <b>Simulation Mode</b>, filter
+      the event list to <b>DHCP</b>, click a PC's <i>Desktop → IP Configuration → DHCP</i>, and step through: you'll see the DISCOVER flood
+      to every switch port, the OFFER come back, and (on LAN B) R2 turn the broadcast into a unicast to R1. Click a PDU to open its
+      layers and see <code>giaddr</code>.</p>
+  </div>
+  <div class="term">
+    <pre class="out">R1(config)# ip dhcp excluded-address 10.12.0.1 10.12.0.99
+R1(config)# ip dhcp excluded-address 10.12.0.151 10.12.0.254
+R1(config)# ip dhcp pool LAN-A
+R1(dhcp-config)# network 10.12.0.0 255.255.255.0
+R1(dhcp-config)# default-router 10.12.0.1
+R1(dhcp-config)# dns-server 10.12.0.1
+R1(dhcp-config)# domain-name lab.test
+R1(dhcp-config)# option 42 ip 10.12.0.1
+R1(dhcp-config)# lease 0 12
+R1(dhcp-config)# exit
+R1(config)# ip dhcp pool LAN-B
+R1(dhcp-config)# network 10.12.1.0 255.255.255.0
+R1(dhcp-config)# default-router 10.12.1.1
+R1(dhcp-config)# dns-server 10.12.0.1
+R1(dhcp-config)# exit
+R1(config)# ip dhcp pool C2-RESERVED
+R1(dhcp-config)# host 10.12.0.50 255.255.255.0
+R1(dhcp-config)# client-identifier 01e6.5a19.4729.d3
+R1(dhcp-config)# default-router 10.12.0.1
+R1(dhcp-config)# exit
+R1(config)# ip route 10.12.1.0 255.255.255.0 10.12.0.254
+
+R2(config)# interface gi0/1
+R2(config-if)# ip address 10.12.1.1 255.255.255.0
+R2(config-if)# ip helper-address 10.12.0.1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip dhcp excluded-address LOW [HIGH]</code></td><td>never hand out these (static devices). IOS has no "range": the pool is the whole <code>network</code> minus exclusions, so we exclude .1–.99 and .151–.254 to get our .100–.150</td></tr>
+    <tr><td><code>ip dhcp pool NAME</code></td><td>create a pool (a scope) and enter <code>dhcp-config</code> mode</td></tr>
+    <tr><td><code>network 10.12.0.0 255.255.255.0</code></td><td>the subnet this pool serves; also how IOS matches a relayed <code>giaddr</code> to a pool</td></tr>
+    <tr><td><code>default-router</code> / <code>dns-server</code> / <code>domain-name</code></td><td>options 3, 6, 15</td></tr>
+    <tr><td><code>option 42 ip 10.12.0.1</code></td><td>any option by number (here NTP)</td></tr>
+    <tr><td><code>lease 0 12</code></td><td>days hours [minutes]: 12 hours (the IOS default is 1 day)</td></tr>
+    <tr><td><code>host … </code> + <code>client-identifier 01…</code></td><td>a reservation (manual binding) in its own pool. <code>01</code> = Ethernet + the MAC; some clients need <code>hardware-address</code> instead</td></tr>
+    <tr><td><code>ip helper-address 10.12.0.1</code></td><td>on the <b>client-facing</b> interface of the relay: forward broadcasts (DHCP and, by default, a few other UDP services such as TFTP, DNS, NetBIOS) to this server, with <code>giaddr</code> = this interface's address</td></tr>
+  </table>
+  <p>Checking it (typical output, not captured here):</p>
+  <div class="term">
+    <pre class="out">R1# show ip dhcp binding
+Bindings from all pools not associated with VRF:
+IP address      Client-ID/              Lease expiration        Type
+                Hardware address/
+                User name
+10.12.0.50      01e6.5a19.4729.d3       Infinite                Manual
+10.12.0.100     01a6.87f9.be88.5d       Nov 17 2026 06:05 AM    Automatic
+10.12.1.107     01fa.aa38.b313.82       Nov 17 2026 06:09 AM    Automatic</pre>
+  </div>
+  <p class="muted">"Automatic" in IOS means a leased (dynamic) binding; "Manual" is a reservation. Also useful: <code>show ip dhcp pool</code>
+    (utilisation: watch it reach 100 % for exhaustion), <code>show ip dhcp conflict</code> (addresses the ping check found in use),
+    <code>clear ip dhcp binding *</code>, <code>debug ip dhcp server events</code>.</p>
+  <p>DHCP snooping on the access switch (what you'd add on SW1; trust only the uplink to R1):</p>
+  <div class="term">
+    <pre class="out">SW1(config)# ip dhcp snooping
+SW1(config)# ip dhcp snooping vlan 1
+SW1(config)# interface gi0/1
+SW1(config-if)# ip dhcp snooping trust
+SW1(config-if)# interface range fa0/1 - 24
+SW1(config-if-range)# ip dhcp snooping limit rate 10
+SW1# show ip dhcp snooping binding</pre>
+  </div>
+  <h4>Linux ↔ IOS side by side</h4>
+  <table class="tbl">
+    <thead><tr><th>Job</th><th>Linux (this lesson)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td>Scope</td><td data-h="Linux"><code>dhcp-range=10.12.0.100,10.12.0.150,…</code></td><td data-h="IOS"><code>ip dhcp pool</code> + <code>network</code> + <code>ip dhcp excluded-address</code></td></tr>
+      <tr><td>Options</td><td data-h="Linux"><code>dhcp-option=option:router,…</code></td><td data-h="IOS"><code>default-router</code>, <code>dns-server</code>, <code>option N</code></td></tr>
+      <tr><td>Lease time</td><td data-h="Linux">last field of <code>dhcp-range</code> (<code>12h</code>, min <code>2m</code>)</td><td data-h="IOS"><code>lease D H M</code></td></tr>
+      <tr><td>Reservation</td><td data-h="Linux"><code>dhcp-host=MAC,IP</code> / hosts file</td><td data-h="IOS"><code>host</code> + <code>client-identifier</code>/<code>hardware-address</code></td></tr>
+      <tr><td>Relay</td><td data-h="Linux"><code>dnsmasq --dhcp-relay=10.12.1.1,10.12.0.1</code></td><td data-h="IOS"><code>ip helper-address 10.12.0.1</code></td></tr>
+      <tr><td>See leases</td><td data-h="Linux"><code>dhcp.sh leases</code> (lease file)</td><td data-h="IOS"><code>show ip dhcp binding</code></td></tr>
+      <tr><td>Client</td><td data-h="Linux"><code>dhclient eth0</code>, <code>-r</code> to release</td><td data-h="IOS"><code>ip address dhcp</code> on an interface</td></tr>
+      <tr><td>Anti-rogue</td><td data-h="Linux">(switch feature; Linux bridge has none built in, nft could filter UDP 67)</td><td data-h="IOS"><code>ip dhcp snooping</code> + <code>trust</code></td></tr>
+    </tbody>
+  </table>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: DHCP</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The flow</h3>
+        <ul>
+          <li>UDP 67 server · 68 client · same packet format as BOOTP (1985)</li>
+          <li><b>D</b>ISCOVER 0.0.0.0 → 255.255.255.255 · <b>O</b>FFER · <b>R</b>EQUEST (broadcast, names the server) · <b>A</b>CK</li>
+          <li>Same xid in all four · yiaddr = your IP · giaddr = relay · chaddr = MAC</li>
+          <li>Others: DECLINE (address in use) · NAK (start over) · RELEASE · INFORM (options only)</li>
+          <li>Server pings before offering; client may ARP-check after</li>
+        </ul>
+        <h3>Lease clock</h3>
+        <ul>
+          <li>T1 = 50 % → unicast REQUEST to own server (RENEWING)</li>
+          <li>T2 = 87.5 % → broadcast REQUEST to any server (REBINDING)</li>
+          <li>100 % → drop the address, DISCOVER again</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Key options</h3>
+        <ul>
+          <li>1 mask · 3 router · 6 DNS · 15 domain · 42 NTP · 26 MTU</li>
+          <li>51 lease · 58 T1 · 59 T2 · 53 type · 54 server ID · 50 requested IP</li>
+          <li>12 host name · 60 vendor class · 61 client ID · 55 request list (fingerprint)</li>
+          <li>66/67 TFTP/boot file · 82 relay info · 121 routes (TunnelVision)</li>
+        </ul>
+        <h3>When it fails</h3>
+        <ul>
+          <li>169.254.x.x = APIPA = DHCP failed (RFC 3927)</li>
+          <li>Pool full → server silent, log "no address available"</li>
+          <li>Other LAN → relay / <code>ip helper-address</code>; server needs a route to giaddr</li>
+          <li>No auth: any device can answer → DHCP snooping (trusted uplink only)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>dhclient -v eth0</code> · <code>dhclient -r eth0</code> · <code>ip -4 addr</code> (dynamic, valid_lft)</li>
+          <li><code>nmcli -f DHCP4 device show eth0</code> (NetworkManager's lease)</li>
+          <li><code>tcpdump -ni eth0 'udp port 67 or udp port 68'</code></li>
+          <li>Wireshark: <code>dhcp</code> · <code>dhcp.option.dhcp == 2</code> · <code>dhcp.ip.relay</code></li>
+          <li>dnsmasq: <code>dhcp-range</code>, <code>dhcp-option</code>, <code>dhcp-host</code>, <code>--dhcp-relay</code></li>
+          <li>IOS: <code>ip dhcp pool</code> · <code>ip dhcp excluded-address</code> · <code>ip helper-address</code> · <code>show ip dhcp binding</code></li>
+          <li>Windows: <code>ipconfig /all</code> · <code>/release</code> · <code>/renew</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>📚 Learn more</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc2131">RFC 2131 (DHCP)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2132">RFC 2132 (options)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc951">RFC 951 (BOOTP)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc3927">RFC 3927 (link-local)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc8415">RFC 8415 (DHCPv6)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc7844">RFC 7844 (anonymity profiles)</a> ·
+    <a href="https://www.wireshark.org/docs/dfref/d/dhcp.html">Wireshark <code>dhcp</code> fields</a> ·
+    <a href="https://thekelleys.org.uk/dnsmasq/docs/dnsmasq-man.html">dnsmasq man page</a> ·
+    <code>man dhclient</code>, <code>man dhclient.conf</code>, <code>man dhclient-script</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L11-subnetting.html"><small>← previous</small>L11 · Subnetting &amp; CIDR</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① DORA scene (real values from dora.pcap, client c1; cases from ④ steps 5–6) ══════════ */
+const ETH_BC = ["Eth → ff:ff:ff:ff:ff:ff", "l2"];
+const IP_BC = ["IP 0.0.0.0 → 255.255.255.255", "l3"];
+const UDP_CS = ["UDP 68→67", "l4"];
+const UDP_SC = ["UDP 67→68", "l4"];
+const DORA_MEASURED = { kind: "measured", text: "dora.pcap, our bench, 16 Nov 2026 (④ step 2)" };
+const TIMERS_MEASURED = { kind: "measured", text: "timers.pcap, 2-minute lease, 16 Nov 2026 (④ step 6)" };
+PacketLab.createScene(document.getElementById("dora-scene"), {
+  censorLabel: "Who sees it",
+  title: "DHCP on our bench LAN: client c1 with no address, the switch br0, and the dnsmasq server srv at 10.12.0.1; later a second client c3.",
+  nodes: [
+    { id: "c1", kind: "laptop", label: "c1", sub: "no IP yet", x: 60, y: 320, compact: { x: 40, y: 220 } },
+    { id: "sw", kind: "switch", glyph: "SW", label: "switch br0", x: 290, y: 230, compact: { x: 170, y: 110 } },
+    { id: "srv", kind: "server", label: "srv · dnsmasq", sub: "10.12.0.1", x: 520, y: 320, compact: { x: 300, y: 220 } },
+    { id: "c3", kind: "laptop", label: "c3", sub: "no IP yet", x: 290, y: 430, compact: { x: 170, y: 340 } },
+  ],
+  links: [["c1", "sw"], ["sw", "srv"], ["c3", "sw"]],
+  metrics: [
+    { id: "state", label: "Client state" },
+    { id: "addr", label: "Address" },
+    { id: "t1", label: "T1 (renew)" },
+    { id: "t2", label: "T2 (rebind)" },
+    { id: "expiry", label: "Lease / expiry" },
+  ],
+  steps: [
+    { title: "1 · DISCOVER: “is there a DHCP server?”", short: "Discover", highlight: ["c1"], badge: DORA_MEASURED,
+      text: "<p>c1 has a MAC (<code>a6:87:f9:be:88:5d</code>) and nothing else. It picks a random transaction ID, <code>xid 0xc5787268</code>, and broadcasts. The switch floods it to every port (L08): <b>every</b> device on the LAN receives it, and only DHCP servers react.</p><p>Inside: option 53 = 1 (DISCOVER), option 12 host name <code>c1</code>, option 55 the list of settings it wants.</p>",
+      censor: "everyone on the LAN: a broadcast with this MAC, host name “c1” and the client's wish list. Not encrypted, ever.",
+      packets: [
+        { from: "c1", to: "sw", type: "request", layers: [ETH_BC, IP_BC, UDP_CS, ["DISCOVER xid c5787268", "dh"]], label: "DISCOVER, broadcast" },
+        { from: "sw", to: "srv", type: "request", layers: [ETH_BC, ["DISCOVER", "dh"]], label: "flooded to every port" },
+      ],
+      metrics: { state: "SELECTING", addr: { value: "0.0.0.0", note: "none yet" } },
+      keyIdea: "With no address, the only thing a newcomer can do is <b>shout</b>: from <code>0.0.0.0</code> to <code>255.255.255.255</code>.",
+      changed: [["+", "xid <code>0xc5787268</code>: ties all four messages together"]] },
+    { title: "2 · OFFER: “you can have 10.12.0.109”", short: "Offer", highlight: ["srv"], badge: DORA_MEASURED,
+      text: "<p>dnsmasq picks a free address from the scope, but first <b>pings</b> it to make sure nobody is using it: that's why the OFFER arrives <b>3.0 s</b> after the DISCOVER in the capture. Then it answers <b>unicast</b> to c1's MAC, already addressed to <code>10.12.0.109</code> (the client said it can accept that: broadcast flag 0).</p><p>Inside: <code>yiaddr = 10.12.0.109</code>, option 54 server ID <code>10.12.0.1</code>, lease 12 h, router, DNS, domain, NTP, MTU.</p>",
+      censor: "the switch only sends this to c1's port (unicast frame): neighbours don't see the offer, but they saw the question.",
+      notes: { srv: "ping .109 first (3 s): free" },
+      packets: [
+        { wait: 400 },
+        { from: "srv", to: "sw", type: "response", layers: [["Eth → a6:87:…:5d", "l2"], ["IP 10.12.0.1 → 10.12.0.109", "l3"], UDP_SC, ["OFFER .109", "dh"]], label: "OFFER, unicast" },
+        { from: "sw", to: "c1", type: "response", layers: [["OFFER yiaddr 10.12.0.109", "dh"]], label: "only c1's port gets it" },
+      ],
+      metrics: { addr: { value: "10.12.0.109", note: "offered (yiaddr)" } },
+      keyIdea: "An OFFER is a <b>proposal</b>, not a loan yet: the server holds the address back while the client decides.",
+      changed: [["+", "offered: <code>10.12.0.109</code>, from server <code>10.12.0.1</code>"], ["~", "time: 0 → 3.0 s (the server's ping check)"]] },
+    { title: "3 · REQUEST: “I'll take .109, from 10.12.0.1”", short: "Request", highlight: ["c1"], badge: DORA_MEASURED,
+      text: "<p>c1 still has no address (it hasn't accepted anything yet), so it broadcasts again, with the same xid. Option 50 = the address it wants, option 54 = the server it chose. If two servers had offered, the other one now learns it lost and puts its address back in its pool. That's why the REQUEST is a broadcast, not a unicast reply.</p>",
+      censor: "everyone on the LAN learns which address c1 is about to use, and from which server.",
+      packets: [
+        { from: "c1", to: "sw", type: "request", layers: [ETH_BC, IP_BC, UDP_CS, ["REQUEST .109 · server .1", "dh"]], label: "REQUEST, broadcast" },
+        { from: "sw", to: "srv", type: "request", layers: [ETH_BC, ["REQUEST", "dh"]], label: "every server hears the choice" },
+      ],
+      metrics: { state: "REQUESTING", addr: { value: "10.12.0.109", note: "asked for (option 50)" } },
+      keyIdea: "Broadcasting the choice tells <b>every</b> server which offer won.",
+      changed: [["~", "state: SELECTING → <b>REQUESTING</b>"]] },
+    { title: "4 · ACK: “confirmed, here are your settings”", short: "Ack", highlight: ["srv"], badge: DORA_MEASURED,
+      text: "<p>The server records the lease (<code>expiry MAC IP hostname</code> in its lease file) and confirms, 0.1 ms later. The ACK repeats everything: address, mask, router, DNS, domain, NTP, MTU, and the clock: lease 43200 s, T1 21600 s, T2 37800 s.</p>",
+      censor: "the server's log now says: a6:87:f9:be:88:5d = 10.12.0.109 = “c1”, from 18:05 for 12 h.",
+      notes: { srv: "lease file: a6:87:…:5d → .109 c1" },
+      packets: [
+        { from: "srv", to: "sw", type: "response", layers: [["Eth → a6:87:…:5d", "l2"], ["IP → 10.12.0.109", "l3"], UDP_SC, ["ACK lease 12 h", "dh"]], label: "ACK, unicast" },
+        { from: "sw", to: "c1", type: "response", layers: [["ACK: .109 /24 gw .1 dns .1", "dh"]], label: "c1 receives its settings" },
+      ],
+      metrics: { state: "BOUND", addr: { value: "10.12.0.109", note: "leased" },
+                 t1: { value: "6 h", note: "21600 s · 50 %" }, t2: { value: "10 h 30 min", note: "37800 s · 87.5 %" },
+                 expiry: { value: "12 h", note: "43200 s (option 51)" } },
+      keyIdea: "The address is a <b>loan</b> with a clock: renew at T1, ask anyone at T2, give it up at expiry.",
+      changed: [["~", "state: REQUESTING → <b>BOUND</b>"], ["+", "lease 12 h · T1 6 h · T2 10 h 30 min"], ["+", "mask /24, router, DNS and NTP <code>10.12.0.1</code>, domain <code>lab.test</code>, MTU 1500"]] },
+    { title: "5 · Bound: the client configures itself", short: "Bound", highlight: ["c1"], labels: { c1: "10.12.0.109/24" },
+      badge: { kind: "illustrative", text: "the ARP isn't in dora.pcap (UDP 67/68 only)" },
+      text: "<p>dhclient hands the lease to <code>dhclient-script</code>, which runs <code>ip addr add 10.12.0.109/24</code>, adds <code>default via 10.12.0.1</code> and writes <code>nameserver 10.12.0.1</code> into <code>resolv.conf</code>. The client is now <b>BOUND</b>, with a timer set for T1. From here on it talks normally: its first packet is usually an ARP for the gateway (L07; not in our capture, which records only UDP 67/68).</p>",
+      censor: "nothing new on the wire until T1, when a single unicast renewal goes to the server.",
+      packets: [
+        { from: "c1", to: "srv", type: "request", layers: [["ARP who has 10.12.0.1?", "l2"]], label: "first normal traffic: ARP for the gateway" },
+      ],
+      metrics: { addr: { value: "10.12.0.109/24", note: "on eth0, default via .1" } },
+      keyIdea: "DHCP's job ends at the ACK; the client's own script turns the lease into an address, a route and a DNS setting.",
+      changed: [["+", "<code>ip addr add 10.12.0.109/24</code>, <code>default via 10.12.0.1</code>, <code>nameserver 10.12.0.1</code>"]] },
+    { kind: "case", title: "Case · the pool is empty: no OFFER at all", short: "Case: empty", reset: true, show: ["c3"],
+      highlight: ["c3", "srv"], labels: { c1: "has 10.12.0.100", srv: "pool: .100 only" },
+      badge: { kind: "measured", text: "dhclient + dnsmasq log, 16 Nov 2026 (④ step 5)" },
+      text: "<p>Change one thing: the scope is shrunk to a single address, <code>10.12.0.100</code>, and c1 already holds it. Now c3 asks.</p><p>c3 broadcasts a DISCOVER, waits 7 s, broadcasts another, waits 9 s. The server <b>hears both</b> and logs <code>no address available</code>, but sends <b>nothing</b>: no OFFER, and no NAK either (a NAK only answers a REQUEST it can't honour). dhclient prints <code>No DHCPOFFERS received</code> and exits after <b>16.1 s</b>.</p>",
+      censor: "everyone on the LAN: c3's two DISCOVERs (MAC <code>ca:b4:0e:82:49:8e</code>, host name c3), and no answer to either.",
+      notes: { srv: "no address available → silence" },
+      packets: [
+        { from: "c3", to: "srv", until: "srv", type: "request", layers: [ETH_BC, IP_BC, ["DISCOVER xid bf752d41", "dh"]], label: "DISCOVER #1" },
+        { wait: 700 },
+        { from: "c3", to: "srv", until: "srv", type: "request", layers: [ETH_BC, IP_BC, ["DISCOVER (7 s later)", "dh"]], label: "DISCOVER #2" },
+      ],
+      metrics: { state: { value: "gave up", tone: "censor", note: "No DHCPOFFERS received" }, addr: { value: "none", tone: "censor", note: "after 16.1 s" },
+                 t1: "–", t2: "–", expiry: "–" },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "From the client, an <b>empty pool</b> looks exactly like <b>no server</b>. Only the server's log tells them apart.",
+      changed: [["~", "scope: .100–.150 → <b>.100 only</b> (taken by c1)"], ["-", "no OFFER for c3, ever"], ["~", "c3: gives up after 16.1 s (Windows would pick 169.254.x.x)"]] },
+    { kind: "case", title: "Case · a 2-minute lease renews at T1", short: "Case: renew", reset: true, hide: ["c3"],
+      highlight: ["c1"], labels: { c1: "10.12.0.100", srv: "lease 2 min" }, badge: TIMERS_MEASURED,
+      text: "<p>The pool is back to <code>.100–.150</code> and the lease is set to 2 minutes (dnsmasq's minimum), so c1 got <code>10.12.0.100</code> with <b>lease 120 s, T1 60 s, T2 105 s</b>: exactly 50 % and 87.5 %.</p><p>Just before T1 (54.9 s into the capture; dhclient starts a few random seconds early) c1 sends a REQUEST <b>unicast</b> to its own server, from its own address (<code>ciaddr 10.12.0.100</code>). The ACK comes back at once with a fresh lease: the clock starts over.</p>",
+      censor: "the server (and anyone on its port) gets a heartbeat: device <code>a6:87:…</code>, host name c1, is still here.",
+      notes: { c1: "T1: RENEWING" },
+      packets: [
+        { from: "c1", to: "srv", type: "request", layers: [["IP 10.12.0.100 → 10.12.0.1", "l3"], UDP_CS, ["REQUEST ciaddr .100", "dh"]], label: "REQUEST, unicast (renew)" },
+        { from: "srv", to: "c1", type: "response", layers: [["IP → 10.12.0.100", "l3"], UDP_SC, ["ACK lease 120 s", "dh"]], label: "ACK: a fresh lease" },
+      ],
+      metrics: { state: { value: "RENEWING → BOUND", note: "renewed at 54.9 s" }, addr: { value: "10.12.0.100", note: "kept" },
+                 t1: { value: "60 s", note: "50 %" }, t2: { value: "105 s", note: "87.5 %" }, expiry: { value: "120 s", note: "restarts at the ACK" } },
+      keyIdea: "A renewal is <b>unicast</b>, from the address you already have: two small packets, no broadcast.",
+      changed: [["~", "lease: 12 h → <b>120 s</b> (T1 60 s, T2 105 s)"], ["+", "unicast REQUEST + ACK at 54.9 s"], ["~", "<code>valid_lft</code> jumps from 130 s back to 177 s"]] },
+    { kind: "case", title: "Case · the server is switched off: rebind, then expiry", short: "Case: off", reset: true, hide: ["c3"],
+      highlight: ["srv"], labels: { c1: "10.12.0.100", srv: "switched off" }, badge: TIMERS_MEASURED,
+      text: "<p>Same 2-minute lease, but the server is stopped at about 75 s. The client doesn't notice: it has nothing to send until T1.</p><p>At <b>104.8 s</b> (the next T1) it asks its server, unicast: no answer; it retries after 5, 6, 11 and 12 s. At <b>156.9 s</b> (T2) it sends the same REQUEST as a <b>broadcast</b>: <i>any</i> server, please (REBINDING). Silence again. At <b>175.8 s</b> the lease expires: <code>dhclient-script</code> removes <code>10.12.0.100</code> and the client starts over with a <b>new xid</b> DISCOVER from <code>0.0.0.0</code>.</p>",
+      censor: "a growing series of unanswered REQUESTs, then broadcasts: anyone watching the LAN sees a client losing its server.",
+      notes: { srv: "dnsmasq stopped" },
+      packets: [
+        { from: "c1", to: "srv", fate: "drop", until: "srv", type: "request", layers: [["IP .100 → 10.12.0.1", "l3"], ["REQUEST (renew) 104.8 s", "dh"]], label: "T1: unicast, no answer" },
+        { from: "c1", to: "srv", fate: "drop", until: "srv", type: "request", layers: [["unicast", "l3"], ["retries +5, 6, 11, 12 s", "dh"]], label: "retries, unicast" },
+        { from: "c1", to: "srv", fate: "drop", until: "srv", type: "request", layers: [["IP .100 → 255.255.255.255", "l3"], ["REQUEST (rebind) 156.9 s", "dh"]], label: "T2: broadcast, no answer" },
+        { from: "c1", to: "srv", fate: "drop", until: "srv", type: "request", layers: [IP_BC, ["DISCOVER new xid 175.8 s", "dh"]], label: "expired: back to DISCOVER" },
+      ],
+      metrics: { state: { value: "INIT", tone: "censor", note: "RENEWING → REBINDING → expired" }, addr: { value: "none", tone: "censor", note: ".100 removed" },
+                 t1: { value: "104.8 s", note: "unicast, no answer" }, t2: { value: "156.9 s", note: "broadcast, no answer" },
+                 expiry: { value: "175.8 s", tone: "censor", note: "new DISCOVER" } },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "Unicast first (T1), then broadcast (T2), then give up (expiry). The address only vanishes at <b>100 %</b>.",
+      changed: [["-", "server stopped at ~75 s"], ["~", "RENEWING (104.8 s) → <b>REBINDING</b> (156.9 s) → <b>INIT</b> (175.8 s)"], ["-", "address <code>10.12.0.100</code> removed"]] },
+    { kind: "recap", title: "Recap: a four-message loan with a clock", short: "Recap", reset: true, hide: ["c3"],
+      labels: { c1: "client", srv: "10.12.0.1" }, badge: { kind: "measured", text: "our bench, 16 Nov 2026 (④ steps 2, 5, 6)" },
+      text: "<p><b>D</b>iscover and <b>R</b>equest are broadcasts from <code>0.0.0.0</code>; <b>O</b>ffer and <b>A</b>ck come back unicast. The ACK starts a clock: renew with your own server at T1 (unicast), ask anyone at T2 (broadcast), stop at expiry. And a server that has nothing to give simply says nothing.</p><p>DHCP has no way to check <i>who</i> answered: see §9 for why switches run <b>DHCP snooping</b>.</p>",
+      metrics: { state: "BOUND", addr: "10.12.0.109", t1: "6 h", t2: "10 h 30 min", expiry: "12 h" },
+      keyIdea: "Remember DORA as <b>shout, offer, shout the choice, confirm</b>.",
+      changed: [["+", "c1: DORA in 3.0 s (most of it the server's ping check)"], ["-", "empty pool: silence, client gives up after 16.1 s"],
+                ["~", "2-minute lease: renew 54.9 s; server off: rebind 156.9 s, expiry 175.8 s"]] },
+  ],
+});
+
+/* ══════════ ① Hex view: the four real DORA frames ══════════ */
+const DORA_FRAMES = {"1": {"hex": "ffffffffffffa687f9be885d080045100148000000008011399600000000ffffffff004400430134048601010600c57872680000000000000000000000000000000000000000a687f9be885d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000638253633501010c026331370d011c02790f060c28292a1a7703ff00000000000000000000000000000000000000000000000000000000000000000000000000", "fields": [{"name": "Ethernet destination MAC", "start": 0, "end": 6, "meaning": "ff:ff:ff:ff:ff:ff = broadcast: every device on the LAN gets it (the client has no idea where the server is)", "cls": "l2"}, {"name": "Ethernet source MAC", "start": 6, "end": 12, "meaning": "a6:87:f9:be:88:5d", "cls": "l2"}, {"name": "EtherType", "start": 12, "end": 14, "meaning": "0x0800 = IPv4 follows", "cls": "l2"}, {"name": "IPv4 header", "start": 14, "end": 34, "meaning": "20 bytes. Source 0.0.0.0 \u2192 destination 255.255.255.255 (0.0.0.0 = \u201cI have no address yet\u201d, 255.255.255.255 = limited broadcast). Protocol 17 = UDP, TTL 128.", "cls": "l3"}, {"name": "UDP ports", "start": 34, "end": 38, "meaning": "source 68 \u2192 destination 67. 68 = DHCP client, 67 = DHCP server (the BOOTP ports from 1985).", "cls": "l4"}, {"name": "UDP length + checksum", "start": 38, "end": 42, "meaning": "length 308 bytes", "cls": "l4"}, {"name": "op", "start": 42, "end": 43, "meaning": "1 = BOOTREQUEST (client \u2192 server). Kept from BOOTP: DHCP's real message type is option 53.", "cls": "l7", "big": true}, {"name": "htype \u00b7 hlen \u00b7 hops", "start": 43, "end": 46, "meaning": "hardware type 1 = Ethernet, address length 6 bytes, hops 0 (a relay adds 1)", "cls": "l7"}, {"name": "xid (transaction ID)", "start": 46, "end": 50, "meaning": "0xc5787268: a random number the client picks; all four DORA messages carry the same one, so the client can match replies to its question", "cls": "dh", "big": true}, {"name": "secs \u00b7 flags", "start": 50, "end": 54, "meaning": "seconds since the client started: 0. Flags 0x0000: the top bit is the BROADCAST flag; 0 = the client can receive a unicast reply before it has an IP", "cls": "l7"}, {"name": "ciaddr (client IP)", "start": 54, "end": 58, "meaning": "0.0.0.0: filled only when the client already has the address (renewing)", "cls": "l7"}, {"name": "yiaddr (\u201cyour\u201d IP)", "start": 58, "end": 62, "meaning": "0.0.0.0: empty in a request", "cls": "dh", "big": true}, {"name": "siaddr (next server)", "start": 62, "end": 66, "meaning": "0.0.0.0: the server for the next boot step (TFTP, network boot)", "cls": "l7"}, {"name": "giaddr (relay agent)", "start": 66, "end": 70, "meaning": "0.0.0.0: a relay writes its own address here. 0.0.0.0 = no relay, client and server share a LAN", "cls": "l7"}, {"name": "chaddr (client MAC)", "start": 70, "end": 76, "meaning": "a6:87:f9:be:88:5d: the client's hardware address, the key of the lease", "cls": "dh", "big": true}, {"name": "chaddr padding + sname + file", "start": 76, "end": 278, "meaning": "10 + 64 + 128 zero bytes: BOOTP's fields for a server name and a boot file. Unused here, kept for compatibility: that's why every DHCP packet is so big", "cls": "secret"}, {"name": "magic cookie", "start": 278, "end": 282, "meaning": "63 82 53 63 = 99.130.83.99: \u201cwhat follows are options\u201d. It marks DHCP (and BOOTP vendor extensions)", "cls": "l7", "big": true}, {"name": "option 53 \u00b7 DHCP message type", "start": 282, "end": 285, "meaning": "code 53, length 1: type 1 = <b>DISCOVER</b>", "cls": "dh", "big": true}, {"name": "option 12 \u00b7 host name", "start": 285, "end": 289, "meaning": "code 12, length 2: \u201cc1\u201d", "cls": "l7"}, {"name": "option 55 \u00b7 parameter request list", "start": 289, "end": 304, "meaning": "code 55, length 13: codes 1, 28, 2, 121, 15, 6, 12, 40, 41, 42, 26, 119, 3 (what the client would like to be told)", "cls": "l7"}, {"name": "option 255 \u00b7 end", "start": 304, "end": 305, "meaning": "end of options", "cls": "l7"}, {"name": "padding", "start": 305, "end": 342, "meaning": "zeros: the client pads to BOOTP's minimum 300-byte message", "cls": "secret"}]}, "2": {"hex": "a687f9be885dd2bd2a209ff0080045c00154b2dd00004011b1760a0c00010a0c006d00430044014015d702010600c578726800000000000000000a0c006d0a0c000100000000a687f9be885d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006382536335010236040a0c000133040000a8c03a04000054603b04000093a80104ffffff001c040a0c00ff1a0205dc2a040a0c00010f086c61622e7465737406040a0c000103040a0c0001ff", "fields": [{"name": "Ethernet destination MAC", "start": 0, "end": 6, "meaning": "a6:87:f9:be:88:5d = the client's own MAC: the server already knows it from the DISCOVER (chaddr), so it answers it directly", "cls": "l2"}, {"name": "Ethernet source MAC", "start": 6, "end": 12, "meaning": "d2:bd:2a:20:9f:f0", "cls": "l2"}, {"name": "EtherType", "start": 12, "end": 14, "meaning": "0x0800 = IPv4 follows", "cls": "l2"}, {"name": "IPv4 header", "start": 14, "end": 34, "meaning": "20 bytes. Source 10.12.0.1 \u2192 destination 10.12.0.109. Protocol 17 = UDP, TTL 64.", "cls": "l3"}, {"name": "UDP ports", "start": 34, "end": 38, "meaning": "source 67 \u2192 destination 68. 68 = DHCP client, 67 = DHCP server (the BOOTP ports from 1985).", "cls": "l4"}, {"name": "UDP length + checksum", "start": 38, "end": 42, "meaning": "length 320 bytes", "cls": "l4"}, {"name": "op", "start": 42, "end": 43, "meaning": "2 = BOOTREPLY (server \u2192 client). Kept from BOOTP: DHCP's real message type is option 53.", "cls": "l7", "big": true}, {"name": "htype \u00b7 hlen \u00b7 hops", "start": 43, "end": 46, "meaning": "hardware type 1 = Ethernet, address length 6 bytes, hops 0 (a relay adds 1)", "cls": "l7"}, {"name": "xid (transaction ID)", "start": 46, "end": 50, "meaning": "0xc5787268: a random number the client picks; all four DORA messages carry the same one, so the client can match replies to its question", "cls": "dh", "big": true}, {"name": "secs \u00b7 flags", "start": 50, "end": 54, "meaning": "seconds since the client started: 0. Flags 0x0000: the top bit is the BROADCAST flag; 0 = the client can receive a unicast reply before it has an IP", "cls": "l7"}, {"name": "ciaddr (client IP)", "start": 54, "end": 58, "meaning": "0.0.0.0: filled only when the client already has the address (renewing)", "cls": "l7"}, {"name": "yiaddr (\u201cyour\u201d IP)", "start": 58, "end": 62, "meaning": "10.12.0.109: the address the server is giving you", "cls": "dh", "big": true}, {"name": "siaddr (next server)", "start": 62, "end": 66, "meaning": "10.12.0.1: the server for the next boot step (TFTP, network boot)", "cls": "l7"}, {"name": "giaddr (relay agent)", "start": 66, "end": 70, "meaning": "0.0.0.0: a relay writes its own address here. 0.0.0.0 = no relay, client and server share a LAN", "cls": "l7"}, {"name": "chaddr (client MAC)", "start": 70, "end": 76, "meaning": "a6:87:f9:be:88:5d: the client's hardware address, the key of the lease", "cls": "dh", "big": true}, {"name": "chaddr padding + sname + file", "start": 76, "end": 278, "meaning": "10 + 64 + 128 zero bytes: BOOTP's fields for a server name and a boot file. Unused here, kept for compatibility: that's why every DHCP packet is so big", "cls": "secret"}, {"name": "magic cookie", "start": 278, "end": 282, "meaning": "63 82 53 63 = 99.130.83.99: \u201cwhat follows are options\u201d. It marks DHCP (and BOOTP vendor extensions)", "cls": "l7", "big": true}, {"name": "option 53 \u00b7 DHCP message type", "start": 282, "end": 285, "meaning": "code 53, length 1: type 2 = <b>OFFER</b>", "cls": "dh", "big": true}, {"name": "option 54 \u00b7 server identifier", "start": 285, "end": 291, "meaning": "code 54, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 51 \u00b7 lease time", "start": 291, "end": 297, "meaning": "code 51, length 4: 43200 seconds (12 h)", "cls": "l7"}, {"name": "option 58 \u00b7 T1 renewal time", "start": 297, "end": 303, "meaning": "code 58, length 4: 21600 seconds (6 h)", "cls": "l7"}, {"name": "option 59 \u00b7 T2 rebinding time", "start": 303, "end": 309, "meaning": "code 59, length 4: 37800 seconds (10.5 h)", "cls": "l7"}, {"name": "option 1 \u00b7 subnet mask", "start": 309, "end": 315, "meaning": "code 1, length 4: 255.255.255.0", "cls": "l7"}, {"name": "option 28 \u00b7 broadcast address", "start": 315, "end": 321, "meaning": "code 28, length 4: 10.12.0.255", "cls": "l7"}, {"name": "option 26 \u00b7 interface MTU", "start": 321, "end": 325, "meaning": "code 26, length 2: 1500 bytes", "cls": "l7"}, {"name": "option 42 \u00b7 NTP servers", "start": 325, "end": 331, "meaning": "code 42, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 15 \u00b7 domain name", "start": 331, "end": 341, "meaning": "code 15, length 8: \u201clab.test\u201d", "cls": "l7"}, {"name": "option 6 \u00b7 DNS servers", "start": 341, "end": 347, "meaning": "code 6, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 3 \u00b7 router (default gateway)", "start": 347, "end": 353, "meaning": "code 3, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 255 \u00b7 end", "start": 353, "end": 354, "meaning": "end of options", "cls": "l7"}]}, "3": {"hex": "ffffffffffffa687f9be885d080045100148000000008011399600000000ffffffff004400430134740901010600c57872680000000000000000000000000000000000000000a687f9be885d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006382536335010336040a0c000132040a0c006d0c026331370d011c02790f060c28292a1a7703ff00000000000000000000000000000000000000000000000000", "fields": [{"name": "Ethernet destination MAC", "start": 0, "end": 6, "meaning": "ff:ff:ff:ff:ff:ff = broadcast: every device on the LAN gets it (the client has no idea where the server is)", "cls": "l2"}, {"name": "Ethernet source MAC", "start": 6, "end": 12, "meaning": "a6:87:f9:be:88:5d", "cls": "l2"}, {"name": "EtherType", "start": 12, "end": 14, "meaning": "0x0800 = IPv4 follows", "cls": "l2"}, {"name": "IPv4 header", "start": 14, "end": 34, "meaning": "20 bytes. Source 0.0.0.0 \u2192 destination 255.255.255.255 (0.0.0.0 = \u201cI have no address yet\u201d, 255.255.255.255 = limited broadcast). Protocol 17 = UDP, TTL 128.", "cls": "l3"}, {"name": "UDP ports", "start": 34, "end": 38, "meaning": "source 68 \u2192 destination 67. 68 = DHCP client, 67 = DHCP server (the BOOTP ports from 1985).", "cls": "l4"}, {"name": "UDP length + checksum", "start": 38, "end": 42, "meaning": "length 308 bytes", "cls": "l4"}, {"name": "op", "start": 42, "end": 43, "meaning": "1 = BOOTREQUEST (client \u2192 server). Kept from BOOTP: DHCP's real message type is option 53.", "cls": "l7", "big": true}, {"name": "htype \u00b7 hlen \u00b7 hops", "start": 43, "end": 46, "meaning": "hardware type 1 = Ethernet, address length 6 bytes, hops 0 (a relay adds 1)", "cls": "l7"}, {"name": "xid (transaction ID)", "start": 46, "end": 50, "meaning": "0xc5787268: a random number the client picks; all four DORA messages carry the same one, so the client can match replies to its question", "cls": "dh", "big": true}, {"name": "secs \u00b7 flags", "start": 50, "end": 54, "meaning": "seconds since the client started: 0. Flags 0x0000: the top bit is the BROADCAST flag; 0 = the client can receive a unicast reply before it has an IP", "cls": "l7"}, {"name": "ciaddr (client IP)", "start": 54, "end": 58, "meaning": "0.0.0.0: filled only when the client already has the address (renewing)", "cls": "l7"}, {"name": "yiaddr (\u201cyour\u201d IP)", "start": 58, "end": 62, "meaning": "0.0.0.0: empty in a request", "cls": "dh", "big": true}, {"name": "siaddr (next server)", "start": 62, "end": 66, "meaning": "0.0.0.0: the server for the next boot step (TFTP, network boot)", "cls": "l7"}, {"name": "giaddr (relay agent)", "start": 66, "end": 70, "meaning": "0.0.0.0: a relay writes its own address here. 0.0.0.0 = no relay, client and server share a LAN", "cls": "l7"}, {"name": "chaddr (client MAC)", "start": 70, "end": 76, "meaning": "a6:87:f9:be:88:5d: the client's hardware address, the key of the lease", "cls": "dh", "big": true}, {"name": "chaddr padding + sname + file", "start": 76, "end": 278, "meaning": "10 + 64 + 128 zero bytes: BOOTP's fields for a server name and a boot file. Unused here, kept for compatibility: that's why every DHCP packet is so big", "cls": "secret"}, {"name": "magic cookie", "start": 278, "end": 282, "meaning": "63 82 53 63 = 99.130.83.99: \u201cwhat follows are options\u201d. It marks DHCP (and BOOTP vendor extensions)", "cls": "l7", "big": true}, {"name": "option 53 \u00b7 DHCP message type", "start": 282, "end": 285, "meaning": "code 53, length 1: type 3 = <b>REQUEST</b>", "cls": "dh", "big": true}, {"name": "option 54 \u00b7 server identifier", "start": 285, "end": 291, "meaning": "code 54, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 50 \u00b7 requested IP address", "start": 291, "end": 297, "meaning": "code 50, length 4: 10.12.0.109", "cls": "l7"}, {"name": "option 12 \u00b7 host name", "start": 297, "end": 301, "meaning": "code 12, length 2: \u201cc1\u201d", "cls": "l7"}, {"name": "option 55 \u00b7 parameter request list", "start": 301, "end": 316, "meaning": "code 55, length 13: codes 1, 28, 2, 121, 15, 6, 12, 40, 41, 42, 26, 119, 3 (what the client would like to be told)", "cls": "l7"}, {"name": "option 255 \u00b7 end", "start": 316, "end": 317, "meaning": "end of options", "cls": "l7"}, {"name": "padding", "start": 317, "end": 342, "meaning": "zeros: the client pads to BOOTP's minimum 300-byte message", "cls": "secret"}]}, "4": {"hex": "a687f9be885dd2bd2a209ff0080045c00158b2de00004011b1710a0c00010a0c006d00430044014415db02010600c578726800000000000000000a0c006d0a0c000100000000a687f9be885d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006382536335010536040a0c000133040000a8c03a04000054603b04000093a80104ffffff001c040a0c00ff0c0263311a0205dc2a040a0c00010f086c61622e7465737406040a0c000103040a0c0001ff", "fields": [{"name": "Ethernet destination MAC", "start": 0, "end": 6, "meaning": "a6:87:f9:be:88:5d = the client's own MAC: the server already knows it from the DISCOVER (chaddr), so it answers it directly", "cls": "l2"}, {"name": "Ethernet source MAC", "start": 6, "end": 12, "meaning": "d2:bd:2a:20:9f:f0", "cls": "l2"}, {"name": "EtherType", "start": 12, "end": 14, "meaning": "0x0800 = IPv4 follows", "cls": "l2"}, {"name": "IPv4 header", "start": 14, "end": 34, "meaning": "20 bytes. Source 10.12.0.1 \u2192 destination 10.12.0.109. Protocol 17 = UDP, TTL 64.", "cls": "l3"}, {"name": "UDP ports", "start": 34, "end": 38, "meaning": "source 67 \u2192 destination 68. 68 = DHCP client, 67 = DHCP server (the BOOTP ports from 1985).", "cls": "l4"}, {"name": "UDP length + checksum", "start": 38, "end": 42, "meaning": "length 324 bytes", "cls": "l4"}, {"name": "op", "start": 42, "end": 43, "meaning": "2 = BOOTREPLY (server \u2192 client). Kept from BOOTP: DHCP's real message type is option 53.", "cls": "l7", "big": true}, {"name": "htype \u00b7 hlen \u00b7 hops", "start": 43, "end": 46, "meaning": "hardware type 1 = Ethernet, address length 6 bytes, hops 0 (a relay adds 1)", "cls": "l7"}, {"name": "xid (transaction ID)", "start": 46, "end": 50, "meaning": "0xc5787268: a random number the client picks; all four DORA messages carry the same one, so the client can match replies to its question", "cls": "dh", "big": true}, {"name": "secs \u00b7 flags", "start": 50, "end": 54, "meaning": "seconds since the client started: 0. Flags 0x0000: the top bit is the BROADCAST flag; 0 = the client can receive a unicast reply before it has an IP", "cls": "l7"}, {"name": "ciaddr (client IP)", "start": 54, "end": 58, "meaning": "0.0.0.0: filled only when the client already has the address (renewing)", "cls": "l7"}, {"name": "yiaddr (\u201cyour\u201d IP)", "start": 58, "end": 62, "meaning": "10.12.0.109: the address the server is giving you", "cls": "dh", "big": true}, {"name": "siaddr (next server)", "start": 62, "end": 66, "meaning": "10.12.0.1: the server for the next boot step (TFTP, network boot)", "cls": "l7"}, {"name": "giaddr (relay agent)", "start": 66, "end": 70, "meaning": "0.0.0.0: a relay writes its own address here. 0.0.0.0 = no relay, client and server share a LAN", "cls": "l7"}, {"name": "chaddr (client MAC)", "start": 70, "end": 76, "meaning": "a6:87:f9:be:88:5d: the client's hardware address, the key of the lease", "cls": "dh", "big": true}, {"name": "chaddr padding + sname + file", "start": 76, "end": 278, "meaning": "10 + 64 + 128 zero bytes: BOOTP's fields for a server name and a boot file. Unused here, kept for compatibility: that's why every DHCP packet is so big", "cls": "secret"}, {"name": "magic cookie", "start": 278, "end": 282, "meaning": "63 82 53 63 = 99.130.83.99: \u201cwhat follows are options\u201d. It marks DHCP (and BOOTP vendor extensions)", "cls": "l7", "big": true}, {"name": "option 53 \u00b7 DHCP message type", "start": 282, "end": 285, "meaning": "code 53, length 1: type 5 = <b>ACK</b>", "cls": "dh", "big": true}, {"name": "option 54 \u00b7 server identifier", "start": 285, "end": 291, "meaning": "code 54, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 51 \u00b7 lease time", "start": 291, "end": 297, "meaning": "code 51, length 4: 43200 seconds (12 h)", "cls": "l7"}, {"name": "option 58 \u00b7 T1 renewal time", "start": 297, "end": 303, "meaning": "code 58, length 4: 21600 seconds (6 h)", "cls": "l7"}, {"name": "option 59 \u00b7 T2 rebinding time", "start": 303, "end": 309, "meaning": "code 59, length 4: 37800 seconds (10.5 h)", "cls": "l7"}, {"name": "option 1 \u00b7 subnet mask", "start": 309, "end": 315, "meaning": "code 1, length 4: 255.255.255.0", "cls": "l7"}, {"name": "option 28 \u00b7 broadcast address", "start": 315, "end": 321, "meaning": "code 28, length 4: 10.12.0.255", "cls": "l7"}, {"name": "option 12 \u00b7 host name", "start": 321, "end": 325, "meaning": "code 12, length 2: \u201cc1\u201d", "cls": "l7"}, {"name": "option 26 \u00b7 interface MTU", "start": 325, "end": 329, "meaning": "code 26, length 2: 1500 bytes", "cls": "l7"}, {"name": "option 42 \u00b7 NTP servers", "start": 329, "end": 335, "meaning": "code 42, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 15 \u00b7 domain name", "start": 335, "end": 345, "meaning": "code 15, length 8: \u201clab.test\u201d", "cls": "l7"}, {"name": "option 6 \u00b7 DNS servers", "start": 345, "end": 351, "meaning": "code 6, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 3 \u00b7 router (default gateway)", "start": 351, "end": 357, "meaning": "code 3, length 4: 10.12.0.1", "cls": "l7"}, {"name": "option 255 \u00b7 end", "start": 357, "end": 358, "meaning": "end of options", "cls": "l7"}]}};
+const hexBox = document.getElementById("dhcp-hex");
+const hexInfo = document.getElementById("dhcp-info");
+function showFrame(number) {
+  const frame = DORA_FRAMES[number];
+  PacketLab.createHexView(hexBox, hexInfo, frame.fields, frame.hex, 16);
+  document.querySelectorAll(".pkt-pick [data-frame]").forEach((button) =>
+    button.setAttribute("aria-pressed", String(button.dataset.frame === number)));
+  hexInfo.className = "hex-info";
+  hexInfo.innerHTML = `<div class="muted">Frame ${number} of dora.pcap, ${frame.hex.length / 2} bytes. Hover or tap a byte.</div>`;
+}
+document.querySelector(".pkt-pick").addEventListener("click", (event) => {
+  const number = event.target.dataset && event.target.dataset.frame;
+  if (number) showFrame(number);
+});
+showFrame("1");
+
+/* ══════════ ① Lease timer (times from timers.pcap, 2-minute lease) ══════════ */
+const LEASE_SECONDS = 120;
+/* Each event: t = seconds since the ACK (scaled to the lease), state shown, log line, css class. */
+const LEASE_SCRIPTS = {
+  ok: [
+    { t: 0, state: "BOUND", log: "0 s · ACK: lease 120 s, T1 60 s, T2 105 s", cls: "ok" },
+    { t: 52, state: "RENEWING", log: "52 s · T1 (minus dhclient's random head start): REQUEST unicast to 10.12.0.1, ciaddr 10.12.0.100", cls: "warn" },
+    { t: 52, state: "BOUND", log: "52 s · ACK at once: a fresh 120 s lease. The clock restarts.", cls: "ok", reset: true },
+  ],
+  down: [
+    { t: 0, state: "BOUND", log: "0 s · ACK: lease 120 s, T1 55 s, T2 100 s (the renewed lease from the capture)", cls: "ok" },
+    { t: 20, state: "BOUND", log: "≈20 s · the server is switched off. The client doesn't notice: nothing to send yet.", cls: "bad" },
+    { t: 50, state: "RENEWING", log: "50 s · T1: REQUEST unicast to 10.12.0.1 … no answer", cls: "warn" },
+    { t: 55, state: "RENEWING", log: "55 s · retry (unicast) … no answer", cls: "warn" },
+    { t: 61, state: "RENEWING", log: "61 s · retry · 72 s · retry · 84 s · retry: still silence", cls: "warn" },
+    { t: 102, state: "REBINDING", log: "102 s · T2: the same REQUEST, now BROADCAST to 255.255.255.255: any server?", cls: "warn" },
+    { t: 120, state: "INIT", log: "120 s · expiry: dhclient-script removes 10.12.0.100; new xid, DISCOVER from 0.0.0.0", cls: "bad" },
+  ],
+};
+const leaseWidget = document.getElementById("lease-widget");
+const leaseDot = leaseWidget.querySelector(".lease-dot");
+const leaseFill = leaseWidget.querySelector(".lease-fill");
+const leaseState = leaseWidget.querySelector(".lease-state");
+const leaseLog = leaseWidget.querySelector(".lease-log");
+let leaseRun = 0;
+function setLeasePosition(seconds) {
+  const percent = Math.max(0, Math.min(100, (seconds / LEASE_SECONDS) * 100));
+  leaseDot.style.left = `${percent}%`;
+  leaseFill.style.width = `${percent}%`;
+}
+async function playLease(name) {
+  const run = ++leaseRun;
+  const events = LEASE_SCRIPTS[name];
+  leaseLog.innerHTML = "";
+  let clock = 0;
+  setLeasePosition(0);
+  for (const event of events) {
+    while (clock < event.t) {               // move the dot one "second" at a time
+      await PacketLab.sleep(40 / PacketLab.settings.speed);
+      if (run !== leaseRun) return;
+      clock += 1;
+      setLeasePosition(clock);
+    }
+    leaseState.textContent = `${event.state} · ${clock} s of ${LEASE_SECONDS} s`;
+    leaseLog.insertAdjacentHTML("beforeend", `<div class="${event.cls}">${event.log}</div>`);
+    await PacketLab.sleep(700 / PacketLab.settings.speed);
+    if (run !== leaseRun) return;
+    if (event.reset) { clock = 0; setLeasePosition(0); leaseState.textContent = `BOUND · 0 s of ${LEASE_SECONDS} s (renewed)`; }
+  }
+}
+leaseWidget.addEventListener("click", (event) => {
+  const name = event.target.dataset && event.target.dataset.lease;
+  if (name) playLease(name);
+});
+
+/* ══════════ ① Relay scene (real values from relay.pcap, ④ step 7) ══════════ */
+const RELAY_MEASURED = { kind: "measured", text: "relay.pcap + dhclient, 16 Nov 2026 (④ step 7)" };
+PacketLab.createScene(document.getElementById("relay-scene"), {
+  censorLabel: "What the server's log shows",
+  title: "A DHCP relay: client c4 on LAN B, the router rtr running a relay agent, and the server srv on LAN A.",
+  nodes: [
+    { id: "c4", kind: "laptop", label: "c4 · LAN B", sub: "no IP yet", x: 60, y: 310, compact: { x: 40, y: 250 } },
+    { id: "rtr", kind: "router", label: "rtr · relay", sub: "10.12.1.1 | 10.12.0.254", x: 300, y: 220, compact: { x: 170, y: 130 } },
+    { id: "srv", kind: "server", label: "srv · LAN A", sub: "10.12.0.1", x: 540, y: 310, compact: { x: 300, y: 250 } },
+  ],
+  links: [["c4", "rtr"], ["rtr", "srv"]],
+  metrics: [
+    { id: "giaddr", label: "giaddr" },
+    { id: "hops", label: "hops" },
+    { id: "scope", label: "Scope picked" },
+    { id: "addr", label: "c4's address" },
+  ],
+  steps: [
+    { title: "DISCOVER: caught by the relay, re-sent unicast", short: "Discover", highlight: ["rtr"], badge: RELAY_MEASURED,
+      labels: { rtr: "10.12.1.1 | 10.12.0.254" },
+      text: "<p>c4 broadcasts on LAN B. A router must not forward <code>255.255.255.255</code>, so the <b>relay agent</b> on rtr catches it and sends a <b>new unicast</b> packet to the server: from <code>10.12.1.1</code> to <code>10.12.0.1</code>, UDP <b>67 → 67</b>, with <code>giaddr = 10.12.1.1</code> (its LAN B address) and <code>hops = 1</code>.</p>",
+      censor: "which relay, and so which LAN, every request came through.",
+      packets: [
+        { from: "c4", to: "rtr", type: "request", layers: [IP_BC, ["DISCOVER", "dh"]], label: "DISCOVER, broadcast on LAN B" },
+        { from: "rtr", to: "srv", type: "request", layers: [["IP 10.12.1.1 → 10.12.0.1", "l3"], ["UDP 67→67", "l4"], ["giaddr 10.12.1.1 · hops 1", "dh"]], label: "relayed, unicast" },
+      ],
+      metrics: { giaddr: "10.12.1.1", hops: "1", addr: { value: "none", note: "no IP yet" } },
+      keyIdea: "The relay turns one LAN's broadcast into a routed <b>unicast</b>, and signs it with <code>giaddr</code>.",
+      changed: [["~", "giaddr: 0.0.0.0 → <b>10.12.1.1</b>"], ["~", "hops: 0 → <b>1</b>"]] },
+    { title: "OFFER: the server reads giaddr and picks LAN B's scope", short: "Offer", highlight: ["srv"], badge: RELAY_MEASURED,
+      text: "<p><code>giaddr</code> is in <code>10.12.1.0/24</code>, so dnsmasq uses scope <b>lan-b</b>: it offers <code>10.12.1.107</code> with router <code>10.12.1.1</code>, and sends the reply to the <b>relay</b> (it needs a route back to LAN B, <code>via 10.12.0.254</code>). The relay hands it to c4.</p><p>In our capture the first OFFER didn't reach c4 in time: dhclient sent a second DISCOVER after 7 s and the second OFFER worked. One lost round is normal; DHCP is built to retry.</p>",
+      notes: { srv: "giaddr 10.12.1.1 → scope lan-b" },
+      packets: [
+        { from: "srv", to: "rtr", type: "response", layers: [["IP → 10.12.1.1", "l3"], ["OFFER 10.12.1.107 · gw 10.12.1.1", "dh"]], label: "OFFER to the relay" },
+        { from: "rtr", to: "c4", type: "response", layers: [["OFFER 10.12.1.107", "dh"]], label: "relay delivers it on LAN B" },
+      ],
+      metrics: { scope: { value: "lan-b", note: "10.12.1.0/24" }, addr: { value: "10.12.1.107", note: "offered" } },
+      keyIdea: "<code>giaddr</code> answers two questions for the server: <b>which pool</b>, and <b>where to send</b> the reply.",
+      changed: [["+", "scope chosen from giaddr: <b>10.12.1.0/24</b>"], ["+", "offered <code>10.12.1.107</code>, router <code>10.12.1.1</code>"]] },
+    { title: "REQUEST: the same trip", short: "Request", highlight: ["rtr"], badge: RELAY_MEASURED,
+      text: "<p>c4 broadcasts its REQUEST on LAN B; the relay forwards it unicast again, same <code>giaddr</code>, same <code>hops = 1</code>.</p>",
+      packets: [
+        { from: "c4", to: "rtr", type: "request", layers: [IP_BC, ["REQUEST", "dh"]], label: "REQUEST, broadcast on LAN B" },
+        { from: "rtr", to: "srv", type: "request", layers: [["unicast", "l3"], ["giaddr 10.12.1.1", "dh"]], label: "relayed" },
+      ],
+      keyIdea: "Every client message crosses the relay the same way: broadcast in, unicast out.",
+      changed: [["~", "nothing new in giaddr or hops: they're the same for every message"]] },
+    { title: "ACK: c4 is bound on LAN B", short: "Ack", highlight: ["c4"], badge: RELAY_MEASURED, labels: { c4: "10.12.1.107/24" },
+      text: "<p>The ACK goes to the relay, which delivers it. c4 configures <code>10.12.1.107/24</code> and <code>default via 10.12.1.1</code>: a LAN B address and LAN B's gateway, from a server on another LAN.</p>",
+      packets: [
+        { from: "srv", to: "rtr", type: "response", layers: [["IP → 10.12.1.1", "l3"], ["ACK 10.12.1.107", "dh"]], label: "ACK to the relay" },
+        { from: "rtr", to: "c4", type: "response", layers: [["ACK", "dh"]], label: "c4 is bound" },
+      ],
+      metrics: { addr: { value: "10.12.1.107/24", note: "default via 10.12.1.1" } },
+      keyIdea: "One DHCP server can serve many LANs: one relay per LAN (Cisco: <code>ip helper-address</code>).",
+      changed: [["+", "c4: <code>10.12.1.107/24</code>, gateway <code>10.12.1.1</code>"]] },
+    { kind: "case", title: "Case · the same router without a relay", short: "Case: no relay", reset: true,
+      highlight: ["rtr"], labels: { c4: "no IP yet", rtr: "router, no relay" },
+      badge: { kind: "illustrative", text: "not run on our bench: what the rule says happens" },
+      text: "<p>Change one thing: rtr only routes; no relay agent runs on it. The DISCOVER is a limited broadcast, and routers never forward <code>255.255.255.255</code>, so it dies at rtr. The server never hears it.</p><p>c4 sees what c3 saw with the empty pool: retries, then <code>No DHCPOFFERS received</code>.</p>",
+      notes: { rtr: "255.255.255.255: not forwarded" },
+      packets: [
+        { from: "c4", to: "srv", fate: "drop", until: "rtr", type: "request", layers: [IP_BC, ["DISCOVER", "dh"]], label: "DISCOVER, stops at the router" },
+        { wait: 500 },
+        { from: "c4", to: "srv", fate: "drop", until: "rtr", type: "request", layers: [IP_BC, ["DISCOVER (retry)", "dh"]], label: "retry, stops again" },
+      ],
+      metrics: { giaddr: "–", hops: "0", scope: "–", addr: { value: "none", tone: "censor", note: "No DHCPOFFERS received" } },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "Clients on one LAN get addresses and clients behind a router don't: check the relay (and the server's route back to <code>giaddr</code>).",
+      changed: [["-", "relay agent on rtr"], ["-", "the DISCOVER never leaves LAN B"]] },
+  ],
+});
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("dhcp-quiz"), [
+  { tag: "what",
+    prompt: "What is a DHCP <b>lease</b>?",
+    options: [
+      { text: "A permanent assignment of an IP address to a MAC",
+        explain: "That's a reservation (or RFC 2131's “automatic” allocation). An ordinary lease is temporary." },
+      { text: "An address (plus settings) lent to a client for a limited time, which it must renew or give back", correct: true,
+        explain: "Right. Lease time = option 51. The time limit is what lets a server reuse addresses of devices that left." },
+      { text: "The fee an ISP charges per IP address",
+        explain: "No money involved: it's the protocol's word for a loan with an expiry time." },
+      { text: "The list of addresses a server may hand out",
+        explain: "That's the <b>scope</b> (pool). A lease is one address taken out of it for a while." },
+    ] },
+  { tag: "how",
+    prompt: "Why is the DHCP <b>REQUEST</b> (the third message) normally sent as a <b>broadcast</b>, even though the client already knows the server's address?",
+    options: [
+      { text: "Because UDP can't do unicast",
+        explain: "UDP unicasts fine; renewals at T1 are unicast." },
+      { text: "The client has no address yet, and every server that made an offer must learn which offer was chosen", correct: true,
+        explain: "Right. It's sent from 0.0.0.0, and option 54 names the winning server; the losers return their offered addresses to their pools." },
+      { text: "To find out whether another device already uses the address",
+        explain: "That check is the server's ping before the OFFER and the client's ARP probe after the ACK (DECLINE if taken)." },
+      { text: "So the switch can learn the client's MAC",
+        explain: "The switch learnt it already from the DISCOVER (L08). Not the reason." },
+    ] },
+  { tag: "how",
+    prompt: "A client has a 24-hour lease from server S. With RFC 2131's defaults, what happens at <b>12 h</b> and at <b>21 h</b>?",
+    options: [
+      { text: "12 h: broadcast to any server · 21 h: unicast to S",
+        explain: "Reversed. First the client asks its own server politely (unicast), then anyone (broadcast)." },
+      { text: "12 h (T1): unicast REQUEST to S to renew · 21 h (T2): broadcast REQUEST to any server to rebind", correct: true,
+        explain: "Right: T1 = 0.5 × 24 h, T2 = 0.875 × 24 h = 21 h. In ④ step 6 you saw both: unicast at 54.9 s, broadcast at 156.9 s." },
+      { text: "12 h: the address is dropped · 21 h: a new DISCOVER",
+        explain: "The address is only dropped at 100 % (24 h). Before that the client keeps using it while it tries to renew." },
+      { text: "Nothing: the client only contacts a server when the lease expires",
+        explain: "Then every expiry would cut the connection. Renewing early is the point of T1/T2." },
+    ] },
+  { tag: "why",
+    prompt: "Why was DHCP built on top of BOOTP's packet format instead of a fresh design?",
+    options: [
+      { text: "BOOTP was encrypted and DHCP wanted to keep that",
+        explain: "Neither has ever been encrypted." },
+      { text: "So existing BOOTP relay agents and servers could carry and interoperate with it", correct: true,
+        explain: "Right. Same ports 67/68, same fixed header (op, xid, yiaddr, giaddr, chaddr…); DHCP's new parts live in options after the magic cookie. The price: 192 bytes of zeros (sname + file) in every packet." },
+      { text: "BOOTP already had leases; DHCP only added options",
+        explain: "Reversed: BOOTP had static tables and no leases. Leases are DHCP's main addition (RFC 1531, 1993)." },
+      { text: "Because RARP was patented",
+        explain: "No. RARP was replaced because it was layer 2 only (no routers) and returned only an address." },
+    ] },
+  { tag: "where",
+    prompt: "Where do you find a DHCP <b>relay agent</b> (Cisco <code>ip helper-address</code>)?",
+    options: [
+      { text: "In every client's operating system",
+        explain: "Clients run a DHCP client, not a relay." },
+      { text: "On the router interface (or layer 3 switch VLAN interface) of each LAN that has no DHCP server of its own", correct: true,
+        explain: "Right. It turns the client's broadcast into a unicast to the central server and fills in giaddr. ISPs and campuses do this for hundreds of LANs." },
+      { text: "Only on the DHCP server itself",
+        explain: "The server receives relayed messages; the relay sits on the client's LAN." },
+      { text: "In DNS servers, to forward DHCP over DNS",
+        explain: "DHCP and DNS are separate (a DHCP server can update DNS, but that isn't relaying)." },
+    ] },
+  { tag: "where",
+    prompt: "Your home router has DHCP. On which side(s) is it a server, and which a client?",
+    options: [
+      { text: "Server on both sides",
+        explain: "Your ISP doesn't take addresses from your router; the router gets its WAN address from the ISP." },
+      { text: "Server on the LAN side (hands out 192.168.x.x to your devices); client on the WAN side if the ISP uses DHCP (cable/fibre), or PPPoE instead on many DSL lines", correct: true,
+        explain: "Right. Two roles in one box. On DSL the WAN address usually comes from PPPoE, not DHCP." },
+      { text: "Client on both sides",
+        explain: "Then nobody would give your phone an address on Wi-Fi." },
+      { text: "Neither: home routers use static addresses only",
+        explain: "Every home router's LAN runs a DHCP server by default." },
+    ] },
+  { tag: "notfor",
+    prompt: "What is DHCP <b>not</b> built to do?",
+    options: [
+      { text: "Hand out a DNS server address",
+        explain: "It does that every day (option 6)." },
+      { text: "Prove that the server answering you is the real one", correct: true,
+        explain: "Right. No authentication in practice (RFC 3118 exists but isn't deployed). Any device can answer: rogue servers. The defence is in the switch: DHCP snooping with trusted ports." },
+      { text: "Give the same device the same address every time",
+        explain: "Reservations do exactly that (by MAC or client ID)." },
+      { text: "Work across routers",
+        explain: "It does, through relays (giaddr)." },
+    ] },
+  { tag: "notfor",
+    prompt: "A colleague says “our scope is .100–.150, so a device that types in .20 by hand can't use the network”. Correct?",
+    options: [
+      { text: "Yes, the DHCP server blocks addresses outside the scope",
+        explain: "The DHCP server is only consulted by devices that ask. It doesn't filter traffic." },
+      { text: "No: DHCP isn't an access control. A static address works unless something else (DHCP snooping + IP Source Guard, 802.1X, a firewall) enforces it", correct: true,
+        explain: "Right. That's exactly why snooping's binding table feeds IP Source Guard: then only addresses DHCP actually handed out may send." },
+      { text: "Yes, but only on Wi-Fi",
+        explain: "Wi-Fi behaves the same; WPA authenticates the device to the network, not its IP address." },
+      { text: "No, but the device will get 169.254.x.x anyway",
+        explain: "APIPA happens only when DHCP fails and no static address is set." },
+    ] },
+  { tag: "what",
+    prompt: "In a relayed DHCP message, what does <code>giaddr</code> contain and what does the server use it for?",
+    options: [
+      { text: "The client's MAC; to make the lease",
+        explain: "That's <code>chaddr</code>." },
+      { text: "The relay's address on the client's LAN; the server uses it to choose the scope and to send its reply back", correct: true,
+        explain: "Right. In ④ step 7: giaddr 10.12.1.1 → dnsmasq used the 10.12.1.0/24 range and LAN B's router option." },
+      { text: "The default gateway the client should use",
+        explain: "Often the same address in practice, but the gateway is option 3. giaddr is a header field for the relay." },
+      { text: "The DNS server's address",
+        explain: "That's option 6." },
+    ] },
+  { tag: "how",
+    prompt: "In ④ step 5 the pool has one address, already leased. What does the third client receive?",
+    options: [
+      { text: "A DHCPNAK saying the pool is full",
+        explain: "No: dnsmasq logged <code>no address available</code> and stayed silent. DHCP has no “pool full” message." },
+      { text: "Nothing: the server ignores its DISCOVERs, so the client times out exactly as if there were no server", correct: true,
+        explain: "Right. That's why scope exhaustion is diagnosed on the <b>server</b> (logs, <code>show ip dhcp pool</code>), not the client. Windows would fall back to 169.254.x.x." },
+      { text: "The same address as the first client",
+        explain: "That would be a duplicate; the server keeps a lease table to prevent exactly this." },
+      { text: "An address from the reservation list",
+        explain: "Reservations belong to specific MACs." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran says: “On the café Wi-Fi my laptop shows 169.254.37.12 and nothing loads.” What's the best first explanation?",
+    options: [
+      { text: "The censor blocked the laptop's IP",
+        explain: "169.254 isn't from anyone: the laptop gave it to itself. Filtering happens much further away and never assigns addresses." },
+      { text: "The laptop got no answer from DHCP (no server, a full pool, or the Wi-Fi not really connected) and fell back to APIPA", correct: true,
+        explain: "Right. Reconnect, check the Wi-Fi password/portal, and on a busy café network a full pool is a common cause. Nothing beyond the cable is reachable from 169.254/16." },
+      { text: "The VPN is leaking through IPv6",
+        explain: "A real issue in L13, but unrelated to a 169.254 IPv4 address." },
+      { text: "The laptop has a virus that changed its IP",
+        explain: "Possible in theory, but APIPA is the normal, documented behaviour of Windows and macOS when DHCP fails." },
+    ] },
+  { tag: "scenario",
+    prompt: "You run a VPN on a hotel's Wi-Fi. Why should you care that DHCP trusts whoever answers?",
+    hint: "Think about which settings arrive in the ACK, and which one decides where packets go.",
+    reveal: "<p>Whoever answers DHCP sets your <b>gateway</b>, your <b>DNS</b> and (option 121) <b>extra routes</b>. TunnelVision (CVE-2024-3661) uses exactly that: more specific routes from a rogue DHCP server send chosen traffic around the VPN while the VPN still shows “connected”. Defences: a VPN client that blocks all traffic outside the tunnel (kill switch / firewall), running the VPN in its own network namespace, or ignoring option 121 on untrusted networks. On networks you run: DHCP snooping.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

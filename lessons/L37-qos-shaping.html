@@ -1,0 +1,1758 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Performance &amp; QoS: bandwidth, latency, shaping</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; box-sizing: border-box; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
+    .widget .controls label { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; max-width: 100%; }
+    .widget button { min-height: 40px; }
+    .widget input[type=range] { width: 150px; max-width: 100%; }
+    .widget svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; }
+    .readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; font: 13px var(--mono); margin-top: 8px; }
+    .readout div { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+    .readout b { color: var(--accent); }
+    .readout .bad b { color: var(--censor); }
+    .readout .good b { color: var(--ok); }
+    .seg-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+    .seg-btns button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+    .w-msg { min-height: 1.5em; font-weight: 600; margin-top: 6px; }
+    .chart .gl { stroke: #2a3441; stroke-width: 1; }
+    .chart .ax { fill: #9aa7b4; font: 11px var(--sans); }
+    .chart .lbl { fill: #e6edf3; font: 12px var(--sans); }
+    .chart .val { fill: #e6edf3; font: 700 11.5px var(--mono); }
+    .chart .hit { fill: transparent; }
+    .chart .hit:hover + .bar, .chart g.barg:hover .bar { opacity: .8; }
+    .key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--text-dim); margin-top: 6px; }
+    .key i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+    .key i.ln { height: 3px; width: 18px; vertical-align: middle; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .flags { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .flags td, .flags th { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .flags th { color: var(--text-dim); font-size: 13px; }
+    .flags td:first-child { font: 700 13px var(--mono); color: var(--l7); }
+    details.data summary { cursor: pointer; color: var(--text-dim); font-size: 13.5px; }
+    details.data table { font: 12.5px var(--mono); border-collapse: collapse; margin-top: 6px; }
+    details.data td, details.data th { padding: 2px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+    .bits { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; font: 700 12px var(--mono); margin: 8px 0 2px; }
+    .bits span { text-align: center; padding: 8px 0; border-radius: 4px; }
+    .bits .d { background: color-mix(in srgb, var(--l3) 30%, transparent); border: 1px solid var(--l3); }
+    .bits .e { background: color-mix(in srgb, var(--l4) 30%, transparent); border: 1px solid var(--l4); }
+    .bits .p { background: color-mix(in srgb, var(--l2) 30%, transparent); border: 1px solid var(--l2); }
+    .bits .x { background: var(--bg-sunken); border: 1px solid var(--line); color: var(--text-dim); }
+    .bitlbl { display: grid; grid-template-columns: 6fr 2fr; gap: 3px; font-size: 12.5px; color: var(--text-dim); text-align: center; }
+    .bitlbl.pcp { grid-template-columns: 3fr 1fr 4fr; }
+    .wide-scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .wide-scroll > svg { min-width: 600px; } .wide-scroll::after { content: "← swipe to see the whole picture →"; display: block; font-size: 12px; color: var(--text-dim); text-align: center; } }
+    @media (prefers-reduced-motion: reduce) { .widget * { transition: none !important; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L37 · Ch 9 · Performance &amp; QoS: bandwidth, latency, jitter, shaping · ~100 min (40 reading + 60 hands-on)</span>
+  <h1>Performance &amp; QoS: bandwidth, latency, shaping</h1>
+  <p class="lede">A network is "slow" in two very different ways: it can't carry enough bytes per second (<b>bandwidth</b>), or each
+    byte takes too long to arrive (<b>latency</b>). Every link that is fuller than it can handle grows a <b>queue</b>, and the queue decides
+    who waits and who gets thrown away. <b>QoS</b> (quality of service) is the set of tools for making that decision on purpose:
+    sort packets into classes, mark them, queue them, and <b>shape</b> (delay) or <b>police</b> (drop) them to a rate. We watch a token
+    bucket spend its tokens, watch a queue turn 20 ms into 1.7 seconds, and then do all of it for real with Linux <code>tc</code> in
+    namespaces: shape, police, create bufferbloat and fix it with <code>fq_codel</code> and <code>cake</code>, give port 443 priority, and
+    throttle UDP while TCP flows, the same trick censors use. The question we keep asking: <b>when the link is full, which packet waits,
+    which one is dropped, and who decided?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>tell apart</b> bandwidth, throughput and goodput, and latency, jitter and packet loss, and measure each</li>
+        <li><b>explain</b> bufferbloat, and why <code>fq_codel</code>/<code>cake</code> fix it while a bigger link or bigger buffer doesn't</li>
+        <li><b>describe</b> the QoS chain: classification, marking (DSCP, CoS), queuing, scheduling, shaping vs policing, voice/video classes</li>
+        <li><b>build</b> Linux <code>tc</code> trees: <code>tbf</code>, <code>htb</code> classes + <code>u32</code>/<code>flower</code> filters, <code>police</code>, <code>fq_codel</code>, <code>cake</code></li>
+        <li><b>recognise</b> throttling (a flat ceiling with loss and no extra delay) and imitate how ISPs and censors throttle one kind of traffic</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>tc</code> (iproute2 6.14): <code>qdisc</code>, <code>class</code>, <code>filter</code>, <code>-s</code> statistics; <code>netem</code>, <code>tbf</code>, <code>htb</code>, <code>fq_codel</code>, <code>cake</code>, <code>police</code>, <code>pedit</code></li>
+        <li><code>ping</code> (RTT, jitter as <code>mdev</code>, loss), <code>ss -tin</code>, <code>nstat</code>, <code>tcpdump</code></li>
+        <li><code>ncat</code> + <code>dd</code> as the traffic generator, <code>socat</code> + 6 lines of <code>python3</code> for a UDP "call"</li>
+        <li><code>iperf3</code> (not installed here: <code>sudo dnf install iperf3</code>; everything below works without it)</li>
+        <li>the rootless bench <code>labs/bench/chain.sh</code> from L15 (no sudo)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L20-tcp-udp.html#cc">L20 TCP congestion control</a>: cwnd, slow start, why TCP slows down on loss · <a href="L20-tcp-udp.html#tool-netem">L20 <code>tc netem</code></a></li>
+        <li><a href="L05-cables-fiber-signals.html#build">L05 netem as a bad cable</a> · <a href="L15-routing.html">L15 the chain bench</a> · <a href="L09-vlans.html">L09 VLAN tags</a> (for CoS)</li>
+        <li><a href="L36-monitoring.html">L36 Monitoring</a>: baselines and counters. This lesson explains what you need of it.</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">pipes, queues, buckets and lanes</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Bandwidth</b>: the most bits per second a link can carry (its "width"), e.g. 10 Mbit/s. ·
+    <b>Throughput</b>: the bits per second that actually got through, measured. ·
+    <b>Goodput</b>: the <i>useful</i> bits per second the application received, without headers and without retransmitted copies. ·
+    <b>Latency</b> (delay): how long one packet takes to arrive; <b>RTT</b> (round-trip time) is there and back. ·
+    <b>Jitter</b>: how much the latency changes from packet to packet. ·
+    <b>Packet loss</b>: the share of packets that never arrive. ·
+    <b>Queue</b> (buffer): packets waiting their turn to leave an interface. ·
+    <b>Bufferbloat</b>: a queue so big that it adds huge latency when it fills. ·
+    <b>Qdisc</b> ("queueing discipline"): Linux's name for the code that owns an interface's outgoing queue and decides which packet leaves next. ·
+    <b>QoS</b> (quality of service): deliberately treating some traffic better than other traffic. ·
+    <b>Classification</b>: deciding which class a packet belongs to (by port, address, protocol, mark). ·
+    <b>Marking</b>: writing that class into the packet, so the next router doesn't have to guess: <b>DSCP</b> (6 bits in the IP header) or <b>CoS</b> (3 bits in the VLAN tag). ·
+    <b>Shaping</b>: holding packets back in a queue so they leave at a set rate (adds delay, avoids loss). ·
+    <b>Policing</b>: dropping (or re-marking) packets that arrive faster than a set rate (no delay, causes loss). ·
+    <b>Token bucket</b>: the counter both of them use to measure "too fast". ·
+    <b>Throttling</b>: an ISP or censor slowing one kind of traffic on purpose.
+  </div>
+
+  <h3 id="bw">1 · Bandwidth, throughput, goodput: three numbers for "speed"</h3>
+  <div class="side">
+    <figure class="fig">
+      <div class="wide-scroll"><svg viewBox="0 0 440 236" role="img" aria-label="A pipe labelled bandwidth 10 Mbit/s. Inside it, frames are drawn as boxes with a header part and a data part. Under the pipe: throughput 9.89 Mbit/s measured on the wire; goodput about 9.46 Mbit/s of data only.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="20" y="40" width="400" height="60" rx="30" fill="#0f1a26" stroke="#58a6ff" stroke-width="2"/>
+          <text x="220" y="28" text-anchor="middle" fill="#58a6ff" font-weight="700">bandwidth: the pipe is 10 Mbit/s wide (the tbf rate)</text>
+          <g>
+            <rect x="50" y="58" width="12" height="24" fill="#b083f0"/><rect x="62" y="58" width="58" height="24" fill="#3fb950"/>
+            <rect x="140" y="58" width="12" height="24" fill="#b083f0"/><rect x="152" y="58" width="58" height="24" fill="#3fb950"/>
+            <rect x="230" y="58" width="12" height="24" fill="#b083f0"/><rect x="242" y="58" width="58" height="24" fill="#f85149"/>
+            <rect x="320" y="58" width="12" height="24" fill="#b083f0"/><rect x="332" y="58" width="58" height="24" fill="#3fb950"/>
+          </g>
+          <text x="271" y="76" text-anchor="middle" fill="#0d1117" font-weight="700" font-size="11">resent</text>
+          <text x="20" y="130" fill="#e6edf3">▸ <tspan font-weight="700">throughput</tspan> = everything that crossed: 9.89 Mbit/s</text>
+          <text x="20" y="150" fill="#9aa7b4">   (frames counted on the wire, headers and resends included)</text>
+          <text x="20" y="176" fill="#3fb950">▸ <tspan font-weight="700">goodput</tspan> = only the green data bytes: ≈ 9.46 Mbit/s</text>
+          <text x="20" y="196" fill="#9aa7b4">   1448 data bytes per 1514-byte frame = 95.6 % (minus resends)</text>
+          <rect x="20" y="212" width="10" height="10" fill="#b083f0"/><text x="34" y="221" fill="#9aa7b4" font-size="11">headers</text>
+          <rect x="95" y="212" width="10" height="10" fill="#f85149"/><text x="109" y="221" fill="#9aa7b4" font-size="11">resend</text>
+        </g>
+      </svg></div>
+      <figcaption>Numbers from build step 2 (one TCP flow through a 10 Mbit/s shaper, measured on this machine).</figcaption>
+    </figure>
+    <div>
+      <p><b>Bandwidth</b> is a property of the link: how fast bits can be put on it. Your ISP sells it ("100 Mbit/s"). A router can also make a
+        link <i>narrower</i> in software, which is what shaping does.</p>
+      <p><b>Throughput</b> is what you measure. It's always ≤ bandwidth, and lower when there is loss, a small TCP window, a slow server,
+        or another flow sharing the link.</p>
+      <p><b>Goodput</b> is what your app actually got. Each full Ethernet frame (1514 bytes) carries only 1448 bytes of TCP data here (20 IP
+        + 32 TCP with timestamps + 14 Ethernet = 66 bytes of headers), so even a perfect link delivers ≈ 95.6 %. Speed-test sites show a
+        number in between. Units: <b>Mbit/s</b> (network people, lower-case b) vs <b>MB/s</b> (megabytes, file managers): ×8.</p>
+      <div class="censor-view">a censor reads none of the payload to slow you down: it only needs to count your bytes per second and drop
+        the extra. Throughput is the easiest thing on the network to measure, for you and for it.</div>
+    </div>
+  </div>
+
+  <h3 id="latency">2 · Latency, jitter, loss: where the milliseconds come from</h3>
+  <p>One packet's delay is the sum of four parts. Only one of them changes quickly, and that one is the troublemaker:</p>
+  <table class="flags">
+    <tr><th>Part</th><th>What it is</th><th>Size (examples)</th></tr>
+    <tr><td>propagation</td><td>light/electricity travelling the cable: ≈ 5 µs per km in fiber (2/3 of light speed)</td><td>Tehran → Frankfurt ≈ 3,800 km straight line ≈ 19 ms one way; real cables are longer</td></tr>
+    <tr><td>serialization</td><td>putting the bits on the wire: frame size ÷ bandwidth</td><td>1514 B at 10 Mbit/s = 1.2 ms; at 1 Gbit/s = 12 µs</td></tr>
+    <tr><td>processing</td><td>the router looking up the route, firewall rules, NAT</td><td>microseconds (more on a busy home router or a DPI box)</td></tr>
+    <tr><td>queuing</td><td>waiting behind other packets in a buffer</td><td><b>0 to seconds</b>: 1.75 s measured in build step 4</td></tr>
+  </table>
+  <p><b>Jitter</b> is the variation of the delay. <code>ping</code> prints it as <code>mdev</code> (mean deviation). With netem adding
+    20 ± 10 ms on our bench, <code>ping</code> said <code>min/avg/max/mdev = 4.241/17.731/35.442/8.942 ms</code>. Voice and video apps
+    keep a <b>jitter buffer</b>: they wait a bit before playing so late packets still make it; big jitter means a big buffer (delay)
+    or gaps (robot voice). <b>Loss</b>: TCP resends and slows down (L20), real-time UDP just has a hole in the sound.</p>
+  <table class="flags">
+    <tr><th>Rule of thumb for voice</th><th>Value</th><th>Source</th></tr>
+    <tr><td>one-way delay (mouth to ear)</td><td>≤ 150 ms is good for most calls; above 400 ms is generally unacceptable</td><td>ITU-T G.114</td></tr>
+    <tr><td>jitter</td><td>≤ 30 ms</td><td>common vendor guidance (Cisco voice QoS design)</td></tr>
+    <tr><td>loss</td><td>≤ 1 %</td><td>common vendor guidance (Cisco voice QoS design)</td></tr>
+  </table>
+
+  <h3 id="bloat">3 · Queues and bufferbloat: watch latency climb</h3>
+  <p>A router has a fast side and a slow side (say 1 Gbit/s in from your LAN, 10 Mbit/s out to the ISP). TCP keeps raising its speed
+    until something is lost (L20). If the slow side has a huge buffer, nothing is lost for a long time: the queue just grows, and every
+    packet, <i>including your game's or call's tiny packets</i>, waits behind all of it. The link stays 100 % busy, so a speed test says
+    "fine", but the RTT explodes. That's <b>bufferbloat</b>. Press ▶ and compare a big FIFO (first in, first out) with <code>fq_codel</code>.</p>
+
+  <div class="widget" id="bloat-widget">
+    <div class="controls">
+      <span class="seg-btns" role="group" aria-label="Queue type">
+        <button type="button" data-q="fifo" aria-pressed="true">Big FIFO (1000 packets)</button>
+        <button type="button" data-q="small" aria-pressed="false">Small FIFO (8 packets)</button>
+        <button type="button" data-q="fqcodel" aria-pressed="false">fq_codel</button>
+      </span>
+      <button type="button" class="primary" id="bloat-play">▶ Play</button>
+      <button type="button" id="bloat-reset">↺ Reset</button>
+    </div>
+    <div class="wide-scroll"><svg id="bloat-svg" viewBox="0 0 640 250" role="img" aria-label="Animated router queue. Bulk packets enter from the left faster than the link drains them; the queue grows. A green ping packet joins the queue and its waiting time is shown. A latency graph below rises as the queue fills."></svg></div>
+    <div class="readout">
+      <div>queue: <b id="bloat-q">0</b> pkts</div>
+      <div>ping RTT now: <b id="bloat-rtt">20 ms</b></div>
+      <div>link busy: <b id="bloat-util">0 %</b></div>
+      <div>dropped: <b id="bloat-drop">0</b></div>
+    </div>
+    <p class="w-msg" id="bloat-msg" aria-live="polite">Pick a queue type and press ▶ Play.</p>
+    <p class="muted">A model, not a measurement: one box = one 1500-byte packet, the link drains one per 1.2 ms (10 Mbit/s), 20 ms base RTT.
+      The real numbers from our bench are in the chart right below.</p>
+  </div>
+
+  <figure class="fig" id="bloat-chart-fig">
+    <div id="bloat-chart" class="wide-scroll"></div>
+    <figcaption>Real measurement (build steps 4 and 5): one TCP download through r2's 10 Mbit/s HTB shaper, ping every 0.5 s. With a
+      1000-packet FIFO the RTT climbs from 20 ms to 1751 ms while the queue holds 2.1 MB (2.1 MB × 8 ÷ 10 Mbit/s ≈ 1.7 s: the
+      queue <i>is</i> the delay). Swap the queue for <code>fq_codel</code> or <code>cake</code>: same throughput, RTT 20–22 ms.</figcaption>
+    <details class="data"><summary>Data table (RTT in ms, every 0.5 s)</summary><div class="table-scroll" id="bloat-table"></div></details>
+  </figure>
+  <div class="censor-view">a queue is invisible from outside except through timing. A censor that wants to make a service "feel broken"
+    without blocking it can add delay or a deliberately bloated queue, and your ping to that server is the only witness.</div>
+
+  <h3 id="bucket">4 · The token bucket: how a router measures "too fast"</h3>
+  <p>A bucket fills with <b>tokens</b> at the allowed rate (say 10 Mbit/s worth). Each packet must spend tokens equal to its size before it
+    may leave. The bucket has a size, the <b>burst</b>: an idle flow saves up tokens to that size and may then send that much at full
+    speed. When the bucket is empty there are two choices, and they are the two halves of QoS:</p>
+  <ul>
+    <li><b>Shaper</b> (Linux <code>tbf</code>, <code>htb</code>): the packet <b>waits</b> in a queue until enough tokens drip in. Smooth output, extra delay, little loss.</li>
+    <li><b>Policer</b> (Linux <code>police</code> action): the packet is <b>dropped</b> (or re-marked) right now. No queue, no delay, lots of loss.</li>
+  </ul>
+  <div class="widget" id="tb-widget">
+    <div class="controls">
+      <span class="seg-btns" role="group" aria-label="Mode">
+        <button type="button" data-mode="shape" aria-pressed="true">Shaper (wait)</button>
+        <button type="button" data-mode="police" aria-pressed="false">Policer (drop)</button>
+      </span>
+      <label>Bucket size (burst) <input type="range" id="tb-burst" min="1" max="12" value="4"> <b id="tb-burst-v">4</b> tokens</label>
+      <label>Sender <select id="tb-send"><option value="burst">bursty (TCP-like)</option><option value="steady">steady, 2× too fast</option><option value="slow">slow (under the rate)</option></select></label>
+      <button type="button" class="primary" id="tb-play">▶ Play</button>
+      <button type="button" id="tb-reset">↺ Reset</button>
+    </div>
+    <div class="wide-scroll"><svg id="tb-svg" viewBox="0 0 640 230" role="img" aria-label="Token bucket animation. Tokens drip into a bucket at a fixed rate. Packets arrive from the left; each one takes a token and leaves on the right. With no token, a shaper makes the packet wait in a queue, while a policer drops it."></svg></div>
+    <div class="readout">
+      <div>tokens: <b id="tb-tok">4</b></div>
+      <div class="good">sent: <b id="tb-sent">0</b></div>
+      <div>waiting: <b id="tb-wait">0</b></div>
+      <div class="bad">dropped: <b id="tb-drop">0</b></div>
+      <div>avg wait: <b id="tb-delay">0</b> ticks</div>
+    </div>
+    <p class="w-msg" id="tb-msg" aria-live="polite">Rate: 1 token per tick. Press ▶ Play.</p>
+  </div>
+
+  <h3 id="shape-vs-police">5 · Shaping vs policing, measured</h3>
+  <p>Same bench, same 10 Mbit/s limit, one TCP download. The shaper (<code>tbf</code>, 16 KB bucket) is the reference. The policer is the
+    same rate with different bucket sizes, on a 20 ms path and on a 100 ms path (a far-away server, like most foreign servers seen from Iran).</p>
+  <figure class="fig">
+    <div id="pol-chart" class="wide-scroll"></div>
+    <div class="key"><span><i style="background:#4493f8"></i>RTT 20 ms</span><span><i style="background:#db6d28"></i>RTT 100 ms</span></div>
+    <figcaption>Real measurements (build step 3): average goodput over seconds 0.5–10 of each run, read from h2's receive counter. Hover a
+      bar for retransmits and ping. The policer's ping stayed at the bare RTT (20.1 / 100.1 ms): it adds no delay, only loss. The shaper
+      added up to 50 ms of queue (ping avg 67.9 ms at 20 ms RTT) but almost no loss.</figcaption>
+    <details class="data"><summary>Data table</summary><div class="table-scroll" id="pol-table"></div></details>
+  </figure>
+  <p>Read it: a policer with a small bucket throws TCP into a loop of loss → cwnd cut → slow climb → loss (L20's sawtooth), and the longer
+    the RTT, the slower each climb, so far-away servers suffer most (0.70 Mbit/s out of 10!). A policer needs a bucket of about one
+    bandwidth-delay product (10 Mbit/s × 100 ms = 125 KB) before TCP can fill it. A shaper doesn't care: it turns the excess into delay
+    and TCP adapts smoothly.</p>
+  <div class="censor-view">the fingerprint of a policer is: a flat ceiling, packet loss, retransmissions, and <b>no</b> rise in RTT under load.
+    That is exactly what researchers saw when Russia throttled Twitter in 2021 (≈ 130–150 kbit/s, packets above the rate dropped). A
+    shaper's fingerprint is the opposite: the RTT grows under load.</div>
+
+  <h3 id="qos-chain">6 · The QoS chain: classify → mark → queue → schedule → shape/police</h3>
+  <p>QoS doesn't create bandwidth. It decides who gets the bandwidth there is, in five jobs. Step through one router (r2 in our bench)
+    with a voice call and a bulk upload on the same cable. Steps 1–6 show the chain; then four <b>cases</b> swap one thing (the queue
+    type, or a UDP policer) and show the real numbers from ④. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="qos-scene"></div>
+  <p class="muted" style="font-size:13px">Where the case numbers come from: the chain bench in ④ (build steps 4, 5 and 8), captured
+    2026-11-16 with <code>ping</code>, <code>tc -s qdisc</code>, <code>socat</code> and <code>ncat</code>: one TCP download through r2's 10 Mbit/s
+    HTB shaper with ping every 0.5 s, then a 3.9 Mbit/s UDP "call" next to a TCP flow under a 1 Mbit/s UDP policer. Steps 1–6 are
+    the idea, not a measurement.</p>
+
+  <h3 id="queues">7 · Queuing and scheduling: FIFO, priority, fair, weighted</h3>
+  <div class="if-then">
+    <div class="card"><strong>FIFO</strong>One line, first come first served. Fair to nobody: a bulk download in front of your call packet makes it wait. Linux <code>pfifo</code>/<code>bfifo</code>.</div>
+    <div class="card"><strong>Priority queuing (PQ)</strong>Several lines; always serve the highest non-empty one first. Great for voice, but a busy high line <b>starves</b> the others. Linux <code>prio</code>, <code>pfifo_fast</code> (3 bands).</div>
+    <div class="card"><strong>Fair queuing (FQ)</strong>One small line <i>per flow</i>, served round-robin. A bulk flow only fills its own line, so a sparse flow (ping, DNS, a call) skips ahead. Linux <code>sfq</code>, <code>fq</code>, <code>fq_codel</code>, <code>cake</code>.</div>
+    <div class="card"><strong>Weighted / class-based (WFQ, CBWFQ)</strong>Classes with guaranteed shares (443 gets 8 Mbit/s, the rest 2) that may borrow unused capacity. Linux <code>htb</code>, <code>hfsc</code>, <code>drr</code>.</div>
+    <div class="card"><strong>LLQ (low-latency queuing)</strong>Cisco's name for CBWFQ + one strict-priority class for voice, <b>policed</b> to a cap so it can't starve the rest. Linux: an <code>htb</code> class with <code>prio 0</code>, or <code>cake diffserv4</code>'s Voice tin.</div>
+    <div class="card"><strong>AQM (active queue management)</strong>Drop or ECN-mark <i>early</i>, before the buffer is full, so TCP slows down before the queue gets long: RED (1993), CoDel (2012, "drop when packets have waited &gt; 5 ms for 100 ms"), PIE.</div>
+  </div>
+
+  <h3 id="dscp">8 · Marking: DSCP in the IP header, CoS in the VLAN tag</h3>
+  <div class="side">
+    <div>
+      <p><b>DSCP</b>: the IPv4 header's second byte (IPv6's Traffic Class byte) is split into 6 bits of <b>DSCP</b> (Differentiated Services
+        Code Point, 64 values) and 2 bits of <b>ECN</b> (Explicit Congestion Notification).</p>
+      <div class="bits" aria-hidden="true"><span class="d">1</span><span class="d">0</span><span class="d">1</span><span class="d">1</span><span class="d">1</span><span class="d">0</span><span class="e">0</span><span class="e">0</span></div>
+      <div class="bitlbl"><span>DSCP = 101110 = 46 = EF</span><span>ECN</span></div>
+      <p>The whole byte is <code>0xb8</code>; that's what <code>tcpdump -v</code> prints as <code>tos 0xb8</code> (build step 7). DSCP = byte ≫ 2.</p>
+    </div>
+    <div>
+      <p><b>CoS</b> (class of service, IEEE 802.1p): the 3-bit <b>PCP</b> (Priority Code Point) field at the start of the 802.1Q VLAN tag's
+        TCI (L09). Only exists on a tagged Ethernet link, so it's lost at the first router.</p>
+      <div class="bits" aria-hidden="true"><span class="p">1</span><span class="p">0</span><span class="p">1</span><span class="x">0</span><span class="x">0</span><span class="x">0</span><span class="x">0</span><span class="x">…</span></div>
+      <div class="bitlbl pcp"><span>PCP = 5 (voice)</span><span>DEI</span><span>VLAN ID (12 bits)</span></div>
+      <p>Real capture from this machine: <code>ethertype 802.1Q (0x8100), length 46: vlan 10, <mark>p 5</mark>, ethertype ARP</code> (tool tour 6).</p>
+    </div>
+  </div>
+  <table class="flags">
+    <tr><th>Name</th><th>DSCP</th><th>Byte</th><th>Meant for (RFC 4594 classes)</th><th>CoS</th></tr>
+    <tr><td>EF</td><td>46</td><td>0xb8</td><td>Telephony (voice): low delay, low jitter, low loss, policed</td><td>5</td></tr>
+    <tr><td>CS5</td><td>40</td><td>0xa0</td><td>Signaling (SIP call setup)</td><td>5 / 3</td></tr>
+    <tr><td>CS4 / AF41–43</td><td>32 / 34,36,38</td><td>0x80 / 0x88…</td><td>Real-time interactive / multimedia conferencing (video calls)</td><td>4</td></tr>
+    <tr><td>CS3</td><td>24</td><td>0x60</td><td>Broadcast video</td><td>3</td></tr>
+    <tr><td>AF21–23 / AF11–13</td><td>18… / 10…</td><td>0x48… / 0x28…</td><td>Low-latency data (transactions) / high-throughput data (bulk)</td><td>2 / 1</td></tr>
+    <tr><td>CS6</td><td>48</td><td>0xc0</td><td>Network control (OSPF, BGP: L17, L18)</td><td>6</td></tr>
+    <tr><td>DF (CS0)</td><td>0</td><td>0x00</td><td>Default / best effort: almost all internet traffic</td><td>0</td></tr>
+    <tr><td>LE</td><td>1</td><td>0x04</td><td>Lower effort: backups, updates (yields to everything; RFC 8622). CS1 (8) was the old choice</td><td>1</td></tr>
+  </table>
+  <p><b>AFxy</b>: x = class (1–4), y = drop precedence (1 low … 3 high); DSCP = 8x + 2y. <b>CSx</b> = 8x, compatible with the old 3-bit IP
+    Precedence. <b>Trust boundary</b>: a network only believes marks set by its own devices; marks from users are rewritten (Windows
+    and Linux let any program set DSCP). Across the public internet DSCP is usually ignored or <b>bleached</b> (reset to 0), so QoS works
+    inside a network you control, or on your own bottleneck (your router's uplink).</p>
+  <div class="censor-view">DSCP is in clear in every packet, even inside TLS. A VPN that copies the inner packet's DSCP to the outer
+    header (or always uses an unusual value) adds a field a classifier can use. Most VPNs send DSCP 0, like everyone.</div>
+
+  <h3 id="tc">9 · Linux traffic control (<code>tc</code>): qdiscs, classes, filters</h3>
+  <figure class="fig">
+    <div class="wide-scroll"><svg viewBox="0 0 640 270" role="img" aria-label="A tc tree on interface to-r3. Root qdisc htb 1: has class 1:1 at 10 Mbit/s. Under it, class 1:10 rate 8 Mbit ceil 10 prio 0 with an fq_codel leaf, and class 1:20 rate 2 Mbit ceil 10 prio 1 with an fq_codel leaf. A u32 filter at the root sends destination port 443 to 1:10; everything else goes to the default 1:20.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <text x="20" y="24" fill="#9aa7b4">dev to-r3 (egress: packets leaving r2 toward h2)</text>
+        <rect x="240" y="36" width="160" height="34" rx="6" fill="#0f1a26" stroke="#58a6ff"/><text x="320" y="57" text-anchor="middle" font-family="monospace">qdisc htb 1: (root)</text>
+        <rect x="430" y="36" width="200" height="34" rx="6" fill="#2a1416" stroke="#f85149"/><text x="530" y="51" text-anchor="middle" font-family="monospace" font-size="11">filter u32 dport 443</text><text x="530" y="64" text-anchor="middle" font-family="monospace" font-size="11">→ flowid 1:10</text>
+        <line x1="400" y1="53" x2="430" y2="53" stroke="#f85149" stroke-dasharray="4 3"/>
+        <line x1="320" y1="70" x2="320" y2="96" stroke="#3a4552" stroke-width="1.5"/>
+        <rect x="235" y="96" width="170" height="34" rx="6" fill="#11301b" stroke="#3fb950"/><text x="320" y="117" text-anchor="middle" font-family="monospace">class 1:1 10 Mbit</text>
+        <line x1="290" y1="130" x2="150" y2="160" stroke="#3a4552" stroke-width="1.5"/><line x1="350" y1="130" x2="490" y2="160" stroke="#3a4552" stroke-width="1.5"/>
+        <rect x="40" y="160" width="220" height="44" rx="6" fill="#11301b" stroke="#3fb950"/><text x="150" y="178" text-anchor="middle" font-family="monospace">class 1:10 rate 8 ceil 10</text><text x="150" y="195" text-anchor="middle" font-family="monospace" fill="#3fb950">prio 0 · "important"</text>
+        <rect x="380" y="160" width="220" height="44" rx="6" fill="#11301b" stroke="#3fb950"/><text x="490" y="178" text-anchor="middle" font-family="monospace">class 1:20 rate 2 ceil 10</text><text x="490" y="195" text-anchor="middle" font-family="monospace" fill="#9aa7b4">prio 1 · default 20</text>
+        <line x1="150" y1="204" x2="150" y2="224" stroke="#3a4552" stroke-width="1.5"/><line x1="490" y1="204" x2="490" y2="224" stroke="#3a4552" stroke-width="1.5"/>
+        <rect x="85" y="224" width="130" height="30" rx="6" fill="#231a33" stroke="#b083f0"/><text x="150" y="244" text-anchor="middle" font-family="monospace">leaf fq_codel</text>
+        <rect x="425" y="224" width="130" height="30" rx="6" fill="#231a33" stroke="#b083f0"/><text x="490" y="244" text-anchor="middle" font-family="monospace">leaf fq_codel</text>
+      </g>
+    </svg></div>
+    <figcaption>The tree from build step 6. A packet enters at the root, a <b>filter</b> picks its <b>class</b>, the class's <b>leaf qdisc</b>
+      queues it, and HTB's token buckets decide when each class may send. Handles are <code>major:minor</code> numbers in hex.</figcaption>
+  </figure>
+  <table class="flags">
+    <tr><th>Qdisc</th><th>Kind</th><th>What it does</th></tr>
+    <tr><td>pfifo_fast</td><td>classless</td><td>The old default: 3 FIFO bands chosen from the packet's priority (TOS → <code>priomap</code>), band 0 always first. No AQM.</td></tr>
+    <tr><td>pfifo / bfifo</td><td>classless</td><td>One FIFO limited by packets / bytes. The "big FIFO" of the bufferbloat demo.</td></tr>
+    <tr><td>fq_codel</td><td>classless</td><td>1024 flow queues served round-robin (DRR) + CoDel in each (target 5 ms, interval 100 ms). <b>Default on Fedora</b> (<code>net.core.default_qdisc = fq_codel</code>, set by systemd). Doesn't shape: it needs to be the bottleneck or sit under a shaper.</td></tr>
+    <tr><td>cake</td><td>classless (internal tins)</td><td>Shaper + flow isolation per host and per flow + CoDel-like AQM + DSCP tins (<code>diffserv3/4/8</code>) + overhead compensation (<code>docsis</code>, <code>pppoe</code>…) + ACK filter. One line for a home uplink.</td></tr>
+    <tr><td>tbf</td><td>classless</td><td>Token bucket filter: a shaper with <code>rate</code>, <code>burst</code> and a queue bounded by <code>latency</code> or <code>limit</code>.</td></tr>
+    <tr><td>netem</td><td>classless</td><td>Fakes delay, jitter, loss, duplication, reordering, corruption, rate (L05, L20). Our "far server".</td></tr>
+    <tr><td>fq / sfq</td><td>classless</td><td>Fair queuing; <code>fq</code> also paces each TCP flow (good for servers, BBR).</td></tr>
+    <tr><td>htb</td><td>classful</td><td>Hierarchical token bucket: classes with <code>rate</code> (guaranteed) and <code>ceil</code> (may borrow up to), <code>prio</code> for who borrows first.</td></tr>
+    <tr><td>prio, hfsc, drr</td><td>classful</td><td>Strict priority bands; curve-based guarantees (latency + rate); deficit round robin between classes.</td></tr>
+    <tr><td>ingress / clsact</td><td>hook, no queue</td><td>Run filters/actions on arriving packets (and egress for clsact). <b>No queue on ingress</b>, so incoming traffic can only be policed or redirected, not shaped (shaping downloads needs an <code>ifb</code> device or shaping on the other side).</td></tr>
+  </table>
+  <p><b>Filters</b> (classifiers) say which class a packet goes to: <code>u32</code> (match bytes at offsets: "dport 443"), <code>flower</code>
+    (named fields: <code>ip_proto udp dst_ip 10.2.0.0/24</code>), <code>fw</code> (an nftables/iptables mark), <code>basic</code>,
+    <code>matchall</code>, <code>bpf</code>. <b>Actions</b> do things to matched packets: <code>police</code> (token bucket, drop or
+    re-mark), <code>pedit</code> (rewrite bytes, e.g. DSCP), <code>skbedit</code> (set priority/mark), <code>mirred</code> (mirror/redirect),
+    <code>drop</code>.</p>
+
+  <h3 id="throttle">10 · How ISPs and censors throttle</h3>
+  <div class="if-then">
+    <div class="card"><strong>The plan you pay for</strong>Your ISP polices or shapes your line to the speed you bought, usually at its access router (BRAS/BNG). "Fair use" plans slow you after a quota. That's ordinary bandwidth management.</div>
+    <div class="card"><strong>Per-application throttling</strong>A DPI box (L41) classifies flows (by port, protocol, SNI, behaviour) and puts some into a slow class: P2P on many ISPs in the 2000s, video on some mobile plans ("zero-rating" and video optimization). Equipment of this kind was sold as a "packet shaper" (Blue Coat PacketShaper, Sandvine, Allot…).</div>
+    <div class="card"><strong>Throttling as censorship</strong>Slowing a service instead of blocking it: users blame the service, it's deniable, and it's harder to measure. Studied for Iran around political dates since 2009–2013 (Anderson 2013), and for Russia's throttling of Twitter in March 2021 (Xue et al., IMC 2021).</div>
+    <div class="card"><strong>Iran (reported)</strong>OONI's report on the autumn-2022 protests lists HTTP/3 and QUIC traffic dropping, alongside mobile shutdowns; Filterwatch reported nationwide throttling for at least 26 days in May 2022. Users and VPN communities regularly report UDP being slowed or cut and foreign traffic being slower than domestic. These are reports, not measurements made here, and they change week to week.</div>
+    <div class="card"><strong>How to tell</strong>Compare two destinations at the same time (a domestic vs foreign server, or the same server with and without a VPN). Policer: flat ceiling + loss + no RTT rise. Shaper: ceiling + rising RTT. Protocol throttling: TCP fine, UDP lossy (build step 8). Change one thing at a time (L43).</div>
+    <div class="card"><strong>Coming in L42</strong>"Build your own censor" uses exactly these tools: a <code>flower</code> filter for one protocol or destination and a <code>police</code> action. You'll throttle your own lab and then detect it from the victim side.</div>
+  </div>
+
+  <h3 id="baseline">11 · Baselines, metrics and "optimization"</h3>
+  <p>A <b>baseline</b> is a record of what normal looks like: throughput, RTT, jitter, loss, link utilization and the queue counters
+    (<code>tc -s</code>: <code>dropped</code>, <code>overlimits</code>, <code>backlog</code>), at different times of day. Without one, "it's slow"
+    has nothing to compare to. Build step 1 records ours: 1010 Mbit/s and 20.07 ms RTT on the unshaped bench. <a href="L36-monitoring.html">L36</a> automates collecting
+    these (SNMP, NetFlow, Prometheus). Typical <b>performance problems</b> (N10-008 5.5): congestion and bottlenecks, bandwidth too low for the
+    load, high latency, jitter, packet loss, and bufferbloat. <b>Unified communications</b> (voice, video, chat and presence on one IP
+    network) is why enterprises care: those apps break first. Network <b>optimization</b> is everything that helps: QoS, shaping, AQM,
+    caching and CDNs (bring content closer: less propagation), compression, load balancing, and simply buying more bandwidth where the
+    bottleneck really is.</p>
+
+  <h3 id="hook">🧠 Memory hook: the toll road</h3>
+  <div class="memory-hook">
+    <strong>Road · Lot · Coins · Lanes · Bouncer</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 210" role="img" aria-label="A toll road. Cars arrive into a parking lot (the queue) before a narrow road (the bandwidth). A coin jar refills slowly (token bucket). Separate lanes have stickers: a bus lane for voice. A bouncer at a side gate turns away cars when the jar is empty (the policer).">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="10" y="80" width="140" height="70" rx="8" fill="#1c2128" stroke="#30363d"/>
+          <text x="80" y="72" text-anchor="middle" fill="#9aa7b4">parking lot = queue</text>
+          <text x="40" y="110" font-size="18">🚗🚗🚗</text><text x="40" y="138" font-size="18">🚚🚚</text>
+          <rect x="150" y="100" width="280" height="30" fill="#30363d"/>
+          <text x="290" y="120" text-anchor="middle" fill="#e6edf3">narrow road = bandwidth</text>
+          <rect x="150" y="60" width="280" height="22" fill="#11301b" stroke="#3fb950"/>
+          <text x="290" y="76" text-anchor="middle" fill="#3fb950">🚌 bus lane = priority (EF)</text>
+          <text x="190" y="30" font-size="22">🫙</text><text x="215" y="30" fill="#d29922">coin jar = token bucket</text>
+          <text x="215" y="46" fill="#9aa7b4" font-size="11">refills at the rate, holds "burst" coins</text>
+          <text x="40" y="185" font-size="20">🧍‍♂️</text><text x="66" y="183" fill="#f85149">bouncer = policer: no coin, no entry</text>
+          <text x="66" y="200" fill="#9aa7b4" font-size="11">attendant = shaper: no coin, wait in the lot</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Road</b>: the narrowest road is the bandwidth. QoS never widens it.</li>
+        <li><b>Lot</b>: cars that can't go yet wait in the lot (queue). A huge lot = a huge wait (bufferbloat).</li>
+        <li><b>Coins</b>: each car pays coins from a jar that refills at the allowed rate (token bucket; jar size = burst).</li>
+        <li><b>Lanes</b>: stickers (DSCP/CoS) put buses in their own lane; fair queuing gives every car family its own lane.</li>
+        <li><b>Bouncer</b>: the policer turns cars away when the jar is empty; the shaper's attendant tells them to wait. A censor is a bouncer who only checks some cars (UDP, one destination).</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">one shared pipe, many kinds of traffic</span></h2>
+  <ul class="timeline">
+    <li class="l3">1981 IP "Type of Service" byte (RFC 791)</li>
+    <li class="l3">1993 RED (Floyd &amp; Jacobson)</li>
+    <li class="l3">1994 IntServ (RFC 1633)</li>
+    <li class="l3">1997 RSVP (RFC 2205)</li>
+    <li class="l2">1998 802.1p priorities (IEEE 802.1D-1998)</li>
+    <li class="l3">1998 DiffServ (RFC 2474, 2475)</li>
+    <li class="l3">1999 AF (RFC 2597) · token-bucket meters (RFC 2697, 2698)</li>
+    <li class="l3">2001 ECN (RFC 3168)</li>
+    <li class="l4">2002 HTB in Linux 2.4.20 · EF (RFC 3246)</li>
+    <li class="l3">2006 service classes (RFC 4594)</li>
+    <li class="censor">2011 "Bufferbloat" (Gettys &amp; Nichols)</li>
+    <li class="l4">2012 CoDel · fq_codel in Linux 3.5</li>
+    <li class="censor">2013 throttling in Iran measured (Anderson)</li>
+    <li class="l4">2018 RFC 8289/8290 · CAKE (Linux 4.19)</li>
+    <li class="l3">2019 LE PHB (RFC 8622)</li>
+    <li class="censor">2021 Russia throttles Twitter</li>
+  </ul>
+
+  <div class="card origin l3" id="why-tos">
+    <h3>📖 The ToS byte and IP precedence <span class="year">1981 → 1992</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Early military networks wanted command traffic to go before routine traffic on the same lines.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 791 (IPv4, 1981) gave every packet a "Type of Service" byte: 3 bits of <b>precedence</b> (0 routine … 7 network control)
+        and bits for low delay / high throughput / high reliability. RFC 1349 (1992) redefined the ToS bits.</dd>
+      <dt>🌍 Used today</dt><dd>The byte survives as DSCP + ECN; the CSx code points (8 × precedence) keep the old 3-bit meaning; Linux's
+        <code>pfifo_fast</code> still sorts packets into bands from it.</dd>
+      <dt>🚫 NOT for</dt><dd>It was never trusted between networks: anyone can set it, so hosts on the internet mostly ignored it. That's why the
+        later designs add a "trust boundary" and re-mark at the edge.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> · <a href="https://www.rfc-editor.org/rfc/rfc1349">RFC 1349</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-intserv">
+    <h3>📖 IntServ and RSVP: reserve a path <span class="year">1994 → 1997</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Real-time audio and video on the early-1990s internet (the MBone) broke whenever the links were busy.</dd>
+      <dt>🔧 Fix</dt><dd>Integrated Services (RFC 1633, 1994): each flow asks every router on its path for a reservation, signalled with RSVP
+        (RFC 2205, 1997), described by a token bucket (rate + bucket size).</dd>
+      <dt>🌍 Used today</dt><dd>RSVP-TE reserves paths inside provider MPLS networks (traffic engineering). The token-bucket description of a flow is everywhere.</dd>
+      <dt>🚫 NOT for</dt><dd>The internet at large: every router keeping state for millions of flows didn't scale, and networks wouldn't honour
+        strangers' reservations. DiffServ replaced it with a few classes and no per-flow state.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1633">RFC 1633</a> · <a href="https://www.rfc-editor.org/rfc/rfc2205">RFC 2205</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-diffserv">
+    <h3>📖 DiffServ, EF and AF <span class="year">1998 → 2006</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Operators needed QoS that scales: no signalling, no per-flow state in the core.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 2474/2475 (Dec 1998): the edge classifies and writes a 6-bit DSCP; core routers only read it and apply a
+        <b>per-hop behaviour</b> (PHB). RFC 2597 (1999) defined Assured Forwarding (AF, 4 classes × 3 drop levels), RFC 3246 (2002) Expedited
+        Forwarding (EF, for voice), RFC 4594 (2006) a recommended class for each kind of traffic, RFC 8622 (2019) Lower Effort.</dd>
+      <dt>🌍 Used today</dt><dd>Enterprise LANs and WANs (voice on EF), Wi-Fi WMM access categories mapped from DSCP (RFC 8325), mobile
+        networks' bearers, <code>cake diffserv4</code> on home routers, WebRTC marking its audio.</dd>
+      <dt>🚫 NOT for</dt><dd>A guarantee across the internet: marks are often bleached at network borders, and QoS doesn't create bandwidth. A
+        DPI-based censor can also use the same classes against you: classify, then put you in the slow class.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2474">RFC 2474</a> · <a href="https://www.rfc-editor.org/rfc/rfc2475">RFC 2475</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2597">RFC 2597</a> · <a href="https://www.rfc-editor.org/rfc/rfc3246">RFC 3246</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4594">RFC 4594</a> · <a href="https://www.rfc-editor.org/rfc/rfc8622">RFC 8622</a> · <a href="https://www.rfc-editor.org/rfc/rfc8325">RFC 8325</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-cos">
+    <h3>📖 802.1p CoS <span class="year">1998</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Switches (layer 2) can't see IP, but a congested switch port needs to know which frames are urgent.</dd>
+      <dt>🔧 Fix</dt><dd>IEEE 802.1p (published in 802.1D-1998, now folded into IEEE 802.1Q) uses the 3-bit PCP field of the VLAN tag: 8 priorities
+        (1 background, 0 best effort, 2 excellent effort, 3 critical apps, 4 video, 5 voice, 6 internetwork control, 7 network control).</dd>
+      <dt>🌍 Used today</dt><dd>IP phones tagging voice on a voice VLAN; switch port queues; Linux <code>egress-qos-map</code> on VLAN interfaces;
+        some ISPs require a PCP value on the WAN VLAN.</dd>
+      <dt>🚫 NOT for</dt><dd>Anything past the first router: the tag is rebuilt per link, so CoS must be mapped to DSCP to survive. Untagged links have no CoS at all.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://standards.ieee.org/ieee/802.1Q/10323/">IEEE 802.1Q</a> (Table "priority to traffic class") · <code>man ip-link</code> (vlan <code>egress-qos-map</code>)</p>
+  </div>
+
+  <div class="card origin l3" id="why-bucket">
+    <h3>📖 Token buckets, policing and shaping <span class="year">1990s → 1999</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A provider sells "2 Mbit/s with bursts allowed" and must enforce it on a link that runs faster, at line rate.</dd>
+      <dt>🔧 Fix</dt><dd>A token bucket: a counter that refills at the rate and is capped at the burst. RFC 2697 (single-rate three-color marker)
+        and RFC 2698 (two-rate) standardise meters that color packets green/yellow/red; a policer drops or re-marks red, a shaper delays them.</dd>
+      <dt>🌍 Used today</dt><dd>Every ISP access router, cloud bandwidth limits (VM network caps), API rate limiters (same algorithm, requests
+        instead of bytes), Linux <code>tbf</code>, <code>htb</code> and <code>police</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Policing TCP gently: a small-bucket policer causes bursts of loss and collapses TCP far below the rate (0.70 of 10
+        Mbit/s in build step 3). That brutality is also why censors like policers: cheap, stateless, and the victim looks "just slow".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2697">RFC 2697</a> · <a href="https://www.rfc-editor.org/rfc/rfc2698">RFC 2698</a> · <code>man tc-tbf</code>, <code>man tc-police</code></p>
+  </div>
+
+  <div class="card origin l4" id="why-tc">
+    <h3>📖 Linux traffic control and HTB <span class="year">late 1990s → 2002</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Linux routers needed the same QoS as commercial routers: classes, shaping, policing.</dd>
+      <dt>🔧 Fix</dt><dd>The kernel's packet scheduler and the <code>tc</code> tool (iproute2, Alexey Kuznetsov, late 1990s). Martin Devera's HTB
+        (hierarchical token bucket) was merged in Linux 2.4.20 (2002) as an easier alternative to CBQ.</dd>
+      <dt>🌍 Used today</dt><dd>OpenWrt's SQM, Android and ChromeOS, every container network (Kubernetes bandwidth plugins), Mininet and
+        test labs (netem), and of course our bench.</dd>
+      <dt>🚫 NOT for</dt><dd>Shaping traffic you <i>receive</i>: ingress has no queue, so downloads can only be policed unless you redirect them to an
+        <code>ifb</code> device. The fix at home is to shape on the router, a little below the ISP's rate, so the queue lives in your router.</dd>
+    </dl>
+    <p class="source">Sources: <code>man tc</code>, <code>man tc-htb</code> · <a href="https://lartc.org/howto/">Linux Advanced Routing &amp; Traffic Control HOWTO</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-bloat">
+    <h3>📖 Bufferbloat, CoDel, fq_codel, CAKE <span class="year">2010 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Memory got cheap, and modems and routers shipped with buffers holding seconds of data. Jim Gettys found
+        his home RTT going to seconds during uploads and named it "bufferbloat" (Gettys &amp; Nichols, ACM Queue, Nov 2011). RED (1993)
+        existed but was hard to tune, so it was usually off.</dd>
+      <dt>🔧 Fix</dt><dd>CoDel (Nichols &amp; Jacobson, ACM Queue 2012; RFC 8289, 2018) watches how long packets <i>wait</i>, not how many there
+        are. fq_codel (Linux 3.5, 2012; RFC 8290, 2018) adds per-flow queues. CAKE (Høiland-Jørgensen, Täht, Morton, 2018; Linux 4.19) bundles
+        shaping, fairness and DSCP tins for home gateways. RFC 7567 (2015) recommends AQM on by default.</dd>
+      <dt>🌍 Used today</dt><dd>Linux's default qdisc on most distributions (<code>fq_codel</code> here), OpenWrt SQM, many Wi-Fi drivers, Apple and
+        Starlink devices. The "loaded latency" or "bufferbloat grade" on speed tests measures exactly this.</dd>
+      <dt>🚫 NOT for</dt><dd>Making a slow link fast: throughput stays the same (9.86 Mbit/s with FIFO and with fq_codel). AQM only stops the
+        queue from hiding seconds of delay. It must sit at the bottleneck: fq_codel on a 1 Gbit/s NIC does nothing for a 10 Mbit/s modem behind it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://queue.acm.org/detail.cfm?id=2071893">Gettys &amp; Nichols 2011</a> · <a href="https://queue.acm.org/detail.cfm?id=2209336">Nichols &amp; Jacobson 2012</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8289">RFC 8289</a> · <a href="https://www.rfc-editor.org/rfc/rfc8290">RFC 8290</a> · <a href="https://www.rfc-editor.org/rfc/rfc7567">RFC 7567</a> ·
+      <a href="https://arxiv.org/abs/1804.07617">Piece of CAKE (2018)</a> · <a href="https://www.rfc-editor.org/rfc/rfc3168">RFC 3168</a> (ECN)</p>
+  </div>
+
+  <div class="card origin censor" id="why-throttle">
+    <h3>📖 Throttling as a censorship tool <span class="year">2009 → today</span></h3>
+    <dl>
+      <dt>📜 Problem (for the censor)</dt><dd>Blocking is visible, easy to measure and makes headlines. Users route around it.</dd>
+      <dt>🔧 "Fix"</dt><dd>Slow the service down instead. Anderson (2013) used M-Lab measurements to show Iranian connections slowed for long
+        periods around political dates. In March 2021 Russia throttled Twitter: devices triggered on Twitter names in the TLS SNI and
+        dropped packets above ≈ 130–150 kbit/s, in both directions (Xue et al., IMC 2021). OONI's autumn-2022 report on Iran lists HTTP/3 and
+        QUIC traffic drops.</dd>
+      <dt>🌍 Used today</dt><dd>Reported in Iran (UDP, foreign traffic, specific platforms; reports change often), Russia (Twitter 2021; YouTube
+        slowdowns reported in 2024), and during protests elsewhere.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding forever: a policer leaves a clear fingerprint (flat ceiling, loss, no added delay) that measurements catch,
+        and encrypted tunnels that hide the trigger (the SNI, the protocol) escape per-service throttling, which is why censors fall back to
+        throttling <i>whole protocols</i> (all UDP) or all foreign traffic.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://arxiv.org/abs/1306.4361">Anderson, "Dimming the Internet" (2013)</a> ·
+      <a href="https://censorbib.nymity.ch/pdf/Xue2021a.pdf">Xue et al., "Throttling Twitter" (IMC 2021)</a> ·
+      <a href="https://ooni.org/post/2022-iran-technical-multistakeholder-report/">OONI Iran 2022 report</a> ·
+      <a href="https://filter.watch/en/2023/01/31/the-state-of-irans-internet-connectivity-in-2022-the-year-the-gloves-came-off/">Filterwatch 2022 review</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">shape, police, bloat, fix, prioritise, throttle</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs inside the rootless chain bench (five network namespaces, no internet): the shapers, policers and floods can't touch
+    your real network or anyone else's. Only <b>read</b> your real interface (<code>tc qdisc show dev eno1</code>); never put a test qdisc on
+    it, or you shape your own internet. The UDP "flood" goes from one namespace to another on your own machine. Nothing needs
+    <code>sudo</code>. All output was captured on this machine (Fedora 43, kernel 7.3, iproute2 6.14, ncat 7.92, tcpdump, Python 3) on
+    2026-11-16; long outputs are trimmed where marked. Numbers will differ a little on every run (TCP is not a metronome).
+  </div>
+
+  <h3 id="setup">🛠 Setup · the chain bench and a "far server"</h3>
+  <p>We reuse L15's chain: h1 (you) → r1 → <b>r2 (the ISP / censor router)</b> → r3 → h2 (the server). Every QoS rule goes on r2. To make
+    the server feel far away, h2 delays everything it sends by 20 ms (so RTT ≈ 20 ms).</p>
+  <div class="term">
+    <pre class="cmd">cd packet-lab
+C=labs/bench/chain.sh
+$C up</pre>
+    <pre class="out">[chain] starting holder: unshare -rnm (user + network + mount namespaces)
+[chain] holder ready (pid 802654)
+[chain] namespace h1: ip netns add h1
+[chain] namespace r1: ip netns add r1
+[chain] namespace r2: ip netns add r2
+[chain] namespace r3: ip netns add r3
+[chain] namespace h2: ip netns add h2
+[chain] r1: sysctl net.ipv4.ip_forward=1
+…                                     ← trimmed: cables, addresses and static routes
+[chain] chain is up: h1 10.1.0.10 -&gt; r1 -&gt; r2 -&gt; r3 -&gt; h2 10.2.0.10</pre>
+    <pre class="cmd">$C exec h2 tc qdisc add dev eth0 root netem delay 20ms limit 10000
+$C exec r2 ip route get 10.2.0.10
+$C exec r2 tc qdisc show dev to-r3</pre>
+    <pre class="out">10.2.0.10 via 10.0.23.3 dev <mark>to-r3</mark> src 10.0.23.2 uid 0
+    cache
+qdisc <mark>noqueue</mark> 0: root refcnt 2</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>C=labs/bench/chain.sh</code></td><td>a shortcut: <code>$C exec r2 CMD</code> runs CMD inside router r2</td></tr>
+    <tr><td><code>netem delay 20ms limit 10000</code></td><td>h2 holds each outgoing packet 20 ms; a 10000-packet limit so netem itself never becomes the bottleneck (L20)</td></tr>
+    <tr><td><code>ip route get 10.2.0.10</code></td><td>which interface r2 uses toward the server: <code>to-r3</code>. That's where we queue, because a qdisc works on packets <b>leaving</b> an interface</td></tr>
+    <tr><td><code>noqueue</code></td><td>veth cables have no queue at all by default: a packet either goes at once or the sender is pushed back. So the bench starts with no bufferbloat</td></tr>
+  </table>
+  <p class="muted">In the agent's run, <code>BENCH_STATE_DIR</code> pointed at a private folder so it couldn't collide with other benches; you don't need that.</p>
+
+  <h3 id="tool-qdisc">🛠 Tool tour 1 · <code>tc qdisc show</code>: what queue does my real machine use?</h3>
+  <div class="term">
+    <pre class="cmd">sysctl net.core.default_qdisc
+tc qdisc show dev eno1</pre>
+    <pre class="out">net.core.default_qdisc = fq_codel
+qdisc <mark>fq_codel</mark> 0: dev eno1 root refcnt 2 limit 10240p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 32Mb ecn drop_batch 64</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>net.core.default_qdisc</code></td><td>the qdisc new interfaces get; Fedora sets it in <code>/usr/lib/sysctl.d/50-default.conf</code> (from systemd)</td></tr>
+    <tr><td><code>tc qdisc show dev eno1</code></td><td>read-only: list the qdiscs on the real network card (yours may be called <code>enp3s0</code>, <code>wlan0</code>…: see <code>ip -br link</code>)</td></tr>
+    <tr><td><code>limit 10240p</code></td><td>at most 10240 packets queued in total</td></tr>
+    <tr><td><code>flows 1024</code></td><td>number of per-flow queues (a hash of the 5-tuple picks one)</td></tr>
+    <tr><td><code>quantum 1514</code></td><td>bytes each flow may send per round-robin turn (one full frame)</td></tr>
+    <tr><td><code>target 5ms interval 100ms</code></td><td>CoDel: if packets have waited more than 5 ms for at least 100 ms, start dropping (or ECN-marking)</td></tr>
+    <tr><td><code>ecn</code></td><td>mark ECN-capable packets instead of dropping them</td></tr>
+  </table>
+  <p>Your NIC already does fair queuing and AQM, but it's usually <b>not</b> the bottleneck (1 Gbit/s card, slower internet line), so the
+    real queue builds in your modem or the ISP. That's why build step 5 puts the fix on the router at the slow link.</p>
+
+  <h3 id="tool-ping">🛠 Tool tour 2 · <code>ping</code>: latency, jitter and loss in one line</h3>
+  <div class="term">
+    <pre class="cmd">$C exec h2 tc qdisc change dev eth0 root netem delay 20ms 10ms distribution normal limit 10000
+$C exec h1 ping -c 20 -i 0.2 10.2.0.10 | tail -3</pre>
+    <pre class="out">--- 10.2.0.10 ping statistics ---
+20 packets transmitted, 20 received, 0% packet loss, time 3814ms
+rtt min/avg/max/<mark>mdev</mark> = 4.241/17.731/35.442/<mark>8.942</mark> ms</pre>
+    <pre class="cmd">$C exec h2 tc qdisc change dev eth0 root netem delay 20ms loss 2% limit 10000
+$C exec h1 ping -q -c 200 -i 0.02 10.2.0.10 | tail -2</pre>
+    <pre class="out">200 packets transmitted, 194 received, <mark>3% packet loss</mark>, time 4011ms
+rtt min/avg/max/mdev = 20.023/20.080/20.541/0.050 ms, pipe 2</pre>
+    <pre class="cmd">$C exec h2 tc qdisc change dev eth0 root netem delay 20ms limit 10000</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>delay 20ms 10ms distribution normal</code></td><td>20 ms ± 10 ms of jitter, bell-shaped. Packets can now overtake each other (reordering)</td></tr>
+    <tr><td><code>ping -c 20 -i 0.2</code></td><td>20 echo requests, one every 0.2 s (below 0.2 s needs root outside a namespace)</td></tr>
+    <tr><td><code>min/avg/max/mdev</code></td><td>lowest, mean, highest RTT, and <b>mdev</b> = mean deviation = jitter. Here 8.9 ms</td></tr>
+    <tr><td><code>loss 2%</code> → <code>3% packet loss</code></td><td>random loss: 6 of 200 lost this time. Few samples give rough numbers; send hundreds</td></tr>
+    <tr><td><code>-q</code></td><td>quiet: only the summary</td></tr>
+    <tr><td><code>pipe 2</code></td><td>at most 2 pings were in flight at once (we sent every 20 ms, RTT 20 ms)</td></tr>
+    <tr><td><code>tc qdisc change</code></td><td>edit an existing qdisc in place (the last line puts back the plain 20 ms)</td></tr>
+  </table>
+
+  <h3 id="tool-gen">🛠 Tool tour 3 · a traffic generator and a rate meter</h3>
+  <div class="term">
+    <pre class="cmd">command -v iperf3 || echo MISSING</pre>
+    <pre class="out">MISSING</pre>
+  </div>
+  <p><code>iperf3</code> isn't installed here (<code>sudo dnf install iperf3</code> adds it; then <code>$C exec h2 iperf3 -s</code> and
+    <code>$C exec h1 iperf3 -c 10.2.0.10 -t 10</code>, and <code>-u -b 4M</code> for UDP at 4 Mbit/s; not run here). As in L20, <code>ncat</code>
+    + <code>dd</code> does the job. Use two terminals (or <code>&amp;</code>):</p>
+  <div class="term">
+    <pre class="cmd">$C exec h2 sh -c 'ncat -l --recv-only 5001 | dd of=/dev/null bs=64k' &amp;
+$C exec h1 ping -c 45 -i 0.2 10.2.0.10 &gt; ping.txt &amp;
+$C exec h1 timeout 10 sh -c 'dd if=/dev/zero bs=64k 2&gt;/dev/null | ncat --send-only 10.2.0.10 5001'</pre>
+    <pre class="out">1224417280 bytes (1.2 GB, 1.1 GiB) copied, 10.3098 s, 119 MB/s</pre>
+    <pre class="cmd">$C exec h2 sh -c 'p=$(cat /sys/class/net/eth0/statistics/rx_bytes); for i in $(seq 22); do
+  sleep 0.5; c=$(cat /sys/class/net/eth0/statistics/rx_bytes); echo $(( (c-p)*16/1000 )) kbit/s; p=$c; done'</pre>
+    <pre class="out">82774 kbit/s
+985954 kbit/s
+1010137 kbit/s
+1021518 kbit/s
+…                ← trimmed: 22 lines, one per 0.5 s, during the 10 s download</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ncat -l --recv-only 5001</code></td><td>receiver: listen on TCP 5001, only read (it half-closes its own direction, so the sender shows <code>CLOSE-WAIT</code> in <code>ss</code>: harmless)</td></tr>
+    <tr><td><code>| dd of=/dev/null bs=64k</code></td><td>throw the bytes away; at the end dd prints bytes and the average rate = <b>goodput</b> (it also counts the 0.3 s before the sender started)</td></tr>
+    <tr><td><code>timeout 10 … dd if=/dev/zero | ncat --send-only</code></td><td>sender: push zeros as fast as TCP allows, for 10 s</td></tr>
+    <tr><td><code>/sys/class/net/eth0/statistics/rx_bytes</code></td><td>the interface's byte counter (the same number <code>ip -s link</code> shows). The difference every 0.5 s × 16 ÷ 1000 = kbit/s = <b>throughput</b> on the wire</td></tr>
+  </table>
+  <p>Baseline: 119 MB/s ≈ 1 Gbit/s. Nothing on the bench is a real cable, so this is the speed of the CPU copying memory between namespaces.</p>
+
+  <h3 id="tool-stats">🛠 Tool tour 4 · <code>tc -s</code>: the queue's own counters</h3>
+  <div class="term">
+    <pre class="cmd">$C exec r2 tc -s qdisc show dev to-r3</pre>
+    <pre class="out">qdisc tbf 8019: root refcnt 17 rate 10Mbit burst 16Kb lat 50ms
+ Sent 13058276 bytes 8670 pkt (<mark>dropped 21</mark>, <mark>overlimits 14117</mark> requeues 0)
+ backlog 0b 0p requeues 0</pre>
+  </div>
+  <p class="muted">(Taken right after build step 2.)</p>
+  <table class="parts">
+    <tr><td><code>-s</code></td><td>statistics</td></tr>
+    <tr><td><code>Sent … bytes … pkt</code></td><td>everything that left through this qdisc</td></tr>
+    <tr><td><code>dropped</code></td><td>packets thrown away (queue full, policer, AQM). For a shaper: few. For a policer: many</td></tr>
+    <tr><td><code>overlimits</code></td><td>times a packet had to wait (or was dropped) because the bucket was empty: "the limit was hit"</td></tr>
+    <tr><td><code>backlog 0b 0p</code></td><td>bytes and packets in the queue <b>right now</b>. Watch it during a download: that's the queuing delay</td></tr>
+    <tr><td><code>requeues</code></td><td>the driver refused a packet and it was put back (rare)</td></tr>
+  </table>
+  <p>Same idea for classes (<code>tc -s class show dev D</code>) and filters (<code>tc -s filter show dev D …</code>: each police action has
+    its own <code>Sent / dropped</code>). These are the counters to put in a baseline (<a href="L36-monitoring.html">L36</a>).</p>
+
+  <h3 id="tool-ss">🛠 Tool tour 5 · <code>ss -tin</code>: TCP's own view of the queue</h3>
+  <p>During the bufferbloat run (build step 4), 9 seconds into the download:</p>
+  <div class="term">
+    <pre class="cmd">$C exec h1 ss -tin dst 10.2.0.10</pre>
+    <pre class="out">State      Recv-Q Send-Q  Local Address:Port  Peer Address:Port
+CLOSE-WAIT 1      2371872     10.1.0.10:55722    10.2.0.10:5001
+	 cubic wscale:10,10 rto:722 <mark>rtt:521.4</mark>/1.197 mss:1448 pmtu:1500 rcvmss:536 advmss:1448 <mark>cwnd:453</mark> ssthresh:100 …
+	 … send 10064350bps … delivery_rate 9563480bps … <mark>minrtt:20.032</mark> snd_wnd:1176576 rcv_wnd:64512</pre>
+  </div>
+  <p class="muted">(The long info line is trimmed with "…" in two places.)</p>
+  <table class="parts">
+    <tr><td><code>-t -i -n</code></td><td>TCP sockets, internal TCP info, numeric addresses</td></tr>
+    <tr><td><code>dst 10.2.0.10</code></td><td>only connections to the server</td></tr>
+    <tr><td><code>minrtt:20.032</code> vs <code>rtt:521.4</code></td><td>the path's real RTT vs the RTT TCP sees now: <b>500 ms of it is queue</b>. This pair is the bufferbloat detector</td></tr>
+    <tr><td><code>cwnd:453</code></td><td>453 × 1448 B ≈ 656 KB in flight: far more than the 25 KB the path needs (10 Mbit/s × 20 ms). The extra sits in r2's queue</td></tr>
+    <tr><td><code>delivery_rate 9563480bps</code></td><td>≈ 9.6 Mbit/s actually delivered: the shaper's rate</td></tr>
+    <tr><td><code>Send-Q 2371872</code></td><td>2.4 MB waiting in h1's socket buffer, not yet sent</td></tr>
+  </table>
+
+  <h3 id="tool-cos">🛠 Tool tour 6 · CoS: a VLAN priority on the wire</h3>
+  <div class="term">
+    <pre class="cmd">unshare -rn sh -c 'ip link add va type veth peer name vb; ip link set va up; ip link set vb up
+  ip link add link va name va.10 type vlan id 10 egress-qos-map 0:5
+  ip addr add 192.168.10.1/24 dev va.10; ip link set va.10 up
+  ip -d link show va.10 | grep -o "egress-qos-map { 0:5 }"
+  (timeout 3 tcpdump -Z root -eni vb -c 1 vlan and arp 2&gt;&amp;1 &amp;); sleep 0.7; ping -c1 -W1 192.168.10.2 &gt;/dev/null; sleep 2.5'</pre>
+    <pre class="out">egress-qos-map { 0:5 }
+listening on vb, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+15:36:53.420102 12:08:6a:83:d4:44 &gt; Broadcast, ethertype 802.1Q (0x8100), length 46: vlan 10, <mark>p 5</mark>, ethertype ARP (0x0806), Request who-has 192.168.10.2 tell 192.168.10.1, length 28
+1 packet captured</pre>
+  </div>
+  <p class="muted">(Three tcpdump status lines trimmed.) The ping needs an ARP first, and the ARP request left with PCP 5. A first try without the <code>vlan and arp</code> filter caught an IPv6 MLD report with <code>p 0</code>: the kernel gives such control packets a higher internal priority (not 0), and we only mapped priority 0. Map every priority you use.</p>
+  <table class="parts">
+    <tr><td><code>unshare -rn</code></td><td>a throw-away private network namespace (L00)</td></tr>
+    <tr><td><code>type vlan id 10</code></td><td>a VLAN sub-interface: frames leave <code>va</code> with an 802.1Q tag, VLAN 10 (L09)</td></tr>
+    <tr><td><code>egress-qos-map 0:5</code></td><td>map the kernel's packet priority 0 (the default) to PCP 5 in the tag. <code>2:5 6:7</code> would map more</td></tr>
+    <tr><td><code>tcpdump -e</code></td><td>print the Ethernet header too, so the tag (<code>vlan 10, p 5</code>) shows</td></tr>
+    <tr><td><code>-Z root</code></td><td>needed in a user namespace (tcpdump otherwise tries to switch to user <code>tcpdump</code> and fails)</td></tr>
+  </table>
+
+  <h3 id="build">🏗 Build scenario · shape, police, bloat, fix, prioritise, throttle</h3>
+  <p>One TCP download from h1 to h2 is our "user", r2 is the ISP. Each step: change r2's rules, run the 10-second download from tool tour 3
+    with ping running, read the numbers. Clean up between steps with <code>tc qdisc del</code>.</p>
+  <p class="muted">How the results below were printed: the agent ran tool tour 3's three commands from a small script that also took
+    <code>nstat -asz TcpRetransSegs</code> in h1 before and after, and ran the rate meter alongside. The lines starting with
+    <code>retransmitted segments:</code>, <code>kbit/s every 0.5 s:</code>, <code>rtt:</code>, <code>backlog:</code>, <code>TCP:</code>,
+    <code>UDP:</code>, <code>port 443 :</code> are that script's labels in front of real tool output; the numbers after them are unchanged.</p>
+  <ol>
+    <li><b>Baseline.</b> No rules on r2. Result (tool tour 3): <b>1010 Mbit/s</b> average throughput, ping under load
+      <code>rtt min/avg/max/mdev = 20.021/20.070/20.183/0.041 ms</code>, 0 retransmits (<code>nstat -asz TcpRetransSegs</code> in h1, before
+      and after). Write this down: it's your baseline.</li>
+
+    <li><b>Shape to 10 Mbit/s with <code>tbf</code>.</b>
+      <div class="term">
+        <pre class="cmd">$C exec r2 tc qdisc add dev to-r3 root tbf rate 10mbit burst 16kb latency 50ms
+$C exec r2 tc qdisc show dev to-r3</pre>
+        <pre class="out">qdisc tbf 8019: root refcnt 17 rate 10Mbit burst 16Kb lat 50ms</pre>
+        <pre class="out">12484608 bytes (12 MB, 12 MiB) copied, 10.8157 s, 1.2 MB/s              ← dd
+retransmitted segments: 56                                              ← nstat difference
+45 packets transmitted, 45 received, 0% packet loss, time 8825ms        ← ping during the load
+rtt min/avg/max/mdev = 20.056/<mark>67.946</mark>/80.338/14.401 ms
+kbit/s every 0.5 s: 2592 9951 9904 9924 9878 9878 9844 9854 9833 9923 9924 9961 …</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>tbf rate 10mbit</code></td><td>tokens refill at 10 Mbit/s (<code>mbit</code> = megabits; <code>mbps</code> would mean mega<b>bytes</b> in tc!)</td></tr>
+        <tr><td><code>burst 16kb</code></td><td>bucket size: 16 KiB may go at full speed after a pause (tc's <code>kb</code> = kilobytes, <code>kbit</code> = kilobits)</td></tr>
+        <tr><td><code>latency 50ms</code></td><td>queue size expressed as time: packets that would wait longer than 50 ms are dropped (tc turns it into a byte limit)</td></tr>
+      </table>
+      <p>Throughput ≈ 9.89 Mbit/s, flat. Ping rose from 20 to ≈ 68 ms: the 50 ms queue is full most of the time. 56 retransmits: the queue
+        overflowed a few times (21 drops in <code>tc -s</code>, tool tour 4).</p></li>
+
+    <li><b>Police instead of shape.</b> Remove the shaper and drop excess packets as they <b>arrive</b> at r2:
+      <div class="term">
+        <pre class="cmd">$C exec r2 tc qdisc del dev to-r3 root
+$C exec r2 tc qdisc add dev to-r1 ingress
+$C exec r2 tc filter add dev to-r1 ingress protocol ip matchall action police rate 10mbit burst 10k drop
+$C exec r2 tc -s filter show dev to-r1 ingress | grep -E "police|Sent"</pre>
+        <pre class="out">	action order 1:  police 0x2 rate 10Mbit burst 10Kb mtu 2Kb action drop overhead 0b
+	Sent 4521928 bytes 3060 pkt (dropped 71, overlimits 71 requeues 0)</pre>
+        <pre class="out">4161536 bytes (4.2 MB, 4.0 MiB) copied, 10.4347 s, 399 kB/s
+retransmitted segments: 138
+rtt min/avg/max/mdev = 20.036/<mark>20.108</mark>/20.211/0.047 ms
+kbit/s every 0.5 s: 1166 3352 3196 3641 3421 3423 3421 3377 3374 3423 3421 3423 …   ← <mark>3.4 Mbit/s</mark></pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>qdisc add dev to-r1 ingress</code></td><td>a hook for packets <b>arriving</b> on r2 from r1 (no queue: only filters and actions)</td></tr>
+        <tr><td><code>filter … matchall</code></td><td>match every packet</td></tr>
+        <tr><td><code>action police rate 10mbit burst 10k drop</code></td><td>token bucket at 10 Mbit/s with a 10 KiB bucket; a packet with no tokens is dropped (<code>conform-exceed drop/pipe</code> or <code>reclassify</code> are the other choices)</td></tr>
+        <tr><td><code>mtu 2Kb</code></td><td>packets bigger than this always count as "exceed" (default)</td></tr>
+      </table>
+      <p>Then repeat with <code>burst 30k</code>, <code>100k</code>, <code>500k</code> (delete the filter first: <code>tc filter del dev to-r1 ingress</code>), and again
+        with h2's delay changed to 100 ms. All results are in the <a href="#shape-vs-police">chart in ①</a>: 20 ms RTT: 3.40 / 9.74 / 9.96 / 9.93 Mbit/s with
+        138 / 193 / 344 / 960 retransmits; 100 ms RTT: 0.70 / 3.15 / 8.30 Mbit/s for 10k / 30k / 100k; the shaper: 9.89 (20 ms) and 9.78 (100 ms).
+        The policer never added latency: ping stayed at 20.1 / 100.1 ms.</p></li>
+
+    <li><b>Create bufferbloat.</b> Shape with HTB and give it a big plain FIFO:
+      <div class="term">
+        <pre class="cmd">$C exec r2 tc qdisc del dev to-r1 ingress
+$C exec r2 tc qdisc add dev to-r3 root handle 1: htb default 10
+$C exec r2 tc class add dev to-r3 parent 1: classid 1:10 htb rate 10mbit
+$C exec r2 tc qdisc add dev to-r3 parent 1:10 handle 10: pfifo limit 1000
+$C exec r2 tc qdisc show dev to-r3</pre>
+        <pre class="out">qdisc htb 1: root refcnt 17 r2q 10 default 0x10 direct_packets_stat 0 direct_qlen 1000
+qdisc pfifo 10: parent 1:10 limit 1000p</pre>
+      </div>
+      <p>A 20-second download with ping every 0.5 s and r2's <code>backlog</code> read every 0.5 s
+        (<code>while …; do tc -s qdisc show dev to-r3 | awk '/backlog/{print $2, $3; exit}'; sleep 0.5; done</code>):</p>
+      <div class="term">
+        <pre class="out">40 packets transmitted, 40 received, 0% packet loss, time 19537ms
+rtt min/avg/max/mdev = 20.070/796.144/<mark>1750.901</mark>/565.610 ms, pipe 4
+rtt: 20.1 129 150 178 201 229 251 278 301 327 353 376 403 … 1481 1605 1731 1751 1744 1736 1729 1730 1730
+backlog: 0b 0p,128788b 37p,165124b 60p, … ,2170130b 729p,2159532b 735p, … ,<mark>2141742b 755p</mark></pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>handle 1:</code></td><td>name the root qdisc "1:" so classes can hang under it</td></tr>
+        <tr><td><code>default 10</code></td><td>packets no filter claims go to class 1:10</td></tr>
+        <tr><td><code>class … classid 1:10 htb rate 10mbit</code></td><td>one class, 10 Mbit/s: the shaper</td></tr>
+        <tr><td><code>parent 1:10 handle 10: pfifo limit 1000</code></td><td>the class's leaf queue: a FIFO for 1000 packets</td></tr>
+        <tr><td><code>pipe 4</code></td><td>up to 4 pings in flight: each waited longer than the 0.5 s between them</td></tr>
+        <tr><td><code>755p</code> but 2.1 MB</td><td>≈ 2840 bytes per "packet": the kernel passes some packets as GSO pairs (two segments in one buffer), so a packet limit isn't a byte limit</td></tr>
+      </table>
+      <p><b>No drops</b> (<code>dropped 0</code>) and 0 retransmits: TCP never got a signal to slow down, so it filled the buffer. 2.14 MB × 8 ÷ 10 Mbit/s ≈ 1.71 s, the RTT we measured.</p></li>
+
+    <li><b>Fix it with <code>fq_codel</code>, then with <code>cake</code>.</b>
+      <div class="term">
+        <pre class="cmd">$C exec r2 tc qdisc del dev to-r3 root
+$C exec r2 tc qdisc add dev to-r3 root handle 1: htb default 10
+$C exec r2 tc class add dev to-r3 parent 1: classid 1:10 htb rate 10mbit
+$C exec r2 tc qdisc add dev to-r3 parent 1:10 handle 10: fq_codel</pre>
+        <pre class="out">rtt min/avg/max/mdev = 20.049/<mark>21.258</mark>/22.463/0.713 ms
+qdisc fq_codel 10: parent 1:10 limit 10240p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 32Mb ecn drop_batch 64
+ Sent 25246302 bytes 16715 pkt (<mark>dropped 60</mark>, overlimits 0 requeues 0)
+ backlog 0b 0p requeues 0
+  maxpacket 4542 drop_overlimit 0 new_flow_count 41 ecn_mark 0</pre>
+        <pre class="cmd">$C exec r2 tc qdisc del dev to-r3 root
+$C exec r2 tc qdisc add dev to-r3 root cake bandwidth 10mbit</pre>
+        <pre class="out">rtt min/avg/max/mdev = 20.030/<mark>20.685</mark>/21.428/0.309 ms
+qdisc cake 8012: root refcnt 17 bandwidth 10Mbit diffserv3 triple-isolate nonat nowash no-ack-filter split-gso rtt 100ms raw overhead 0
+ Sent 24655380 bytes 16326 pkt (dropped 48, overlimits 37775 requeues 0)
+…                                 ← trimmed: per-tin table
+                   Bulk  Best Effort        Voice
+  av_delay          0us          3ms          0us
+  drops               0           48            0</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>parent 1:10 … fq_codel</code></td><td>same HTB shaper, only the leaf queue changes: the fix is the <b>queue discipline</b>, not the rate</td></tr>
+        <tr><td><code>dropped 60</code></td><td>CoDel dropped 60 packets on purpose: each one tells TCP "slow down" early (with ECN on both ends it would mark instead)</td></tr>
+        <tr><td><code>cake bandwidth 10mbit</code></td><td>one qdisc that shapes and does fair queuing + AQM; no HTB needed</td></tr>
+        <tr><td><code>diffserv3 triple-isolate</code></td><td>defaults: 3 DSCP tins; fairness per source host, per destination host and per flow</td></tr>
+        <tr><td><code>split-gso</code></td><td>cake splits GSO super-packets back into segments so a big one can't delay a small one</td></tr>
+        <tr><td><code>overhead 0</code> / <code>raw</code></td><td>no link-layer overhead compensation (on a real DSL/cable line you'd add <code>docsis</code>, <code>pppoe-vcmux</code>…)</td></tr>
+      </table>
+      <p>Same throughput (≈ 9.8 Mbit/s), RTT under load 21.3 ms (fq_codel) and 20.7 ms (cake) instead of 1751 ms.</p>
+      <p>Watch out: <code>tc qdisc replace … parent 1:10 handle 10: fq_codel</code> on top of the existing <code>pfifo 10:</code> fails with
+        <code>Error: Invalid qdisc name: must match existing qdisc.</code> (a handle can't change kind). Delete and re-add.</p></li>
+
+    <li><b>Priority with HTB + a filter: port 443 before port 8080.</b> First, two downloads at once (port 443 and port 8080) with only
+      fq_codel: they share fairly, <code>port 443: 581 kB/s</code>, <code>port 8080: 575 kB/s</code> (4.6 + 4.6 Mbit/s). Now the tree from ① §9:
+      <div class="term">
+        <pre class="cmd">$C exec r2 tc qdisc del dev to-r3 root
+$C exec r2 sh -ex htb.sh       # the 7 lines below, saved as htb.sh</pre>
+        <pre class="out">+ tc qdisc add dev to-r3 root handle 1: htb default 20
++ tc class add dev to-r3 parent 1: classid 1:1 htb rate 10mbit
++ tc class add dev to-r3 parent 1:1 classid 1:10 htb rate 8mbit ceil 10mbit prio 0
++ tc class add dev to-r3 parent 1:1 classid 1:20 htb rate 2mbit ceil 10mbit prio 1
++ tc qdisc add dev to-r3 parent 1:10 fq_codel
++ tc qdisc add dev to-r3 parent 1:20 fq_codel
++ tc filter add dev to-r3 parent 1: protocol ip prio 1 u32 match ip dport 443 0xffff flowid 1:10</pre>
+        <pre class="out">port 443 : 9830400 bytes (9.8 MB, 9.4 MiB) copied, 10.5944 s, <mark>928 kB/s</mark>
+port 8080: 2588672 bytes (2.6 MB, 2.5 MiB) copied, 10.8168 s, <mark>239 kB/s</mark>
+rtt min/avg/max/mdev = 20.065/26.406/32.054/3.660 ms</pre>
+        <pre class="cmd">$C exec r2 tc -s class show dev to-r3 | grep -A1 "htb 1:[12]0 "
+$C exec r2 tc -s filter show dev to-r3 | tail -2</pre>
+        <pre class="out">class htb 1:10 parent 1:1 leaf 8013: prio 0 rate 8Mbit ceil 10Mbit burst 1600b cburst 1600b
+ Sent 10278680 bytes 6792 pkt (dropped 0, overlimits 2858 requeues 0)
+--
+class htb 1:20 parent 1:1 leaf 8014: prio 1 rate 2Mbit ceil 10Mbit burst 1600b cburst 1600b
+ Sent 2711362 bytes 1837 pkt (dropped 0, overlimits 742 requeues 0)
+filter parent 1: protocol ip pref 1 u32 chain 0 fh 800::800 order 2048 key ht 800 bkt 0 flowid 1:10 not_in_hw (rule hit 5127 success 3970)
+  match 000001bb/0000ffff at 20 (success 3970 )</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>classid 1:1 htb rate 10mbit</code></td><td>the parent: the whole link. Children borrow from it</td></tr>
+        <tr><td><code>rate 8mbit ceil 10mbit</code></td><td>guaranteed 8 Mbit/s; may borrow up to 10 when the other class is idle</td></tr>
+        <tr><td><code>prio 0</code> / <code>prio 1</code></td><td>who gets spare bandwidth first (lower = first) and whose packets go first</td></tr>
+        <tr><td><code>u32 match ip dport 443 0xffff</code></td><td>compare the 16-bit destination port with 443 (mask 0xffff = all bits). <code>000001bb at 20</code>: 0x01bb = 443, 20 bytes into the IP packet = the TCP header's port fields</td></tr>
+        <tr><td><code>flowid 1:10</code></td><td>matched packets go to class 1:10</td></tr>
+        <tr><td><code>rule hit 5127 success 3970</code></td><td>5127 packets were checked, 3970 matched (the rest went to the default class)</td></tr>
+      </table>
+      <p>443 got 7.4 Mbit/s, 8080 got 1.9: the guarantees. And borrowing works: port 8080 alone in the same tree reached
+        <code>12263424 bytes … 10.7658 s, 1.1 MB/s</code> (≈ 9.1 Mbit/s, its <code>ceil</code>). Note the ping (ICMP) fell into the default class and
+        rose to 26 ms: classify your small urgent traffic too.</p></li>
+
+    <li><b>Mark DSCP EF and let <code>cake diffserv4</code> use it.</b> The nftables way fails in a rootless namespace on this machine:
+      <div class="term">
+        <pre class="cmd">$C exec h1 nft add table ip qos
+$C exec h1 nft add chain ip qos out '{ type filter hook output priority 0; }'
+$C exec h1 nft add rule ip qos out udp dport 7000 ip dscp set ef</pre>
+        <pre class="out">Error: Could not process rule: Operation not permitted
+add rule ip qos out udp dport 7000 ip dscp set ef
+                                   ^^^^^^^</pre>
+      </div>
+      <p>(Matching and <code>meta mark set 1</code> worked; only rewriting packet bytes was refused. With real root, <code>sudo nft …</code> is the
+        usual way; not run here.) Plan B, no sudo: tc's <code>pedit</code> action rewrites the byte on h1's way out:</p>
+      <div class="term">
+        <pre class="cmd">$C exec h1 nft delete table ip qos
+$C exec h1 tc qdisc add dev eth0 clsact
+$C exec h1 tc filter add dev eth0 egress protocol ip flower ip_proto udp dst_port 7000 \
+    action pedit ex munge ip dsfield set 0xb8 retain 0xfc pipe csum ip
+$C exec r2 timeout 3 tcpdump -Z root -ni to-r1 -v -c 2 udp port 7000 &amp;
+$C exec h1 python3 -c 'import socket;s=socket.socket(2,2);[s.sendto(b"x"*20,("10.2.0.10",7000)) for i in range(2)]'</pre>
+        <pre class="out">15:20:01.724543 IP (<mark>tos 0xb8</mark>, ttl 63, id 19011, offset 0, flags [DF], proto UDP (17), length 48)
+    10.1.0.10.59609 &gt; 10.2.0.10.afs3-fileserver:  [|rx] (20)
+…                                    ← second packet and tcpdump status lines trimmed</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>clsact</code></td><td>a hook with no queue for filters on ingress and egress</td></tr>
+        <tr><td><code>flower ip_proto udp dst_port 7000</code></td><td>match UDP to port 7000 (our "call")</td></tr>
+        <tr><td><code>pedit ex munge ip dsfield set 0xb8 retain 0xfc</code></td><td>rewrite the DS byte to 0xb8 (EF), touching only the 6 DSCP bits (<code>retain 0xfc</code> keeps ECN)</td></tr>
+        <tr><td><code>pipe csum ip</code></td><td>then recompute the IP header checksum (or the packet would be dropped as corrupt)</td></tr>
+        <tr><td><code>afs3-fileserver [|rx]</code></td><td>tcpdump guesses a protocol from port 7000 (AFS); ignore, it's our UDP</td></tr>
+      </table>
+      <p>Apps can also mark their own packets: <code>setsockopt(IP_TOS, 0xb8)</code>, or <code>ping -Q 0xb8</code>. Now cake with 4 tins on r2, and our TCP download
+        plus a ≈ 3.9 Mbit/s UDP "call" (<a href="#udp-call">the 6-line sender below</a>) at the same time:</p>
+      <div class="term">
+        <pre class="cmd">$C exec r2 tc qdisc del dev to-r3 root
+$C exec r2 tc qdisc add dev to-r3 root cake bandwidth 10mbit diffserv4
+$C exec r2 tc -s qdisc show dev to-r3</pre>
+        <pre class="out">TCP: 8994816 bytes (9.0 MB, 8.6 MiB) copied, 10.3885 s, 866 kB/s
+UDP: 4779 datagrams sent, <mark>3133 datagrams received</mark>
+                   Bulk  Best Effort        Video        Voice
+  thresh        625Kbit       10Mbit        5Mbit     <mark>2500Kbit</mark>
+  pk_delay          0us       4.34ms          0us       32.2ms
+  pkts                0         6244            0         <mark>4780</mark>
+  drops               0           28            0         <mark>1646</mark>
+…                                    ← trimmed: other rows</pre>
+      </div>
+      <p>All 4780 EF packets landed in the <b>Voice</b> tin. But the Voice tin only has priority up to its threshold, 2.5 Mbit/s (25 % of the
+        bandwidth). Our "call" sent 3.9 Mbit/s, so it lost its priority, its queue grew (32 ms) and CoDel dropped 1646 packets (34 %). That is
+        the design: strict priority must be capped or it starves everyone. A real voice call is ≈ 0.1 Mbit/s; marking a video stream or a bulk
+        download as EF backfires.</p></li>
+
+    <li id="udp-call"><b>Throttle UDP, let TCP flow: the censor's trick.</b> The UDP "call" sender (saved as <code>udp_call.py</code>) and a receiver that counts bytes:
+      <div class="term">
+        <pre class="cmd">cat udp_call.py</pre>
+        <pre class="out">import socket, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+payload, sent, start = b"x" * 1000, 0, time.time()
+while time.time() - start &lt; 10:
+    s.sendto(payload, ("10.2.0.10", 7000)); sent += 1; time.sleep(0.002)
+print(sent, "datagrams sent")</pre>
+        <pre class="cmd">$C exec h1 tc qdisc del dev eth0 clsact
+$C exec r2 tc qdisc del dev to-r3 root
+$C exec r2 tc qdisc add dev to-r3 root cake bandwidth 10mbit
+$C exec h2 timeout 12 socat -u UDP-RECV:7000 - | wc -c &amp;       # bytes received ÷ 1000 = datagrams
+# … start the TCP download (tool tour 3) and, at the same time:
+$C exec h1 python3 udp_call.py</pre>
+        <pre class="out">TCP: 7331840 bytes (7.3 MB, 7.0 MiB) copied, 10.3378 s, 709 kB/s
+UDP: 4788 datagrams sent, 4788 datagrams received</pre>
+        <pre class="cmd">$C exec r2 tc qdisc add dev to-r1 ingress
+$C exec r2 tc filter add dev to-r1 ingress protocol ip flower ip_proto udp action police rate 1mbit burst 10k drop</pre>
+        <pre class="out">TCP: 10633216 bytes (11 MB, 10 MiB) copied, 10.3884 s, <mark>1.0 MB/s</mark>
+UDP: 4793 datagrams sent, <mark class="leak">1225 datagrams received</mark></pre>
+        <pre class="cmd">$C exec r2 tc -s filter show dev to-r1 ingress</pre>
+        <pre class="out">filter protocol ip pref 49152 flower chain 0 handle 0x1
+  eth_type ipv4
+  ip_proto udp
+  not_in_hw
+	action order 1:  police 0x1 rate 1Mbit burst 10Kb mtu 2Kb action drop overhead 0b
+	ref 1 bind 1  installed 12 sec used 1 sec firstused 11 sec
+	Action statistics:
+	Sent 4927204 bytes 4793 pkt (<mark class="leak">dropped 3568</mark>, overlimits 3568 requeues 0)</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>time.sleep(0.002)</code></td><td>≈ 480 datagrams/s × 1028 IP bytes ≈ 3.9 Mbit/s: a video-call-sized stream</td></tr>
+        <tr><td><code>socat -u UDP-RECV:7000 -</code></td><td>receive datagrams on port 7000 and print their payload; <code>wc -c</code> counts the bytes</td></tr>
+        <tr><td><code>flower ip_proto udp</code></td><td>classify by protocol only: every UDP packet, whatever port or app. Swap for <code>dst_ip 1.2.3.0/24</code> (one destination) or <code>ip_proto udp dst_port 443</code> (QUIC only)</td></tr>
+        <tr><td><code>police rate 1mbit … drop</code></td><td>the throttle: drop what exceeds 1 Mbit/s</td></tr>
+        <tr><td><code>installed 12 sec used 1 sec</code></td><td>age of the rule and when it last matched</td></tr>
+      </table>
+      <p>Fair link: TCP 5.7 Mbit/s and the call 3.9 Mbit/s with no loss. Throttled: TCP got faster (8.2 Mbit/s, it took the freed room) while the
+        call lost 3568 of 4793 datagrams (<b>74 %</b>). From the user's side: "the web works, video calls and QUIC and my UDP VPN are broken". The
+        destination version works the same: <code>flower dst_ip 10.2.0.0/24 action police rate 2mbit burst 32k drop</code> cut the TCP download
+        to <code>236 kB/s</code> (1.9 Mbit/s) with <code>dropped 132</code>. L42 builds a whole censor from these pieces.</p></li>
+
+    <li><b>Clean up:</b> <code>$C down</code> (the kernel frees every namespace, qdisc and filter).</li>
+  </ol>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Real NIC: <code>qdisc fq_codel … target 5ms interval 100ms</code>; <code>net.core.default_qdisc = fq_codel</code>; veth: <code>noqueue</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Jitter: netem 20 ± 10 ms → <code>mdev 8.942 ms</code>; loss 2 % → 6 of 200 lost</span></label></li>
+    <li><label><input type="checkbox"> <span>Baseline: 1010 Mbit/s, RTT 20.07 ms under load, 0 retransmits</span></label></li>
+    <li><label><input type="checkbox"> <span>tbf 10 Mbit/s: 9.89 Mbit/s, ping avg 67.9 ms, 56 retransmits, <code>dropped 21</code></span></label></li>
+    <li><label><input type="checkbox"> <span>police 10 Mbit/s burst 10k: 3.40 Mbit/s, ping 20.1 ms, 138 retransmits; at 100 ms RTT: 0.70 Mbit/s</span></label></li>
+    <li><label><input type="checkbox"> <span>Bufferbloat (htb + pfifo 1000): RTT up to 1751 ms, backlog 2.14 MB / 755 p, <code>dropped 0</code></span></label></li>
+    <li><label><input type="checkbox"> <span>fq_codel: RTT avg 21.3 ms, <code>dropped 60</code>; cake: RTT avg 20.7 ms, <code>dropped 48</code></span></label></li>
+    <li><label><input type="checkbox"> <span>HTB priority: 443 → 928 kB/s, 8080 → 239 kB/s (fair share was 581 / 575 kB/s); 8080 alone borrows to 1.1 MB/s</span></label></li>
+    <li><label><input type="checkbox"> <span>DSCP: <code>tos 0xb8</code> in tcpdump; cake Voice tin <code>pkts 4780</code>, <code>drops 1646</code> above its 2.5 Mbit/s threshold</span></label></li>
+    <li><label><input type="checkbox"> <span>UDP throttle: 4793 sent, 1225 received (74 % lost); TCP 709 kB/s → 1.0 MB/s</span></label></li>
+    <li><label><input type="checkbox"> <span>CoS: <code>vlan 10, p 5</code> with <code>egress-qos-map 0:5</code></span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Throughput is right but ping is hundreds of ms during a download</strong>Bufferbloat: a big queue at the bottleneck. <code>ss -ti</code> shows <code>rtt</code> ≫ <code>minrtt</code>. Put <code>cake bandwidth X</code> (X a bit below the real line rate) on the router's uplink.</div>
+    <div class="card"><strong>A flat ceiling far below the plan, retransmits, but ping doesn't rise</strong>A policer on the path (your ISP, a censor, a cloud limit). Bigger RTT makes it worse. Compare with another destination at the same time.</div>
+    <div class="card"><strong>A ceiling and ping rises under load</strong>A shaper (or a plain bottleneck with a queue). Normal for a plan limit.</div>
+    <div class="card"><strong>TCP fine, UDP (QUIC, WireGuard, calls) very lossy</strong>Protocol-based throttling or a UDP policer. Test UDP alone at a low rate, then higher: a fixed ceiling points to a policer.</div>
+    <div class="card"><strong>You shaped but nothing changed</strong>The qdisc isn't on the bottleneck, or it's on the wrong direction (egress only!), or the wrong interface. <code>tc -s qdisc</code>: if <code>overlimits</code> stays 0, it never limited anything.</div>
+    <div class="card"><strong><code>tc</code> shapes 8× too fast or too slow</strong>Units: <code>mbit</code> = megabits, <code>mbps</code> = mega<b>bytes</b> per second in tc. <code>kb</code> = kilobytes, <code>kbit</code> = kilobits.</div>
+    <div class="card"><strong><code>Error: Invalid qdisc name: must match existing qdisc.</code></strong><code>replace</code> with a handle whose qdisc is a different kind. <code>tc qdisc del … parent X</code>, then add.</div>
+    <div class="card"><strong><code>RTNETLINK answers: File exists</code></strong>A qdisc or filter with that handle/priority is already there. Delete it first (<code>tc filter del dev D ingress</code>) or use <code>replace</code> with the same handle.</div>
+    <div class="card"><strong><code>nft … ip dscp set ef</code>: Operation not permitted</strong>Rewriting packet bytes with nft was refused in the rootless namespace here. Use tc <code>pedit</code> (no sudo) or run nft as real root.</div>
+    <div class="card"><strong>Policing at "10 Mbit" gives 3 Mbit/s</strong>The bucket (<code>burst</code>) is too small for TCP's bursts. Make it ≈ rate × RTT, or shape instead.</div>
+    <div class="card"><strong>Your EF-marked traffic gets dropped</strong>Priority classes are capped (cake Voice tin 25 %, Cisco LLQ <code>priority</code> is policed). Mark only small real-time flows.</div>
+    <div class="card"><strong>DSCP marks vanish on the internet</strong>Bleaching at a network border, or your router resets them (<code>cake wash</code>). Normal: DSCP only counts in networks that trust it.</div>
+    <div class="card"><strong>A packet limit holds more bytes than expected</strong>GSO: one queue entry can be several segments. Use <code>bfifo</code> (bytes) or time-based limits (<code>latency</code>, CoDel).</div>
+    <div class="card"><strong>The download is shaped but uploads/downloads you <i>receive</i> aren't</strong>Ingress has no queue: you can only police it, or redirect to an <code>ifb</code> device and shape there (cake's <code>ingress</code> keyword helps).</div>
+  </div>
+
+  <h3 id="cisco-names">🔷 The same ideas in Cisco's words (for the exam)</h3>
+  <p>Cisco IOS configures QoS with the <b>MQC</b> (modular QoS CLI). Not run here (no Cisco device or simulator); syntax from Cisco's
+    documentation.</p>
+  <table class="flags">
+    <tr><th>Linux <code>tc</code></th><th>Cisco IOS MQC</th></tr>
+    <tr><td>filter (u32 / flower)</td><td><code>class-map match-any VOICE</code> + <code>match dscp ef</code> / <code>match access-group …</code></td></tr>
+    <tr><td>htb class rate</td><td><code>policy-map WAN</code> → <code>class X</code> → <code>bandwidth 2000</code> (CBWFQ)</td></tr>
+    <tr><td>htb prio 0 / cake Voice tin</td><td><code>priority 1000</code> (LLQ: strict priority, policed to 1000 kbit/s)</td></tr>
+    <tr><td>tbf / htb on the root</td><td><code>shape average 10000000</code></td></tr>
+    <tr><td>action police … drop</td><td><code>police 10000000 conform-action transmit exceed-action drop</code></td></tr>
+    <tr><td>pedit dsfield / nft dscp set</td><td><code>set dscp ef</code></td></tr>
+    <tr><td>fq_codel leaf</td><td><code>fair-queue</code> (and <code>random-detect</code> for WRED)</td></tr>
+    <tr><td><code>tc qdisc add dev to-r3 root …</code></td><td><code>interface Gi0/1</code> → <code>service-policy output WAN</code></td></tr>
+    <tr><td><code>tc -s class show</code></td><td><code>show policy-map interface Gi0/1</code></td></tr>
+  </table>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: performance &amp; QoS</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Numbers</h3>
+        <ul>
+          <li>bandwidth (link) ≥ throughput (measured) ≥ goodput (app data)</li>
+          <li>delay = propagation (5 µs/km) + serialization (size ÷ rate) + processing + <b>queuing</b></li>
+          <li>queue delay = backlog bytes × 8 ÷ rate (2.14 MB at 10 Mbit/s ≈ 1.7 s)</li>
+          <li>BDP = rate × RTT (10 Mbit/s × 100 ms = 125 KB): the policer bucket TCP needs</li>
+          <li>voice: ≤ 150 ms one way (G.114), jitter ≤ 30 ms, loss ≤ 1 %</li>
+          <li>ping <code>mdev</code> = jitter · ss <code>rtt</code> ≫ <code>minrtt</code> = bloat</li>
+        </ul>
+      </div>
+      <div>
+        <h3>QoS</h3>
+        <ul>
+          <li>classify → mark → queue → schedule → shape (delay) / police (drop)</li>
+          <li>DS byte = DSCP (6) + ECN (2); byte = DSCP × 4 · EF 46 (0xb8) · AFxy = 8x+2y · CSx = 8x · LE 1 · DF 0</li>
+          <li>CoS = 3-bit PCP in the 802.1Q tag: 5 voice, 4 video, 0 best effort, 1 background</li>
+          <li>FIFO · PQ (starves) · FQ (per flow) · CBWFQ (shares) · LLQ (capped priority) · AQM (RED, CoDel, PIE)</li>
+          <li>policer: flat ceiling, loss, no RTT rise · shaper: ceiling + RTT rise</li>
+        </ul>
+      </div>
+      <div>
+        <h3><code>tc</code> trees</h3>
+        <ul>
+          <li><code>tc qdisc add dev D root tbf rate 10mbit burst 16kb latency 50ms</code></li>
+          <li><code>tc qdisc add dev D root cake bandwidth 10mbit [diffserv4]</code></li>
+          <li><code>tc qdisc add dev D root handle 1: htb default 20</code> · <code>tc class add dev D parent 1:1 classid 1:10 htb rate 8mbit ceil 10mbit prio 0</code></li>
+          <li><code>tc qdisc add dev D parent 1:10 fq_codel</code></li>
+          <li><code>tc filter add dev D parent 1: protocol ip u32 match ip dport 443 0xffff flowid 1:10</code></li>
+          <li><code>tc qdisc add dev D ingress</code> · <code>tc filter add dev D ingress protocol ip flower ip_proto udp action police rate 1mbit burst 10k drop</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Look</h3>
+        <ul>
+          <li><code>tc -s qdisc show dev D</code> (dropped, overlimits, backlog) · <code>tc -s class show</code> · <code>tc -s filter show dev D ingress</code></li>
+          <li><code>tc qdisc del dev D root</code> · <code>… del dev D ingress</code></li>
+          <li><code>ping -c 100 -i 0.2 H</code> · <code>ss -tin dst H</code> · <code>nstat -asz TcpRetransSegs</code></li>
+          <li><code>iperf3 -c H [-u -b 4M]</code> or <code>ncat</code> + <code>dd</code></li>
+          <li><code>tcpdump -v</code> (tos 0x..) · <code>tcpdump -e</code> (vlan N, p P)</li>
+          <li>units: <code>mbit</code> bits · <code>mbps</code> BYTES · <code>kb</code> kilobytes</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <code>man tc</code>, <code>man tc-htb</code>, <code>man tc-tbf</code>, <code>man tc-cake</code>, <code>man tc-fq_codel</code>, <code>man tc-police</code>, <code>man tc-flower</code>, <code>man tc-u32</code>, <code>man tc-pedit</code> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4594">RFC 4594</a> (which DSCP for what) · <a href="https://www.rfc-editor.org/rfc/rfc8290">RFC 8290</a> (fq_codel) ·
+    <a href="https://www.bufferbloat.net/projects/">bufferbloat.net</a> · <a href="https://lartc.org/howto/">LARTC HOWTO</a> ·
+    <a href="https://censorbib.nymity.ch/pdf/Xue2021a.pdf">Throttling Twitter (IMC 2021)</a> · Wireshark: <i>Statistics → I/O Graphs</i> to plot throughput from a capture
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="02-journey-to-youtube.html"><small>← previous</small>L24 · Journey to YouTube</a>
+    <a href="03-censor-toolbox.html"><small>next →</small>L41 · The censor's toolbox</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs = {}, text) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function withTitle(node, text) { node.append(svgEl("title", {}, text)); return node; }
+const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* Segmented buttons: one group, one pressed button. Returns a getter for the chosen value. */
+function wireSegmented(container, attr, onChange) {
+  const buttons = [...container.querySelectorAll(`[data-${attr}]`)];
+  let value = buttons.find((b) => b.getAttribute("aria-pressed") === "true").dataset[attr];
+  buttons.forEach((button) => button.addEventListener("click", () => {
+    buttons.forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+    value = button.dataset[attr];
+    onChange(value);
+  }));
+  return () => value;
+}
+
+/* A tick loop that only one widget owns; start/stop are idempotent. */
+function createTicker(intervalMs, onTick) {
+  let timer = null;
+  return {
+    start() { if (!timer) timer = setInterval(onTick, intervalMs); },
+    stop() { clearInterval(timer); timer = null; },
+    get running() { return timer !== null; },
+  };
+}
+
+/* ══════════ ① §3 bufferbloat model ══════════
+ * One simulated tick = 1.2 ms = one 1500-byte packet drained at 10 Mbit/s. Base RTT 20 ms ≈ 17 packets in flight (the BDP).
+ * TCP: cwnd grows by CWND_GROWTH packets per tick; on a drop it is cut to 70 % (CUBIC's factor). Queue = cwnd − BDP. */
+const BloatModel = (() => {
+  const TICK_MS = 1.2, BASE_RTT = 20, BDP = 17, CWND_GROWTH = 0.25, TICKS_PER_FRAME = 12;
+  const LIMITS = { fifo: 1000, small: 8, fqcodel: 10240 };
+  const CODEL_TARGET_MS = 5, CODEL_INTERVAL_TICKS = Math.round(100 / TICK_MS);
+  let state;
+  function reset(kind) {
+    state = { kind, cwnd: BDP, dropped: 0, history: [], aboveSince: null, codelCount: 0, nextDropAt: null, tick: 0 };
+  }
+  function queueLength() { return Math.max(0, Math.round(state.cwnd - BDP)); }
+  function cutWindow() { state.cwnd = Math.max(4, state.cwnd * 0.7); state.dropped += 1; }
+  function codelStep() {
+    const sojournMs = queueLength() * TICK_MS;
+    if (sojournMs <= CODEL_TARGET_MS) { state.aboveSince = null; state.codelCount = 0; state.nextDropAt = null; return; }
+    if (state.aboveSince === null) state.aboveSince = state.tick;
+    if (state.nextDropAt === null && state.tick - state.aboveSince >= CODEL_INTERVAL_TICKS) state.nextDropAt = state.tick;
+    if (state.nextDropAt !== null && state.tick >= state.nextDropAt) {
+      cutWindow();
+      state.codelCount += 1;
+      state.nextDropAt = state.tick + Math.round(CODEL_INTERVAL_TICKS / Math.sqrt(state.codelCount));
+    }
+  }
+  function step() {
+    for (let i = 0; i < TICKS_PER_FRAME; i += 1) {
+      state.tick += 1;
+      state.cwnd += CWND_GROWTH;
+      if (queueLength() > LIMITS[state.kind]) cutWindow();
+      if (state.kind === "fqcodel") codelStep();
+    }
+    const q = queueLength();
+    // fq_codel gives the ping its own flow queue: it waits for at most one bulk packet, not the whole queue.
+    const pingRtt = state.kind === "fqcodel" ? BASE_RTT + TICK_MS : BASE_RTT + q * TICK_MS;
+    const utilization = Math.min(1, state.cwnd / BDP);
+    state.history.push(pingRtt);
+    if (state.history.length > 160) state.history.shift();
+    return { queue: q, pingRtt, utilization, dropped: state.dropped, history: state.history, kind: state.kind };
+  }
+  return { reset, step, BASE_RTT };
+})();
+
+const BloatView = (() => {
+  const svg = document.getElementById("bloat-svg");
+  const out = { q: "bloat-q", rtt: "bloat-rtt", util: "bloat-util", drop: "bloat-drop", msg: "bloat-msg" };
+  const read = Object.fromEntries(Object.entries(out).map(([k, id]) => [k, document.getElementById(id)]));
+  const MAX_BOXES = 40, BOX = 12;
+  function drawStatic() {
+    svg.innerHTML = "";
+    svg.append(svgEl("text", { x: 14, y: 22, fill: "#9aa7b4", "font-size": 12 }, "sender (1 Gbit/s side)"));
+    svg.append(svgEl("text", { x: 470, y: 22, fill: "#9aa7b4", "font-size": 12 }, "10 Mbit/s link → server"));
+    svg.append(svgEl("rect", { x: 20, y: 34, width: 40, height: 40, rx: 6, fill: "#1c2128", stroke: "#30363d" }));
+    svg.append(svgEl("text", { x: 40, y: 60, "text-anchor": "middle", "font-size": 18 }, "💻"));
+    svg.append(svgEl("rect", { x: 76, y: 38, width: MAX_BOXES * BOX + 14, height: 32, rx: 6, fill: "none", stroke: "#30363d", "stroke-dasharray": "4 3" }));
+    svg.append(svgEl("rect", { x: 580, y: 46, width: 46, height: 16, rx: 8, fill: "#0f1a26", stroke: "#58a6ff" }));
+    svg.append(svgEl("text", { x: 76, y: 92, fill: "#9aa7b4", "font-size": 11 }, "router queue (one box = one packet; newest on the left)"));
+    svg.append(svgEl("g", { id: "bloat-boxes" }));
+    svg.append(svgEl("g", { id: "bloat-ping" }));
+    // graph frame
+    svg.append(svgEl("text", { x: 14, y: 116, fill: "#9aa7b4", "font-size": 11 }, "ping RTT over time"));
+    svg.append(svgEl("line", { x1: 60, x2: 626, y1: 236, y2: 236, stroke: "#2a3441" }));
+    svg.append(svgEl("g", { id: "bloat-axis" }));
+    svg.append(svgEl("polyline", { id: "bloat-line", fill: "none", stroke: "#db6d28", "stroke-width": 2 }));
+  }
+  function render(view) {
+    const boxes = svg.querySelector("#bloat-boxes");
+    boxes.innerHTML = "";
+    const shown = Math.min(view.queue, MAX_BOXES);
+    for (let i = 0; i < shown; i += 1) {
+      const xPos = 76 + 7 + (MAX_BOXES - 1 - i) * BOX;   // the oldest packet sits at the right, next to the link
+      boxes.append(svgEl("rect", { x: xPos, y: 44, width: BOX - 2, height: 20, rx: 2, fill: "#4493f8" }));
+    }
+    if (view.queue > MAX_BOXES) boxes.append(svgEl("text", { x: 86, y: 59, fill: "#e6edf3", "font-size": 11, "font-weight": 700 }, `+${view.queue - MAX_BOXES + 1}`));
+    const ping = svg.querySelector("#bloat-ping");
+    ping.innerHTML = "";
+    if (view.kind === "fqcodel") {
+      ping.append(svgEl("rect", { x: 76 + 7 + (MAX_BOXES - 1) * BOX, y: 72, width: BOX - 2, height: 12, rx: 2, fill: "#2ea043" }));
+      ping.append(svgEl("text", { x: 330, y: 82, fill: "#2ea043", "font-size": 11, "text-anchor": "middle" }, "ping has its own flow queue: next in line"));
+    } else {
+      const tail = 76 + 7 + (MAX_BOXES - 1 - Math.min(view.queue, MAX_BOXES - 1)) * BOX;
+      ping.append(svgEl("rect", { x: tail - BOX, y: 44, width: BOX - 2, height: 20, rx: 2, fill: "#2ea043" }));
+    }
+    // graph: dynamic y max
+    const peak = Math.max(100, ...view.history);
+    const yMax = peak <= 100 ? 100 : peak <= 500 ? 500 : peak <= 1000 ? 1000 : 1500;
+    const axis = svg.querySelector("#bloat-axis");
+    axis.innerHTML = "";
+    [0, yMax / 2, yMax].forEach((v) => {
+      const yy = 236 - (100 * v) / yMax;
+      axis.append(svgEl("line", { x1: 60, x2: 626, y1: yy, y2: yy, stroke: "#2a3441" }));
+      axis.append(svgEl("text", { x: 54, y: yy + 4, fill: "#9aa7b4", "font-size": 10, "text-anchor": "end" }, `${v} ms`));
+    });
+    const pts = view.history.map((v, i) => `${60 + i * 3.5},${236 - (100 * Math.min(v, yMax)) / yMax}`).join(" ");
+    svg.querySelector("#bloat-line").setAttribute("points", pts);
+    read.q.textContent = view.queue;
+    read.rtt.textContent = `${view.pingRtt.toFixed(0)} ms`;
+    read.util.textContent = `${Math.round(view.utilization * 100)} %`;
+    read.drop.textContent = view.dropped;
+  }
+  const MESSAGES = {
+    fifo: "Big FIFO: nothing is dropped for a long time, the queue grows to 1000 packets and the ping waits behind all of them (≈ 1.2 s). The link is 100 % busy the whole time.",
+    small: "Small FIFO: RTT stays low, but each drop cuts TCP below the BDP and the link sits idle for a moment: utilization dips under 100 %.",
+    fqcodel: "fq_codel: CoDel drops when packets have waited > 5 ms for 100 ms, so TCP backs off early; the ping is in its own queue and never waits behind the bulk. RTT ≈ 21 ms, link still full.",
+  };
+  return { drawStatic, render, message: (kind) => { read.msg.textContent = MESSAGES[kind]; } };
+})();
+
+(function wireBloatWidget() {
+  const widget = document.getElementById("bloat-widget");
+  const playButton = document.getElementById("bloat-play");
+  let kind = "fifo";
+  const ticker = createTicker(60, () => {
+    const view = BloatModel.step();
+    BloatView.render(view);
+  });
+  function reset() {
+    ticker.stop();
+    playButton.textContent = "▶ Play";
+    BloatModel.reset(kind);
+    BloatView.drawStatic();
+    BloatView.render({ queue: 0, pingRtt: BloatModel.BASE_RTT, utilization: 1, dropped: 0, history: [], kind });
+  }
+  wireSegmented(widget, "q", (value) => { kind = value; reset(); BloatView.message(kind); });
+  playButton.addEventListener("click", () => {
+    if (ticker.running) { ticker.stop(); playButton.textContent = "▶ Play"; return; }
+    ticker.start(); playButton.textContent = "⏸ Pause"; BloatView.message(kind);
+  });
+  document.getElementById("bloat-reset").addEventListener("click", reset);
+  reset();
+})();
+
+/* ══════════ ① §3 real bufferbloat chart (ping every 0.5 s during a 20 s download) ══════════ */
+const BLOAT_REAL = {
+  fifo: [20.1,129,150,178,201,229,251,278,301,327,353,376,403,428,452,478,504,528,553,579,603,627,653,702,772,851,933,1033,1132,1231,1355,1481,1605,1731,1751,1744,1736,1729,1730,1730],
+  fqcodel: [20.2,20.2,20.9,20.2,20.2,22.1,21.9,20.9,21.2,22.2,22.0,20.6,22.0,21.5,22.0,20.5,21.0,20.6,22.4,21.8,20.9,21.0,22.5,20.7,22.1,21.8,22.4,21.5,20.9,21.1,21.9,21.8,21.2,20.5,22.0,20.0,20.5,21.6,20.8,20.7],
+  cake: [20.2,20.0,21.0,20.7,20.2,20.8,20.7,20.8,20.5,20.7,20.7,21.1,20.4,20.1,20.7,20.7,20.8,20.6,21.2,20.6,20.8,20.4,20.5,21.1,20.5,20.5,20.8,20.9,21.2,20.6,20.6,20.7,20.7,21.4,20.5,20.3,20.6,21.2,20.8,20.7],
+};
+const BLOAT_SERIES = [
+  { key: "fifo", name: "htb + pfifo 1000", color: "#db6d28" },
+  { key: "fqcodel", name: "htb + fq_codel", color: "#4493f8" },
+  { key: "cake", name: "cake", color: "#2ea043" },
+];
+(function drawBloatChart() {
+  const W = 640, H = 260, L = 56, R = 130, T = 14, B = 36, maxY = 1800, n = BLOAT_REAL.fifo.length;
+  const x = (i) => L + ((W - L - R) * i) / (n - 1);
+  const y = (v) => H - B - ((H - T - B) * v) / maxY;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img",
+    "aria-label": "Line chart of ping RTT during a 20-second download. With a 1000-packet FIFO the RTT climbs steadily from 20 ms to 1751 ms and stays there. With fq_codel and with cake it stays between 20 and 22.5 ms." });
+  for (let v = 0; v <= maxY; v += 600) {
+    svg.append(svgEl("line", { class: "gl", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+    svg.append(svgEl("text", { class: "ax", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, `${v} ms`));
+  }
+  for (let s = 0; s <= 20; s += 5) {
+    const i = s * 2;
+    svg.append(svgEl("text", { class: "ax", x: x(Math.min(i, n - 1)), y: H - B + 16, "text-anchor": "middle" }, `${s} s`));
+  }
+  svg.append(svgEl("text", { class: "ax", x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }, "time since the download started"));
+  BLOAT_SERIES.forEach((series) => {
+    const values = BLOAT_REAL[series.key];
+    svg.append(svgEl("polyline", { fill: "none", stroke: series.color, "stroke-width": 2, "stroke-linejoin": "round",
+      points: values.map((v, i) => `${x(i)},${y(v)}`).join(" ") }));
+  });
+  // hover targets: one invisible column per sample, tooltip lists all three series
+  for (let i = 0; i < n; i += 1) {
+    const col = svgEl("rect", { class: "hit", x: x(i) - 6, y: T, width: 12, height: H - T - B });
+    withTitle(col, `t = ${(i * 0.5).toFixed(1)} s\n` + BLOAT_SERIES.map((s) => `${s.name}: ${BLOAT_REAL[s.key][i]} ms`).join("\n"));
+    svg.append(col);
+  }
+  // direct labels at the right end
+  const endLabels = [["pfifo 1000: 1730 ms", y(1730), "#db6d28"], ["fq_codel: 20.7 ms", y(20.7) - 14, "#4493f8"], ["cake: 20.7 ms", y(20.7) + 2, "#2ea043"]];
+  endLabels.forEach(([text, yy, color]) => {
+    svg.append(svgEl("rect", { x: W - R + 6, y: yy - 4, width: 8, height: 8, rx: 2, fill: color }));
+    svg.append(svgEl("text", { class: "lbl", x: W - R + 18, y: yy + 4, "font-size": 11 }, text));
+  });
+  document.getElementById("bloat-chart").append(svg);
+  // data table
+  const rows = BLOAT_REAL.fifo.map((_, i) => `<tr><td>${(i * 0.5).toFixed(1)}</td>${BLOAT_SERIES.map((s) => `<td>${BLOAT_REAL[s.key][i]}</td>`).join("")}</tr>`).join("");
+  document.getElementById("bloat-table").innerHTML =
+    `<table><tr><th>t (s)</th>${BLOAT_SERIES.map((s) => `<th>${s.name}</th>`).join("")}</tr>${rows}</table>`;
+})();
+
+/* ══════════ ① §4 token bucket ══════════ */
+const TokenBucket = (() => {
+  const QUEUE_LIMIT = 10;
+  const PATTERNS = {
+    burst: [0, 0, 0, 5, 0, 0, 1, 0, 0, 4, 1, 0, 0, 0, 6, 0, 1, 0],
+    steady: [2],
+    slow: [1, 0],
+  };
+  let s;
+  function reset(burst) { s = { tokens: burst, burst, queue: [], sent: 0, dropped: 0, waitedTicks: 0, tick: 0, lastEvents: [] }; }
+  function step(mode, sender) {
+    const pattern = PATTERNS[sender];
+    const arrivals = pattern[s.tick % pattern.length];
+    const events = [];
+    s.tokens = Math.min(s.burst, s.tokens + 1);                       // 1 token per tick, capped at the bucket size
+    for (let i = 0; i < arrivals; i += 1) {
+      if (mode === "police") {
+        if (s.tokens >= 1) { s.tokens -= 1; s.sent += 1; events.push("sent"); }
+        else { s.dropped += 1; events.push("dropped"); }
+      } else if (s.queue.length < QUEUE_LIMIT) { s.queue.push(s.tick); }
+      else { s.dropped += 1; events.push("dropped"); }
+    }
+    if (mode === "shape") {
+      while (s.tokens >= 1 && s.queue.length) {
+        const arrivedAt = s.queue.shift();
+        s.tokens -= 1; s.sent += 1; s.waitedTicks += s.tick - arrivedAt; events.push("sent");
+      }
+    }
+    s.tick += 1;
+    s.lastEvents = events;
+    return { ...s, arrivals, avgWait: s.sent ? s.waitedTicks / s.sent : 0 };
+  }
+  return { reset, step, QUEUE_LIMIT };
+})();
+
+(function wireTokenBucket() {
+  const widget = document.getElementById("tb-widget");
+  const svg = document.getElementById("tb-svg");
+  const burstInput = document.getElementById("tb-burst");
+  const senderSelect = document.getElementById("tb-send");
+  const playButton = document.getElementById("tb-play");
+  const ids = ["tok", "sent", "wait", "drop", "delay"];
+  const out = Object.fromEntries(ids.map((id) => [id, document.getElementById(`tb-${id}`)]));
+  const msg = document.getElementById("tb-msg");
+  let mode = "shape";
+  let sentTrail = [];
+  let dropTrail = [];
+
+  function render(view) {
+    svg.innerHTML = "";
+    const text = (x, y, t, extra = {}) => svg.append(svgEl("text", { x, y, fill: "#9aa7b4", "font-size": 12, ...extra }, t));
+    text(14, 20, "packets arrive");
+    text(250, 20, "token bucket (+1 per tick)");
+    text(470, 20, "leave at the rate");
+    // bucket
+    const bucketH = 150, cellH = bucketH / view.burst;
+    svg.append(svgEl("path", { d: `M 270 40 L 270 ${40 + bucketH} L 360 ${40 + bucketH} L 360 40`, fill: "none", stroke: "#d29922", "stroke-width": 3 }));
+    for (let i = 0; i < view.tokens; i += 1) {
+      svg.append(svgEl("circle", { cx: 315, cy: 40 + bucketH - cellH * (i + 0.5), r: Math.min(10, cellH / 2 - 1), fill: "#d29922" }));
+    }
+    text(315, 210, `${view.tokens} / ${view.burst} tokens`, { "text-anchor": "middle", fill: "#e6edf3" });
+    svg.append(svgEl("text", { x: 315, y: 36, "text-anchor": "middle", "font-size": 14 }, "💧"));
+    // arrivals this tick
+    for (let i = 0; i < view.arrivals; i += 1) {
+      svg.append(svgEl("rect", { x: 20 + (i % 3) * 26, y: 40 + Math.floor(i / 3) * 26, width: 22, height: 20, rx: 3, fill: "#4493f8" }));
+    }
+    // queue (shaper only)
+    if (mode === "shape") {
+      text(110, 128, "queue (waits for tokens)");
+      svg.append(svgEl("rect", { x: 108, y: 136, width: 150, height: 26, rx: 4, fill: "none", stroke: "#30363d", "stroke-dasharray": "4 3" }));
+      view.queue.forEach((_, i) => svg.append(svgEl("rect", { x: 112 + (TokenBucket.QUEUE_LIMIT - 1 - i) * 14.5, y: 140, width: 12, height: 18, rx: 2, fill: "#4493f8" })));
+    } else {
+      text(110, 128, "no queue: no token = drop");
+    }
+    // sent trail
+    sentTrail.forEach((count, i) => {
+      for (let k = 0; k < count; k += 1) {
+        svg.append(svgEl("rect", { x: 470 + i * 20, y: 40 + k * 22, width: 16, height: 18, rx: 3, fill: "#2ea043", opacity: 0.35 + 0.65 * (i + 1) / sentTrail.length }));
+      }
+    });
+    // drop trail
+    dropTrail.forEach((count, i) => {
+      for (let k = 0; k < count; k += 1) {
+        svg.append(svgEl("text", { x: 120 + i * 18 + k * 4, y: 200 - k * 6, fill: "#f85149", "font-size": 16, "font-weight": 700 }, "✗"));
+      }
+    });
+    if (dropTrail.some((c) => c > 0)) text(120, 222, "dropped", { fill: "#f85149" });
+    out.tok.textContent = view.tokens;
+    out.sent.textContent = view.sent;
+    out.wait.textContent = view.queue.length;
+    out.drop.textContent = view.dropped;
+    out.delay.textContent = view.avgWait.toFixed(1);
+  }
+  function reset() {
+    ticker.stop();
+    playButton.textContent = "▶ Play";
+    sentTrail = []; dropTrail = [];
+    const burst = Number(burstInput.value);
+    document.getElementById("tb-burst-v").textContent = burst;
+    TokenBucket.reset(burst);
+    render({ tokens: burst, burst, queue: [], sent: 0, dropped: 0, arrivals: 0, avgWait: 0 });
+    msg.textContent = mode === "shape"
+      ? "Shaper: packets without a token wait in the queue. Output is smooth, nothing is lost until the queue (10) is full; the price is waiting time."
+      : "Policer: packets without a token are dropped at once. No waiting at all; the price is loss, which TCP reads as congestion.";
+  }
+  const ticker = createTicker(600, () => {
+    const view = TokenBucket.step(mode, senderSelect.value);
+    sentTrail.push(view.lastEvents.filter((e) => e === "sent").length);
+    dropTrail.push(view.lastEvents.filter((e) => e === "dropped").length);
+    if (sentTrail.length > 8) sentTrail.shift();
+    if (dropTrail.length > 7) dropTrail.shift();
+    render(view);
+  });
+  wireSegmented(widget, "mode", (value) => { mode = value; reset(); });
+  burstInput.addEventListener("input", reset);
+  senderSelect.addEventListener("change", reset);
+  playButton.addEventListener("click", () => {
+    if (ticker.running) { ticker.stop(); playButton.textContent = "▶ Play"; return; }
+    ticker.start(); playButton.textContent = "⏸ Pause";
+  });
+  document.getElementById("tb-reset").addEventListener("click", reset);
+  reset();
+})();
+
+/* ══════════ ① §5 shaping vs policing chart (real measurements) ══════════ */
+const POLICE_RESULTS = [
+  { label: "shaper: tbf, 16 KB bucket", r20: { mbit: 9.89, retrans: 56, ping: 67.9 }, r100: { mbit: 9.78, retrans: 193, ping: 135.5 } },
+  { label: "policer, 10 KB bucket", r20: { mbit: 3.40, retrans: 138, ping: 20.1 }, r100: { mbit: 0.70, retrans: 34, ping: 100.1 } },
+  { label: "policer, 30 KB bucket", r20: { mbit: 9.74, retrans: 193, ping: 20.1 }, r100: { mbit: 3.15, retrans: 75, ping: 100.1 } },
+  { label: "policer, 100 KB bucket", r20: { mbit: 9.96, retrans: 344, ping: 20.1 }, r100: { mbit: 8.30, retrans: 128, ping: 100.1 } },
+  { label: "policer, 500 KB bucket", r20: { mbit: 9.93, retrans: 960, ping: 20.1 }, r100: null },
+];
+(function drawPoliceChart() {
+  const W = 640, rowH = 46, T = 10, B = 34, L = 180, R = 56, maxX = 10;
+  const H = T + B + rowH * POLICE_RESULTS.length;
+  const x = (v) => L + ((W - L - R) * v) / maxX;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img",
+    "aria-label": "Grouped bar chart of goodput under a 10 Mbit/s limit. Shaper: 9.89 Mbit/s at 20 ms RTT and 9.78 at 100 ms. Policer with 10 KB bucket: 3.40 and 0.70. 30 KB: 9.74 and 3.15. 100 KB: 9.96 and 8.30. 500 KB: 9.93 at 20 ms." });
+  for (let v = 0; v <= maxX; v += 2) {
+    svg.append(svgEl("line", { class: "gl", x1: x(v), x2: x(v), y1: T, y2: H - B }));
+    svg.append(svgEl("text", { class: "ax", x: x(v), y: H - B + 16, "text-anchor": "middle" }, `${v}`));
+  }
+  svg.append(svgEl("text", { class: "ax", x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }, "goodput, Mbit/s (limit = 10)"));
+  POLICE_RESULTS.forEach((row, i) => {
+    const top = T + i * rowH + 6;
+    svg.append(svgEl("text", { class: "lbl", x: L - 8, y: top + 19, "text-anchor": "end" }, row.label));
+    [["r20", "#4493f8", "20 ms"], ["r100", "#db6d28", "100 ms"]].forEach(([key, color, rtt], k) => {
+      const r = row[key];
+      const yy = top + k * 17;
+      if (!r) {
+        svg.append(svgEl("text", { class: "ax", x: x(0) + 4, y: yy + 12 }, "(not measured)"));
+        return;
+      }
+      const g = svgEl("g", { class: "barg" });
+      g.append(svgEl("rect", { class: "bar", x: x(0), y: yy, width: Math.max(2, x(r.mbit) - x(0)), height: 15, rx: 3, fill: color }));
+      g.append(svgEl("text", { class: "val", x: x(r.mbit) + 5, y: yy + 12 }, r.mbit.toFixed(2)));
+      withTitle(g, `${row.label}, RTT ${rtt}\ngoodput ${r.mbit} Mbit/s\nretransmitted segments ${r.retrans}\nping during load (avg) ${r.ping} ms`);
+      svg.append(g);
+    });
+  });
+  document.getElementById("pol-chart").append(svg);
+  const cell = (r) => r ? `<td>${r.mbit}</td><td>${r.retrans}</td><td>${r.ping}</td>` : "<td>–</td><td>–</td><td>–</td>";
+  document.getElementById("pol-table").innerHTML = `<table>
+    <tr><th></th><th>20 ms: Mbit/s</th><th>retrans</th><th>ping ms</th><th>100 ms: Mbit/s</th><th>retrans</th><th>ping ms</th></tr>
+    ${POLICE_RESULTS.map((row) => `<tr><td style="text-align:left">${row.label}</td>${cell(row.r20)}${cell(row.r100)}</tr>`).join("")}</table>`;
+})();
+
+/* ══════════ ① §6 the QoS chain on r2 (story scene + measured cases) ══════════ */
+(() => {
+  const voicePkt = (extra = {}) => ({ layers: [["IP", "l3"], ["UDP :7000", "l4"], ["voice", "l7"]], ...extra });
+  const bulkPkt = (extra = {}) => ({ layers: [["IP", "l3"], ["TCP :443", "l4"], ["bulk", "l7"]], ...extra });
+  const pingPkt = (extra = {}) => ({ layers: [["IP", "l3"], ["ICMP ping", "l4"]], ...extra });
+  const efVoicePkt = (extra = {}) => ({ layers: [["IP DSCP EF", "l3"], ["UDP :7000", "l4"], ["voice", "l7"]], ...extra });
+  const CHAIN_LABELS = { cls: "classify + mark", q: "queues + scheduler" };
+  const IDEA_BADGE = { kind: "illustrative", text: "the idea, no numbers; the cases below are measured" };
+  PacketLab.createScene(document.getElementById("qos-scene"), {
+    title: "The QoS chain on router r2: h1 sends a voice call and a bulk upload; r2 classifies, marks, queues, schedules and shapes or polices them on the way to h2",
+    nodes: [
+      { id: "h1", kind: "laptop", label: "h1", sub: "call + upload", x: 60, y: 300, compact: { x: 60, y: 330 } },
+      { id: "cls", kind: "router", label: "r2 · in", sub: CHAIN_LABELS.cls, x: 260, y: 190, compact: { x: 60, y: 120 } },
+      { id: "q", kind: "censor", label: "r2 · out", sub: CHAIN_LABELS.q, x: 470, y: 300, compact: { x: 280, y: 120 } },
+      { id: "h2", kind: "server", label: "h2", sub: "server, 20 ms away", x: 670, y: 190, compact: { x: 280, y: 330 } },
+    ],
+    links: [["h1", "cls"], ["cls", "q"], ["q", "h2"]],
+    metrics: [
+      { id: "queue", label: "Queue on r2" },
+      { id: "rtt", label: "Ping under load" },
+      { id: "drops", label: "Dropped" },
+      { id: "call", label: "UDP call" },
+    ],
+    steps: [
+      { title: "1 · Packets arrive mixed together", short: "Arrive", labels: CHAIN_LABELS, badge: IDEA_BADGE,
+        text: "<p>Your laptop sends a voice call (small UDP packets, 50 per second) and a big upload (full 1500-byte TCP packets) on the same cable. The router sees one stream of packets.</p>",
+        censor: "every packet's 5-tuple, sizes and timing. That alone tells calls (small, regular) from downloads (big, bursty).",
+        packets: [{ from: "h1", to: "cls", ...voicePkt() }, { from: "h1", to: "cls", ...bulkPkt() }],
+        keyIdea: "QoS doesn't make the cable faster. It decides <b>who goes first</b> when there isn't room for everyone." },
+      { title: "2 · Classify: which class is this?", short: "Classify", highlight: ["cls"], labels: CHAIN_LABELS, badge: IDEA_BADGE,
+        text: "<p>A filter looks at header fields: <code>flower ip_proto udp dst_port 7000</code> → class <b>voice</b>; everything else → <b>default</b>. Classification can use ports, addresses, protocol, an existing DSCP, a firewall mark, or a DPI box's verdict.</p>",
+        censor: "this is the exact step a censor uses: the same filter syntax with <code>ip_proto udp</code> or a list of foreign IP ranges.",
+        notes: { cls: "udp :7000 → voice" },
+        packets: [{ from: "cls", to: "q", layers: [["IP", "l3"], ["UDP :7000", "l4"], ["class: voice", "l7"]] }],
+        changed: [["+", "filter: <code>udp dst_port 7000</code> → class voice"]] },
+      { title: "3 · Mark: write the class into the packet (DSCP)", short: "Mark", highlight: ["cls"], labels: CHAIN_LABELS, badge: IDEA_BADGE,
+        text: "<p>The router (or the phone) sets <b>DSCP EF (46)</b> in the IP header, so every later router can act on it without re-classifying. On a VLAN trunk the switch also sets <b>CoS 5</b>. At the trust boundary, marks from users are reset.</p>",
+        censor: "DSCP is in clear, even inside TLS. A rare or copied value is one more field to fingerprint.",
+        notes: { cls: "tos 0xb8 = EF" },
+        packets: [{ from: "cls", to: "q", ...efVoicePkt() }],
+        changed: [["~", "IP header: DSCP 0 → <b>EF (46)</b>"]] },
+      { title: "4 · Queue: each class waits in its own line", short: "Queue", highlight: ["q"], labels: CHAIN_LABELS, badge: IDEA_BADGE,
+        text: "<p>Voice goes to a short priority queue; bulk goes to a fair-queued class (<code>fq_codel</code>). A FIFO here would make the call wait behind every upload packet: the bufferbloat of §3 (case A below).</p>",
+        censor: "nothing new: queues are inside the router.",
+        packets: [{ from: "cls", to: "q", ...bulkPkt() }],
+        metrics: { queue: "voice: priority · bulk: fq_codel" },
+        changed: [["+", "bulk → default class, <code>fq_codel</code>"]] },
+      { title: "5 · Schedule: who goes next", short: "Schedule", highlight: ["q"], labels: CHAIN_LABELS, badge: IDEA_BADGE,
+        text: "<p>The scheduler picks the next packet: strict priority for voice (capped so it can't starve others: LLQ, cake's Voice tin), weighted shares for the rest (HTB <code>rate</code>/<code>ceil</code>, CBWFQ).</p>",
+        censor: "the order of packets on the wire changes; the content doesn't.",
+        notes: { q: "voice first, then bulk" },
+        packets: [{ from: "q", to: "h2", ...efVoicePkt() }, { from: "q", to: "h2", ...bulkPkt() }] },
+      { title: "6 · Shape or police: enforce the rate", short: "Shape / police", highlight: ["q"], labels: CHAIN_LABELS, badge: IDEA_BADGE,
+        text: "<p>Over the rate, a <b>shaper</b> holds the packet back (delay), a <b>policer</b> drops it (loss). The ISP does this for your plan; a censor does it for traffic it wants to hurt.</p>",
+        censor: "a throttling box doesn't need to read content at all: it just drops what exceeds the rate for the class it chose in step 2.",
+        notes: { q: "over the rate: ✗" },
+        packets: [{ from: "q", to: "h2", ...bulkPkt() }, { from: "cls", to: "h2", ...bulkPkt(), fate: "drop" }],
+        keyIdea: "Shaper = <b>delay</b>, policer = <b>loss</b>. Same rate, opposite fingerprints.",
+        changed: [["+", "within the rate: sent"], ["-", "over the rate at a policer: dropped"]] },
+      { kind: "case", title: "Case A · a big FIFO: bufferbloat", short: "pfifo 1000", reset: true, highlight: ["q"],
+        labels: { cls: "htb 10 Mbit/s", q: "pfifo 1000 (FIFO)" },
+        badge: { kind: "measured", text: "ping + tc -s qdisc, chain bench, 2026-11-16 (build step 4)" },
+        text: "<p>One TCP download through r2's 10 Mbit/s HTB shaper with a plain 1000-packet FIFO as its queue, and a ping every 0.5 s. TCP never sees a loss, so it keeps the buffer full: <b>2.14 MB, 755 packets</b>. Every ping waits behind all of it.</p>",
+        censor: "only timing gives a queue away: the ping climbs from 20 ms to 1751 ms with <code>dropped 0</code>.",
+        notes: { q: "backlog 2.14 MB / 755 p" },
+        packets: [{ from: "h1", to: "q", ...bulkPkt(), until: "q", parallel: true }, { from: "h1", to: "q", ...bulkPkt(), until: "q" },
+                  { from: "h1", to: "h2", ...pingPkt(), duration: 2600 }],
+        metrics: { queue: "htb + pfifo 1000", rtt: { value: "20 → 1751 ms", tone: "censor" }, drops: "0" },
+        keyIdea: "Queue delay = backlog × 8 ÷ rate: 2.14 MB × 8 ÷ 10 Mbit/s ≈ <b>1.7 s</b>. The queue <i>is</i> the delay.",
+        changed: [["~", "queue: per-class → one <b>FIFO</b>"], ["~", "ping: 20 → <b>1751 ms</b>"]] },
+      { kind: "case", title: "Case B · same shaper, fq_codel queue", short: "fq_codel", reset: true, highlight: ["q"],
+        labels: { cls: "htb 10 Mbit/s", q: "fq_codel" },
+        badge: { kind: "measured", text: "ping + tc -s qdisc, chain bench, 2026-11-16 (build step 5)" },
+        text: "<p>Only the leaf queue changes. Each flow gets its own small line, so the ping skips past the download, and CoDel drops a packet when packets have waited too long, which tells TCP to slow down early. Throughput stays ≈ 9.8 Mbit/s.</p>",
+        censor: "a ping that stays near 20 ms under load: no visible queue.",
+        notes: { q: "CoDel: dropped 60" },
+        packets: [{ from: "h1", to: "h2", ...bulkPkt(), parallel: true }, { from: "h1", to: "h2", ...pingPkt() },
+                  { from: "h1", to: "h2", ...bulkPkt(), fate: "drop" }],
+        metrics: { queue: "htb + fq_codel", rtt: "21.3 ms (avg)", drops: "60 (on purpose)" },
+        keyIdea: "The fix is the <b>queue discipline</b>, not a bigger link or a bigger buffer.",
+        changed: [["~", "queue: pfifo → <b>fq_codel</b>"], ["~", "ping: 1751 → <b>21.3 ms</b>"], ["+", "60 early drops"]] },
+      { kind: "case", title: "Case C · cake: shaper + fair queues in one", short: "cake", reset: true, highlight: ["q"],
+        labels: { cls: "(no htb)", q: "cake 10 Mbit/s" },
+        badge: { kind: "measured", text: "ping + tc -s qdisc, chain bench, 2026-11-16 (build step 5)" },
+        text: "<p><code>cake bandwidth 10mbit</code> replaces the HTB tree: it shapes, fair-queues per host and per flow, and runs AQM, all in one qdisc. Same throughput, the lowest ping of the three.</p>",
+        censor: "the same as case B: no queue to see.",
+        notes: { q: "dropped 48" },
+        packets: [{ from: "h1", to: "h2", ...bulkPkt(), parallel: true }, { from: "h1", to: "h2", ...pingPkt() },
+                  { from: "h1", to: "h2", ...bulkPkt(), fate: "drop" }],
+        metrics: { queue: "cake", rtt: "20.7 ms (avg)", drops: "48" },
+        changed: [["~", "queue: htb + fq_codel → <b>cake</b>"], ["~", "ping: 21.3 → <b>20.7 ms</b>"]] },
+      { kind: "case", title: "Case D · a UDP call next to TCP, fair link", short: "UDP fair", reset: true,
+        labels: { cls: "no filter", q: "cake 10 Mbit/s" },
+        badge: { kind: "measured", text: "udp_call.py + socat + ncat, chain bench, 2026-11-16 (build step 8)" },
+        text: "<p>A 3.9 Mbit/s UDP \"call\" (1000-byte datagrams every 2 ms) runs for 10 s while a TCP download runs. With only cake on r2, both share the link: TCP 709 kB/s (5.7 Mbit/s), and every datagram arrives.</p>",
+        censor: "two flows sharing fairly; nothing is singled out yet.",
+        packets: [{ from: "h1", to: "h2", ...voicePkt(), parallel: true }, { from: "h1", to: "h2", ...bulkPkt() }],
+        metrics: { queue: "cake", drops: "0", call: { value: "4788 / 4788 arrive", note: "TCP 5.7 Mbit/s" } },
+        changed: [["+", "a UDP call beside the TCP download"]] },
+      { kind: "case", title: "Case E · UDP throttled, TCP flows", short: "UDP throttled", reset: true, highlight: ["cls"],
+        labels: { cls: "udp: police 1 Mbit/s", q: "cake 10 Mbit/s" },
+        badge: { kind: "measured", text: "udp_call.py + socat + ncat + tc -s filter, chain bench, 2026-11-16 (build step 8)" },
+        text: "<p>One filter on r2's way in: <code>flower ip_proto udp action police rate 1mbit burst 10k drop</code>. Every UDP packet is classified, and whatever is over 1 Mbit/s is dropped. TCP takes the freed room and gets faster.</p>",
+        censor: "it needs no content at all: \"protocol = UDP\" is enough to make calls, QUIC and UDP VPNs break while the web works.",
+        notes: { cls: "UDP over 1 Mbit/s: ✗" },
+        packets: [{ from: "h1", to: "h2", ...voicePkt(), fate: "drop", until: "cls", parallel: true }, { from: "h1", to: "h2", ...bulkPkt() },
+                  { from: "h1", to: "h2", ...voicePkt() }],
+        metrics: { queue: "cake + UDP policer", drops: "3568 UDP, 0 TCP",
+                   call: { value: "74 % lost", tone: "censor", note: "1225 of 4793 arrive · TCP 5.7 → 8.2 Mbit/s" } },
+        keyIdea: "\"The web works but calls and my UDP VPN don't\" is the fingerprint of <b>protocol throttling</b>.",
+        changed: [["+", "filter: <code>ip_proto udp</code> → police 1 Mbit/s"], ["~", "call: 0 → <b>74 %</b> lost"], ["~", "TCP: 5.7 → <b>8.2 Mbit/s</b>"]] },
+    ],
+  });
+})();
+</script>
+<script>
+"use strict";
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "A speed test says 94 Mbit/s on your 100 Mbit/s plan, and a file download shows 11.2 MB/s. Which is which?",
+    options: [
+      { text: "100 = bandwidth, 94 = throughput, 11.2 MB/s ≈ 90 Mbit/s = goodput", correct: true,
+        explain: "Right. The plan is the link's bandwidth; the test measures throughput (still counts headers); the file manager shows only the file's bytes, in mega<b>bytes</b> (× 8 = 89.6 Mbit/s). Each step loses a little: headers, retransmits, other traffic." },
+      { text: "They're all the same thing in different units",
+        explain: "Units differ (bits vs bytes, ×8), but the three numbers also measure different things: what the link could carry, what crossed it, and what the app got." },
+      { text: "11.2 MB/s is faster than 94 Mbit/s, so the test was wrong",
+        explain: "MB/s is megabytes: 11.2 × 8 = 89.6 Mbit/s, a bit below the test. Mixing up b and B is the most common speed mistake." },
+      { text: "94 = bandwidth because that's what you really get",
+        explain: "Bandwidth is the capacity of the link (100 here). What you really get, measured, is throughput." },
+    ] },
+  { tag: "what",
+    prompt: "<code>ping</code> ends with <code>rtt min/avg/max/mdev = 4.241/17.731/35.442/8.942 ms</code>. What is the jitter?",
+    options: [
+      { text: "About 8.9 ms (the mdev)", correct: true,
+        explain: "Right. <code>mdev</code> is the mean deviation of the RTTs: how much they wander around the average. That is jitter. This was netem's 20 ± 10 ms on our bench." },
+      { text: "17.7 ms (the average)",
+        explain: "The average is the latency (RTT). Jitter is the <i>variation</i> of it, not its size: a steady 300 ms satellite link has high latency and almost no jitter." },
+      { text: "31.2 ms (max − min)",
+        explain: "The range is one rough way to see variation, but it's dominated by single outliers. Ping reports jitter as mdev; RTP (voice) computes a smoothed inter-arrival jitter." },
+      { text: "Ping can't measure jitter",
+        explain: "It can: every reply has its own RTT, and the spread is the jitter. (One-way jitter needs tools like RTP statistics or <code>irtt</code>, but RTT jitter is a good start.)" },
+    ] },
+  { tag: "how",
+    prompt: "During a big upload your ping goes from 20 ms to 1700 ms, yet no packets are lost. What's happening?",
+    options: [
+      { text: "A big FIFO buffer at the bottleneck is filling up: bufferbloat", correct: true,
+        explain: "Right. TCP keeps speeding up until it sees loss; a huge buffer delays that loss, so the queue grows. Queue delay = backlog × 8 ÷ rate: our 2.14 MB at 10 Mbit/s ≈ 1.7 s, matching the ping." },
+      { text: "The server is far away",
+        explain: "Distance (propagation) is constant: it was 20 ms before the upload and is still 20 ms of the 1700. What changed is waiting time." },
+      { text: "The ISP is policing the connection",
+        explain: "A policer drops excess immediately and adds no delay: ping would stay near 20 ms with loss (build step 3). Rising delay with no loss is a queue." },
+      { text: "The link's bandwidth dropped",
+        explain: "Throughput stayed at the full 9.9 Mbit/s in our run. A full link is fine; a full <i>queue</i> in front of it is the problem." },
+    ] },
+  { tag: "how",
+    prompt: "A token bucket has rate 10 Mbit/s and burst 16 KB. The line was idle for a second, then a 64 KB burst arrives. What happens with a shaper vs a policer?",
+    options: [
+      { text: "Both: the first 16 KB leave at once. Then the shaper queues the rest and lets it out at 10 Mbit/s; the policer drops what's over the rate", correct: true,
+        explain: "Right. The bucket holds at most 16 KB of tokens no matter how long it was idle. Beyond that, the shaper converts excess into delay, the policer into loss." },
+      { text: "Both let the whole 64 KB through, because the line was idle for a full second",
+        explain: "Tokens don't pile up forever: the bucket is capped at the burst size (16 KB). That cap is the whole point of the burst parameter." },
+      { text: "The shaper drops, the policer delays",
+        explain: "Backwards. Shaper = wait (it has a queue). Policer = drop (it has no queue)." },
+      { text: "Both drop everything above 10 Mbit/s right away",
+        explain: "Only the policer drops. A shaper's job is to avoid that by queuing (until its queue limit, then it drops too)." },
+    ] },
+  { tag: "why",
+    prompt: "Why did DiffServ (1998) replace IntServ/RSVP for most networks?",
+    options: [
+      { text: "IntServ needed every router to keep state for every flow; DiffServ uses a few classes marked in each packet", correct: true,
+        explain: "Right. Per-flow reservations don't scale to millions of flows, and networks won't honour strangers' reservations. DiffServ: classify and mark at the edge, read a 6-bit DSCP in the core, no signalling." },
+      { text: "IntServ didn't support voice",
+        explain: "IntServ was designed precisely for real-time audio and video. Its problem was scale, not purpose." },
+      { text: "DiffServ guarantees bandwidth end to end across the internet",
+        explain: "It guarantees nothing across networks you don't control: marks are often bleached at borders. It's a per-hop behaviour inside one domain." },
+      { text: "RSVP was blocked by firewalls",
+        explain: "Not the main reason. The design problem was per-flow state and trust between networks." },
+    ] },
+  { tag: "why",
+    prompt: "Why were CoDel and fq_codel (2012) invented, when RED existed since 1993?",
+    options: [
+      { text: "RED was hard to tune and usually left off; CoDel controls the waiting time directly with almost no settings", correct: true,
+        explain: "Right. RED reacts to average queue length, which needs tuning per link speed. CoDel looks at how long packets have waited (target 5 ms, interval 100 ms) and works at any rate; fq_codel adds per-flow queues so small flows skip the line." },
+      { text: "To increase bandwidth on slow links",
+        explain: "AQM never adds bandwidth: our throughput was 9.86 Mbit/s with FIFO and with fq_codel. It removes the queuing delay." },
+      { text: "Because RED only worked for UDP",
+        explain: "RED works with any traffic; it was the tuning and deployment that failed." },
+      { text: "To replace TCP congestion control",
+        explain: "It helps TCP's congestion control by giving it an early signal (a drop or ECN mark) instead of a late one after seconds of queue." },
+    ] },
+  { tag: "where",
+    prompt: "Where does a QoS rule actually help your home's video calls during big uploads?",
+    options: [
+      { text: "On your router's uplink, shaped a little below the ISP's real upload rate (e.g. <code>cake bandwidth 9mbit</code> on a 10 Mbit/s line)", correct: true,
+        explain: "Right. QoS only acts where the queue forms. Shaping just below the ISP rate moves the queue into your router, where cake can keep it short and fair. Without that, the queue lives in the ISP's modem, out of your control." },
+      { text: "On your laptop's Wi-Fi card",
+        explain: "Your laptop's link (hundreds of Mbit/s) isn't the bottleneck; its fq_codel queue stays nearly empty. The slow link is the ISP uplink." },
+      { text: "On the video server",
+        explain: "The server can't see or fix the queue in your modem. Its own shaping only affects its sending side." },
+      { text: "Anywhere on the internet path: DSCP EF makes every router prioritise the call",
+        explain: "Internet routers generally ignore or bleach DSCP from customers. Marking helps only on links you (or your network) control." },
+    ] },
+  { tag: "where",
+    prompt: "Which of these is a real place throttling has been documented or reported?",
+    options: [
+      { text: "Russia slowing Twitter in 2021 (triggered by the SNI, ≈ 130–150 kbit/s), and Iran around political dates and during the 2022 protests (reported)", correct: true,
+        explain: "Right. Xue et al. (IMC 2021) measured the Twitter throttling; Anderson (2013) measured Iranian slowdowns with M-Lab; OONI and Filterwatch reported QUIC drops and nationwide throttling in Iran in 2022." },
+      { text: "Nowhere: throttling is a rumour; censors only block",
+        explain: "It is measured and published. It's attractive to censors because it's deniable and users blame the service." },
+      { text: "Only on mobile networks, never fixed lines",
+        explain: "The Russian throttling was measured on fixed and mobile networks; ISP shaping exists everywhere." },
+      { text: "Only for P2P file sharing",
+        explain: "P2P was a classic ISP target in the 2000s, but censors have throttled social media, video and whole protocols." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your office link is 20 Mbit/s and always 100 % full. Will QoS make everything fast?",
+    options: [
+      { text: "No: QoS doesn't create bandwidth. It decides who suffers; the real fix is more bandwidth (or less traffic)", correct: true,
+        explain: "Right. QoS can protect calls and interactive traffic by making bulk traffic wait, but the total is still 20 Mbit/s. Measure a baseline and buy capacity where the bottleneck is." },
+      { text: "Yes, if voice is marked EF",
+        explain: "EF gives voice priority up to a cap; everyone else gets even less. The sum doesn't change." },
+      { text: "Yes, fq_codel doubles throughput",
+        explain: "fq_codel removes queuing delay; throughput is the same (9.86 vs 9.86 Mbit/s in our runs)." },
+      { text: "Yes, a policer will even out the traffic",
+        explain: "A policer drops packets: it lowers throughput and adds loss. It's for enforcing a limit, not for speed." },
+    ] },
+  { tag: "notfor",
+    prompt: "You mark all your VPN traffic DSCP EF so it goes first. What's wrong with that?",
+    options: [
+      { text: "Priority classes are capped and policed: bulk in EF gets dropped (our cake test lost 34 % above its 2.5 Mbit/s share), and outside your network the mark is ignored or reset", correct: true,
+        explain: "Right. Strict priority is for small real-time flows. Too much EF either starves others or, with a cap, gets dropped; and ISPs usually bleach customer marks. An unusual DSCP on VPN packets is also one more fingerprint." },
+      { text: "Nothing, EF is always faster",
+        explain: "Build step 7: 3.9 Mbit/s of EF traffic overflowed cake's Voice threshold and 1646 packets were dropped." },
+      { text: "DSCP is encrypted inside the VPN so it does nothing",
+        explain: "The <i>outer</i> header's DSCP is in clear; that's what routers see. The issue is caps and trust, not encryption." },
+      { text: "EF only works over IPv6",
+        explain: "DSCP exists in IPv4 (DS byte) and IPv6 (Traffic Class) alike." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran says: \"Websites load fine, but my WireGuard VPN and video calls keep breaking, and speed tests are normal.\" Your first theory and test?",
+    options: [
+      { text: "UDP is being throttled or policed while TCP isn't. Test a UDP stream at low and higher rates and compare with a TCP test at the same time", correct: true,
+        explain: "Right. Speed tests usually use TCP; WireGuard, QUIC and calls are UDP. In build step 8, a 1 Mbit/s UDP policer left TCP at 8.2 Mbit/s and dropped 74 % of the call. Such UDP throttling is widely reported in Iran; a TCP-based tunnel is the usual workaround to try." },
+      { text: "Their Wi-Fi is bad",
+        explain: "Bad Wi-Fi would hurt websites and speed tests too. The split between protocols points to classification by protocol." },
+      { text: "Bufferbloat at home",
+        explain: "Bloat raises latency for everything, including web pages during uploads; it doesn't pick on UDP specifically." },
+      { text: "The VPN server is down",
+        explain: "Then video calls (different servers) would still work. Two different UDP services failing together points at the network's treatment of UDP." },
+    ] },
+  { tag: "scenario",
+    prompt: "A download from a foreign server is stuck at exactly 2.0 Mbit/s. <code>ping</code> to it stays at 110 ms during the download, but <code>ss -ti</code> shows retransmits climbing. A domestic server gives 50 Mbit/s. What does this look like, and why?",
+    hint: "Compare the fingerprints of a shaper and a policer from ① §5.",
+    reveal: "<p>A <b>policer</b> on the international path (or on that destination): a flat ceiling, loss (retransmits) and <b>no</b> extra delay under load. A shaper or a plain congested link would make the ping rise as the queue fills. The domestic server shows your own line is fine. That pattern is what an ISP limit on foreign bandwidth or a censor's per-destination throttle looks like (build step 8's <code>flower dst_ip … police</code> gave 1.9 Mbit/s with <code>dropped 132</code>). Next tests: the same server through a tunnel (does the ceiling move?), several parallel connections (is it per flow or per user?), and UDP vs TCP.</p>" },
+]);
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

@@ -1,0 +1,1318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your lab bench</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── Laptop diagram + room explorer ── */
+    .bench-svg { width: 100%; height: auto; display: block; }
+    .svg-scroll { overflow-x: auto; }
+    .swipe-hint { display: none; margin: 4px 0 0; font-size: 13px; text-align: center; }
+    @media (max-width: 640px) { .bench-svg { min-width: 600px; } .swipe-hint { display: block; } }
+    .bench-svg .room { cursor: pointer; }
+    .bench-svg .room rect { transition: stroke-width .15s, fill .15s; }
+    .bench-svg .room.on rect.room-box { stroke-width: 4; fill: #1c2633; }
+    .bench-svg text { font-family: var(--sans); }
+    .bench-svg .mono { font-family: var(--mono); }
+    .room-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+    .room-tabs button[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; }
+    .room-panel { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; }
+    .room-panel h4 { margin: 0 0 6px; }
+    .room-panel dl { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+    .room-panel dt { color: var(--text-dim); font-size: 13.5px; }
+    .room-panel dd { margin: 0; min-width: 0; }
+    .room-panel dd pre { margin: 0; padding: 6px 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+    @media (max-width: 560px) { .room-panel dl { grid-template-columns: 1fr; } .room-panel dt { margin-top: 6px; } }
+    /* ── VM vs namespace stacks ── */
+    .stacks { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+    .stack { display: flex; flex-direction: column; gap: 4px; }
+    .stack .lay { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; text-align: center; font-size: 13.5px; background: var(--bg-sunken); }
+    .stack .row { display: flex; gap: 4px; }
+    .stack .row .lay { flex: 1; min-width: 0; }
+    .stack .lay.k { border-color: var(--l3); }
+    .stack .lay.ns { border-color: var(--l4); }
+    .stack .lay.hw { border-color: var(--secret); color: var(--text-dim); }
+    .stack .lay.vm { border-color: var(--l2); }
+    /* ── Memory hook ── */
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } .hook-grid svg { max-width: 320px; margin: 0 auto; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 0; list-style: none; }
+    .hook-list li { display: flex; gap: 10px; align-items: baseline; margin: 6px 0; }
+    .hook-list .n { flex: none; width: 26px; height: 26px; line-height: 26px; border-radius: 50%; text-align: center;
+      font: 700 13px var(--mono); color: #0d1117; background: var(--c); }
+    .tool-table td:first-child { white-space: nowrap; }
+    .yes { color: var(--ok); font-weight: 700; } .no { color: var(--censor); font-weight: 700; } .meh { color: var(--warn); font-weight: 700; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L00 · Ch 0 · Your lab bench · ~60 min (25 reading + 35 hands-on)</span>
+  <h1>Your lab bench: real tools and two virtual computers</h1>
+  <p class="lede">Every later lesson needs a place to experiment: two or more computers, a cable between them, and a way to
+    watch the packets on that cable. You don't need to buy any of it. Linux can split your one laptop into separate
+    "network rooms" (<b>namespaces</b>) and wire them with virtual cables (<b>veth pairs</b>), with no sudo. In this lesson
+    you check your tools, fix your capture rights, build two virtual computers, ping between them and watch the ping in
+    Wireshark. The question we keep asking: <b>what is really separate, and what is shared?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>check</b> which networking tools are installed and install the missing ones with one <code>dnf</code> command</li>
+        <li><b>explain</b> why capture needs special rights, and capture anyway (the <code>wireshark</code> group, or no-sudo routes)</li>
+        <li><b>build</b> two "virtual computers" from scratch with <code>unshare</code>, <code>ip netns</code> and a veth pair, then ping between them</li>
+        <li><b>capture</b> that ping with <code>tcpdump</code> inside a namespace and <b>open</b> it in Wireshark</li>
+        <li><b>say</b> what a namespace is NOT (a VM), and pick between a simulator, an emulator and namespaces</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>unshare</code>, <code>nsenter</code>, <code>ip</code> (<code>ip netns</code>, <code>ip link</code>, <code>ip addr</code>)</li>
+        <li><code>ping</code>, <code>tcpdump</code>, <code>tshark</code>, <b>Wireshark</b></li>
+        <li><code>pasta</code> (no-sudo capture), <code>getcap</code>, <code>groups</code></li>
+        <li>this course's scripts: <code>labs/bench/check-tools.sh</code> and <code>labs/bench/two-hosts.sh</code></li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li>Nothing. This is the start. A Linux terminal (Fedora here) and about an hour.</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">one laptop, several network rooms, one cable</span></h2>
+
+  <div class="callout why">
+    <strong>New words (you'll meet them in the pictures)</strong>
+    <b>Lab bench</b>: your workbench of tools and test machines. <b>Kernel</b>: the core of Linux, the program that talks to the
+    hardware and runs everything else. <b>Network stack</b>: the part of the kernel that handles networking (interfaces,
+    addresses, routes, firewall, ports). <b>Interface</b>: a network "socket in the wall" a computer sends packets through,
+    like <code>eno1</code> (your wired card) or <code>lo</code>. <b>Loopback</b> (<code>lo</code>, <code>127.0.0.1</code>): a
+    pretend interface for talking to yourself. <b>Network namespace</b>: a separate, private copy of the network stack inside
+    the same kernel. <b>veth pair</b> (virtual Ethernet): two virtual interfaces joined like the two ends of a cable.
+    <b>User namespace</b>: a private copy of user IDs, where you can be "root" inside without being root on the real machine.
+    <b>Capture</b>: recording packets; the file is a <b>pcap</b> (packet capture). <b>Simulator</b>: a program that
+    <i>pretends</i> to be network devices. <b>Emulator</b>: runs the <i>real</i> device software on virtual hardware.
+  </div>
+
+  <h3 id="laptop">Your laptop, split into rooms</h3>
+  <p>This is what you'll build in ④. The big box is your one laptop with its one kernel. Inside it, the kernel keeps
+    separate <b>network rooms</b>. Your normal room has the real card and the internet. The bench has two more rooms,
+    <b>hostA</b> and <b>hostB</b>, joined by one virtual cable. Tap a room (or a button) to see what is inside it.
+    Everything in the panel is <b>real output</b> from this machine.</p>
+  <div id="laptop-figure">
+  <div class="svg-scroll"><svg class="bench-svg" id="bench-svg" viewBox="0 0 760 330" role="img" aria-label="A laptop box containing one kernel. Left: your normal network room with lo and eno1 connected to the internet. Right: the bench, a sealed box with no internet, containing hostA (10.0.0.1, vethA) and hostB (10.0.0.2, vethB), joined by a veth cable.">
+    <rect x="6" y="6" width="748" height="318" rx="16" fill="#12181f" stroke="#9aa7b4" stroke-width="2"/>
+    <text x="24" y="32" font-size="16" fill="#e6edf3" font-weight="700">💻 Your laptop</text>
+    <text x="24" y="52" font-size="12.5" fill="#9aa7b4">one Linux kernel (7.3.3) under every room</text>
+    <!-- kernel strip -->
+    <rect x="22" y="284" width="716" height="28" rx="8" fill="#0f1a2a" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="380" y="303" font-size="13" fill="#58a6ff" text-anchor="middle" font-weight="700">🧠 Kernel: shared by all rooms (same code, same CPU, same memory)</text>
+    <!-- host room -->
+    <g class="room" data-room="laptop" tabindex="0" role="button" aria-label="Show your normal network room">
+      <rect class="room-box" x="22" y="68" width="220" height="200" rx="12" fill="#171e26" stroke="#3fb950" stroke-width="2"/>
+      <text x="36" y="92" font-size="14" fill="#e6edf3" font-weight="700">🏠 Your normal room</text>
+      <text x="36" y="110" font-size="11.5" fill="#9aa7b4">(the "initial" namespace)</text>
+      <text class="mono" x="36" y="138" font-size="12" fill="#e6edf3">lo   127.0.0.1</text>
+      <text class="mono" x="36" y="158" font-size="12" fill="#e6edf3">eno1 192.168.1.153</text>
+      <text class="mono" x="36" y="178" font-size="12" fill="#9aa7b4">17 listening ports</text>
+      <text class="mono" x="36" y="198" font-size="12" fill="#9aa7b4">route → 192.168.1.1</text>
+      <line x1="132" y1="214" x2="132" y2="250" stroke="#9aa7b4" stroke-width="2" stroke-dasharray="4 3"/>
+      <text x="140" y="246" font-size="12" fill="#9aa7b4">🌍 to the internet</text>
+    </g>
+    <!-- bench box -->
+    <rect x="262" y="68" width="476" height="200" rx="12" fill="none" stroke="#6e7681" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="276" y="90" font-size="13" fill="#9aa7b4">🧪 The bench: <tspan class="mono">unshare -rnm</tspan> · no internet · no sudo</text>
+    <g class="room" data-room="hostA" tabindex="0" role="button" aria-label="Show hostA">
+      <rect class="room-box" x="278" y="104" width="160" height="148" rx="12" fill="#171e26" stroke="#b083f0" stroke-width="2"/>
+      <text x="292" y="128" font-size="14" fill="#e6edf3" font-weight="700">🖥 hostA</text>
+      <text class="mono" x="292" y="152" font-size="12" fill="#e6edf3">lo</text>
+      <text class="mono" x="292" y="172" font-size="12" fill="#e6edf3">vethA</text>
+      <text class="mono" x="292" y="192" font-size="12" fill="#e6edf3">10.0.0.1/24</text>
+      <text class="mono" x="292" y="212" font-size="12" fill="#9aa7b4">0 ports</text>
+      <rect x="426" y="168" width="16" height="16" rx="3" fill="#b083f0"/>
+    </g>
+    <g class="room" data-room="hostB" tabindex="0" role="button" aria-label="Show hostB">
+      <rect class="room-box" x="562" y="104" width="160" height="148" rx="12" fill="#171e26" stroke="#b083f0" stroke-width="2"/>
+      <text x="576" y="128" font-size="14" fill="#e6edf3" font-weight="700">🖥 hostB</text>
+      <text class="mono" x="576" y="152" font-size="12" fill="#e6edf3">lo</text>
+      <text class="mono" x="576" y="172" font-size="12" fill="#e6edf3">vethB</text>
+      <text class="mono" x="576" y="192" font-size="12" fill="#e6edf3">10.0.0.2/24</text>
+      <text class="mono" x="576" y="212" font-size="12" fill="#9aa7b4">0 ports</text>
+      <rect x="558" y="168" width="16" height="16" rx="3" fill="#b083f0"/>
+    </g>
+    <g class="room" data-room="cable" tabindex="0" role="button" aria-label="Show the veth cable">
+      <path d="M442 176 C 480 150, 520 202, 558 176" fill="none" stroke="#b083f0" stroke-width="5"/>
+      <rect class="room-box" x="456" y="206" width="92" height="40" rx="8" fill="#171e26" stroke="#b083f0" stroke-width="1.5"/>
+      <text x="502" y="222" font-size="12" fill="#e6edf3" text-anchor="middle">🔌 veth pair</text>
+      <text x="502" y="238" font-size="11" fill="#9aa7b4" text-anchor="middle">the cable</text>
+    </g>
+  </svg></div>
+  <p class="muted swipe-hint">← swipe the picture sideways →</p>
+  <div class="room-tabs" id="room-tabs" role="group" aria-label="Pick a room">
+    <button type="button" data-room="laptop">🏠 Your normal room</button>
+    <button type="button" data-room="hostA">🖥 hostA</button>
+    <button type="button" data-room="hostB">🖥 hostB</button>
+    <button type="button" data-room="cable">🔌 The cable</button>
+    <button type="button" data-room="kernel">🧠 What's shared</button>
+  </div>
+  <div class="room-panel" id="room-panel" aria-live="polite"></div>
+  <p class="muted" style="margin:.4em 0 0">(Real output, condensed: extra spaces and IPv6 <code>fe80::</code> addresses trimmed.)</p>
+  </div>
+  <p class="muted">The point to notice: your laptop has a program listening on <code>127.0.0.1:6379</code>. From inside hostA,
+    the same address says <i>Connection refused</i>. Same kernel, but hostA has <b>its own</b> <code>127.0.0.1</code>.</p>
+
+  <h3 id="ping-anim">Watch it: the first ping between two virtual computers</h3>
+  <p>Press <b>Next</b> (or click a step on the timeline) to build the bench one step at a time and send the first ping.
+    The box in the middle is the cable, where <code>tcpdump</code> listens (on hostB's end, <code>vethB</code>).</p>
+  <div id="bench-scene"></div>
+
+  <h3 id="not-a-vm">A namespace is NOT a virtual machine</h3>
+  <p>A <b>VM</b> (virtual machine, like VirtualBox or KVM) fakes a whole computer, and each VM boots <b>its own kernel</b>.
+    A namespace fakes nothing: it is the <b>same kernel</b> keeping a separate set of network tables for some processes.
+    That's why a namespace starts in a few milliseconds and costs almost no memory, and also why it can never run a
+    different kernel or a different operating system (no Windows, no real Cisco IOS).</p>
+  <div class="stacks" aria-label="Comparison of VMs and namespaces as stacks">
+    <div class="card">
+      <strong>🖥🖥 Two VMs</strong>
+      <div class="stack" style="margin-top:8px">
+        <div class="row"><div class="lay">apps</div><div class="lay">apps</div></div>
+        <div class="row"><div class="lay vm">kernel A + stack</div><div class="lay vm">kernel B + stack</div></div>
+        <div class="row"><div class="lay hw">virtual hardware</div><div class="lay hw">virtual hardware</div></div>
+        <div class="lay">hypervisor (KVM, VirtualBox)</div>
+        <div class="lay k">host kernel</div>
+        <div class="lay hw">real hardware</div>
+      </div>
+      <p class="muted" style="margin:.5em 0 0">Each VM: its own kernel, its own memory, seconds to boot. Can run any OS.</p>
+    </div>
+    <div class="card">
+      <strong>🚪🚪 Two network namespaces</strong>
+      <div class="stack" style="margin-top:8px">
+        <div class="row"><div class="lay">ping, tcpdump</div><div class="lay">ping, tcpdump</div></div>
+        <div class="row"><div class="lay ns">net room hostA</div><div class="lay ns">net room hostB</div></div>
+        <div class="lay k">ONE kernel (7.3.3), shared</div>
+        <div class="lay hw">real hardware</div>
+      </div>
+      <p class="muted" style="margin:.5em 0 0">Each room: its own interfaces, addresses, routes, firewall and ports. Same kernel, same
+        processes list, same files. Starts in milliseconds.</p>
+    </div>
+  </div>
+  <div class="censor-view">a namespace hides nothing from the kernel or from root on the real machine. It is a way to
+    <b>separate</b> network setups, not a way to <b>hide</b> from anyone. The same goes for the traffic: packets on a veth
+    cable are plain, readable packets, and anyone who taps the cable (like your tcpdump) sees every byte.</div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: one building, many rooms, cables through the walls</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 320 210" role="img" aria-label="A building on one foundation labelled kernel, with three rooms side by side. Two rooms are joined by a cable through the wall, and an ear listens at one end of the cable.">
+        <path d="M20 60 L160 14 L300 60" fill="none" stroke="#9aa7b4" stroke-width="2"/>
+        <rect x="20" y="60" width="280" height="110" fill="#171e26" stroke="#9aa7b4" stroke-width="2"/>
+        <line x1="113" y1="60" x2="113" y2="170" stroke="#9aa7b4" stroke-width="2"/>
+        <line x1="206" y1="60" x2="206" y2="170" stroke="#9aa7b4" stroke-width="2"/>
+        <rect x="10" y="170" width="300" height="26" rx="4" fill="#0f1a2a" stroke="#58a6ff" stroke-width="2"/>
+        <text x="160" y="188" font-size="12.5" fill="#58a6ff" text-anchor="middle" font-family="sans-serif" font-weight="700">kernel (one foundation)</text>
+        <text x="66" y="90" font-size="12" fill="#e6edf3" text-anchor="middle" font-family="sans-serif">your room</text>
+        <text x="160" y="90" font-size="12" fill="#e6edf3" text-anchor="middle" font-family="sans-serif">hostA</text>
+        <text x="253" y="90" font-size="12" fill="#e6edf3" text-anchor="middle" font-family="sans-serif">hostB</text>
+        <text x="66" y="130" font-size="24" text-anchor="middle">🏠</text>
+        <text x="146" y="130" font-size="24" text-anchor="middle">🖥</text>
+        <text x="266" y="130" font-size="24" text-anchor="middle">🖥</text>
+        <path d="M168 122 C 190 104, 220 140, 244 122" fill="none" stroke="#b083f0" stroke-width="4"/>
+        <text x="222" y="156" font-size="16" text-anchor="middle">👂</text>
+        <g font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">
+          <circle cx="160" cy="34" r="11" fill="#58a6ff"/><text x="160" y="38" fill="#0d1117">1</text>
+          <circle cx="40" cy="74" r="11" fill="#3fb950"/><text x="40" y="78" fill="#0d1117">2</text>
+          <circle cx="206" cy="112" r="11" fill="#b083f0"/><text x="206" y="116" fill="#0d1117">3</text>
+          <circle cx="246" cy="152" r="11" fill="#f0883e"/><text x="246" y="156" fill="#0d1117">4</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><span class="n" style="--c:var(--l3)">1</span><span><b>One building</b>: the kernel. Every room stands on it. Rooms are cheap to add, and none of them can have a different foundation (that would be a VM).</span></li>
+        <li><span class="n" style="--c:var(--l4)">2</span><span><b>Rooms</b>: network namespaces. Each has its own sockets in the wall (interfaces), its own address, its own map (routes), its own guard (firewall) and its own doors (ports). A new room starts dark: only <code>lo</code>, switched off.</span></li>
+        <li><span class="n" style="--c:var(--l2)">3</span><span><b>Cable through the wall</b>: a veth pair. It always has two ends. Knock down one room and the whole cable is gone.</span></li>
+        <li><span class="n" style="--c:var(--l7)">4</span><span><b>Ear at the wall</b>: tcpdump on one end of the cable hears everything that goes through it.</span></li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Building · Rooms · Cable · Ear.</b> Every lab in this course is some number of rooms and cables on
+      one building, with an ear somewhere.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">why real tools, and where namespaces came from</span></h2>
+
+  <div class="callout real">
+    <strong>Why real tools beat simulators (for this course)</strong>
+    The tools on your bench (<code>ip</code>, <code>tcpdump</code>, Wireshark, <code>dig</code>, <code>nft</code>, FRRouting) are the
+    <b>same programs</b> that run in data centers, on ISP routers, inside every Docker host, and on the servers that bypass
+    tools run on. A skill you learn here works unchanged on a real VPS. A simulator teaches you the simulator: when it lacks
+    a feature or gets a detail wrong, you never find out. Real tools also give you <b>real packets</b> you can open in
+    Wireshark, and real bugs you have to explain. That is the whole point of a lab.
+  </div>
+
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l7">1980s tcpdump (LBL)</li>
+    <li class="l7">1998 Ethereal (→ Wireshark 2006)</li>
+    <li class="secret">2002 mount namespace (2.4.19)</li>
+    <li class="l2">Oct 2007 veth driver merged</li>
+    <li class="l3">Jan 2008 net namespaces start (2.6.24)</li>
+    <li class="l3">Mar 2009 net namespaces largely complete (2.6.29)</li>
+    <li class="l3">2011 <code>ip netns</code> (iproute2)</li>
+    <li class="secret">Feb 2013 user namespaces complete (3.8)</li>
+    <li class="l4">Mar 2013 Docker</li>
+  </ul>
+
+  <div class="card origin l3" id="why-netns">
+    <h3>🚪 Network namespaces <span class="year">2.6.24 (Jan 2008) → 2.6.29 (2009)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A Linux kernel had exactly <b>one</b> network stack: one list of interfaces, one routing table, one
+        firewall, one set of ports. Hosting companies wanted to sell many isolated "virtual servers" on one machine without the
+        cost of full VMs (OpenVZ and Linux-VServer did this with out-of-tree patches). Two customers couldn't both listen on port
+        80, or both have their own routes, if there was only one stack.</dd>
+      <dt>🔧 Fix</dt><dd>Kernel developers (Eric W. Biederman, Pavel Emelyanov and others from OpenVZ, IBM and elsewhere) made the
+        stack "per namespace". Linux 2.6.24 (released 24 January 2008) added "basic support for network namespaces" through the
+        <code>CLONE_NEWNET</code> flag; the work was "largely completed by about Linux 2.6.29" (2009). In 2011 Biederman added
+        <code>ip netns</code> to iproute2 so namespaces could have names and live without a process.</dd>
+      <dt>🌍 Used today</dt><dd>Every Docker/Podman container and every Kubernetes pod gets its own network namespace. Fedora's
+        <code>pasta</code> uses one to give a rootless container internet. Network test labs (containerlab, Mininet) and this course
+        build whole networks out of them.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Running another OS or kernel</b>, or <b>security against root</b>. It's the same kernel: a kernel bug
+        hits every room, and root on the real machine can enter any room. It also doesn't encrypt or hide traffic. For a different
+        OS you need a VM or an emulator.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://kernelnewbies.org/Linux_2_6_24">KernelNewbies: Linux 2.6.24</a> ·
+      <a href="https://lwn.net/Articles/531114/">M. Kerrisk, "Namespaces in operation, part 1", LWN, Jan 2013</a> ·
+      <a href="https://man7.org/linux/man-pages/man7/network_namespaces.7.html">network_namespaces(7)</a> ·
+      <a href="https://googlers.googlesource.com/maze/iproute2/+/0dc34c7713bb7055378fe5cbc720d63d0db572a1">iproute2: "Add processless network namespace support"</a> (patch posted May 2011)</p>
+  </div>
+
+  <div class="card origin l2" id="why-veth">
+    <h3>🔌 veth pairs <span class="year">2007</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Once each namespace had its own interfaces, the rooms were sealed: an empty namespace can't talk to
+        anything. Something had to carry packets between rooms, the way a cable joins two real computers.</dd>
+      <dt>🔧 Fix</dt><dd>Pavel Emelyanov (OpenVZ) wrote the <b>Virtual ETHernet</b> driver, merged by David S. Miller in October 2007
+        ("[NET]: Virtual ethernet device driver") and shipped in 2.6.24 with network namespaces. The man page: "The veth devices are
+        virtual Ethernet devices. They can act as tunnels between network namespaces". They are always created in pairs; what goes
+        in one end comes out the other.</dd>
+      <dt>🌍 Used today</dt><dd>Docker's default network: one veth end inside the container (<code>eth0</code>), the other on the host,
+        plugged into the <code>docker0</code> bridge. Kubernetes CNI plugins do the same per pod. In this course: every "cable".</dd>
+      <dt>🚫 NOT for</dt><dd><b>Real physical behaviour</b>: no speed limit, no cable faults, no collisions. It's a perfect wire. To
+        study a bad link you add the faults yourself with <code>tc netem</code> (lesson L05). And as network_namespaces(7) says: "When
+        a namespace is freed, the veth(4) devices that it contains are destroyed", both ends.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://man7.org/linux/man-pages/man4/veth.4.html">veth(4)</a> ·
+      <a href="https://lab.nexedi.com/kirr/linux/-/commit/e314dbdc1c0dc6a548ecf0afce28ecfd538ff568">kernel commit e314dbdc (Oct 2007)</a> ·
+      <a href="https://lore.kernel.ime.usp.br/netdev/46386DFB.7090109@sw.ru/">original patch, netdev, May 2007</a></p>
+  </div>
+
+  <div class="card origin secret" id="why-userns">
+    <h3>👤 User namespaces: why no sudo is needed <span class="year">2.6.23 → 3.8 (Feb 2013)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Creating a network namespace needs the "network admin" power (<code>CAP_SYS_ADMIN</code>/<code>CAP_NET_ADMIN</code>),
+        which normally means root. Students, CI systems and rootless containers don't have root.</dd>
+      <dt>🔧 Fix</dt><dd><b>User namespaces</b> (started in 2.6.23, "completed in Linux 3.8") let a normal user create a room where
+        they are mapped to root. That "root" has full powers <b>only over namespaces it owns</b>. <code>unshare -r</code> does exactly
+        this: on this machine, UID 0 inside maps to UID 1000 (your normal user) outside.</dd>
+      <dt>🌍 Used today</dt><dd>Rootless Podman, <code>pasta</code>, Flatpak/bubblewrap sandboxes, Chrome's sandbox, and every bench
+        script in this course.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Getting real root.</b> Inside, you can't touch the real <code>eno1</code>, the real firewall or root's
+        files. Some distributions restrict unprivileged user namespaces because they enlarge the kernel's attack surface; Fedora allows
+        them (checked below with <code>unshare -rn true</code>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://lwn.net/Articles/531114/">LWN, "Namespaces in operation, part 1"</a> ·
+      <a href="https://man7.org/linux/man-pages/man7/user_namespaces.7.html">user_namespaces(7)</a> ·
+      <a href="https://man7.org/linux/man-pages/man1/unshare.1.html">unshare(1)</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-containers">
+    <h3>📦 Containers made namespaces famous <span class="year">2008 → 2013</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Namespaces were powerful but awkward: you had to combine six kinds by hand. Few developers outside
+        hosting companies used them.</dd>
+      <dt>🔧 Fix</dt><dd>LXC (around 2008) wrapped them into "Linux containers". Then Solomon Hykes of dotCloud showed
+        <b>Docker</b> in a five-minute lightning talk at PyCon on 15 March 2013 and open-sourced it that month. Docker made "a container"
+        a one-line command, and each container is, underneath, a set of namespaces plus a veth cable.</dd>
+      <dt>🌍 Used today</dt><dd>Docker, Podman, Kubernetes, CI runners, and the VPN servers many people in Iran run on cheap VPSes
+        (an Xray or WireGuard container is a namespace with a veth to the host).</dd>
+      <dt>🚫 NOT for</dt><dd><b>Strong isolation like a VM.</b> Containers share the host kernel, which is why cloud providers often put
+        them inside VMs. For learning networking, sharing is fine and much faster.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.oreilly.com/content/what-is-docker/">O'Reilly, "What is Docker?"</a> (PyCon 2013 talk) ·
+      <a href="https://en.wikipedia.org/wiki/Docker_(software)">Wikipedia: Docker</a> (open-source release, March 2013) ·
+      <a href="https://linuxcontainers.org/lxc/introduction/">linuxcontainers.org: LXC</a>. LXC's start year is approximate (reported).</p>
+  </div>
+
+  <div class="card origin l7" id="why-analyzer">
+    <h3>🔬 Protocol analyzers: tcpdump and Wireshark <span class="year">late 1980s → 1998 → 2006</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>You can't fix what you can't see. Network bugs (wrong address, missing reply, a firewall dropping
+        something) are invisible from inside an application.</dd>
+      <dt>🔧 Fix</dt><dd><b>tcpdump</b> was "originally written by Van Jacobson, Craig Leres and Steven McCanne, all of the Lawrence
+        Berkeley National Laboratory" (its man page) in the late 1980s. Gerald Combs started <b>Ethereal</b> in late 1997, released it in
+        July 1998, and the project was renamed <b>Wireshark</b> in 2006. Both read the same <b>pcap</b> file format, through libpcap.</dd>
+      <dt>🌍 Used today</dt><dd>Every network engineer, every security team, every censorship researcher. Lesson L04 is all about
+        Wireshark; here you only need it to open one file.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Seeing other people's traffic on a switched network</b> (you see only what reaches your interface), or
+        <b>reading encrypted contents</b>. And capturing needs special rights (step 1 of ④).</dd>
+    </dl>
+    <p class="source">Sources: <code>man tcpdump</code> (AUTHORS, tcpdump 4.99.6) ·
+      <a href="https://www.wireshark.org/docs/wsug_html_chunked/ChIntroHistory.html">Wireshark User's Guide §1.5 History</a> ·
+      <a href="https://www.tcpdump.org/">tcpdump.org</a></p>
+  </div>
+
+  <h3 id="landscape">🧭 Your tool landscape: simulators, emulators and namespaces</h3>
+  <p>You'll hear about other ways to build practice networks. Here is how they compare, and what this course uses.</p>
+  <div class="grid">
+    <div class="card">
+      <strong>🔷 Cisco Packet Tracer (simulator)</strong>
+      <p style="margin:.3em 0">Cisco's free network <b>simulator</b> for its Networking Academy (you log in with a NetAcad account).
+        Its <b>Simulation Mode</b> freezes time and moves packets one hop at a time: you press <i>Capture/Forward</i> and click
+        any packet to see what each OSI layer of the device does with it. Great for pictures of switching and routing. The
+        Cisco commands (IOS) are <b>simulated</b>: a subset, re-implemented, not the real IOS. Wireshark can't capture inside it.</p>
+      <p style="margin:.3em 0" class="muted">Linux: Cisco ships only an Ubuntu <code>.deb</code>. On Fedora 43 people run it inside an
+        Ubuntu container with <b>Distrobox</b>, or with community scripts (<code>thiagoojack/packettracer-rpm-based</code>,
+        tested up to Fedora 37; <code>thiagoojack/packettracer-fedora</code>, listed for Fedora 40–42). Neither was tested here.</p>
+      <p style="margin:.3em 0"><b>⚠️ From Iran:</b> Cisco's trade-compliance page says Cisco does not offer its products in Iran (it
+        lists Cuba, Iran, Syria, North Korea, Russia, Belarus and some regions). So NetAcad registration or the download may be refused
+        from Iran. <b>Unconfirmed</b>: we found no NetAcad page saying so directly.</p>
+    </div>
+    <div class="card">
+      <strong>🔷 Cisco Modeling Labs (emulator, Cisco)</strong>
+      <p style="margin:.3em 0">Cisco's own lab platform with <b>real</b> Cisco images (IOSv, IOS XE, NX-OS). Mostly paid; a small
+        free tier is reported (about 5 nodes). Same Iran caveat as Packet Tracer. Mentioned only; this course doesn't use it.</p>
+    </div>
+    <div class="card">
+      <strong>🧱 GNS3 / EVE-NG (emulators)</strong>
+      <p style="margin:.3em 0">Run <b>real</b> network operating systems as VMs or containers and wire them on a canvas. GNS3 is free
+        and open source; EVE-NG has a free tier (its old Community Edition is reported end-of-life). Free images:
+        <b>FRRouting</b>, <b>VyOS</b> (free rolling builds), <b>MikroTik CHR</b> (free licence capped at 1 Mbps upload per interface),
+        <b>Nokia SR Linux</b>. Cisco images need a Cisco licence. Heavy: each router VM wants RAM.</p>
+    </div>
+    <div class="card">
+      <strong>🐳 containerlab (emulator, containers)</strong>
+      <p style="margin:.3em 0">You write the topology in a short <b>YAML</b> file (nodes + links), and containerlab starts each
+        network OS as a container and wires them with veth pairs: the same building blocks as this lesson, automated. Nokia
+        SR Linux is a free <code>docker pull ghcr.io/nokia/srlinux</code>; FRR, VyOS and others work too. Needs Docker (Podman is
+        beta) and sudo or the <code>clab_admins</code> group. Install note in ④.</p>
+    </div>
+  </div>
+
+  <div class="table-scroll"><table class="tool-table">
+    <tr><th></th><th>Simulator<br><small>Packet Tracer</small></th><th>Emulator<br><small>GNS3, EVE-NG, containerlab, CML</small></th><th>Namespaces<br><small>this course</small></th></tr>
+    <tr><td>What runs</td><td>a model of devices</td><td>the real device OS (VM or container)</td><td>the real Linux network stack</td></tr>
+    <tr><td>Realism</td><td><span class="meh">medium</span>: subset of IOS</td><td><span class="yes">high</span>: real software</td><td><span class="yes">high</span> for Linux; <span class="no">no</span> Cisco CLI</td></tr>
+    <tr><td>Cost</td><td>free (NetAcad account)</td><td>free to paid; Cisco images licensed</td><td><span class="yes">free</span>, already installed</td></tr>
+    <tr><td>Works offline</td><td>after login</td><td>yes, once images are downloaded</td><td><span class="yes">yes</span></td></tr>
+    <tr><td>Wireshark-able</td><td><span class="no">no</span> (own packet viewer)</td><td><span class="yes">yes</span> (capture on the links)</td><td><span class="yes">yes</span> (tcpdump/pasta on any veth)</td></tr>
+    <tr><td>Weight</td><td>one app</td><td>RAM per node (VMs) or light (containers)</td><td><span class="yes">tiny</span>: milliseconds, kilobytes</td></tr>
+    <tr><td>Available from Iran</td><td><span class="meh">maybe not</span> (export policy, unconfirmed)</td><td>open-source parts yes; Cisco parts maybe not</td><td><span class="yes">yes</span></td></tr>
+    <tr><td>Best for</td><td>CCNA-style Cisco CLI, slow-motion pictures</td><td>multi-vendor routing labs</td><td>understanding the real mechanism, bypass work on real servers</td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>The course's decision</strong>
+    Every lesson keeps a <b>Linux namespace build as the main track</b>: free, offline, Wireshark-able and the same tools a real
+    server uses. Cisco-heavy lessons (switching, VLANs, STP, routing, OSPF, DHCP, NAT) add an optional <b>🔷 Cisco view</b> in
+    Packet Tracer, if you can get it. The routing chapter uses <b>containerlab</b> for multi-vendor labs (FRR, SR Linux).
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">11 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with what it trains: what it is, why it was built, where it's used, how it works, what it's NOT
+    for, or a real scenario. Wrong answers are fine. Read every explanation.</p>
+  <div id="bench-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">check your bench, build two hosts, capture a ping</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Everything in this lesson stays <b>inside your own laptop</b>. The bench namespaces have <b>no internet route</b>: hostA and
+    hostB can only reach each other. Capture only your own traffic. The only command here that touches the internet is one
+    <code>dig</code> to <code>1.1.1.1</code> (the pasta example), and you can skip it. No scanning, no probing. Every output
+    below is <b>real</b>, from this machine on 2026-11-15 (Fedora 43, kernel 7.3.3, wired card <code>eno1</code>, a normal
+    non-root user). Commands are run from the <code>packet-lab/</code> folder unless said otherwise.
+  </div>
+
+  <h3 id="step-tools">Step 0 · What's on your bench?</h3>
+  <p>The course ships a read-only checker. It looks for every tool the course uses, tells you what each is for, and prints
+    one install command for whatever is missing. It never installs anything itself.</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/check-tools.sh</pre>
+    <pre class="out">TOOL       STATUS   PACKAGE         USED FOR
+wireshark  ok       wireshark       packet capture with a GUI
+tshark     ok       wireshark-cli   Wireshark in the terminal
+ip         ok       iproute         interfaces, addresses, routes, namespaces
+bridge     ok       iproute         Linux bridges (virtual switches)
+tc         ok       iproute-tc      traffic control: delay, loss, shaping
+ss         ok       iproute         list sockets (who listens where)
+tcpdump    ok       tcpdump         classic terminal packet capture
+dig        ok       bind-utils      ask DNS questions
+curl       ok       curl            HTTP(S) client that shows every step
+openssl    ok       openssl         TLS handshakes and certificates
+nmap       <mark class="leak">MISSING</mark>  nmap            port scanning (your own lab only)
+ncat       ok       nmap-ncat       open raw TCP/UDP connections
+socat      ok       socat           connect anything to anything
+iperf3     <mark class="leak">MISSING</mark>  iperf3          measure bandwidth
+vtysh      <mark class="leak">MISSING</mark>  frr             FRRouting: real OSPF/BGP routers
+dnsmasq    ok       dnsmasq         small DHCP + DNS server
+ethtool    ok       ethtool         network card details
+nft        ok       nftables        firewall rules (our local censor)
+pasta      ok       passt           rootless namespace with internet + --pcap
+unshare    ok       util-linux      create namespaces
+nsenter    ok       util-linux      enter existing namespaces
+
+[check] capture rights:
+[check]   you are <mark class="leak">NOT in the wireshark group</mark> (live capture fails with 'Permission denied')
+[check]   fix once:  sudo usermod -aG wireshark $USER   then log out and back in
+[check]   no-sudo Plan B:  pasta --config-net --pcap FILE -- CMD   or tcpdump inside a namespace
+[check] rootless namespaces: OK (unshare -rn works)
+
+[check] missing: install with
+  <mark>sudo dnf install nmap iperf3 frr</mark></pre>
+  </div>
+  <p>So on this machine three are missing. Install them once (it asks for your password):</p>
+  <div class="term"><pre class="cmd">sudo dnf install nmap iperf3 frr</pre></div>
+  <table class="parts">
+    <tr><td><code>sudo</code></td><td>run as root (installing software changes the system). The checker didn't run this; you do.</td></tr>
+    <tr><td><code>dnf install</code></td><td>Fedora's package manager: download and install packages with their dependencies.</td></tr>
+    <tr><td><code>nmap iperf3 frr</code></td><td>the <b>package</b> names. A package can hold several commands: <code>frr</code> brings <code>vtysh</code> and the routing daemons; <code>nmap-ncat</code> (already here) brings <code>ncat</code>.</td></tr>
+  </table>
+  <p class="muted">Fedora's repositories had <code>nmap 7.92</code>, <code>iperf3 3.22</code> and <code>frr 10.4.5</code> on 2026-11-15
+    (<code>dnf repoquery</code>). FRR is first used in the routing chapter; nmap and iperf3 in the services and performance lessons.
+    The versions already installed here: TShark 4.6.9, tcpdump 4.99.6 (libpcap 1.10.7), iproute2 6.14.0, OpenSSL 3.5.9, DiG 9.18.51,
+    curl 8.15.0, Ncat 7.92, socat 1.8.1.3, ethtool 7.1, dnsmasq 2.92, util-linux 2.41.6, passt 2026-10-02.</p>
+
+  <h3 id="permissions">Step 1 · Can you capture? (permissions)</h3>
+  <p>Capturing packets means reading <b>every</b> packet on an interface, including other programs' traffic, so Linux reserves
+    it for root. Wireshark's design: only a tiny helper, <code>dumpcap</code>, gets the needed powers, and only members of the
+    <code>wireshark</code> group may run that helper.</p>
+  <div class="term">
+    <pre class="cmd">getcap /usr/bin/dumpcap; ls -l /usr/bin/dumpcap; groups; getent group wireshark</pre>
+    <pre class="out">/usr/bin/dumpcap cap_net_admin,cap_net_raw=ep
+-rwxr-x---. 1 root <mark>wireshark</mark> 161464 Sep 23 20:00 /usr/bin/dumpcap
+user wheel
+wireshark:x:968:</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>getcap</code></td><td>shows a file's <b>capabilities</b>: small slices of root's power given to one program.</td></tr>
+    <tr><td><code>cap_net_raw</code></td><td>may open raw packet sockets (read every packet). <code>cap_net_admin</code>: may configure interfaces (e.g. promiscuous mode).</td></tr>
+    <tr><td><code>=ep</code></td><td><b>e</b>ffective + <b>p</b>ermitted: the powers are switched on when the program starts.</td></tr>
+    <tr><td><code>-rwxr-x--- root wireshark</code></td><td>owner root may read/write/run; group <code>wireshark</code> may read/run; everyone else: nothing.</td></tr>
+    <tr><td><code>user wheel</code></td><td>your groups. No <code>wireshark</code>. And <code>wireshark:x:968:</code> has an empty member list.</td></tr>
+  </table>
+  <p>So both capture tools fail for you right now:</p>
+  <div class="term">
+    <pre class="cmd">tshark -i lo -c 1</pre>
+    <pre class="out">Capturing on 'lo'
+tshark: Couldn't run dumpcap in child process: <mark class="leak">Permission denied</mark>
+Are you a member of the 'wireshark' group? Try running
+'usermod -a -G wireshark _your_username_' as root.
+0 packets captured</pre>
+    <pre class="cmd">tcpdump -i lo -c 1</pre>
+    <pre class="out">tcpdump: lo: You don't have permission to perform this capture on that device
+(Attempt to create packet socket failed - <mark class="leak">CAP_NET_RAW may be required</mark>)</pre>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <strong>✅ Fix (once, needs your password)</strong>
+      <pre><code>sudo usermod -aG wireshark $USER</code></pre>
+      <p style="margin:.3em 0"><code>usermod</code> changes a user account. <code>-a -G wireshark</code> = <b>a</b>ppend the group
+        (without <code>-a</code>, <code>-G</code> would <i>replace</i> all your groups and drop <code>wheel</code>, your sudo right!).
+        <code>$USER</code> = your user name. Then <b>log out and back in</b>: groups are read at login. Check with <code>groups</code>.
+        Then <code>tshark -i any</code> and Wireshark's live capture work.</p>
+    </div>
+    <div class="card">
+      <strong>🧰 Plan B, no sudo: <code>pasta --pcap</code></strong>
+      <p style="margin:.3em 0">Runs one command in a private namespace <b>with</b> internet and records everything it sends:</p>
+      <div class="term">
+        <pre class="cmd">pasta --config-net --pcap pasta-dig.pcap -- dig @1.1.1.1 +short example.com</pre>
+        <pre class="out">No interfaces with usable IPv6 routes
+IPv6: no external interface as template, use local mode
+Saving packet capture to /…/pasta-dig.pcap
+104.20.23.154
+172.66.147.243</pre>
+        <pre class="cmd">tshark -r pasta-dig.pcap</pre>
+        <pre class="out">    1   0.000000 fe80::7857:b1ff:fe61:4a5b → ff02::2      ICMPv6 70 Router Solicitation from 7a:57:b1:61:4a:5b
+    2   0.000008 7a:57:b1:61:4a:5b → 9a:55:9a:55:9a:55 ARP 42 192.168.1.153 is at 7a:57:b1:61:4a:5b
+    3   0.010978 192.168.1.153 → 1.1.1.1      DNS 94 Standard query 0x8548 A example.com OPT
+    4   0.171558      1.1.1.1 → 192.168.1.153 DNS 114 Standard query response 0x8548 A example.com A 104.20.23.154 A 172.66.147.243 OPT</pre>
+      </div>
+      <p class="muted" style="margin:.3em 0">(Path shortened to <code>/…/</code>.) The first two lines are pasta's notes: this machine
+        has no IPv6 route, so pasta keeps IPv6 local. Reading a file (<code>tshark -r</code>, <code>wireshark FILE</code>) needs no rights.</p>
+    </div>
+    <div class="card">
+      <strong>🧰 Plan C, no sudo: tcpdump inside your own room</strong>
+      <p style="margin:.3em 0">Inside a namespace you created, you <i>are</i> root for that room, so <code>tcpdump</code> may capture
+        <b>there</b>. This is what the build below does. Add <code>-Z root</code>: tcpdump normally switches to a user called
+        <code>tcpdump</code> before writing, and that user doesn't exist inside your user namespace.</p>
+    </div>
+  </div>
+
+  <h3 id="tool-unshare">🛠 Tool tour 1 · <code>unshare -rn</code>: your first empty room</h3>
+  <p><code>unshare</code> starts a program in <b>new</b> namespaces. Let's open a shell in a brand-new network room and look
+    around. (Below, each <code># command</code> line was typed in that shell, followed by its real output.)</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn bash</pre>
+    <pre class="out"># id
+uid=0(root) gid=0(root) groups=0(root),65534(nobody)
+# ip link
+1: lo: &lt;LOOPBACK&gt; mtu 65536 qdisc noop state <mark class="leak">DOWN</mark> mode DEFAULT group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+# ping -c1 -W1 127.0.0.1
+ping: connect: <mark class="leak">Network is unreachable</mark>
+# ip link set lo up
+# ip -br addr
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+# ping -c2 127.0.0.1
+PING 127.0.0.1 (127.0.0.1) 56(84) bytes of data.
+64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.023 ms
+64 bytes from 127.0.0.1: icmp_seq=2 ttl=64 time=0.052 ms
+
+--- 127.0.0.1 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1040ms</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-n</code> (<code>--net</code>)</td><td>new <b>n</b>etwork namespace: an empty room. Only <code>lo</code>, switched off. No <code>eno1</code>, no internet, no routes.</td></tr>
+    <tr><td><code>-r</code> (<code>--map-root-user</code>)</td><td>new <b>user</b> namespace where you are mapped to root. Without it, a normal user isn't allowed to create the network room.</td></tr>
+    <tr><td><code>bash</code></td><td>the program to run inside. When it exits, the room is gone (nothing else uses it).</td></tr>
+    <tr><td><code>uid=0(root)</code></td><td>"root", but only in here. Outside you're still your normal user, as the mapping shows:</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">unshare -r sh -c 'id -u; cat /proc/self/uid_map'</pre>
+    <pre class="out">0
+         0       1000          1</pre>
+  </div>
+  <p><code>/proc/self/uid_map</code> reads "inside ID <code>0</code> = outside ID <code>1000</code>, for <code>1</code> ID". Even
+    loopback starts <b>off</b>: a new room is dark until you switch on its lights. Remember this when a lab "doesn't work".</p>
+
+  <h3 id="tool-notvm">🛠 Tool tour 2 · Proof: same kernel, different network</h3>
+  <div class="term">
+    <pre class="cmd">uname -r; unshare -rn uname -r</pre>
+    <pre class="out">7.3.3-100.fc43.x86_64
+7.3.3-100.fc43.x86_64</pre>
+    <pre class="cmd">readlink /proc/self/ns/net; unshare -rn readlink /proc/self/ns/net</pre>
+    <pre class="out">net:[<mark>4026531833</mark>]
+net:[<mark>4026533177</mark>]</pre>
+    <pre class="cmd">ls /proc | grep -c '^[0-9]'; unshare -rn sh -c "ls /proc | grep -c '^[0-9]'"</pre>
+    <pre class="out">481
+482</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>uname -r</code></td><td>the running kernel's version. Identical inside and outside: <b>one kernel</b>. A VM would show its own.</td></tr>
+    <tr><td><code>/proc/self/ns/net</code></td><td>which network namespace this process is in; the number is the namespace's ID (an inode number). Different number = different room.</td></tr>
+    <tr><td><code>ls /proc | grep -c '^[0-9]'</code></td><td>counts processes (each has a numbered folder in <code>/proc</code>). The room sees all ~480 of them (one more: the <code>sh</code> itself). Only the network was separated; processes and files are shared.</td></tr>
+  </table>
+
+  <h3 id="tool-netns">🛠 Tool tour 3 · <code>ip netns</code> + a veth cable, by hand</h3>
+  <p><code>unshare -rn</code> gives you <i>one</i> room. For two named rooms we use <code>ip netns</code>, which keeps each room
+    as a file in <code>/run/netns/</code>. That folder belongs to root, so first we make a private copy of the filesystem view
+    (<code>-m</code>, a <b>mount namespace</b>) and put a scratch <code>/run</code> in it. Then every step, mistakes included:</p>
+  <div class="term">
+    <pre class="cmd">unshare -rnm bash</pre>
+    <pre class="out"># ip netns add hostA
+mkdir /var/run/netns failed: <mark class="leak">Permission denied</mark>     <mark>← the real /run belongs to root</mark>
+# mount -t tmpfs lab /run                                <mark>← a private, empty /run (only in this mount namespace)</mark>
+# mkdir /run/netns
+# ip netns add hostA
+# ip netns add hostB
+# ip netns list
+hostB
+hostA
+# ip link add vethA type veth peer name vethB            <mark>← make the cable</mark>
+# ip -br link
+lo               DOWN           00:00:00:00:00:00 &lt;LOOPBACK&gt;
+vethB@vethA      DOWN           ae:cf:a5:57:79:d7 &lt;BROADCAST,MULTICAST,M-DOWN&gt;
+vethA@vethB      DOWN           ea:2d:03:04:a0:e3 &lt;BROADCAST,MULTICAST,M-DOWN&gt;
+# ip link set vethA netns hostA                          <mark>← plug one end into each room</mark>
+# ip link set vethB netns hostB
+# ip -br link
+lo               DOWN           00:00:00:00:00:00 &lt;LOOPBACK&gt;
+# ip netns exec hostA ip -br link
+lo               DOWN           00:00:00:00:00:00 &lt;LOOPBACK&gt;
+vethA@if2        DOWN           ea:2d:03:04:a0:e3 &lt;BROADCAST,MULTICAST&gt;
+# ip netns exec hostA ping -c1 -W1 10.0.0.2
+ping: connect: <mark class="leak">Network is unreachable</mark>                  <mark>← no address, no route yet</mark>
+# ip -n hostA addr add 10.0.0.1/24 dev vethA
+# ip -n hostB addr add 10.0.0.2/24 dev vethB
+# ip -n hostA link set vethA up
+# ip netns exec hostA ip -br addr
+lo               DOWN
+vethA@if2        <mark class="leak">LOWERLAYERDOWN</mark> 10.0.0.1/24                <mark>← my end is up, the other end isn't</mark>
+# ip netns exec hostA ping -c1 -W1 10.0.0.2
+PING 10.0.0.2 (10.0.0.2) 56(84) bytes of data.
+
+--- 10.0.0.2 ping statistics ---
+1 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 0ms
+
+# ip -n hostB link set vethB up
+# ip -n hostA link set lo up
+# ip -n hostB link set lo up
+# ip netns exec hostA ping -c2 10.0.0.2
+PING 10.0.0.2 (10.0.0.2) 56(84) bytes of data.
+64 bytes from 10.0.0.2: icmp_seq=1 ttl=64 time=23.3 ms
+64 bytes from 10.0.0.2: icmp_seq=2 ttl=64 time=0.081 ms
+
+--- 10.0.0.2 ping statistics ---
+2 packets transmitted, 2 received, <mark>0% packet loss</mark>, time 1001ms
+# ip netns exec hostA ip route
+10.0.0.0/24 dev vethA proto kernel scope link src 10.0.0.1
+# ip netns exec hostA ethtool -i vethA
+driver: <mark>veth</mark>
+version: 1.0
+…
+# ip netns delete hostA
+# ip netns list
+hostB (id: 1)
+# ip netns exec hostB ip -br link
+lo               UNKNOWN        00:00:00:00:00:00 &lt;LOOPBACK,UP,LOWER_UP&gt;     <mark>← vethB vanished too</mark></pre>
+  </div>
+  <p class="muted">(Real output. The <code>← …</code> notes are added by this lesson, and the <code>ethtool</code> output is trimmed
+    after <code>version</code>.)</p>
+  <table class="parts">
+    <tr><td><code>unshare -rnm</code></td><td><code>-r</code> root mapping, <code>-n</code> new network room (the bench's "world", which has no internet), <code>-m</code> new <b>m</b>ount namespace so the <code>mount</code> below is private.</td></tr>
+    <tr><td><code>mount -t tmpfs lab /run</code></td><td>put an empty in-memory folder over <code>/run</code>, seen only in this mount namespace. Your real <code>/run</code> is untouched.</td></tr>
+    <tr><td><code>ip netns add hostA</code></td><td>create a network room named <code>hostA</code> (a file <code>/run/netns/hostA</code> keeps it alive).</td></tr>
+    <tr><td><code>ip link add vethA type veth peer name vethB</code></td><td>create a veth <b>pair</b>: <code>vethA</code> and its <b>peer</b> <code>vethB</code>. <code>vethA@vethB</code> in the listing means "vethA, whose other end is vethB".</td></tr>
+    <tr><td><code>ip link set vethA netns hostA</code></td><td>move one end into the room <code>hostA</code>. It disappears from the outer room. Inside, the peer shows as <code>@if2</code> (interface number 2 in another room).</td></tr>
+    <tr><td><code>ip -n hostA …</code></td><td>run this <code>ip</code> command <b>in</b> room hostA. Short for <code>ip netns exec hostA ip …</code>.</td></tr>
+    <tr><td><code>addr add 10.0.0.1/24 dev vethA</code></td><td>give the interface an IPv4 address. <code>/24</code> = the first 24 bits are the network (10.0.0.x), so the kernel adds the route <code>10.0.0.0/24 dev vethA</code> by itself (lesson L10 explains masks).</td></tr>
+    <tr><td><code>link set vethA up</code></td><td>switch the interface on. <b>Both</b> ends must be up before packets flow (<code>LOWERLAYERDOWN</code> = "my side is up, the cable's other end is down").</td></tr>
+    <tr><td><code>ip netns exec hostA CMD</code></td><td>run any program inside hostA (ping, tcpdump, a shell, a server).</td></tr>
+    <tr><td><code>ip netns delete hostA</code></td><td>remove the room. Its veth end is destroyed, and a veth can't live with one end, so <code>vethB</code> dies too.</td></tr>
+  </table>
+  <p>The first ping took 23.3 ms and the second 0.081 ms. The first one had to wait for <b>ARP</b> (hostA asking "who has
+    10.0.0.2?", lesson L07) before it could leave. You'll see that ARP exchange in the capture below.</p>
+
+  <h3 id="tool-lsns">🛠 Tool tour 4 · <code>lsns</code>: the eight kinds of namespace, and who already uses them</h3>
+  <p>Network is only one of <b>eight</b> namespace types. Each process belongs to exactly one namespace of each type; you can
+    see them as links in <code>/proc/self/ns/</code>:</p>
+  <div class="term">
+    <pre class="cmd">ls -l /proc/self/ns/ | awk '{print $9,$10,$11}'</pre>
+    <pre class="out">cgroup -&gt; cgroup:[4026531835]
+ipc -&gt; ipc:[4026531839]
+mnt -&gt; mnt:[4026531832]
+net -&gt; <mark>net:[4026531833]</mark>
+pid -&gt; pid:[4026531836]
+pid_for_children -&gt; pid:[4026531836]
+time -&gt; time:[4026531834]
+time_for_children -&gt; time:[4026531834]
+user -&gt; user:[4026531837]
+uts -&gt; uts:[4026531838]</pre>
+  </div>
+  <div class="table-scroll"><table>
+    <tr><th>Type</th><th>Separates</th><th>Since Linux</th><th><code>unshare</code> flag</th></tr>
+    <tr><td><b>mnt</b></td><td>the list of mounted filesystems (what <code>/run</code> is)</td><td>2.4.19 (2002), the first one</td><td><code>-m</code></td></tr>
+    <tr><td><b>uts</b></td><td>hostname and domain name</td><td>2.6.19 (2006)</td><td><code>-u</code></td></tr>
+    <tr><td><b>ipc</b></td><td>System V IPC, POSIX message queues</td><td>2.6.19</td><td><code>-i</code></td></tr>
+    <tr><td><b>pid</b></td><td>process numbers (a container's first process is PID 1)</td><td>2.6.24 (2008)</td><td><code>-p</code></td></tr>
+    <tr><td><b>net</b></td><td>interfaces, addresses, routes, firewall, ports</td><td>2.6.24 → ~2.6.29 (2009)</td><td><code>-n</code></td></tr>
+    <tr><td><b>user</b></td><td>user and group IDs (root inside ≠ root outside)</td><td>2.6.23 → 3.8 (2013)</td><td><code>-r</code> / <code>-U</code></td></tr>
+    <tr><td><b>cgroup</b></td><td>the view of the cgroup tree (resource limits)</td><td>4.6 (2016)</td><td><code>-C</code></td></tr>
+    <tr><td><b>time</b></td><td>the boot-time and monotonic clocks</td><td>5.6 (2020)</td><td><code>-T</code></td></tr>
+  </table></div>
+  <p class="muted">Versions: LWN "Namespaces in operation" (mnt to user) and namespaces(7) (cgroup, time). A Docker container uses
+    all of them at once; our bench uses only <b>user + mnt + net</b>, which is why it still sees all your processes and files.</p>
+  <p>Who on your laptop is already living in its own network room? <code>lsns -t net</code> lists network namespaces that have
+    at least one process:</p>
+  <div class="term">
+    <pre class="cmd">lsns -t net -o NS,TYPE,NPROCS,PID,USER,COMMAND</pre>
+    <pre class="out">        NS TYPE NPROCS    PID USER COMMAND
+4026531833 net     107   2588 user /usr/bin/dbus-broker-launch --scope user
+4026533056 net      <mark>37</mark>   4658 user <mark>/opt/google/chrome/chrome --type=zygote</mark> …
+4026533161 net       1 646833 user <mark>sleep infinity</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>lsns</code></td><td><b>l</b>i<b>s</b>t <b>n</b>ame<b>s</b>paces (util-linux). <code>-t net</code> = only network ones; <code>-o</code> = which columns.</td></tr>
+    <tr><td><code>4026531833</code></td><td>your normal room (the same number as <code>/proc/self/ns/net</code> above).</td></tr>
+    <tr><td><code>chrome --type=zygote</code></td><td><b>Chrome's sandbox</b>: 37 Chrome helper processes run in an empty network room, so a hacked web page can't open network connections by itself (the browser process does it for them). Real-world namespaces, already on your machine.</td></tr>
+    <tr><td><code>sleep infinity</code></td><td>the bench's holder (taken while <code>two-hosts.sh up</code> was running). hostA and hostB themselves don't appear: <code>lsns</code> lists namespaces <i>by their processes</i>, and nothing runs in them between commands. A file in <code>/run/netns/</code> keeps them alive instead.</td></tr>
+  </table>
+  <p class="muted">(Real output; Chrome's long command line is cut at <code>…</code>.)</p>
+
+  <h3 id="build">🏗 Build scenario · Two virtual computers, a ping, and a capture</h3>
+  <p>Typing all that every time is slow, and when the shell closes the bench vanishes. So the course has a reusable script,
+    <code>labs/bench/two-hosts.sh</code>, that builds exactly the bench above and keeps it alive until you take it down.
+    Later lessons call it (or copy its pattern for bigger benches).</p>
+  <ol>
+    <li><b>Build it</b>: <code>labs/bench/two-hosts.sh up</code></li>
+    <li><b>Look at it</b>: <code>labs/bench/two-hosts.sh status</code></li>
+    <li><b>Start a capture</b> on hostB's end of the cable, in the background (Plan C, no sudo):
+      <code>labs/bench/two-hosts.sh exec hostB timeout 6 tcpdump -i vethB -n -w ping.pcap -Z root &amp;</code></li>
+    <li><b>Ping</b> from hostA: <code>labs/bench/two-hosts.sh exec hostA ping -c 3 10.0.0.2</code></li>
+    <li><b>Read the capture</b>: <code>tshark -r ping.pcap</code>, then open it: <code>wireshark ping.pcap &amp;</code></li>
+    <li><b>Tear it down</b>: <code>labs/bench/two-hosts.sh down</code></li>
+  </ol>
+  <p>The real run (the script's own log lines start with <code>[bench]</code>):</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/two-hosts.sh up</pre>
+    <pre class="out">[bench] starting holder: unshare -rnm (user + network + mount namespaces)
+[bench] holder ready (pid 638169)
+[bench] namespace hostA: ip netns add hostA
+[bench] namespace hostB: ip netns add hostB
+[bench] cable: ip link add vethA type veth peer name vethB
+[bench] plug vethA into hostA, vethB into hostB
+[bench] hostA/vethA: ip addr add 10.0.0.1/24
+[bench] hostB/vethB: ip addr add 10.0.0.2/24
+[bench] bench is up: hostA 10.0.0.1/24 &lt;-&gt; hostB 10.0.0.2/24
+[bench] try: two-hosts.sh exec hostA ping -c 3 10.0.0.2</pre>
+    <pre class="cmd">labs/bench/two-hosts.sh status</pre>
+    <pre class="out">[bench] status: UP (holder pid 638169, state /run/user/1000/packet-lab-bench)
+== namespaces (ip netns list)
+hostB (id: 1)
+hostA (id: 0)
+== hostA (ip -br addr)
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+vethA@if2        UP             10.0.0.1/24 fe80::34c2:e1ff:fee3:c730/64
+== hostB (ip -br addr)
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+vethB@if3        UP             10.0.0.2/24 fe80::e0be:d9ff:fea6:2231/64</pre>
+    <pre class="cmd">labs/bench/two-hosts.sh exec hostB timeout 6 tcpdump -i vethB -n -w ping.pcap -Z root &amp;</pre>
+    <pre class="cmd">labs/bench/two-hosts.sh exec hostA ping -c 3 10.0.0.2</pre>
+    <pre class="out">PING 10.0.0.2 (10.0.0.2) 56(84) bytes of data.
+64 bytes from 10.0.0.2: icmp_seq=1 ttl=64 time=0.105 ms
+64 bytes from 10.0.0.2: icmp_seq=2 ttl=64 time=0.074 ms
+64 bytes from 10.0.0.2: icmp_seq=3 ttl=64 time=0.090 ms
+
+--- 10.0.0.2 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2062ms
+rtt min/avg/max/mdev = 0.074/0.089/0.105/0.012 ms
+tcpdump: listening on vethB, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+<mark>18 packets captured</mark>
+19 packets received by filter
+0 packets dropped by kernel</pre>
+    <pre class="cmd">labs/bench/two-hosts.sh exec hostA ip neigh</pre>
+    <pre class="out">10.0.0.2 dev vethA lladdr <mark>e2:be:d9:a6:22:31</mark> REACHABLE</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>up</code> / <code>down</code> / <code>status</code></td><td>build, remove, inspect. <code>up</code> and <code>down</code> are <b>idempotent</b>: running them twice is safe (the second <code>up</code> says "already exists" for each part).</td></tr>
+    <tr><td><code>exec HOST CMD…</code></td><td>run any command inside <code>hostA</code> or <code>hostB</code>. <code>shell HOST</code> opens a shell there.</td></tr>
+    <tr><td><code>timeout 6</code></td><td>stop tcpdump after 6 seconds (otherwise it runs until you press Ctrl+C).</td></tr>
+    <tr><td><code>tcpdump -i vethB</code></td><td>capture on <b>i</b>nterface vethB: hostB's end of the cable.</td></tr>
+    <tr><td><code>-n</code></td><td>don't look up names for addresses (there's no DNS in the bench anyway).</td></tr>
+    <tr><td><code>-w ping.pcap</code></td><td><b>w</b>rite raw packets to a file instead of printing them. Relative paths land in your current folder.</td></tr>
+    <tr><td><code>-Z root</code></td><td>don't switch to the <code>tcpdump</code> user before writing (that user doesn't exist in your user namespace). "root" here is still you, so the file is owned by your normal user.</td></tr>
+    <tr><td><code>&amp;</code></td><td>run in the background, so the next command (the ping) can start while tcpdump listens.</td></tr>
+    <tr><td><code>ip neigh</code></td><td>hostA's <b>neighbour</b> (ARP) table: it learned hostB's MAC address from the ARP reply.</td></tr>
+  </table>
+  <p>Now read the capture. 18 packets, but only 8 are ours; the rest is IPv6 housekeeping (see the if-then cards).
+    A display filter shows just ARP and ICMP:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r ping.pcap -Y "arp or icmp"</pre>
+    <pre class="out">    5   0.977599 36:c2:e1:e3:c7:30 → <mark>Broadcast</mark>    ARP 42 <mark>Who has 10.0.0.2? Tell 10.0.0.1</mark>
+    6   0.977638 e2:be:d9:a6:22:31 → 36:c2:e1:e3:c7:30 ARP 42 <mark>10.0.0.2 is at e2:be:d9:a6:22:31</mark>
+    7   0.977647     10.0.0.1 → 10.0.0.2     ICMP 98 Echo (ping) request  id=0xbd3f, seq=1/256, ttl=64
+    8   0.977666     10.0.0.2 → 10.0.0.1     ICMP 98 Echo (ping) reply    id=0xbd3f, seq=1/256, ttl=64 (request in 7)
+   15   2.015994     10.0.0.1 → 10.0.0.2     ICMP 98 Echo (ping) request  id=0xbd3f, seq=2/512, ttl=64
+   16   2.016032     10.0.0.2 → 10.0.0.1     ICMP 98 Echo (ping) reply    id=0xbd3f, seq=2/512, ttl=64 (request in 15)
+   17   3.040016     10.0.0.1 → 10.0.0.2     ICMP 98 Echo (ping) request  id=0xbd3f, seq=3/768, ttl=64
+   18   3.040058     10.0.0.2 → 10.0.0.1     ICMP 98 Echo (ping) reply    id=0xbd3f, seq=3/768, ttl=64 (request in 17)</pre>
+    <pre class="cmd">tshark -r ping.pcap -q -z io,phs</pre>
+    <pre class="out">===================================================================
+Protocol Hierarchy Statistics
+Filter:
+
+frame                                    frames:18 bytes:1524
+  eth                                    frames:18 bytes:1524
+    ipv6                                 frames:10 bytes:852
+      icmpv6                             frames:10 bytes:852
+    arp                                  frames:2 bytes:84
+    ip                                   frames:6 bytes:588
+      icmp                               frames:6 bytes:588
+===================================================================</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tshark -r FILE</code></td><td><b>r</b>ead a saved capture and print one line per packet. No special rights needed.</td></tr>
+    <tr><td><code>-Y "arp or icmp"</code></td><td>a <b>display filter</b> (Wireshark's filter language): show only ARP and ICMP packets. The packet numbers keep their original values (5, 6, 7…).</td></tr>
+    <tr><td><code>-q -z io,phs</code></td><td><b>q</b>uiet (no packet list) + a statistic (<code>-z</code>): the <b>p</b>rotocol <b>h</b>ierarchy <b>s</b>tatistics, i.e. which protocols, nested by layer.</td></tr>
+  </table>
+  <p><b>Open it in Wireshark</b>: <code>wireshark ping.pcap &amp;</code> (or File → Open). Type <code>arp or icmp</code> in the
+    filter bar and press Enter. Click packet 7 and open the middle pane's triangles: <i>Ethernet II</i> (the two veth MACs)
+    → <i>Internet Protocol Version 4</i> (10.0.0.1 → 10.0.0.2, TTL 64) → <i>Internet Control Message Protocol</i> (Type 8 =
+    echo request). That's the same tree <code>tshark -V</code> prints:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r ping.pcap -Y icmp -c 1 -V</pre>
+    <pre class="out">Frame 1: Packet, 98 bytes on wire (784 bits), 98 bytes captured (784 bits)
+    …
+    [Protocols in frame: eth:ethertype:ip:icmp:data]
+Ethernet II, Src: 52:bb:0c:51:9c:7b (52:bb:0c:51:9c:7b), Dst: 9e:07:5c:1d:99:cc (9e:07:5c:1d:99:cc)
+    Destination: 9e:07:5c:1d:99:cc (9e:07:5c:1d:99:cc)
+        .... ..1. .... .... .... .... = LG bit: <mark>Locally administered address (this is NOT the factory default)</mark>
+    …
+    Type: IPv4 (0x0800)
+Internet Protocol Version 4, Src: 10.0.0.1, Dst: 10.0.0.2
+    0100 .... = Version: 4
+    …
+    Time to Live: 64
+    Protocol: ICMP (1)</pre>
+  </div>
+  <p class="muted">(Real output from an earlier bench run of the same steps, trimmed with <code>…</code>; that run had no ARP
+    because hostA still remembered hostB's MAC, so its first packet was the ping, and the MACs differ from the run above
+    because every <code>up</code> makes new random ones. The "locally administered" bit means a random, software-made MAC:
+    there is no real card behind a veth.)</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/two-hosts.sh down</pre>
+    <pre class="out">[bench] stopping holder pid 638169; the kernel frees the namespaces and the cable
+[bench] bench is down</pre>
+    <pre class="cmd">labs/bench/two-hosts.sh down</pre>
+    <pre class="out">[bench] already down (no holder running)</pre>
+  </div>
+
+  <h4>✅ Checklist: your bench works</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><b>Tools</b>: <code>labs/bench/check-tools.sh</code> shows <code>ok</code> for everything, or you know the
+      <code>dnf</code> line for the rest. Real: <code>sudo dnf install nmap iperf3 frr</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Rootless namespaces</b>: the checker says <code>rootless namespaces: OK</code>. Real: OK.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Two rooms</b>: <code>two-hosts.sh status</code> lists <code>hostA</code> and <code>hostB</code> with
+      <code>10.0.0.1/24</code> and <code>10.0.0.2/24</code>, both <code>UP</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Ping</b>: <code>exec hostA ping -c 3 10.0.0.2</code> → <code>3 received, 0% packet loss</code>.
+      Real: 0.074–0.105 ms (no real wire is that fast; your Wi-Fi router is ~1 ms).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>ARP first</b>: filter <code>arp</code>. Real: packet 5 <code>Who has 10.0.0.2? Tell 10.0.0.1</code>
+      to <code>Broadcast</code>, packet 6 the reply with hostB's MAC <code>e2:be:d9:a6:22:31</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Three echoes</b>: filter <code>icmp</code>. Real: 6 packets, request/reply pairs 7–8, 15–16, 17–18,
+      all <code>ttl=64</code> (nothing in between to lower it).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Wireshark opens the file</b>: <code>wireshark ping.pcap</code> shows the same 18 packets, no permission
+      error (reading needs no rights).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Clean up</b>: <code>two-hosts.sh down</code> → <code>bench is down</code>; again → <code>already down</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Bonus, separate loopbacks</b>: your laptop has a service on <code>127.0.0.1:6379</code>.
+      Real: <code>ncat -z -v 127.0.0.1 6379</code> → <code>Connected</code>; <code>two-hosts.sh exec hostA ncat -z -v 127.0.0.1 6379</code> →
+      <code>Connection refused</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Bonus, a tiny server</b>: <code>two-hosts.sh exec hostB ncat -l 8080 -c 'echo hello from hostB' &amp;</code> then
+      <code>two-hosts.sh exec hostA ncat --recv-only 10.0.0.2 8080</code>. Real: <code>hello from hostB</code>.</span></label></li>
+  </ul>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>ping: connect: Network is unreachable</code></strong>
+      The room has no route to that address: usually no IP address on the interface yet, or the interface is down (an
+      address on a down interface gives no route). Check <code>ip -n hostA -br addr</code> and <code>ip -n hostA route</code>.</div>
+    <div class="card"><strong>Ping says <code>100% packet loss</code>, no error</strong>
+      The packet left but nothing came back. Most often the <b>other end</b> of the cable is down (<code>LOWERLAYERDOWN</code> on
+      your end), or the other host has no address. Capture on both ends to see where it stops.</div>
+    <div class="card"><strong><code>mkdir /var/run/netns failed: Permission denied</code></strong>
+      You ran <code>ip netns add</code> as a normal user, or inside <code>unshare -rn</code> without <code>-m</code>. Use
+      <code>unshare -rnm</code> + <code>mount -t tmpfs … /run</code>, or just the script. With sudo it works directly, but you don't need sudo.</div>
+    <div class="card"><strong><code>tcpdump: ping.pcap: Permission denied</code></strong>
+      tcpdump is writing somewhere you can't (for example <code>/</code>), or it switched users. Use <code>-Z root</code> and a folder
+      you own. The script enters the bench from your current folder; a folder under <code>/run</code> is hidden inside the bench.</div>
+    <div class="card"><strong>Lots of <code>ICMPv6</code> packets you didn't send</strong>
+      Normal. When an interface comes up, Linux announces itself over IPv6 (Router Solicitation, Multicast Listener Report, Neighbor
+      Solicitation). Here: 10 of the 18 packets. Hide them with the display filter <code>arp or icmp</code>, or don't record them with a
+      capture filter: <code>tcpdump … not ip6</code>.</div>
+    <div class="card"><strong>No ARP in the capture</strong>
+      hostA already knew hostB's MAC (from an earlier ping; check <code>ip neigh</code>). Start the capture <i>before</i> the very first
+      ping, or flush the cache: <code>two-hosts.sh exec hostA ip neigh flush all</code>.</div>
+    <div class="card"><strong><code>the bench is not up. Run: two-hosts.sh up</code></strong>
+      The holder process is gone (you ran <code>down</code>, logged out, or rebooted). Benches don't survive a reboot; run <code>up</code> again.</div>
+    <div class="card"><strong><code>unshare: unshare failed: Operation not permitted</code></strong>
+      Unprivileged user namespaces are disabled (some distros or hardened kernels). Check
+      <code>cat /proc/sys/user/max_user_namespaces</code> (here: <code>62330</code>; <code>0</code> means off). Plan B: <code>sudo ip netns add …</code>.</div>
+    <div class="card"><strong><code>Couldn't run dumpcap in child process: Permission denied</code></strong>
+      Live capture from your normal room, without the <code>wireshark</code> group. Use step 1's fix (and log out/in), or capture inside a bench room.</div>
+    <div class="card"><strong>hostA can't reach the internet</strong>
+      By design: the bench has no route out. Use <code>pasta --config-net -- CMD</code> when a lab really needs the internet.</div>
+  </div>
+
+  <h3 id="script">🧩 How <code>two-hosts.sh</code> works (and how later lessons use it)</h3>
+  <p>The hard part: namespaces die when the last process using them exits. The script uses a pattern you'll see again:</p>
+  <ol>
+    <li><b>A holder process.</b> <code>up</code> starts <code>unshare -rnm sh -c 'mount -t tmpfs bench-run /run &amp;&amp; mkdir -p /run/netns &amp;&amp; exec sleep infinity'</code>
+      in the background and saves its PID in <code>$XDG_RUNTIME_DIR/packet-lab-bench/holder.pid</code>. That sleeping process
+      keeps the user, mount and network namespaces alive.</li>
+    <li><b>Enter, don't recreate.</b> Every later command runs through
+      <code>nsenter --preserve-credentials -U -m -n -t PID -- …</code>: enter the holder's <b>U</b>ser, <b>m</b>ount and
+      <b>n</b>etwork namespaces (<code>-t</code> = target PID), then use normal <code>ip netns</code> commands.</li>
+    <li><b>Check before change (idempotent).</b> Each step first asks "does it exist already?" (namespace, cable, address) and
+      only creates what's missing. So <code>up</code> twice is harmless, and <code>down</code> twice too.</li>
+    <li><b>Clean teardown.</b> <code>down</code> kills the holder. Nothing references the namespaces any more, so the kernel frees
+      them and both veth ends. Nothing is left on the real machine.</li>
+  </ol>
+  <p>Design notes: <code>set -euo pipefail</code> stops at the first error, unknown variable or failed pipe. Each job is a small
+    function (<code>start_holder</code>, <code>create_host</code>, <code>create_cable</code>, <code>configure_end</code>), and every action
+    logs one <code>[bench]</code> line to stderr, so command output (like ping's) stays clean on stdout. Names and addresses are
+    settings: <code>BENCH_HOST_A</code>, <code>BENCH_HOST_B</code>, <code>BENCH_ADDR_A</code>, <code>BENCH_ADDR_B</code>,
+    <code>BENCH_STATE_DIR</code>. A test (<code>labs/tests/test_bench_two_hosts.py</code>) builds a bench, pings, checks idempotence
+    and tears it down; it runs with the rest: <code>python3 -m unittest discover -s labs/tests</code> (97 tests OK here).</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/two-hosts.sh help</pre>
+    <pre class="out">two-hosts.sh: a rootless "lab bench" with two virtual computers wired by one virtual cable.
+
+    hostA (10.0.0.1/24) [vethA] ===== veth cable ===== [vethB] hostB (10.0.0.2/24)
+
+Usage:
+  two-hosts.sh up                  build the bench (safe to run twice)
+  two-hosts.sh status              show what exists right now
+  two-hosts.sh exec HOST CMD...    run CMD inside hostA or hostB
+  two-hosts.sh shell HOST          open an interactive shell inside a host
+  two-hosts.sh down                tear everything down (safe to run twice)</pre>
+  </div>
+
+  <h3 id="install-emulators">🔷 Optional: installing a simulator or an emulator</h3>
+  <p>Not needed for any main track. If you want them later:</p>
+  <div class="grid">
+    <div class="card">
+      <strong>Packet Tracer on Fedora (via Distrobox)</strong>
+      <p style="margin:.3em 0">Download the Ubuntu <code>.deb</code> from netacad.com (needs a NetAcad login, which may not work from Iran).
+        Then, as reported in Fedora community guides (not tested here):</p>
+      <pre><code>sudo dnf install distrobox
+distrobox create --name pt --image ubuntu:24.04
+distrobox enter pt
+sudo apt install ./CiscoPacketTracer_*_Ubuntu_64bit.deb
+packettracer</code></pre>
+      <p class="muted" style="margin:.3em 0">Distrobox runs an Ubuntu userland in a Podman container that shares your home folder and
+        display. Users report crashes on launch that need extra Ubuntu libraries; the guides list them.</p>
+    </div>
+    <div class="card">
+      <strong>containerlab (for the routing chapter)</strong>
+      <p style="margin:.3em 0">Official one-line installer (adds the RPM, run it yourself):</p>
+      <pre><code>bash -c "$(curl -sL https://get.containerlab.dev)"</code></pre>
+      <p style="margin:.3em 0">It needs a running Docker. On a default Fedora Workstation install the daemon is off (or not installed):</p>
+      <div class="term">
+        <pre class="cmd">systemctl is-active docker; docker info</pre>
+        <pre class="out">inactive
+failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: <mark class="leak">connect: no such file or directory</mark></pre>
+      </div>
+      <p class="muted" style="margin:.3em 0">Docker 29.9.2 and Podman 5.8.9 are installed; containerlab is not. To start Docker:
+        <code>sudo systemctl enable --now docker</code>. containerlab itself runs with sudo or as a member of <code>clab_admins</code>.
+        Podman works as a beta runtime (<code>--runtime podman</code>).</p>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: your lab bench</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Ideas</h3>
+        <ul>
+          <li><b>Building · Rooms · Cable · Ear</b> = kernel · namespaces · veth · tcpdump</li>
+          <li>Namespace = separate network stack, <b>same kernel</b> (NOT a VM)</li>
+          <li>New room: only <code>lo</code>, DOWN. Switch on lights first.</li>
+          <li>veth = always a pair; delete one room → both ends gone</li>
+          <li>Both ends UP + addresses → ping works; first ping waits for ARP</li>
+          <li>Simulator (Packet Tracer) ≠ emulator (GNS3, containerlab) ≠ namespaces (real Linux)</li>
+          <li>2.6.24 (2008) netns + veth · 2.6.29 (2009) netns done · 3.8 (2013) userns · Docker 2013</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>labs/bench/check-tools.sh</code> · missing: <code>sudo dnf install nmap iperf3 frr</code></li>
+          <li>Capture rights: <code>sudo usermod -aG wireshark $USER</code>, log out/in</li>
+          <li>No sudo: <code>pasta --config-net --pcap f.pcap -- CMD</code></li>
+          <li><code>unshare -rn bash</code> · <code>unshare -rnm bash</code> + <code>mount -t tmpfs x /run; mkdir /run/netns</code></li>
+          <li><code>ip netns add A</code> · <code>ip link add vA type veth peer name vB</code> · <code>ip link set vA netns A</code></li>
+          <li><code>ip -n A addr add 10.0.0.1/24 dev vA</code> · <code>ip -n A link set vA up</code> · <code>ip netns exec A CMD</code></li>
+          <li><code>two-hosts.sh up | status | exec H CMD | shell H | down</code></li>
+          <li><code>exec hostB tcpdump -i vethB -n -w f.pcap -Z root</code> · <code>tshark -r f.pcap -Y "arp or icmp"</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://lwn.net/Articles/531114/">LWN "Namespaces in operation"</a> (Michael Kerrisk's 2013 series, the best deep
+    explanation) · <a href="https://man7.org/linux/man-pages/man7/network_namespaces.7.html">network_namespaces(7)</a> ·
+    <a href="https://man7.org/linux/man-pages/man8/ip-netns.8.html">ip-netns(8)</a> ·
+    <a href="https://passt.top/passt/about/">passt/pasta</a> · <a href="https://containerlab.dev/">containerlab.dev</a>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="../index.html"><small>← previous</small>Course home</a>
+    <a class="next" href="L01-binary-hex.html"><small>next →</small>L01 · Bits, bytes, binary &amp; hex</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+
+  /* ── Room explorer: real output per room ── */
+  const esc = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const pre = (text) => `<pre>${esc(text)}</pre>`;
+  const ROOMS = {
+    laptop: {
+      title: "🏠 Your normal room (the initial network namespace)",
+      rows: [
+        ["Namespace ID", pre("net:[4026531833]")],
+        ["Interfaces (ip -br addr)", pre("lo    UNKNOWN  127.0.0.1/8 ::1/128\neno1  UP       192.168.1.153/24")],
+        ["Routes (ip route)", pre("default via 192.168.1.1 dev eno1 proto dhcp src 192.168.1.153 metric 100\n192.168.1.0/24 dev eno1 proto kernel scope link src 192.168.1.153 metric 100")],
+        ["Listening TCP ports (ss -tln)", pre("17 ports, e.g. 127.0.0.1:6379, 127.0.0.53%lo:53 …")],
+        ["Internet", "yes, through <code>eno1</code> and your router <code>192.168.1.1</code>"],
+      ] },
+    hostA: {
+      title: "🖥 hostA (a bench namespace)",
+      rows: [
+        ["Namespace ID", pre("net:[4026533320]")],
+        ["Interfaces (ip -br addr)", pre("lo         UNKNOWN  127.0.0.1/8 ::1/128\nvethA@if2  UP       10.0.0.1/24")],
+        ["Routes (ip route)", pre("10.0.0.0/24 dev vethA proto kernel scope link src 10.0.0.1")],
+        ["Listening ports (ss -tuln)", pre("(none: only the header line)")],
+        ["Firewall (nft list ruleset)", pre("(empty)")],
+        ["127.0.0.1:6379?", pre("Ncat: Connection refused.")],
+        ["Internet", pre("ping 192.168.1.1 → ping: connect: Network is unreachable")],
+      ] },
+    hostB: {
+      title: "🖥 hostB (a bench namespace)",
+      rows: [
+        ["Interfaces (ip -br addr)", pre("lo         UNKNOWN  127.0.0.1/8 ::1/128\nvethB@if3  UP       10.0.0.2/24")],
+        ["Routes (ip route)", pre("10.0.0.0/24 dev vethB proto kernel scope link src 10.0.0.2")],
+        ["Listening ports (ss -tuln)", pre("(none, until you start a server: ncat -l 8080)")],
+        ["Firewall (nft list ruleset)", pre("(empty)")],
+        ["Internet", "no: the bench has no route out"],
+      ] },
+    cable: {
+      title: "🔌 The veth cable (vethA ⇄ vethB)",
+      rows: [
+        ["Made by", pre("ip link add vethA type veth peer name vethB")],
+        ["Driver (ethtool -i)", pre("driver: veth\nversion: 1.0")],
+        ["Counters (ip -s link, hostA)", pre("vethA@if2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 … link-netns hostB\nRX: bytes 834 packets 11\nTX: bytes 900 packets 12")],
+        ["Rule", "always two ends; remove one room and both ends are destroyed"],
+      ] },
+    kernel: {
+      title: "🧠 What all the rooms share",
+      rows: [
+        ["Kernel (uname -r)", pre("7.3.3-100.fc43.x86_64   (same in every room)")],
+        ["Processes", pre("481 outside, 482 inside: the same list")],
+        ["PID namespace", pre("pid:[4026531836] inside hostA = pid:[4026531836] outside")],
+        ["Files", "the same disk and home folder (the bench only hides <code>/run</code>)"],
+        ["NOT shared", "interfaces, addresses, routes, firewall, ports, ARP table, <code>/proc/net</code>, <code>/sys/class/net</code>"],
+      ] },
+  };
+  const roomPanel = document.getElementById("room-panel");
+  const roomButtons = document.querySelectorAll("#room-tabs button");
+  const svgRooms = document.querySelectorAll("#bench-svg .room");
+  function showRoom(roomId) {
+    const room = ROOMS[roomId];
+    roomPanel.innerHTML = `<h4>${room.title}</h4><dl>${room.rows.map(([label, value]) =>
+      `<dt>${label}</dt><dd>${value}</dd>`).join("")}</dl>`;
+    roomButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.room === roomId)));
+    svgRooms.forEach((group) => group.classList.toggle("on", group.dataset.room === roomId));
+  }
+  roomButtons.forEach((button) => button.addEventListener("click", () => showRoom(button.dataset.room)));
+  svgRooms.forEach((group) => {
+    group.addEventListener("click", () => showRoom(group.dataset.room));
+    group.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showRoom(group.dataset.room); }
+    });
+  });
+  showRoom("hostA");
+
+  /* ── Scene: build the bench and send the first ping ── */
+  const ETH = (text) => [text, "l2"];
+  const BENCH_RUN = { kind: "measured", text: "ping + tcpdump on the bench (④)" };
+  PacketLab.createScene(document.getElementById("bench-scene"), {
+    title: "Two network namespaces, hostA and hostB, joined by a veth cable that tcpdump listens on",
+    nodes: [
+      { id: "a", kind: "laptop", label: "hostA", sub: "only lo (DOWN)", glyph: "A", x: 60, y: 260, compact: { x: 50, y: 330 } },
+      { id: "cable", kind: "box", label: "veth cable", sub: "👂 tcpdump on vethB", glyph: "🔌", x: 270, y: 170, compact: { x: 190, y: 200 }, ghostUntil: 1 },
+      { id: "b", kind: "laptop", label: "hostB", sub: "only lo (DOWN)", glyph: "B", x: 480, y: 260, compact: { x: 330, y: 330 } },
+    ],
+    links: [["a", "cable"], ["cable", "b"]],
+    metrics: [
+      { id: "route", label: "hostA's route to 10.0.0.x" },
+      { id: "arp", label: "ARP frames" },
+      { id: "icmp", label: "ICMP packets" },
+    ],
+    steps: [
+      { title: "Two empty rooms", short: "Rooms",
+        text: "<p><code>ip netns add hostA</code>, <code>ip netns add hostB</code>. Each room has only <code>lo</code>, and it's <b>DOWN</b>. No cable, no address, no route. The rooms can't see each other or the internet.</p>",
+        keyIdea: "Two sealed rooms. Nothing can move yet.",
+        metrics: { route: "none", arp: 0, icmp: 0 },
+        changed: [["+", "namespaces <code>hostA</code> and <code>hostB</code>"]] },
+      { title: "Make the cable and plug it in", short: "Cable", highlight: ["cable"],
+        text: "<p><code>ip link add vethA type veth peer name vethB</code> makes both ends at once. <code>ip link set vethA netns hostA</code> and <code>… vethB netns hostB</code> plug one end into each room.</p>",
+        keyIdea: "Cable plugged in, but both ends are DOWN and have no address.",
+        labels: { a: "vethA: DOWN, no address", b: "vethB: DOWN, no address" },
+        changed: [["+", "veth cable: <code>vethA</code> in hostA, <code>vethB</code> in hostB"]] },
+      { title: "Ping too early", short: "Too early", highlight: ["a"],
+        text: "<p><code>ping 10.0.0.2</code> from hostA fails with <code>Network is unreachable</code>. hostA has no address and so no route: the kernel doesn't know which interface leads to 10.0.0.x, so <b>no packet leaves at all</b>.</p>",
+        notes: { a: "❌ Network is unreachable" },
+        keyIdea: "❌ <code>ping: connect: Network is unreachable</code>: nothing was sent.",
+        metrics: { route: { value: "none", tone: "censor" } },
+        changed: [["-", "ping fails before any packet leaves"]] },
+      { title: "Addresses on, ends up", short: "Addresses", highlight: ["a", "b"],
+        text: "<p><code>ip -n hostA addr add 10.0.0.1/24 dev vethA</code> and the same for hostB with 10.0.0.2. Then <code>link set … up</code> on <b>both</b> ends. The <code>/24</code> makes the kernel add a route: \"10.0.0.x lives behind vethA\".</p>",
+        keyIdea: "Both ends UP. Route: <code>10.0.0.0/24 dev vethA</code>.",
+        labels: { a: "10.0.0.1 · vethA", b: "10.0.0.2 · vethB" },
+        metrics: { route: "dev vethA" },
+        changed: [["+", "10.0.0.1/24 on vethA, 10.0.0.2/24 on vethB"], ["~", "both ends DOWN → UP"], ["~", "route: none → <code>10.0.0.0/24 dev vethA</code>"]] },
+      { title: "ARP: who has 10.0.0.2?", short: "ARP ask", highlight: ["a"], badge: BENCH_RUN,
+        text: "<p>To build an Ethernet frame, hostA needs hostB's <b>MAC address</b> (the hardware address on the cable). It asks everyone on the cable with a <b>broadcast</b> (destination <code>ff:ff:ff:ff:ff:ff</code>). Lesson L07 is all about this.</p>",
+        censor: "anyone on the cable reads the question in plain text: who is asking (10.0.0.1 and its MAC) and for whom (10.0.0.2).",
+        packets: [{ from: "a", to: "b", type: "request", label: "ARP: who has 10.0.0.2?", layers: [ETH("ETH → broadcast"), ETH("ARP: who has 10.0.0.2?")] }],
+        metrics: { arp: 1 },
+        changed: [["+", "ARP request (broadcast)"], ["~", "ARP frames 0 → 1"]] },
+      { title: "ARP reply", short: "ARP reply", highlight: ["b"], badge: BENCH_RUN,
+        text: "<p>hostB answers directly: \"10.0.0.2 is at e2:be:d9:a6:22:31\". hostA saves it in its neighbour table (<code>ip neigh</code>), so the next pings skip this step. That's why the first ping is the slowest.</p>",
+        censor: "the answer too. ARP has no password or signature: anyone could answer instead (ARP spoofing, lesson L07).",
+        packets: [{ from: "b", to: "a", type: "response", label: "ARP: 10.0.0.2 is at e2:be:…", layers: [ETH("ETH → hostA"), ETH("ARP: 10.0.0.2 is at e2:be:…")] }],
+        metrics: { arp: 2 },
+        changed: [["+", "hostA's neighbour table: 10.0.0.2 → <code>e2:be:d9:a6:22:31</code>"], ["~", "ARP frames 1 → 2"]] },
+      { title: "Echo request", short: "Echo req", highlight: ["cable"], badge: BENCH_RUN,
+        text: "<p>Now the real ping: an <b>ICMP echo request</b> inside an IPv4 packet inside an Ethernet frame. 98 bytes on the wire.</p>",
+        censor: "everything: MACs, IPs 10.0.0.1 → 10.0.0.2, ICMP type 8, even the 56 bytes of ping data. Nothing here is encrypted.",
+        packets: [{ from: "a", to: "b", type: "request", label: "ICMP echo request", layers: [ETH("ETH"), ["IP 10.0.0.1 → 10.0.0.2", "l3"], ["ICMP echo request", "l3"]] }],
+        metrics: { icmp: 1 },
+        changed: [["+", "ICMP echo request, 98 bytes"], ["~", "ICMP packets 0 → 1"]] },
+      { title: "Echo reply", short: "Echo reply", highlight: ["b"], badge: BENCH_RUN,
+        text: "<p>hostB's kernel answers by itself (no program needed): an <b>ICMP echo reply</b>. ping prints <code>64 bytes from 10.0.0.2: icmp_seq=1 ttl=64 time=0.105 ms</code>.</p>",
+        censor: "the reply, and the timing: a reply in 0.1 ms says \"this is very close\". Timing alone leaks information.",
+        notes: { a: "time=0.105 ms" },
+        packets: [{ from: "b", to: "a", type: "response", label: "ICMP echo reply", layers: [ETH("ETH"), ["IP 10.0.0.2 → 10.0.0.1", "l3"], ["ICMP echo reply", "l3"]] }],
+        metrics: { icmp: 2 },
+        changed: [["+", "ICMP echo reply: ping 1 done"], ["~", "ICMP packets 1 → 2"]] },
+      { kind: "recap", title: "Two more pings, then read the recording", short: "Recording", highlight: ["cable"], badge: BENCH_RUN,
+        text: "<p>Pings 2 and 3 go straight out (ARP is cached). tcpdump on vethB recorded every frame into <code>ping.pcap</code>: 2 ARP + 6 ICMP, plus IPv6 housekeeping. Open it in Wireshark in ④.</p>",
+        censor: "tcpdump is the ear at the wall. A censor's DPI box is the same idea on a much bigger cable.",
+        notes: { cable: "ping.pcap ✓" },
+        packets: [0, 1].flatMap(() => [
+          { from: "a", to: "b", type: "request", label: "ICMP request", layers: [ETH("ETH"), ["IP", "l3"], ["ICMP request", "l3"]] },
+          { from: "b", to: "a", type: "response", label: "ICMP reply", layers: [ETH("ETH"), ["IP", "l3"], ["ICMP reply", "l3"]] },
+        ]),
+        metrics: { icmp: 6 },
+        keyIdea: "No ARP this time: the answer is cached. The recording holds <b>2 ARP + 6 ICMP</b>.",
+        changed: [["~", "ICMP packets 2 → 6"], ["+", "<code>ping.pcap</code>, ready for Wireshark"]] },
+    ],
+  });
+
+  /* ── ③ Check it ── */
+  PacketLab.createQuiz(document.getElementById("bench-quiz"), [
+    { tag: "what",
+      prompt: "What is a network namespace?",
+      options: [
+        { text: "A separate copy of the network stack (interfaces, addresses, routes, firewall, ports) inside the same kernel.", correct: true,
+          explain: "Right. network_namespaces(7) lists exactly these: devices, IPv4/IPv6 stacks, routing tables, firewall rules, port numbers. Same kernel, separate tables." },
+        { text: "A small virtual machine with its own kernel.",
+          explain: "That's a VM. A namespace has no kernel of its own: <code>uname -r</code> printed 7.3.3 inside and outside." },
+        { text: "A DNS zone, like <code>example.com</code>.",
+          explain: "\"Namespace\" also means a set of names in DNS, but a Linux <i>network</i> namespace is about network stacks, not names." },
+        { text: "A VLAN on your switch.",
+          explain: "A VLAN splits a switch into logical LANs (lesson L09). A namespace splits one computer's network stack. You can combine them, but they're different things." },
+      ] },
+    { tag: "notfor",
+      prompt: "Which statement shows that a namespace is NOT a virtual machine?",
+      options: [
+        { text: "It has its own IP address.",
+          explain: "VMs have their own addresses too, so this doesn't tell them apart." },
+        { text: "It can run Windows or a real Cisco IOS image.",
+          explain: "The opposite: a namespace can't, because there's no separate kernel to boot another OS. That needs a VM or an emulator." },
+        { text: "Inside it, <code>uname -r</code> shows the host's kernel, and <code>/proc</code> still lists all the host's processes.", correct: true,
+          explain: "Right. One kernel, shared by every room; only the network part was separated. A kernel bug or root on the host reaches every room." },
+        { text: "It starts with only a loopback interface.",
+          explain: "True for a new namespace, but a fresh VM with no virtual NIC would also have only loopback. The kernel is the real difference." },
+      ] },
+    { tag: "why",
+      prompt: "Why were network namespaces added to Linux (2.6.24, 2008)?",
+      options: [
+        { text: "To let many isolated \"virtual servers\" or containers share one kernel, each with its own interfaces, routes and ports.", correct: true,
+          explain: "Right. Hosting projects like OpenVZ needed it (two customers can't both own port 80 in one stack). Docker (2013) later made it famous." },
+        { text: "To encrypt traffic between programs.",
+          explain: "Namespaces encrypt nothing. Packets on a veth are plain; tcpdump read every byte of our ping." },
+        { text: "To make Linux boot faster.",
+          explain: "Boot speed has nothing to do with it. Namespaces are about separating network setups at run time." },
+        { text: "To block censorship.",
+          explain: "They're a building block (VPN servers often run in containers), but they were built for hosting and containers, not for bypass." },
+      ] },
+    { tag: "why",
+      prompt: "This course uses real Linux tools in namespaces instead of a simulator as the main track. Why?",
+      options: [
+        { text: "Simulators are illegal in Iran.",
+          explain: "No. Packet Tracer may be hard to <i>get</i> from Iran (Cisco's export policy, unconfirmed), but that's not the main reason." },
+        { text: "The tools are the same ones real servers, ISPs and bypass setups run, they make real packets you can open in Wireshark, and they're free and offline.", correct: true,
+          explain: "Right. A skill learned with <code>ip</code>, <code>nft</code> and tcpdump works unchanged on your VPS. A simulator only teaches the simulator, and Wireshark can't capture inside Packet Tracer." },
+        { text: "Namespaces can run real Cisco IOS.",
+          explain: "They can't: no separate kernel. For real Cisco images you need CML, GNS3 or EVE-NG with a Cisco licence." },
+      ] },
+    { tag: "what",
+      prompt: "Packet Tracer vs containerlab: which pair of labels is right?",
+      options: [
+        { text: "Both are simulators.",
+          explain: "containerlab runs the <i>real</i> network OS (SR Linux, FRR…) in containers, so it's an emulator." },
+        { text: "Packet Tracer is a simulator (a model of Cisco devices); containerlab is an emulator (real network OSes in containers, wired with veth pairs).", correct: true,
+          explain: "Right. A simulator imitates behaviour; an emulator runs the actual software. containerlab even uses the same veth cables you made by hand." },
+        { text: "Packet Tracer is an emulator of real IOS; containerlab is a simulator.",
+          explain: "Reversed. Packet Tracer's IOS commands are re-implemented (a subset), not the real IOS." },
+      ] },
+    { tag: "where",
+      prompt: "Where are network namespaces and veth pairs used every day?",
+      options: [
+        { text: "Only in university labs.",
+          explain: "Far more common than that: almost every server running containers uses them." },
+        { text: "Every Docker/Podman container and Kubernetes pod: its own network namespace, with a veth to the host (e.g. into the <code>docker0</code> bridge).", correct: true,
+          explain: "Right. A container's <code>eth0</code> is one end of a veth pair. Fedora's rootless <code>pasta</code> uses a namespace too, and that's how lesson 02 captured without sudo." },
+        { text: "Inside your Wi-Fi card's firmware.",
+          explain: "Firmware runs on the card itself, not in the Linux kernel. Namespaces are a kernel feature." },
+      ] },
+    { tag: "how",
+      prompt: "You made two namespaces and a veth pair, and moved one end into each. What is still needed before <code>ping 10.0.0.2</code> works from hostA?",
+      options: [
+        { text: "Nothing, the cable is enough.",
+          explain: "We tried: <code>Network is unreachable</code>. No address means no route." },
+        { text: "An IP address on each end and both ends set UP.", correct: true,
+          explain: "Right. Address → the kernel adds a route; UP on both ends → frames can flow (one end UP alone shows <code>LOWERLAYERDOWN</code> and 100% loss). Bringing <code>lo</code> up is good practice too." },
+        { text: "A DNS server in the bench.",
+          explain: "We ping a number (10.0.0.2), not a name, so DNS isn't involved." },
+        { text: "sudo.",
+          explain: "Not needed: inside <code>unshare -rnm</code> you're root over your own namespaces." },
+      ] },
+    { tag: "how",
+      prompt: "Your laptop has a program listening on <code>127.0.0.1:6379</code>. From inside hostA, <code>ncat -z 127.0.0.1 6379</code> says <i>Connection refused</i>. Why? Think first, then reveal.",
+      hint: "Whose 127.0.0.1 is it? Which list of interfaces does each room have?",
+      reveal: "<p>Every network namespace has <b>its own loopback</b>. <code>127.0.0.1</code> inside hostA is hostA's own <code>lo</code>, and nothing listens there. The program on your laptop listens on <i>your room's</i> <code>lo</code>. Same kernel, separate stacks, separate ports. This is also why a container can run a web server on port 80 while your laptop runs another one on port 80.</p>" },
+    { tag: "notfor",
+      prompt: "What is a veth pair NOT good for?",
+      options: [
+        { text: "Joining two network namespaces like a cable.",
+          explain: "That's exactly what it's for (veth(4): \"tunnels between network namespaces\")." },
+        { text: "Studying how a real, imperfect cable behaves: it has no speed limit, loss or noise unless you add them yourself.", correct: true,
+          explain: "Right. A veth is a perfect wire (0.07–0.1 ms pings). To simulate a bad link you add delay or loss with <code>tc netem</code> (lesson L05)." },
+        { text: "Connecting a container to a bridge on the host.",
+          explain: "That's Docker's everyday use of veth." },
+      ] },
+    { tag: "scenario",
+      prompt: "You run <code>tshark -i any</code> and get <i>Couldn't run dumpcap in child process: Permission denied</i>. You don't want to use sudo right now. Best move?",
+      options: [
+        { text: "Reinstall Wireshark.",
+          explain: "Nothing is broken. <code>dumpcap</code> is only executable by root and the <code>wireshark</code> group, and you're not in it." },
+        { text: "Capture without the group: <code>pasta --config-net --pcap f.pcap -- CMD</code>, or tcpdump inside your own namespace; add yourself to <code>wireshark</code> later (<code>sudo usermod -aG wireshark $USER</code>, then log out/in).", correct: true,
+          explain: "Right. Both no-sudo routes give you a real pcap that Wireshark opens. The group fix is a one-time step that needs your password." },
+        { text: "Run <code>chmod 777 /usr/bin/dumpcap</code>.",
+          explain: "Don't: you'd need root anyway, and it would let every user on the machine capture all traffic. The group exists precisely to limit that." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran wants to practice Cisco routing commands for a job interview. NetAcad won't let them register. What do you suggest?",
+      options: [
+        { text: "Give up: there's no way to practice routing without Cisco.",
+          explain: "Routing protocols (OSPF, BGP) are standards. FRRouting speaks them with a very Cisco-like CLI (<code>vtysh</code>), free and offline." },
+        { text: "Learn the concepts on real Linux tools (FRRouting in namespaces or containerlab, which work offline from Iran), and treat Cisco-only syntax as a thin layer to add later.", correct: true,
+          explain: "Right. The protocols and packets are the same; Wireshark shows them. Cisco's export policy says it doesn't offer products in Iran, so Cisco tools may stay out of reach (reported, unconfirmed for NetAcad)." },
+        { text: "Use a namespace to run the real Cisco IOS.",
+          explain: "Impossible: a namespace can't boot another OS. Real IOS needs CML/GNS3/EVE-NG and a Cisco licence." },
+      ] },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

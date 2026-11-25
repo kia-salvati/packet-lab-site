@@ -1,0 +1,1994 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLS &amp; certificates</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .fig .scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .fig .scroll svg { min-width: 600px; } }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .widget button { min-height: 40px; }
+    .widget button[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .kv { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .kv td, .kv th { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .kv th { font-size: 12.5px; color: var(--text-dim); font-weight: 600; }
+    .kv td:first-child { font: 700 13px var(--mono); color: var(--l7); }
+    .kv td.yes { color: var(--ok); } .kv td.no { color: var(--censor); }
+    /* trust ladder widget */
+    .ladder svg .rung rect { fill: #171e26; stroke: #3fb950; stroke-width: 2; transition: stroke .2s, fill .2s; }
+    .ladder svg .rung.bad rect { stroke: #f85149; stroke-width: 3.5; fill: #2a1414; }
+    .ladder svg .rung.gone rect { stroke: #6e7681; stroke-dasharray: 6 5; fill: #0a0e12; }
+    .ladder svg .rung.gone text { fill: #6e7681; }
+    .ladder svg .rail { stroke: #3fb950; stroke-width: 3; transition: stroke .2s; }
+    .ladder svg .rail.bad { stroke: #f85149; stroke-dasharray: 7 6; }
+    .ladder svg .tag { font: 700 12px var(--mono); }
+    .ladder-out { font: 13px/1.5 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px;
+      padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
+    .ladder-out.ok { border-color: var(--ok); } .ladder-out.err { border-color: var(--censor); }
+    .ladder-why { margin-top: 8px; font-size: 14.5px; }
+    .hex.tall { max-height: 360px; }
+    .kv.wide { min-width: 660px; } .kv.mid { min-width: 520px; }
+    .flow { counter-reset: flow; list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+    .flow li { counter-increment: flow; background: var(--bg-raised); border: 1px solid var(--line); border-left: 4px solid var(--l7);
+      border-radius: 8px; padding: 8px 12px 8px 44px; position: relative; }
+    .flow li::before { content: counter(flow); position: absolute; left: 12px; top: 8px; width: 22px; height: 22px; border-radius: 50%;
+      background: var(--l7); color: #0d1117; font: 700 13px/22px var(--sans); text-align: center; }
+    .flow li small { color: var(--text-dim); display: block; }
+    @media (prefers-reduced-motion: reduce) { .ladder svg .rung rect, .ladder svg .rail { transition: none; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L23 · Ch 5 · TLS &amp; certificates · ~130 min (60 reading + 70 hands-on)</span>
+  <h1>TLS &amp; certificates</h1>
+  <p class="lede">Every time you see <code>https://</code> or a padlock, a protocol called <b>TLS</b> has done three things in about one
+    round trip: agreed on a fresh secret key with a stranger, checked that the stranger really is the site you asked for, and wrapped
+    everything after that in encryption that also detects tampering. We build it from the ground up: the crypto pieces (keys, hashes,
+    signatures, key exchange), the TLS 1.3 handshake message by message with real bytes, and the certificates and authorities that make
+    "really is the site" mean something. Then you become a certificate authority: make your own CA, issue a certificate for
+    <code>lab.test</code>, serve it in a namespace, break it six different ways on purpose, revoke it, and decrypt your own session in
+    tshark. The question we keep asking: <b>who proved what to whom, and what can someone on the path still see?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> symmetric vs asymmetric crypto, hashes, MACs, signatures, AEAD and (EC)DHE key exchange, including forward secrecy and the post-quantum hybrid <code>X25519MLKEM768</code></li>
+        <li><b>walk</b> the TLS 1.3 handshake (ClientHello → ServerHello → EncryptedExtensions → Certificate → CertificateVerify → Finished), its key schedule, 1-RTT and 0-RTT, and say how TLS 1.2 differed</li>
+        <li><b>read</b> an X.509 certificate (subject, SAN, validity, key usage, basic constraints) and a chain up to a root in a trust store</li>
+        <li><b>make</b> a CA and a certificate with <code>openssl</code>, serve it, and <b>diagnose</b> expired, wrong-name, untrusted-CA, missing-intermediate, wrong-purpose and revoked errors from their exact messages</li>
+        <li><b>say</b> what TLS does not hide (SNI, IP, sizes), what ECH, interception, pinning, CT and REALITY change</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>openssl</code> 3.5 (<code>req</code>, <code>x509</code>, <code>verify</code>, <code>s_server</code>, <code>s_client</code>, <code>ca</code>, <code>crl</code>, <code>ocsp</code>, <code>dgst</code>)</li>
+        <li><code>curl</code> 8.15 (<code>-v</code>, <code>--cacert</code>, <code>--resolve</code>, <code>--cert-status</code>, <code>--pinnedpubkey</code>)</li>
+        <li><code>tcpdump</code> + <code>tshark</code> 4.6 with <code>SSLKEYLOGFILE</code>; Wireshark for the same view</li>
+        <li><code>trust</code> (p11-kit) for the system trust store; a few lines of <code>python3</code> (<code>ssl</code> module)</li>
+        <li>the rootless bench <code>labs/bench/two-hosts.sh</code> (no sudo)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L20-tcp-udp.html">L20 TCP &amp; UDP</a>: TLS rides on a TCP connection</li>
+        <li><a href="L04-wireshark-basics.html">L04 Wireshark basics</a>: captures and <code>SSLKEYLOGFILE</code></li>
+        <li><a href="L22-dns.html">L22 DNS in depth</a>: names; <a href="L01-binary-hex.html">L01 Binary &amp; hex</a>: reading bytes</li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a>: the namespace holder trick</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">keys, a handshake, a ladder of trust</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>TLS</b> (Transport Layer Security): the protocol under HTTPS, IMAPS, DoT and many VPNs; <b>SSL</b> is its old name. ·
+    <b>Plaintext / ciphertext</b>: readable data / the scrambled version. ·
+    <b>Key</b>: the secret number that drives a cipher. ·
+    <b>Symmetric</b> crypto: one shared key encrypts and decrypts (AES, ChaCha20). Fast. ·
+    <b>Asymmetric</b> (public-key) crypto: a <b>key pair</b>; the <b>public key</b> can be shown to everyone, the <b>private key</b> never
+    leaves its owner (RSA, ECDSA, Ed25519). Slow, but solves "how do strangers start". ·
+    <b>Hash</b>: a fingerprint function (SHA-256): any input → fixed 32 bytes; one changed bit changes everything; can't be reversed. ·
+    <b>MAC</b> (message authentication code): a hash mixed with a shared key (HMAC); proves "someone with the key wrote this, unchanged". ·
+    <b>Digital signature</b>: made with a private key, checked with the public key; proves who wrote it to <i>anyone</i>. ·
+    <b>Key exchange</b> (Diffie–Hellman, ECDHE): two sides each send a public value and both compute the same secret that the wire never carried. ·
+    <b>AEAD</b> (authenticated encryption with associated data): encryption + tamper check in one step (AES-GCM, ChaCha20-Poly1305). ·
+    <b>Forward secrecy</b>: stealing a server's long-term key later can't decrypt traffic recorded earlier. ·
+    <b>Handshake</b>: the first messages of a TLS connection, where keys are agreed and the server is checked. ·
+    <b>Certificate</b> (X.509): a signed statement "this public key belongs to <i>this name</i>, until <i>this date</i>". ·
+    <b>CA</b> (certificate authority): an organisation whose signature on certificates clients trust. <b>Root CA</b>: a CA whose own
+    certificate is in your <b>trust store</b> (the list of roots your OS or browser trusts). <b>Intermediate CA</b>: signed by a root,
+    signs the site certificates. <b>Chain</b>: site cert → intermediate(s) → root. ·
+    <b>SNI</b> (Server Name Indication): the site name the client writes in clear into its first message. ·
+    <b>RTT</b>: one round trip, there and back.
+  </div>
+
+  <h3 id="padlock">1 · What the padlock promises, and what it doesn't</h3>
+  <figure class="fig">
+    <div class="scroll">
+    <svg viewBox="0 0 680 300" role="img" aria-label="A padlock in the middle broken into pieces. Three green pieces on the left: Secret (the content is encrypted), Sealed (any change is detected), Named (the server proved it holds the key for the name in a certificate a trusted CA signed). Four red pieces on the right that TLS does not give: Destination hidden (IP, SNI and DNS leak), Shape hidden (sizes and timing leak), Honest site (a phishing site can have a valid certificate), Safe endpoints (malware or an installed root on your device can read everything).">
+      <g font-family="sans-serif" font-size="12.5" fill="#e6edf3">
+        <path d="M310 120 v-30 a30 30 0 0 1 60 0 v30" fill="none" stroke="#9aa7b4" stroke-width="9"/>
+        <rect x="292" y="118" width="96" height="80" rx="10" fill="#d29922"/>
+        <circle cx="340" cy="150" r="9" fill="#0d1117"/><rect x="336" y="152" width="8" height="22" rx="3" fill="#0d1117"/>
+        <text x="340" y="226" text-anchor="middle" font-weight="700">🔒 https://</text>
+        <text x="340" y="244" text-anchor="middle" fill="#9aa7b4" font-size="11">one padlock, seven questions</text>
+        <g>
+          <rect x="16" y="22" width="232" height="70" rx="9" fill="#11301b" stroke="#3fb950"/>
+          <text x="30" y="44" font-weight="700" fill="#3fb950">✔ Secret</text>
+          <text x="30" y="63">content is encrypted: pages, cookies,</text><text x="30" y="80">passwords, the URL path</text>
+          <rect x="16" y="112" width="232" height="70" rx="9" fill="#11301b" stroke="#3fb950"/>
+          <text x="30" y="134" font-weight="700" fill="#3fb950">✔ Sealed</text>
+          <text x="30" y="153">any changed or injected byte is</text><text x="30" y="170">detected (AEAD tag) and the link dies</text>
+          <rect x="16" y="202" width="232" height="78" rx="9" fill="#11301b" stroke="#3fb950"/>
+          <text x="30" y="224" font-weight="700" fill="#3fb950">✔ Named</text>
+          <text x="30" y="243">the server proved it holds the key in</text><text x="30" y="260">a cert for <tspan font-family="monospace">this name</tspan>, signed by a</text><text x="30" y="276">CA your trust store trusts</text>
+          <line x1="248" y1="57" x2="292" y2="130" stroke="#3fb950" stroke-width="2"/>
+          <line x1="248" y1="147" x2="292" y2="155" stroke="#3fb950" stroke-width="2"/>
+          <line x1="248" y1="240" x2="292" y2="185" stroke="#3fb950" stroke-width="2"/>
+        </g>
+        <g>
+          <rect x="432" y="10" width="232" height="62" rx="9" fill="#2a1414" stroke="#f85149"/>
+          <text x="446" y="31" font-weight="700" fill="#f85149">✘ Destination hidden</text>
+          <text x="446" y="50">IP, SNI, DNS and cert (TLS 1.2)</text><text x="446" y="65">show which site: L24</text>
+          <rect x="432" y="80" width="232" height="62" rx="9" fill="#2a1414" stroke="#f85149"/>
+          <text x="446" y="101" font-weight="700" fill="#f85149">✘ Shape hidden</text>
+          <text x="446" y="120">packet sizes, timing and volume</text><text x="446" y="135">leak (fingerprints: L44)</text>
+          <rect x="432" y="150" width="232" height="62" rx="9" fill="#2a1414" stroke="#f85149"/>
+          <text x="446" y="171" font-weight="700" fill="#f85149">✘ Honest site</text>
+          <text x="446" y="190">a phishing site gets a valid cert</text><text x="446" y="205">for its own look-alike name</text>
+          <rect x="432" y="220" width="232" height="62" rx="9" fill="#2a1414" stroke="#f85149"/>
+          <text x="446" y="241" font-weight="700" fill="#f85149">✘ Safe endpoints</text>
+          <text x="446" y="260">malware, or a root someone installed</text><text x="446" y="275">on your device, reads everything</text>
+          <line x1="388" y1="130" x2="432" y2="41" stroke="#f85149" stroke-width="2" stroke-dasharray="5 4"/>
+          <line x1="388" y1="150" x2="432" y2="111" stroke="#f85149" stroke-width="2" stroke-dasharray="5 4"/>
+          <line x1="388" y1="170" x2="432" y2="181" stroke="#f85149" stroke-width="2" stroke-dasharray="5 4"/>
+          <line x1="388" y1="190" x2="432" y2="251" stroke="#f85149" stroke-width="2" stroke-dasharray="5 4"/>
+        </g>
+      </g>
+    </svg>
+    </div>
+    <figcaption>The padlock in pieces. Green: the three things TLS proves. Red: four things people assume it proves, and it doesn't.
+      The whole lesson fills in the green pieces; the red ones are where censors and attackers work.</figcaption>
+  </figure>
+  <p>Readable list of the same picture: TLS gives <b>confidentiality</b> (secret), <b>integrity</b> (sealed) and <b>server authentication</b>
+    (named). It does <b>not</b> hide the destination or the traffic's shape, does not vouch for the site's honesty, and can't protect a device
+    that is already compromised.</p>
+
+  <h3 id="crypto">2 · The crypto toolkit: five tools, each with one job</h3>
+  <div class="side">
+    <figure class="fig">
+      <svg viewBox="0 0 440 300" role="img" aria-label="Top: symmetric encryption. One key, the same on both sides, locks and unlocks a box. Bottom: asymmetric. A key pair: the public key is handed out to everyone, the private key stays with its owner. A signature made with the private key is checked by anyone with the public key.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <text x="14" y="22" font-weight="700" fill="#3fb950">Symmetric: one shared key</text>
+          <text x="40" y="66" font-size="26">🧑</text><text x="380" y="66" font-size="26">🧑</text>
+          <text x="44" y="86" fill="#9aa7b4" font-size="11">client</text><text x="380" y="86" fill="#9aa7b4" font-size="11">server</text>
+          <rect x="150" y="40" width="140" height="36" rx="6" fill="#0a0e12" stroke="#6e7681"/><text x="220" y="63" text-anchor="middle" font-family="monospace">c9 0f 3a … ciphertext</text>
+          <text x="104" y="64" font-size="20">🔑</text><text x="314" y="64" font-size="20">🔑</text>
+          <text x="220" y="100" text-anchor="middle" fill="#9aa7b4" font-size="11">same key both sides · AES-GCM, ChaCha20 · GB/s fast</text>
+          <line x1="10" y1="120" x2="430" y2="120" stroke="#2a3441"/>
+          <text x="14" y="146" font-weight="700" fill="#b083f0">Asymmetric: a key pair</text>
+          <text x="40" y="196" font-size="26">🖥</text><text x="30" y="216" fill="#9aa7b4" font-size="11">owner (server)</text>
+          <rect x="88" y="170" width="70" height="30" rx="6" fill="#2a1414" stroke="#f85149"/><text x="123" y="190" text-anchor="middle" font-size="11">private 🔐</text>
+          <text x="123" y="216" text-anchor="middle" fill="#f85149" font-size="10.5">never leaves</text>
+          <rect x="190" y="160" width="100" height="50" rx="6" fill="#0a0e12" stroke="#b083f0"/><text x="240" y="181" text-anchor="middle">✍ signature</text><text x="240" y="199" text-anchor="middle" fill="#9aa7b4" font-size="10.5">made with private</text>
+          <rect x="330" y="170" width="90" height="30" rx="6" fill="#11301b" stroke="#3fb950"/><text x="375" y="190" text-anchor="middle" font-size="11">public 🔓 (in cert)</text>
+          <text x="375" y="216" text-anchor="middle" fill="#3fb950" font-size="10.5">everyone has it</text>
+          <line x1="158" y1="185" x2="190" y2="185" stroke="#b083f0" stroke-width="2"/><line x1="290" y1="185" x2="330" y2="185" stroke="#3fb950" stroke-width="2"/>
+          <text x="220" y="250" text-anchor="middle" fill="#9aa7b4" font-size="11">RSA, ECDSA P-256, Ed25519 · slow · used only in the handshake</text>
+          <text x="220" y="272" text-anchor="middle" fill="#9aa7b4" font-size="11">TLS uses asymmetric to <tspan fill="#e6edf3">start</tspan> and symmetric to <tspan fill="#e6edf3">talk</tspan></text>
+        </g>
+      </svg>
+      <figcaption>Two kinds of keys. TLS uses the slow, clever kind for a few milliseconds and the fast kind for the rest.</figcaption>
+    </figure>
+    <div>
+      <table class="kv">
+        <tr><th>Tool</th><th>Job in TLS</th></tr>
+        <tr><td>Symmetric cipher</td><td>encrypts all records after the handshake (AES-128/256, ChaCha20)</td></tr>
+        <tr><td>Hash</td><td>fingerprints the whole handshake (the <b>transcript hash</b>), certs, and feeds key derivation (SHA-256/384)</td></tr>
+        <tr><td>MAC / AEAD tag</td><td>16-byte tag on every record: change one bit and decryption fails (GCM, Poly1305); HMAC in <code>Finished</code> and HKDF</td></tr>
+        <tr><td>Signature</td><td>CA signs certificates; server signs the transcript in <code>CertificateVerify</code> (ECDSA, RSA-PSS, Ed25519)</td></tr>
+        <tr><td>Key exchange</td><td>ECDHE (X25519, P-256), now hybrid with ML-KEM: makes the shared secret</td></tr>
+      </table>
+      <p>Real hashes from this machine: one changed character, a completely different fingerprint (the <b>avalanche</b> effect):</p>
+      <div class="term">
+        <pre class="cmd">printf 'pay Bob 10 toman' | sha256sum
+printf 'pay Bob 90 toman' | sha256sum</pre>
+        <pre class="out">48c77957bec3ef7bcad1876423b2c63ac8599f30296b1b8d4ed768f84569b01e  -
+c7ac379ca5c60cb49dc4b402ae6c022b1e075608ca10b9fba86ec60053475e2a  -</pre>
+      </div>
+    </div>
+  </div>
+  <p><b>MAC vs signature.</b> A MAC (<code>HMAC-SHA256</code>) uses one shared key: it convinces the other key holder, but either side
+    could have made it. A signature uses a private key: anyone with the public key can check it, and only the owner could have made it.
+    TLS needs signatures for "prove it's really the server" (to a client that has never met it) and MACs/AEAD tags for "prove every
+    record since then is untouched" (both sides already share keys). <b>AEAD</b> merges encryption and MAC into one operation so they
+    can't be combined wrongly, the cause of many attacks on older TLS (BEAST, Lucky 13 and POODLE all hit the CBC + MAC era).
+    TLS 1.3 allows <i>only</i> AEAD ciphers: <code>TLS_AES_128_GCM_SHA256</code>, <code>TLS_AES_256_GCM_SHA384</code>,
+    <code>TLS_CHACHA20_POLY1305_SHA256</code> (fast on phones without AES hardware) and two rarely used CCM suites.</p>
+
+  <h3 id="dh">3 · Key exchange: a shared secret that never crossed the wire</h3>
+  <div class="side">
+    <figure class="fig">
+      <svg viewBox="0 0 440 280" role="img" aria-label="Diffie-Hellman as paint mixing. Both start with a public yellow. The client adds its secret red to get orange and sends orange. The server adds its secret blue to get green and sends green. Each adds its own secret again: both end with the same brown. The censor saw only yellow, orange and green and cannot unmix them.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <text x="70" y="22" text-anchor="middle" font-weight="700">client</text><text x="370" y="22" text-anchor="middle" font-weight="700">server</text>
+          <text x="220" y="22" text-anchor="middle" fill="#f85149" font-weight="700">👁 wire</text>
+          <circle cx="220" cy="55" r="16" fill="#e3c84a"/><text x="220" y="86" text-anchor="middle" fill="#9aa7b4" font-size="11">public base (the curve)</text>
+          <circle cx="50" cy="120" r="14" fill="#d83a3a"/><text x="50" y="150" text-anchor="middle" font-size="10.5">secret a</text>
+          <circle cx="390" cy="120" r="14" fill="#3a6fd8"/><text x="390" y="150" text-anchor="middle" font-size="10.5">secret b</text>
+          <circle cx="100" cy="120" r="16" fill="#e8892e"/><text x="100" y="150" text-anchor="middle" font-size="10.5">A = base·a</text>
+          <circle cx="340" cy="120" r="16" fill="#5aa64a"/><text x="340" y="150" text-anchor="middle" font-size="10.5">B = base·b</text>
+          <path d="M118 118 L322 118" stroke="#e8892e" stroke-width="2.5" marker-end="url(#dh-a)"/>
+          <path d="M322 132 L118 132" stroke="#5aa64a" stroke-width="2.5" marker-end="url(#dh-b)"/>
+          <defs><marker id="dh-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e8892e"/></marker>
+            <marker id="dh-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5aa64a"/></marker></defs>
+          <text x="220" y="110" text-anchor="middle" font-size="10.5" fill="#e8892e">key_share in ClientHello</text>
+          <text x="220" y="148" text-anchor="middle" font-size="10.5" fill="#5aa64a">key_share in ServerHello</text>
+          <circle cx="90" cy="205" r="18" fill="#7a4a2a"/><text x="90" y="240" text-anchor="middle" font-size="10.5">B·a</text>
+          <circle cx="350" cy="205" r="18" fill="#7a4a2a"/><text x="350" y="240" text-anchor="middle" font-size="10.5">A·b</text>
+          <text x="220" y="200" text-anchor="middle" font-weight="700">same secret</text><text x="220" y="216" text-anchor="middle" fill="#9aa7b4" font-size="11">(base·a·b)</text>
+          <text x="220" y="262" text-anchor="middle" fill="#f85149" font-size="11">the wire saw base, A and B: can't "unmix" a or b</text>
+        </g>
+      </svg>
+      <figcaption>Diffie–Hellman as paint: mixing is easy, unmixing is (for a classical computer) practically impossible.</figcaption>
+    </figure>
+    <div>
+      <p>Each side picks a random secret, sends a public value, and combines the other's public value with its own secret. Both get the
+        same number; an eavesdropper who saw both public values can't compute it. On elliptic curves (<b>ECDH</b>) the values are tiny:
+        an <b>X25519</b> share is 32 bytes.</p>
+      <p><b>The "E" in ECDHE means ephemeral:</b> fresh secrets for every connection, thrown away after. That gives <b>forward secrecy</b>:
+        the server's long-term private key only <i>signs</i>; it never encrypts the session key. If it leaks next year, last year's
+        recorded traffic stays locked. (TLS 1.2 with "RSA key transport" had no forward secrecy; TLS 1.3 removed that option.)</p>
+      <p><b>Post-quantum hybrid.</b> A future quantum computer could unmix DH paint. Traffic recorded today could be decrypted then
+        ("harvest now, decrypt later"). So clients now send <b>X25519MLKEM768</b>: an X25519 share <i>plus</i> an <b>ML-KEM-768</b>
+        (NIST FIPS 203) key. The final secret mixes both, so it's safe if either holds. In our own captures: the client share is
+        <b>1216</b> bytes (1184 ML-KEM + 32 X25519), the server's <b>1120</b> (1088 + 32), and the ClientHello grew from 583 to
+        1638 bytes. Group number 4588 (<code>0x11EC</code>), standardised in RFC 10024 (August 2026).</p>
+    </div>
+  </div>
+  <div class="censor-view">both public shares, in clear. They're useless for decryption, but their <i>size</i> is visible: a 1.2 KB
+    key_share marks a modern client (Chrome, Firefox, curl 8 + OpenSSL 3.5), and some middleboxes choke on ClientHellos that no longer
+    fit one packet (L24 saw this too).</div>
+
+  <h3 id="handshake">4 · The TLS 1.3 handshake, message by message (1-RTT)</h3>
+  <p>TCP is already connected (L20). Watch who sends what, and which parts the censor can read. Gray = encrypted.</p>
+  <div id="hs-scene"></div>
+
+  <h4 id="keyschedule">The key schedule: how one shared secret becomes many keys</h4>
+  <div class="side">
+    <figure class="fig">
+      <svg viewBox="0 0 470 330" role="img" aria-label="The TLS 1.3 key schedule as a ladder. Step 1: Early Secret from a pre-shared key or zeros. Step 2: mix in the ECDHE shared secret to get the Handshake Secret, which gives the client and server handshake traffic secrets used to encrypt EncryptedExtensions to Finished. Step 3: Master Secret, which gives the client and server application traffic secrets, the exporter secret and the resumption secret. Each step is HKDF with the transcript hash.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="20" y="16" width="190" height="34" rx="7" fill="#171e26" stroke="#6e7681"/><text x="115" y="38" text-anchor="middle">Early Secret</text>
+          <text x="230" y="30" fill="#9aa7b4" font-size="11">← PSK (resumption) or zeros</text>
+          <text x="230" y="45" fill="#9aa7b4" font-size="11">→ 0-RTT early data key</text>
+          <line x1="115" y1="50" x2="115" y2="90" stroke="#9aa7b4" stroke-width="2"/>
+          <rect x="20" y="90" width="190" height="34" rx="7" fill="#33220f" stroke="#f0883e"/><text x="115" y="112" text-anchor="middle" font-weight="700">Handshake Secret</text>
+          <text x="230" y="104" fill="#f0883e" font-size="11">← ECDHE / hybrid shared secret</text>
+          <line x1="210" y1="118" x2="236" y2="140" stroke="#f0883e"/>
+          <rect x="236" y="130" width="226" height="46" rx="7" fill="#0a0e12" stroke="#f0883e"/>
+          <text x="244" y="148" font-family="monospace" font-size="10.5">CLIENT_HANDSHAKE_TRAFFIC_SECRET</text>
+          <text x="244" y="166" font-family="monospace" font-size="10.5">SERVER_HANDSHAKE_TRAFFIC_SECRET</text>
+          <line x1="115" y1="124" x2="115" y2="200" stroke="#9aa7b4" stroke-width="2"/>
+          <rect x="20" y="200" width="190" height="34" rx="7" fill="#11301b" stroke="#3fb950"/><text x="115" y="222" text-anchor="middle" font-weight="700">Master Secret</text>
+          <line x1="210" y1="226" x2="236" y2="238" stroke="#3fb950"/>
+          <rect x="236" y="214" width="226" height="84" rx="7" fill="#0a0e12" stroke="#3fb950"/>
+          <text x="244" y="232" font-family="monospace" font-size="10.5">CLIENT_TRAFFIC_SECRET_0</text>
+          <text x="244" y="250" font-family="monospace" font-size="10.5">SERVER_TRAFFIC_SECRET_0</text>
+          <text x="244" y="268" font-family="monospace" font-size="10.5">EXPORTER_SECRET</text>
+          <text x="244" y="286" font-family="monospace" font-size="10.5" fill="#9aa7b4">resumption → next PSK</text>
+          <text x="20" y="262" fill="#9aa7b4" font-size="11">each arrow = HKDF (RFC 5869)</text>
+          <text x="20" y="278" fill="#9aa7b4" font-size="11">+ hash of all messages so far</text>
+          <text x="20" y="316" fill="#9aa7b4" font-size="11">names in monospace = the lines curl wrote to SSLKEYLOGFILE</text>
+        </g>
+      </svg>
+      <figcaption>Three stages. Each derived secret also depends on the transcript hash, so a tampered handshake gives different keys.</figcaption>
+    </figure>
+    <div>
+      <p><b>HKDF</b> (HMAC-based key derivation, RFC 5869) turns one secret into many independent keys: "extract" mixes in new
+        material, "expand" stretches it with a label (<code>"c hs traffic"</code>, <code>"s ap traffic"</code>…).</p>
+      <p>The <b>handshake keys</b> protect EncryptedExtensions through Finished; the <b>application keys</b> protect HTTP. Because every
+        derivation mixes in the <b>transcript hash</b> (a SHA-256/384 of every handshake message so far), a middlebox that changed one byte
+        of the ClientHello would make the two sides derive different keys: the <code>Finished</code> check fails and the connection dies.
+        That's how TLS 1.3 defeats downgrade tricks.</p>
+      <p>When you set <code>SSLKEYLOGFILE</code>, the client writes exactly the five monospace secrets on the left (we'll use them in
+        tour 6). With them anyone can decrypt that one session, nothing else.</p>
+    </div>
+  </div>
+
+  <h4 id="rtt">1-RTT, 0-RTT and the old 2-RTT</h4>
+  <figure class="fig">
+    <div class="scroll">
+    <svg viewBox="0 0 680 230" role="img" aria-label="Three timelines. TLS 1.2: ClientHello, ServerHello plus Certificate plus ServerKeyExchange, ClientKeyExchange plus Finished, Finished, then the request: two round trips before data. TLS 1.3: ClientHello with key share, ServerHello through Finished, then the client's Finished and the request together: one round trip. TLS 1.3 resumption with 0-RTT: ClientHello with pre-shared key plus early data carrying the request already; zero round trips, but replayable.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <text x="10" y="26" font-weight="700">TLS 1.2</text>
+        <text x="10" y="102" font-weight="700">TLS 1.3</text>
+        <text x="10" y="178" font-weight="700">1.3 + 0-RTT</text>
+        <text x="10" y="44" fill="#9aa7b4" font-size="11">2 RTT before data</text>
+        <text x="10" y="120" fill="#9aa7b4" font-size="11">1 RTT before data</text>
+        <text x="10" y="196" fill="#9aa7b4" font-size="11">data in 1st flight</text>
+        <g stroke-width="2.5">
+          <path d="M110 20 L230 50" stroke="#f0883e"/><path d="M230 50 L350 20" stroke="#f0883e"/>
+          <path d="M350 20 L470 50" stroke="#f0883e"/><path d="M470 50 L590 20" stroke="#f0883e"/>
+          <path d="M590 20 L660 38" stroke="#3fb950"/>
+          <path d="M110 96 L230 126" stroke="#f0883e"/><path d="M230 126 L350 96" stroke="#f0883e"/>
+          <path d="M350 96 L470 126" stroke="#3fb950"/>
+          <path d="M110 172 L230 202" stroke="#3fb950"/><path d="M230 202 L350 172" stroke="#3fb950"/>
+        </g>
+        <g font-size="10.5" fill="#9aa7b4">
+          <text x="120" y="66">ClientHello</text><text x="236" y="66">SH, Cert, SKE, Done</text><text x="372" y="66">CKE, CCS, Fin</text><text x="490" y="66">CCS, Fin</text><text x="600" y="58" fill="#3fb950">GET</text>
+          <text x="120" y="142">CH + key_share</text><text x="236" y="142">SH … Finished</text><text x="372" y="142" fill="#3fb950">Fin + GET</text>
+          <text x="120" y="218" fill="#3fb950">CH + PSK + early GET</text><text x="236" y="218">SH … Fin + response</text>
+        </g>
+        <line x1="110" y1="226" x2="660" y2="226" stroke="#2a3441"/>
+        <text x="660" y="222" text-anchor="end" fill="#9aa7b4" font-size="10">time →</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Green lines carry your data. TLS 1.3 saves a full round trip by sending the key share in the very first message; 0-RTT
+      (on resumption only) sends data before the handshake finishes.</figcaption>
+  </figure>
+  <h4 id="rtt-budget">The round-trip budget of one secure page</h4>
+  <p>Same picture, now with a <b>stopwatch</b>. Every "there and back" costs one round trip, whatever the server's speed, so the cost of a
+    secure page is mostly <i>how many</i> round trips happen before your data moves. The cases change one thing each: the TLS version,
+    a second visit, and a certificate that fails the checks. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="rtt-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: one round trip = <b>117 ms</b>, the SYN → SYN-ACK time measured on one home
+    line in Iran to a Cloudflare server in Frankfurt (<a href="02-journey-to-youtube.html#stopwatch">L24 stopwatch</a>). Every total here is that
+    RTT × the number of round trips: <b>our model</b>, illustrative, ignoring server and crypto time (L24's real TLS 1.3 handshake took
+    162 ms, a bit more than one RTT). Our own lab (two namespaces on one machine) has an RTT of almost zero, so it can't show this.</p>
+  <p><b>0-RTT is a trade.</b> On a second visit, the client reuses a <b>pre-shared key</b> (PSK) from a <code>NewSessionTicket</code> and
+    sends its request in the first flight (we did this in tour 3: <code>Early data was accepted</code>). But early data has no fresh
+    server randomness, so an attacker who recorded it can <b>replay</b> it. Servers should only allow it for safe, repeatable requests
+    (a GET, not "transfer money"), and many disable it.</p>
+
+  <h3 id="bytes">5 · Real bytes: a ServerHello and a Certificate</h3>
+  <p>From our own lab session (tour 6), with <code>--curves X25519</code> so the ServerHello fits on screen (with the post-quantum group
+    the same message is 1215 bytes, almost all key share). <b>Hover or tap a byte.</b> The ServerHello is sent in clear:</p>
+  <div class="hex-wrap">
+    <div class="hex" id="sh-hex"></div>
+    <div class="hex-info" id="sh-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <div class="censor-view">all 127 bytes of the ServerHello: chosen cipher suite, TLS version, the server's key share. After it, everything
+    in this handshake is encrypted with the handshake keys.</div>
+  <p>And here is the <b>Certificate</b> message from the same session, <b>decrypted</b> with our own key log (the censor sees only gray
+    "Application Data"). It carries two certificates: the leaf <code>lab.test</code> (491 bytes, colored field by field) and the
+    intermediate (457 bytes). The leaf bytes matched the <code>lab.pem</code> we made in tour 1 (checked with <code>cmp</code>). <i>For this public page the organisation name inside the certificates was replaced with the same-length "Net Lab", so every offset and length is real but the signatures no longer verify, and the fingerprints shown later belong to the original certificate.</i></p>
+  <div class="hex-wrap">
+    <div class="hex tall" id="cert-hex"></div>
+    <div class="hex-info" id="cert-info"><span class="muted">← hover or tap a byte (scroll inside the box)</span></div>
+  </div>
+  <p class="muted">Certificates are encoded in <b>DER</b> (a binary form of ASN.1): every field is <i>tag, length, value</i>. <code>30</code> =
+    SEQUENCE, <code>02</code> = INTEGER, <code>06</code> = object identifier, <code>17</code> = UTCTime, <code>a3</code> = "extensions".
+    A <code>.pem</code> file is the same DER in base64 between <code>-----BEGIN CERTIFICATE-----</code> lines.</p>
+
+  <h3 id="tls12">6 · How TLS 1.2 differed</h3>
+  <div class="side">
+    <div class="table-scroll">
+      <table class="kv mid">
+        <tr><th></th><th>TLS 1.2 (2008)</th><th>TLS 1.3 (2018)</th></tr>
+        <tr><td>Round trips</td><td>2 before data</td><td>1 (0 on resumption)</td></tr>
+        <tr><td>Certificate</td><td class="no">in clear</td><td class="yes">encrypted</td></tr>
+        <tr><td>Key exchange</td><td>RSA transport (no FS), DHE, ECDHE</td><td>only (EC)DHE / hybrid, or PSK</td></tr>
+        <tr><td>Ciphers</td><td>CBC+HMAC, RC4, 3DES, AEAD…</td><td>AEAD only (5 suites)</td></tr>
+        <tr><td>Suite names</td><td><code>ECDHE-ECDSA-AES256-GCM-SHA384</code> (kx + auth + cipher + hash)</td><td><code>TLS_AES_256_GCM_SHA384</code> (cipher + hash; kx and auth negotiated apart)</td></tr>
+        <tr><td>Server's DH value</td><td>ServerKeyExchange, signed</td><td>key_share in ServerHello; whole transcript signed in CertificateVerify</td></tr>
+        <tr><td>Renegotiation, compression</td><td>allowed (CRIME, renegotiation attacks)</td><td>removed</td></tr>
+        <tr><td>Version field</td><td>0x0303</td><td>still 0x0303 on the wire; the real version is in <code>supported_versions</code> (0x0304)</td></tr>
+      </table>
+    </div>
+    <div>
+      <p>Same server, same certificate, client forced to TLS 1.2 (<code>curl --tls-max 1.2</code>). No key log given to tshark:</p>
+      <div class="term">
+        <pre class="cmd">tshark -r tls12.pcap -Y tls -T fields -e frame.number -e _ws.col.Info</pre>
+        <pre class="out">4	Client Hello (SNI=lab.test)
+6	Server Hello, <mark class="leak">Certificate</mark>, Server Key Exchange, Server Hello Done
+8	Client Key Exchange, Change Cipher Spec, Encrypted Handshake Message
+9	Change Cipher Spec, Encrypted Handshake Message
+10	Application Data
+11	Application Data
+12	Encrypted Alert
+14	Encrypted Alert</pre>
+        <pre class="cmd">tshark -r tls12.pcap -Y "tls.handshake.type==11" -T fields -e x509ce.dNSName</pre>
+        <pre class="out"><mark class="leak">lab.test,www.lab.test</mark></pre>
+      </div>
+      <p>In TLS 1.2 any observer reads the full certificate chain, so a censor can filter on the certificate's names even when the SNI is
+        missing or fake. The same command on our TLS 1.3 capture prints nothing.</p>
+    </div>
+  </div>
+  <p class="muted">"Change Cipher Spec" in a TLS 1.3 capture is a fake: a 1-byte message kept only so old middleboxes think it's TLS 1.2
+    ("middlebox compatibility mode", RFC 8446 appendix D.4). The ClientHello also says "TLSv1.2" in tshark's protocol column for the same reason.</p>
+
+  <h3 id="cert">7 · A certificate, field by field</h3>
+  <div class="side">
+    <figure class="fig">
+      <svg viewBox="0 0 440 340" role="img" aria-label="The lab.test certificate drawn as an ID card. Subject: CN=lab.test. Subject Alternative Names: lab.test, www.lab.test, IP 10.0.0.2. Issuer: Net Lab Issuing CA 1. Validity: 16 Nov 2026 to 14 Feb 2027. Public key: EC P-256. Serial number. Extensions: CA false, key usage digital signature, extended key usage TLS server. At the bottom the issuer's ECDSA signature over everything above.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="10" y="10" width="420" height="320" rx="14" fill="#171e26" stroke="#d29922" stroke-width="2"/>
+          <text x="26" y="36" font-weight="700" fill="#d29922">X.509 v3 certificate</text><text x="414" y="36" text-anchor="end" font-size="22">🪪</text>
+          <g font-size="11.5">
+            <text x="26" y="62" fill="#9aa7b4">Subject</text><text x="130" y="62" font-family="monospace">CN=lab.test</text>
+            <text x="26" y="84" fill="#9aa7b4">SAN</text><text x="130" y="84" font-family="monospace" fill="#f0883e" font-weight="700">lab.test, www.lab.test, IP 10.0.0.2</text>
+            <text x="26" y="106" fill="#9aa7b4">Issuer</text><text x="130" y="106" font-family="monospace">O=Net Lab, CN=Net Lab Issuing CA 1</text>
+            <text x="26" y="128" fill="#9aa7b4">Validity</text><text x="130" y="128" font-family="monospace">2026-11-16 → 2027-02-14 (90 d)</text>
+            <text x="26" y="150" fill="#9aa7b4">Public key</text><text x="130" y="150" font-family="monospace">EC P-256 04:5c:32:89:… (65 B)</text>
+            <text x="26" y="172" fill="#9aa7b4">Serial</text><text x="130" y="172" font-family="monospace">49:9f:a8:79:52:3c:… (20 B)</text>
+            <text x="26" y="194" fill="#9aa7b4">Basic constr.</text><text x="130" y="194" font-family="monospace">CA:FALSE (critical)</text>
+            <text x="26" y="216" fill="#9aa7b4">Key usage</text><text x="130" y="216" font-family="monospace">digitalSignature (critical)</text>
+            <text x="26" y="238" fill="#9aa7b4">Ext. key usage</text><text x="130" y="238" font-family="monospace">serverAuth (TLS Web Server)</text>
+            <text x="26" y="260" fill="#9aa7b4">Key IDs</text><text x="130" y="260" font-family="monospace">SKI 2D:15:… · AKI 75:4C:… (= issuer)</text>
+          </g>
+          <line x1="22" y1="276" x2="418" y2="276" stroke="#2a3441"/>
+          <text x="26" y="298" fill="#b083f0">✍ ecdsa-with-SHA256 signature by the issuer</text>
+          <text x="26" y="316" fill="#9aa7b4" font-size="11">over every field above (the "TBS": to-be-signed part)</text>
+        </g>
+      </svg>
+      <figcaption>Our real <code>lab.test</code> certificate (<code>openssl x509 -text</code> in tour 2), drawn as an ID card.</figcaption>
+    </figure>
+    <div>
+      <ul>
+        <li><b>Subject / CN</b>: the old place for the name. Browsers <b>ignore CN</b> for matching today (Chrome since 2017); only the
+          <b>SAN</b> (Subject Alternative Name) counts. A SAN can hold DNS names, wildcards (<code>*.example.com</code> matches one label:
+          <code>a.example.com</code>, not <code>a.b.example.com</code> or <code>example.com</code>) and IP addresses.</li>
+        <li><b>Validity</b>: <code>notBefore</code> / <code>notAfter</code>. Public certs are getting shorter: max 398 days until March
+          2026, 200 days now, 100 from March 2027 and 47 from March 2029 (CA/Browser Forum ballot SC-081v3, 2025). Let's Encrypt issues 90 days.</li>
+        <li><b>Issuer</b> + <b>AKI</b> (Authority Key ID): who signed it; AKI must equal the issuer's SKI. That's how a client finds the next rung.</li>
+        <li><b>Basic constraints</b>: <code>CA:TRUE</code> means "may sign other certificates"; <code>pathlen:0</code> on our intermediate
+          means "only leaf certs below me".</li>
+        <li><b>Key usage / extended key usage</b>: what the key may do. A cert with only <code>clientAuth</code> is refused for a server
+          ("unsuitable certificate purpose", tour 4).</li>
+        <li>Public certs also carry <b>AIA</b> (where to fetch the issuer and the OCSP URL), <b>CRL distribution points</b>, <b>certificate
+          policies</b> (<code>2.23.140.1.2.1</code> = "domain validated") and <b>SCTs</b> (CT proofs, section 9). The real example.com cert in tour 7 has all of them.</li>
+      </ul>
+    </div>
+  </div>
+  <p><b>DV, OV, EV.</b> A CA checks something before signing. <b>Domain validation</b> (DV): you control the name (almost all certs,
+    including Let's Encrypt). <b>Organisation</b> (OV) and <b>extended</b> validation (EV): also checked the company's papers. Browsers
+    stopped showing EV specially in 2019, because users didn't notice. <b>Self-signed</b>: the issuer is the subject itself, so nobody
+    vouches for it (fine for a lab or for pinning, never for a public site).</p>
+
+  <h3 id="ladder">8 · The trust ladder: from <code>lab.test</code> up to a root you already trust</h3>
+  <p>The client has never seen <code>lab.test</code>'s key. It trusts it only by climbing: the leaf was signed by the intermediate, the
+    intermediate by a root, and that root is already in the client's trust store. Every rung must hold. <b>Break one</b> and read the real
+    error each break produced on this machine (tour 4):</p>
+  <div class="widget ladder" id="ladder-widget">
+    <div class="controls" role="group" aria-label="Break one rung of the chain">
+      <button type="button" data-break="ok" aria-pressed="true">✅ all good</button>
+      <button type="button" data-break="expired">⌛ expired leaf</button>
+      <button type="button" data-break="name">🏷 wrong name</button>
+      <button type="button" data-break="missing">🧩 missing intermediate</button>
+      <button type="button" data-break="untrusted">👤 untrusted root</button>
+      <button type="button" data-break="purpose">🎯 wrong purpose</button>
+      <button type="button" data-break="revoked">🚫 revoked</button>
+    </div>
+    <div class="side">
+      <svg viewBox="0 0 340 330" role="img" aria-label="A ladder of three rungs. Top rung: Net Lab Root CA, self-signed, inside the client's trust store. Middle rung: Net Lab Issuing CA 1, signed by the root, sent by the server. Bottom rung: lab.test, signed by the intermediate, sent by the server. A browser at the bottom checks name, dates, purpose and revocation.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="8" y="8" width="324" height="78" rx="10" fill="none" stroke="#58a6ff" stroke-dasharray="4 4"/>
+          <text x="20" y="24" fill="#58a6ff" font-size="11">client's trust store (/etc/pki/ca-trust)</text>
+          <line class="rail" id="rail-l" x1="60" y1="70" x2="60" y2="300"/><line class="rail" id="rail-r" x1="280" y1="70" x2="280" y2="300"/>
+          <g class="rung" id="rung-root"><rect x="40" y="34" width="260" height="44" rx="8"/>
+            <text x="170" y="53" text-anchor="middle" font-weight="700">Net Lab Root CA</text><text x="170" y="70" text-anchor="middle" fill="#9aa7b4" font-size="11">self-signed · 10 years · CA:TRUE</text></g>
+          <text class="tag" id="sig-1" x="170" y="112" text-anchor="middle" fill="#b083f0">✍ signs ↓</text>
+          <g class="rung" id="rung-inter"><rect x="40" y="130" width="260" height="44" rx="8"/>
+            <text x="170" y="149" text-anchor="middle" font-weight="700">Net Lab Issuing CA 1</text><text x="170" y="166" text-anchor="middle" fill="#9aa7b4" font-size="11">intermediate · 5 years · pathlen:0</text></g>
+          <text class="tag" id="sig-2" x="170" y="208" text-anchor="middle" fill="#b083f0">✍ signs ↓</text>
+          <g class="rung" id="rung-leaf"><rect x="40" y="226" width="260" height="44" rx="8"/>
+            <text x="170" y="245" text-anchor="middle" font-weight="700">CN=lab.test</text><text x="170" y="262" text-anchor="middle" fill="#9aa7b4" font-size="11">leaf · 90 days · SAN lab.test, www.lab.test</text></g>
+          <text x="170" y="296" text-anchor="middle" fill="#9aa7b4" font-size="11">server sends leaf + intermediate</text>
+          <text x="170" y="320" text-anchor="middle" id="ladder-visit" font-family="monospace" fill="#f0883e">curl https://lab.test/</text>
+        </g>
+      </svg>
+      <div>
+        <pre class="ladder-out ok" id="ladder-out" aria-live="polite"></pre>
+        <div class="ladder-why" id="ladder-why"></div>
+      </div>
+    </div>
+  </div>
+
+  <h3 id="validate">9 · How a browser validates a certificate</h3>
+  <ol class="flow">
+    <li><b>Build a path</b> from the leaf to a root in the trust store, using the certs the server sent (plus cached or AIA-fetched
+      intermediates in browsers). <small>Fails as: "unable to get local issuer certificate" (missing intermediate or unknown root),
+      "self-signed certificate (in certificate chain)".</small></li>
+    <li><b>Check every signature</b> on the path with the issuer's public key. <small>"certificate signature failure".</small></li>
+    <li><b>Check time</b>: now is between <code>notBefore</code> and <code>notAfter</code> for every cert. <small>"certificate has expired",
+      "certificate is not yet valid": also when the <i>client's clock</i> is wrong.</small></li>
+    <li><b>Check rules</b>: CA certs have <code>CA:TRUE</code> and allow <code>keyCertSign</code>, path length limits, the leaf allows
+      <code>serverAuth</code>, name constraints. <small>"unsuitable certificate purpose", "invalid CA certificate".</small></li>
+    <li><b>Check the name</b>: the hostname you typed must match a SAN entry. <small>"no alternative certificate subject name matches",
+      "hostname mismatch", Chrome <code>NET::ERR_CERT_COMMON_NAME_INVALID</code>.</small></li>
+    <li><b>Check revocation</b> (has the CA cancelled it early?): a <b>CRL</b> (a signed list of revoked serials), <b>OCSP</b> (ask the CA
+      about one serial), or a <b>stapled</b> OCSP answer the server attaches to the handshake. <small>"certificate revoked". Many clients skip
+      or "soft-fail" this step (tour 5 shows curl accepting a revoked cert by default).</small></li>
+    <li><b>Check CT</b> (Chrome, Safari): the cert must carry <b>SCTs</b>, signed receipts proving it was published in public
+      Certificate Transparency logs. <small>Chrome <code>NET::ERR_CERTIFICATE_TRANSPARENCY_REQUIRED</code>.</small></li>
+    <li><b>Only then</b> check the server's <code>CertificateVerify</code> signature with the leaf's public key: proof the server holds
+      the private key right now.</li>
+  </ol>
+  <p><b>Revocation in practice.</b> OCSP lets the CA see which sites you visit, and if the responder is unreachable most browsers just
+    continue (soft-fail), so an attacker who can block it wins. <b>Stapling</b> fixes the privacy part: the server fetches its own signed
+    OCSP answer and sends it in the handshake. The industry is moving back to CRLs: Let's Encrypt turned its OCSP service off on
+    6 August 2025, and browsers push compact CRL sets (Firefox CRLite, Chrome CRLSets). Short-lived certs (47 days, or Let's Encrypt's
+    6-day option, announced in 2025) make revocation matter less: a stolen key expires soon anyway.</p>
+  <p><b>Certificate Transparency</b> (CT): every public cert is appended to several public, append-only logs before it's used. Site
+    owners (and researchers, and censors) can watch the logs and spot certs they never asked for. Tools: <code>crt.sh</code>,
+    Cert Spotter. Side effect: every name you get a public cert for, e.g. <code>vpn-secret.example.com</code>, becomes public within
+    minutes. Use a wildcard cert or a private CA if a name should stay quiet.</p>
+
+  <h3 id="leaks">10 · What TLS does not hide, and the tricks around it</h3>
+  <div class="side">
+    <figure class="fig">
+      <svg viewBox="0 0 440 290" role="img" aria-label="Three rows. Row 1, normal TLS: the ClientHello shows SNI youtube.com in clear. Row 2, ECH: an outer ClientHello shows a public name like cloudflare-ech.com; the inner ClientHello with the real name is encrypted with a key from DNS. Row 3, interception: the client talks TLS to a middlebox that presents its own certificate for youtube.com signed by a root that was installed on the client; the middlebox opens a second TLS connection to the real server.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <text x="12" y="22" font-weight="700">Normal TLS</text>
+          <rect x="12" y="32" width="416" height="38" rx="7" fill="#0a0e12" stroke="#f0883e"/>
+          <text x="22" y="56" font-family="monospace" font-size="11.5">ClientHello · <tspan fill="#f85149" font-weight="700">SNI=youtube.com</tspan> · key_share · ALPN h2</text>
+          <text x="12" y="98" font-weight="700">ECH (RFC 9849)</text>
+          <rect x="12" y="108" width="416" height="62" rx="7" fill="#0a0e12" stroke="#f0883e"/>
+          <text x="22" y="128" font-family="monospace" font-size="11.5">outer: SNI=<tspan fill="#d29922">cloudflare-ech.com</tspan> (public name)</text>
+          <rect x="22" y="136" width="396" height="26" rx="5" fill="#1c2128" stroke="#6e7681"/>
+          <text x="32" y="153" font-family="monospace" font-size="11" fill="#9aa7b4">inner (encrypted, key from DNS): SNI=youtube.com</text>
+          <text x="12" y="198" font-weight="700">Interception (TLS "inspection")</text>
+          <text x="30" y="240" font-size="22">💻</text><text x="200" y="240" font-size="22">📦</text><text x="390" y="240" font-size="22">🖥</text>
+          <line x1="62" y1="232" x2="194" y2="232" stroke="#f85149" stroke-width="2.5"/><line x1="232" y1="232" x2="384" y2="232" stroke="#3fb950" stroke-width="2.5"/>
+          <text x="128" y="222" text-anchor="middle" font-size="10.5" fill="#f85149">TLS #1: fake cert, signed</text>
+          <text x="128" y="256" text-anchor="middle" font-size="10.5" fill="#f85149">by a root installed on 💻</text>
+          <text x="308" y="222" text-anchor="middle" font-size="10.5" fill="#3fb950">TLS #2: the real cert</text>
+          <text x="216" y="276" text-anchor="middle" font-size="10.5" fill="#9aa7b4">the box decrypts, reads, re-encrypts; pinning apps refuse</text>
+        </g>
+      </svg>
+      <figcaption>The name is the weak spot. ECH hides it; interception goes around TLS by owning a trusted root.</figcaption>
+    </figure>
+    <div>
+      <ul>
+        <li><b>Still visible with TLS 1.3:</b> the server's IP, the SNI, the ALPN, the ClientHello's fingerprint (L44), the DNS lookup before
+          it (unless DoH), every packet's size and timing, and that a certificate check failed (our failed client sent its
+          <code>Certificate Expired</code> alert <i>unencrypted</i>, tour 6). L24 counts these six leaks on a real visit.</li>
+        <li><b>ECH</b> (Encrypted Client Hello, RFC 9849, March 2026): the site publishes a public key in DNS; the client encrypts the real
+          ClientHello inside an outer one that names only a shared "public name". It works when many sites share one front (a CDN), so a
+          censor can't block one without the others. Censors can still block ECH itself, or the DNS record that carries the key
+          (reported for Russia in 2024). More in <a href="L49-doh-dot-ech.html">L49</a>.</li>
+        <li><b>Interception</b>: companies, antivirus products and some governments install their own root CA on devices; a middlebox then
+          signs a fake cert for every site on the fly. To the browser it's valid (the ladder ends at an installed root). Kazakhstan
+          tried to make citizens install such a root in 2019; browsers blocked that root. <b>This needs a root added to your device</b> (or a
+          misbehaving public CA, as with DigiNotar): check your trust store (tour 7).</li>
+        <li><b>Pinning</b>: an app remembers which key (or CA) its server must have and refuses anything else, even a "valid" chain. We
+          pinned <code>lab.test</code>'s key with <code>curl --pinnedpubkey</code>: a fake cert from a trusted rogue root was refused
+          (tour 5). Browsers dropped web-wide pinning (HPKP) in 2018–2020 because sites locked themselves out; apps (banking, messengers)
+          still pin.</li>
+        <li><b>Borrowing a certificate (REALITY, L46)</b>: a censor that actively connects to a suspected proxy expects a real website. Xray's
+          REALITY (2023) answers unknown visitors by relaying the TLS handshake of a real site (e.g. a big foreign site), so the prober sees
+          that site's genuine certificate. Clients that know a secret (hidden in the ClientHello) get the tunnel instead. No certificate of your
+          own, nothing in CT logs, and the SNI looks like a normal popular site.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="censor-view">IP, SNI, ALPN, ClientHello shape, the ServerHello, record sizes and timing, plaintext alerts; in TLS 1.2 also
+    the whole certificate chain. Not the URL path, headers, cookies or content.</div>
+
+  <div class="memory-hook">
+    <strong>🧠 Memory hook · Passport · Stamps · Face check · Sealed room</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 210" role="img" aria-label="A border officer checks a passport. The passport (certificate) shows a name, a photo (public key), an expiry date and a stamp from the issuing office (intermediate), whose seal is on the officer's wall list (trust store). The officer then asks the traveller to sign in front of them and compares it with the passport (CertificateVerify). After that, both go into a sealed room with a lock only they share (session keys).">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="14" y="30" width="130" height="150" rx="10" fill="#1d2a4a" stroke="#58a6ff"/>
+          <text x="79" y="52" text-anchor="middle" font-weight="700">PASSPORT</text>
+          <rect x="28" y="62" width="40" height="48" rx="4" fill="#0a0e12" stroke="#9aa7b4"/><text x="48" y="92" text-anchor="middle" font-size="18">🔓</text>
+          <text x="76" y="76" font-size="10.5">lab.test</text><text x="76" y="92" font-size="10.5">→ 2027-02-14</text>
+          <circle cx="110" cy="148" r="20" fill="none" stroke="#b083f0" stroke-width="2.5"/><text x="110" y="153" text-anchor="middle" font-size="10" fill="#b083f0">CA ✍</text>
+          <text x="79" y="200" text-anchor="middle" fill="#9aa7b4" font-size="11">1 · Passport (cert)</text>
+          <text x="200" y="100" text-anchor="middle" font-size="34">👮</text>
+          <rect x="166" y="22" width="80" height="40" rx="6" fill="#0a0e12" stroke="#58a6ff" stroke-dasharray="3 3"/><text x="206" y="38" text-anchor="middle" font-size="10">wall of seals</text><text x="206" y="53" text-anchor="middle" font-size="10" fill="#58a6ff">(trust store)</text>
+          <text x="200" y="140" text-anchor="middle" fill="#9aa7b4" font-size="11">2 · Stamps chain to</text><text x="200" y="154" text-anchor="middle" fill="#9aa7b4" font-size="11">a seal on the wall</text>
+          <text x="304" y="88" text-anchor="middle" font-size="30">✍🧳</text>
+          <text x="304" y="120" text-anchor="middle" fill="#9aa7b4" font-size="11">3 · Sign in front of me</text><text x="304" y="134" text-anchor="middle" fill="#9aa7b4" font-size="11">(CertificateVerify)</text>
+          <rect x="362" y="44" width="66" height="90" rx="8" fill="#11301b" stroke="#3fb950"/><text x="395" y="96" text-anchor="middle" font-size="26">🔐</text>
+          <text x="395" y="156" text-anchor="middle" fill="#9aa7b4" font-size="11">4 · Sealed room</text><text x="395" y="170" text-anchor="middle" fill="#9aa7b4" font-size="11">(AEAD keys)</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Passport</b> = the certificate: a name (SAN), a photo (public key), an expiry date.</li>
+        <li><b>Stamps</b> = the chain: issued by an office (intermediate) whose seal hangs on the officer's wall (root in the trust store).
+          No seal on the wall, wrong name, expired, or reported stolen (revoked): rejected.</li>
+        <li><b>Face check</b> = CertificateVerify: a stolen passport is useless without the face; the server signs the handshake with the private key.</li>
+        <li><b>Sealed room</b> = the keys from ECDHE: what's said inside stays inside, and the room is new every visit (forward secrecy).
+          But the guard outside still sees who went in, and for how long.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">strangers who need secrets, and someone to vouch for names</span></h2>
+  <ul class="timeline">
+    <li class="l2">1976 Diffie–Hellman</li>
+    <li class="l2">1977 RSA</li>
+    <li class="l7">1988 X.509</li>
+    <li class="l7">1995 SSL 2.0 (Netscape)</li>
+    <li class="l7">1996 SSL 3.0</li>
+    <li class="l7">1999 TLS 1.0 (RFC 2246)</li>
+    <li class="l7">2003 SNI (RFC 3546)</li>
+    <li class="l7">2008 TLS 1.2 (RFC 5246) · PKIX (RFC 5280)</li>
+    <li class="censor">2011 DigiNotar: fake Google cert used in Iran</li>
+    <li class="l7">2013 OCSP (RFC 6960) · CT (RFC 6962)</li>
+    <li class="l7">2015 Let's Encrypt</li>
+    <li class="l7">2018 TLS 1.3 (RFC 8446)</li>
+    <li class="l7">2019 ACME (RFC 8555)</li>
+    <li class="censor">2019 Kazakhstan interception root</li>
+    <li class="l7">2021 TLS 1.0/1.1 retired (RFC 8996)</li>
+    <li class="censor">2023 REALITY (Xray)</li>
+    <li class="l2">2024 ML-KEM (FIPS 203)</li>
+    <li class="l7">2026 ECH (RFC 9849) · TLS 1.3 revised (RFC 9846) · PQ hybrids (RFC 10024)</li>
+  </ul>
+
+  <div class="card origin l2" id="why-pubkey">
+    <h3>🔑 Public-key crypto &amp; key exchange <span class="year">1976 → 2016 → 2026</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Before 1976, two parties needed to meet (or trust a courier) to share a key before they could talk secretly.
+        That can't work for millions of strangers on a network.</dd>
+      <dt>🔧 Fix</dt><dd>Whitfield Diffie and Martin Hellman, "New Directions in Cryptography" (IEEE Transactions on Information Theory,
+        November 1976): key exchange over a public channel, and the idea of public-key signatures. Rivest, Shamir and Adleman made the first
+        practical public-key cipher and signature (RSA, 1977). Elliptic curves made keys small; X25519 (Bernstein) is specified in RFC 7748
+        (2016). ML-KEM (NIST FIPS 203, August 2024) is the post-quantum key mechanism now paired with X25519 in TLS (RFC 10024, 2026).</dd>
+      <dt>🌍 Used today</dt><dd>Every TLS handshake (ECDHE / X25519MLKEM768), SSH, WireGuard (X25519), Signal; signatures on certificates,
+        software updates and DNSSEC.</dd>
+      <dt>🚫 NOT for</dt><dd>Bulk data (far too slow, so TLS hands off to AES/ChaCha20). And key exchange alone doesn't say <i>who</i> you
+        exchanged with: an attacker in the middle can run DH with each side. That gap is what certificates and signatures fill.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www-ee.stanford.edu/~hellman/publications/24.pdf">Diffie &amp; Hellman 1976 (PDF)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7748">RFC 7748</a> · <a href="https://csrc.nist.gov/pubs/fips/203/final">FIPS 203</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc10024">RFC 10024</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-tls">
+    <h3>🔒 SSL → TLS <span class="year">1995 → 2018 → 2026</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The early web sent everything, including passwords and card numbers, in plain text over TCP. Netscape wanted
+        online shopping, which needed encryption <i>and</i> a way to know you were talking to the real shop.</dd>
+      <dt>🔧 Fix</dt><dd>Netscape's SSL 2.0 shipped in 1995 (1.0 never shipped) and was quickly broken; SSL 3.0 (1996, documented later as
+        RFC 6101) was redesigned. The IETF took it over and renamed it TLS: 1.0 (RFC 2246, 1999), 1.1 (RFC 4346, 2006), 1.2 (RFC 5246,
+        2008). After years of attacks on its options, TLS 1.3 (RFC 8446, August 2018, Eric Rescorla) removed everything weak, encrypted most of
+        the handshake and cut it to one round trip. RFC 9846 (July 2026) revised 1.3 without changing the version. TLS 1.0 and 1.1 were formally
+        retired by RFC 8996 (2021).</dd>
+      <dt>🌍 Used today</dt><dd>HTTPS (HTTP/1.1 and HTTP/2 over TLS; HTTP/3 uses TLS 1.3 inside QUIC, L48), mail (IMAPS, SMTP STARTTLS),
+        DNS over TLS/HTTPS, and most censorship-resistant tunnels (VLESS, Trojan, REALITY, Hysteria's QUIC).</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding <i>where</i> you go: the designers needed the SNI in clear so one IP could host many sites (RFC 3546,
+        2003). It doesn't hide sizes and timing, doesn't vouch for a site's honesty, and doesn't protect against a trusted root being added to
+        your device. Censors use the clear SNI (and in TLS 1.2 the clear certificate) to filter; ECH came 23 years later.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6101">RFC 6101</a> · <a href="https://www.rfc-editor.org/rfc/rfc2246">RFC 2246</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5246">RFC 5246</a> · <a href="https://www.rfc-editor.org/rfc/rfc8446">RFC 8446</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9846">RFC 9846</a> · <a href="https://www.rfc-editor.org/rfc/rfc8996">RFC 8996</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3546">RFC 3546</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-x509">
+    <h3>🪪 X.509 certificates &amp; PKI <span class="year">1988 → 2008</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A public key is just a number. How do you know the number really belongs to <code>yourbank.com</code> and not to
+        whoever is in the middle of your connection?</dd>
+      <dt>🔧 Fix</dt><dd>A trusted third party signs a statement binding a name to a key. X.509 started in 1988 as part of the ITU-T X.500
+        directory standards; the IETF's PKIX profile for the internet is RFC 5280 (2008), with SAN-based name checks in RFC 6125 (replaced by
+        RFC 9525, 2023). Browsers and OSes run <b>root programs</b> (Mozilla, Apple, Microsoft, Google Chrome) that decide which CAs go in
+        the trust store; the CA/Browser Forum's Baseline Requirements set the rules CAs must follow.</dd>
+      <dt>🌍 Used today</dt><dd>Every HTTPS site, code signing, S/MIME email, client certificates (mutual TLS, many VPNs), private
+        company CAs, and the CA you build in tour 1.</dd>
+      <dt>🚫 NOT for</dt><dd>Proving honesty: a DV cert only says "someone controlled this domain at issue time". And every CA in the trust store
+        can sign for <i>any</i> name: one bad or hacked CA breaks the system for everyone. That weakness produced CT, pinning and shorter lifetimes.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5280">RFC 5280</a> · <a href="https://www.rfc-editor.org/rfc/rfc9525">RFC 9525</a> ·
+      <a href="https://www.itu.int/rec/T-REC-X.509">ITU-T X.509</a> · <a href="https://cabforum.org/working-groups/server/baseline-requirements/">CA/B Forum Baseline Requirements</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-revocation">
+    <h3>🚫 Revocation: CRL, OCSP, stapling <span class="year">1999 → 2013 → 2025</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A cert is valid until its end date. If its private key is stolen next week, clients need a way to learn "stop trusting it now".</dd>
+      <dt>🔧 Fix</dt><dd><b>CRLs</b> (signed lists of revoked serials, RFC 5280). <b>OCSP</b> (ask about one cert; RFC 2560 in 1999, now RFC 6960,
+        2013). <b>OCSP stapling</b>: the server attaches the answer, via the TLS <code>status_request</code> extension (RFC 6066, 2011).</dd>
+      <dt>🌍 Used today</dt><dd>CRLs again, pushed to browsers in compressed sets (CRLite, CRLSets); stapling on many servers; enterprise
+        VPN and client-cert setups check CRLs strictly.</dd>
+      <dt>🚫 NOT for</dt><dd>Reliable protection on the open web: clients soft-fail when the check can't be done, and OCSP leaks your browsing to
+        the CA. Let's Encrypt ended OCSP on 6 August 2025, citing privacy and cost. Shorter cert lifetimes are the real answer.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6960">RFC 6960</a> · <a href="https://www.rfc-editor.org/rfc/rfc6066">RFC 6066</a> ·
+      <a href="https://letsencrypt.org/2024/12/05/ending-ocsp/">Let's Encrypt: Ending OCSP Support in 2025</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-ct">
+    <h3>📒 Certificate Transparency <span class="year">2011 → 2013 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>In 2011 attackers broke into the Dutch CA <b>DigiNotar</b> and issued 531 fake certificates, including
+        <code>*.google.com</code>. Fox-IT's investigation ("Operation Black Tulip") found the fake Google cert used against about 300,000
+        IP addresses, over 99% of them in Iran: Gmail users there were silently intercepted. Nobody could see a CA had misissued until
+        Chrome's built-in pin for Google noticed.</dd>
+      <dt>🔧 Fix</dt><dd>Google engineers (Ben Laurie, Adam Langley, Emilia Kasper) designed public append-only logs of every certificate:
+        RFC 6962 (2013), version 2 in RFC 9162 (2021). Chrome required CT for all new public certs from April 2018; Apple followed. DigiNotar
+        was removed from every trust store and went bankrupt within weeks.</dd>
+      <dt>🌍 Used today</dt><dd>Every public cert carries SCTs (our example.com cert has two); site owners monitor <code>crt.sh</code>;
+        researchers catch misissuing CAs.</dd>
+      <dt>🚫 NOT for</dt><dd>Preventing a bad cert: CT makes misissuing <i>visible</i>, after the fact. Private CAs and installed
+        interception roots aren't logged at all. And it exposes every name you get a public cert for (a censor can read the logs too).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6962">RFC 6962</a> · <a href="https://www.rfc-editor.org/rfc/rfc9162">RFC 9162</a> ·
+      <a href="https://www.computerworld.com/article/1434814/nearly-300-000-iranian-ip-addresses-likely-compromised.html">Computerworld on Fox-IT's report (2011)</a> ·
+      <a href="https://certificate.transparency.dev/">certificate.transparency.dev</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-acme">
+    <h3>🤖 Let's Encrypt &amp; ACME <span class="year">2015 → 2019</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Certificates cost money and manual work, so in 2015 most of the web was still plain HTTP.</dd>
+      <dt>🔧 Fix</dt><dd>The non-profit ISRG launched <b>Let's Encrypt</b> (public beta December 2015): free DV certs issued by a robot.
+        The robot protocol is <b>ACME</b> (RFC 8555, 2019): your client (certbot, acme.sh, Caddy, Traefik) proves control of the name by
+        serving a token at <code>http://NAME/.well-known/acme-challenge/</code> (<b>http-01</b>), publishing a TXT record
+        <code>_acme-challenge.NAME</code> (<b>dns-01</b>, needed for wildcards) or answering a special TLS handshake (<b>tls-alpn-01</b>),
+        then sends a CSR and gets the cert. Renewal is automatic, which is why 90 days (and soon 47) is bearable.</dd>
+      <dt>🌍 Used today</dt><dd>Let's Encrypt is the largest CA by number of certs; most VPN panels and self-hosted servers use it.</dd>
+      <dt>🚫 NOT for</dt><dd>Names you can't prove publicly (<code>lab.test</code>, private IPs): use your own CA, as in tour 1.
+        It doesn't check who you are, only that you control the name. Every issued name lands in CT logs.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc8555">RFC 8555</a> · <a href="https://letsencrypt.org/about/">letsencrypt.org/about</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-ech">
+    <h3>🙈 ECH, interception &amp; borrowed certificates <span class="year">2018 → 2026</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>After TLS 1.3 encrypted the certificate, the SNI was the last big clear-text label, and censors (including
+        Iran's, reported) filter on it. On the other side, organisations and states that want to read TLS install their own roots.</dd>
+      <dt>🔧 Fix</dt><dd><b>ECH</b> (RFC 9849, March 2026; grew out of 2018's "encrypted SNI"): the real ClientHello travels encrypted with a key
+        from the DNS HTTPS record (RFC 9460). <b>Pinning</b> (HPKP, RFC 7469, 2015; later dropped by browsers) and app-level pins detect
+        interception roots. <b>REALITY</b> (Xray-core, 2023) stops a tunnel from needing its own cert by showing probers a real site's.</dd>
+      <dt>🌍 Used today</dt><dd>ECH on Cloudflare-fronted sites with Firefox and Chrome; pinning in banking and messaging apps; REALITY in
+        VLESS setups popular in Iran and China (reported).</dd>
+      <dt>🚫 NOT for</dt><dd>ECH doesn't hide the IP, and a censor can block every ECH connection (the outer SNI or the DNS record give it
+        away). Pinning can't help if the attacker also controls the app. REALITY borrows a handshake, not the real site's key: it relies on the
+        censor not checking deeper (<a href="04-evasion-ideas.html">L46</a>, <a href="L53-proxy-protocols.html">L53</a>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849</a> · <a href="https://www.rfc-editor.org/rfc/rfc9460">RFC 9460</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7469">RFC 7469</a> · <a href="https://github.com/XTLS/REALITY">github.com/XTLS/REALITY</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">be a CA, serve lab.test, break it six ways, read the keys</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything except tour 7 runs offline in the rootless two-host bench (hostA = client 10.0.0.1, hostB = server 10.0.0.2, no internet).
+    Your CA's private keys (<code>root.key</code>, <code>inter.key</code>) can sign a certificate for <i>any</i> name: keep them in a lab
+    folder and <b>never add <code>root.pem</code> to your system trust store</b>; we pass it to each command with <code>--cacert</code> /
+    <code>-CAfile</code> instead. Treat <code>keys.log</code> like a password and delete it afterwards. Tour 7 makes one connection to
+    <code>example.com</code> and reads your own trust store; that's all. No <code>sudo</code> anywhere. All output was captured on this
+    machine (Fedora 43, OpenSSL 3.5.9, curl 8.15.0, tshark 4.6.9) on 2026-11-16; long outputs are trimmed where marked.
+  </div>
+
+  <h3 id="setup">🛠 Setup · a folder, the bench and two shortcuts</h3>
+  <div class="term">
+    <pre class="cmd">mkdir -p ~/tls-lab &amp;&amp; cd ~/tls-lab
+B=~/Desktop/learning/learning/packet-lab/labs/bench/two-hosts.sh
+$B up</pre>
+    <pre class="out">[bench] starting holder: unshare -rnm (user + network + mount namespaces)
+[bench] holder ready (pid 537238)
+[bench] namespace hostA: ip netns add hostA
+[bench] namespace hostB: ip netns add hostB
+[bench] cable: ip link add vethA type veth peer name vethB
+[bench] plug vethA into hostA, vethB into hostB
+[bench] hostA/vethA: ip addr add 10.0.0.1/24
+[bench] hostB/vethB: ip addr add 10.0.0.2/24
+[bench] bench is up: hostA 10.0.0.1/24 &lt;-&gt; hostB 10.0.0.2/24</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>B=…/two-hosts.sh</code></td><td>so <code>$B exec hostA CMD</code> runs CMD inside the client, <code>$B exec hostB CMD</code> inside the server. Commands keep your current folder, so both "hosts" see the same files</td></tr>
+    <tr><td><code>--resolve lab.test:443:10.0.0.2</code></td><td>(used below) curl's "pretend DNS": connect to 10.0.0.2 for <code>lab.test</code>, while still sending SNI <code>lab.test</code> and checking the cert against that name. No DNS server or <code>/etc/hosts</code> edit needed</td></tr>
+  </table>
+  <p class="muted">In the agent's run, <code>BENCH_STATE_DIR</code> pointed at a private folder, and the files lived in a scratch folder; you don't need either.</p>
+
+  <h3 id="tool-ca">🛠 Tool tour 1 · <code>openssl req</code> + <code>x509</code>: become a certificate authority</h3>
+  <p>Three key pairs, three certificates: a root (self-signed), an intermediate (signed by the root) and the <code>lab.test</code> leaf
+    (signed by the intermediate). Real CAs keep the root offline and sign day-to-day with intermediates, exactly like this.</p>
+  <div class="term">
+    <pre class="cmd">openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout root.key -out root.pem -days 3650 \
+  -subj "/O=Net Lab/CN=Net Lab Root CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"</pre>
+    <pre class="out">-----</pre>
+    <pre class="cmd">cat &gt; inter.ext &lt;&lt;'EOF'
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+EOF
+cat &gt; leaf.ext &lt;&lt;'EOF'
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:lab.test, DNS:www.lab.test, IP:10.0.0.2
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+EOF
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout inter.key -out inter.csr -subj "/O=Net Lab/CN=Net Lab Issuing CA 1"
+openssl x509 -req -in inter.csr -CA root.pem -CAkey root.key -days 1825 -extfile inter.ext -out inter.pem</pre>
+    <pre class="out">Certificate request self-signature ok
+subject=O=Net Lab, CN=Net Lab Issuing CA 1</pre>
+    <pre class="cmd">openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout lab.key -out lab.csr -subj "/CN=lab.test"
+openssl x509 -req -in lab.csr -CA inter.pem -CAkey inter.key -days 90 -extfile leaf.ext -out lab.pem
+cat lab.pem inter.pem &gt; fullchain.pem
+openssl verify -CAfile root.pem -untrusted inter.pem -show_chain lab.pem</pre>
+    <pre class="out">Certificate request self-signature ok
+subject=CN=lab.test
+lab.pem: <mark>OK</mark>
+Chain:
+depth=0: CN=lab.test (untrusted)
+depth=1: O=Net Lab, CN=Net Lab Issuing CA 1 (untrusted)
+depth=2: O=Net Lab, CN=Net Lab Root CA</pre>
+    <pre class="cmd">openssl verify -CAfile root.pem lab.pem      # forgot the intermediate</pre>
+    <pre class="out">CN=lab.test
+error 20 at 0 depth lookup: <mark class="leak">unable to get local issuer certificate</mark>
+error lab.pem: verification failed</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>req -x509</code></td><td>make a self-signed certificate directly (the root) instead of a request</td></tr>
+    <tr><td><code>req -new</code> → <code>.csr</code></td><td>a <b>certificate signing request</b>: your public key + wanted name, signed with your own private key ("self-signature ok") to prove you hold it. This is what you'd send to a real CA (or what certbot sends to Let's Encrypt)</td></tr>
+    <tr><td><code>-newkey ec -pkeyopt ec_paramgen_curve:P-256</code></td><td>a new ECDSA key on curve P-256 (small and fast; <code>-newkey rsa:2048</code> for RSA, <code>-newkey ed25519</code> also works)</td></tr>
+    <tr><td><code>-nodes</code></td><td>"no DES": don't password-protect the key file (fine for a lab; a real CA key is encrypted or in hardware)</td></tr>
+    <tr><td><code>-subj "/O=…/CN=…"</code></td><td>the subject name, without interactive questions</td></tr>
+    <tr><td><code>-addext</code> / <code>-extfile</code></td><td>X.509 v3 extensions: what the cert may do, and the SAN names</td></tr>
+    <tr><td><code>x509 -req -CA … -CAkey …</code></td><td>sign the CSR with an issuer's cert and key (a one-line CA; <code>openssl ca</code>, used in tour 5, keeps a database of everything issued)</td></tr>
+    <tr><td><code>-days</code></td><td>validity length (<code>-not_before</code>/<code>-not_after</code> set exact dates: we use them for the expired cert)</td></tr>
+    <tr><td><code>verify -CAfile root.pem -untrusted inter.pem</code></td><td>trust anchor = root; "untrusted" = extra certs allowed to build the path but not trusted on their own: exactly how a client treats what the server sends</td></tr>
+  </table>
+  <p>The lone <code>-----</code> is openssl's progress line for key generation. <b>Order in <code>fullchain.pem</code> matters</b>: leaf first,
+    then its issuer. Servers send it as is.</p>
+
+  <h3 id="tool-x509">🛠 Tool tour 2 · <code>openssl x509</code>: read a certificate</h3>
+  <div class="term">
+    <pre class="cmd">openssl x509 -in lab.pem -noout -text</pre>
+    <pre class="out">Certificate:
+    Data:
+        Version: 3 (0x2)
+        Serial Number:
+            49:9f:a8:79:52:3c:49:92:51:0f:32:f7:80:e2:e1:e9:86:1d:ad:c1
+        Signature Algorithm: ecdsa-with-SHA256
+        <mark>Issuer: O=Net Lab, CN=Net Lab Issuing CA 1</mark>
+        Validity
+            <mark>Not Before: Nov 16 19:27:41 2026 GMT
+            Not After : Feb 14 19:27:41 2027 GMT</mark>
+        Subject: CN=lab.test
+        Subject Public Key Info:
+            Public Key Algorithm: id-ecPublicKey
+                Public-Key: (256 bit)
+                pub:
+                    04:5c:32:89:04:8d:1a:a0:91:d5:bc:d3:ed:61:0a:
+                    …
+                ASN1 OID: prime256v1
+                NIST CURVE: P-256
+        X509v3 extensions:
+            X509v3 Basic Constraints: critical
+                CA:FALSE
+            X509v3 Key Usage: critical
+                Digital Signature
+            X509v3 Extended Key Usage:
+                TLS Web Server Authentication
+            X509v3 Subject Alternative Name:
+                <mark>DNS:lab.test, DNS:www.lab.test, IP Address:10.0.0.2</mark>
+            X509v3 Subject Key Identifier:
+                2D:15:F0:55:31:AD:58:A5:C6:11:65:48:DD:07:1E:BB:5F:D9:B9:A4
+            X509v3 Authority Key Identifier:
+                75:4C:F2:A9:85:37:66:BA:8D:EF:66:30:96:E6:A2:DD:96:29:85:02
+    Signature Algorithm: ecdsa-with-SHA256
+    Signature Value:
+        30:46:02:21:00:c7:44:aa:e8:3d:9a:00:cb:04:e6:22:86:6b:
+        …</pre>
+    <pre class="cmd">openssl x509 -in lab.pem -noout -fingerprint -sha256
+openssl x509 -in lab.pem -noout -checkend 0; openssl x509 -in expired.pem -noout -checkend 0</pre>
+    <pre class="out">sha256 Fingerprint=BD:F4:F1:44:64:6E:92:4A:43:E4:E8:81:C8:A3:42:A5:11:CC:12:CD:F6:BE:80:0F:D7:42:C8:98:E4:A7:A8:7C
+Certificate will not expire
+Certificate will expire</pre>
+  </div>
+  <p class="muted">Trimmed: two key and signature lines replaced with "…". The intermediate's SKI (<code>75:4C:…</code>) is the leaf's AKI: that's the link between rungs.</p>
+  <table class="parts">
+    <tr><td><code>-noout</code></td><td>don't print the PEM block again</td></tr>
+    <tr><td><code>-text</code></td><td>decode every field (try also <code>-subject -issuer -dates -ext subjectAltName</code> for just a few)</td></tr>
+    <tr><td><code>-fingerprint -sha256</code></td><td>hash of the whole DER cert: what browsers show as the cert's "SHA-256 fingerprint"</td></tr>
+    <tr><td><code>-checkend N</code></td><td>"will it still be valid in N seconds?" Exit code 0 = yes, 1 = no. Handy in monitoring: <code>-checkend 1209600</code> = 14 days</td></tr>
+  </table>
+  <p>Sign and check something with the same key, to see signatures work on their own (tamper → failure):</p>
+  <div class="term">
+    <pre class="cmd">printf 'pay Bob 10 toman' &gt; msg.txt
+openssl dgst -sha256 -sign lab.key -out msg.sig msg.txt
+openssl x509 -in lab.pem -pubkey -noout &gt; lab.pub
+openssl dgst -sha256 -verify lab.pub -signature msg.sig msg.txt
+printf 'pay Bob 90 toman' &gt; msg2.txt
+openssl dgst -sha256 -verify lab.pub -signature msg.sig msg2.txt
+printf 'pay Bob 10 toman' | openssl dgst -sha256 -hmac 'shared-secret'</pre>
+    <pre class="out"><mark>Verified OK</mark>
+00731B2D1A7F0000:error:030000EA:digital envelope routines:EVP_DigestVerifyFinal:provider signature failure:crypto/evp/m_sigver.c:717:ECDSA digest_verify_final:
+<mark class="leak">Verification failure</mark>
+SHA2-256(stdin)= 9163a35fafb4129fd0e233a94aff62d0402f580b075fdb31ca836ed16cf4577f</pre>
+  </div>
+  <p>The signature (70 bytes) checks only against the exact message and only with the matching public key. The HMAC on the last line can be
+    checked only by someone who knows <code>shared-secret</code>.</p>
+
+  <h3 id="tool-serve">🛠 Tool tour 3 · <code>openssl s_server</code>, <code>curl -v</code>, <code>s_client -showcerts</code>: serve and connect</h3>
+  <div class="term">
+    <pre class="cmd">printf 'hello from lab.test\n' &gt; hello.txt
+$B exec hostB openssl s_server -accept 443 -cert lab.pem -key lab.key -cert_chain inter.pem -WWW -quiet &amp;
+$B exec hostA curl -v --cacert root.pem --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt</pre>
+    <pre class="out">* Added lab.test:443:10.0.0.2 to DNS cache
+*   Trying 10.0.0.2:443...
+* ALPN: curl offers h2,http/1.1
+* TLSv1.3 (OUT), TLS handshake, Client hello (1):
+*  CAfile: root.pem
+*  CApath: none
+* TLSv1.3 (IN), TLS handshake, Server hello (2):
+* TLSv1.3 (IN), TLS change cipher, Change cipher spec (1):
+* TLSv1.3 (IN), TLS handshake, Encrypted Extensions (8):
+* TLSv1.3 (IN), TLS handshake, Certificate (11):
+* TLSv1.3 (IN), TLS handshake, CERT verify (15):
+* TLSv1.3 (IN), TLS handshake, Finished (20):
+* TLSv1.3 (OUT), TLS change cipher, Change cipher spec (1):
+* TLSv1.3 (OUT), TLS handshake, Finished (20):
+* SSL connection using <mark>TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519MLKEM768 / id-ecPublicKey</mark>
+* ALPN: server did not agree on a protocol. Uses default.
+* Server certificate:
+*  subject: CN=lab.test
+*  start date: Nov 16 19:27:41 2026 GMT
+*  expire date: Feb 14 19:27:41 2027 GMT
+*  <mark>subjectAltName: host "lab.test" matched cert's "lab.test"</mark>
+*  issuer: O=Net Lab; CN=Net Lab Issuing CA 1
+*  <mark>SSL certificate verify ok.</mark>
+*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
+*   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
+*   Certificate level 2: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
+* Connected to lab.test (10.0.0.2) port 443
+* using HTTP/1.x
+&gt; GET /hello.txt HTTP/1.1
+&gt; Host: lab.test
+&gt; User-Agent: curl/8.15.0
+&gt; Accept: */*
+&gt;
+* Request completely sent off
+* TLSv1.3 (IN), TLS handshake, Newsession Ticket (4):
+* TLSv1.3 (IN), TLS handshake, Newsession Ticket (4):
+* HTTP 1.0, assume close after body
+&lt; HTTP/1.0 200 ok
+&lt; Content-type: text/plain
+&lt;
+* TLSv1.3 (IN), TLS alert, close notify (256):
+* shutting down connection #0
+hello from lab.test</pre>
+  </div>
+  <p class="muted">Run with <code>-sv</code> (no progress bar); the second <code>--resolve</code> line and the <code>[N bytes data]</code> lines are cut.
+    The agent ran the server with <code>-naccept 1</code> (exit after one connection) so each test got a fresh one.</p>
+  <p>Every handshake message from section 4 is there, in order: <code>Client hello (1)</code>, <code>Server hello (2)</code>,
+    <code>Encrypted Extensions (8)</code>, <code>Certificate (11)</code>, <code>CERT verify (15)</code>, <code>Finished (20)</code>, then
+    the client's Finished, the request, and two <code>Newsession Ticket (4)</code> for the next visit. The numbers are the handshake
+    type bytes you'll see in the hex.</p>
+  <div class="term">
+    <pre class="cmd">$B exec hostA openssl s_client -connect 10.0.0.2:443 -servername lab.test -CAfile root.pem -showcerts &lt;/dev/null</pre>
+    <pre class="out">Connecting to 10.0.0.2
+depth=2 O=Net Lab, CN=Net Lab Root CA
+verify return:1
+depth=1 O=Net Lab, CN=Net Lab Issuing CA 1
+verify return:1
+depth=0 CN=lab.test
+verify return:1
+CONNECTED(00000003)
+---
+Certificate chain
+ 0 s:CN=lab.test
+   i:O=Net Lab, CN=Net Lab Issuing CA 1
+   a:PKEY: EC, (prime256v1); sigalg: ecdsa-with-SHA256
+   v:NotBefore: Nov 16 19:27:41 2026 GMT; NotAfter: Feb 14 19:27:41 2027 GMT
+-----BEGIN CERTIFICATE-----
+MIIB5zCCAYygAwIBAgIUSZ+oeVI8SZJRDzL3gOLh6YYdrcEwCgYIKoZIzj0EAwIw
+…
+-----END CERTIFICATE-----
+ 1 s:O=Net Lab, CN=Net Lab Issuing CA 1
+   i:O=Net Lab, CN=Net Lab Root CA
+   a:PKEY: EC, (prime256v1); sigalg: ecdsa-with-SHA256
+   v:NotBefore: Nov 16 19:27:41 2026 GMT; NotAfter: Nov 15 19:27:41 2031 GMT
+-----BEGIN CERTIFICATE-----
+…
+-----END CERTIFICATE-----
+---
+Server certificate
+subject=CN=lab.test
+issuer=O=Net Lab, CN=Net Lab Issuing CA 1
+---
+No client certificate CA names sent
+Peer signing digest: SHA256
+Peer signature type: ecdsa_secp256r1_sha256
+Negotiated TLS1.3 group: <mark>X25519MLKEM768</mark>
+---
+SSL handshake has read 2411 bytes and written 1634 bytes
+<mark>Verification: OK</mark>
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Protocol: TLSv1.3
+…
+Early data was not sent
+Verify return code: 0 (ok)</pre>
+  </div>
+  <p class="muted">Trimmed: base64 lines and a few summary lines cut with "…".</p>
+  <table class="parts">
+    <tr><td><code>s_server -accept 443</code></td><td>a test TLS server on port 443 (allowed without sudo: inside the namespace you are "root")</td></tr>
+    <tr><td><code>-cert / -key / -cert_chain</code></td><td>the leaf, its private key, and extra certs to send after it (the intermediate). Leave out <code>-cert_chain</code> and you get the classic "incomplete chain" bug</td></tr>
+    <tr><td><code>-WWW</code> · <code>-www</code></td><td>serve files from the current folder as a tiny web server · or answer every request with a status page</td></tr>
+    <tr><td><code>-quiet</code> · <code>-naccept 1</code></td><td>less logging · exit after one connection</td></tr>
+    <tr><td><code>curl -v</code></td><td>verbose: every TLS message, the chosen version / cipher / group, the cert and the verification result</td></tr>
+    <tr><td><code>--cacert root.pem</code></td><td>trust <i>only</i> this root for this run (instead of the system store). <code>-k</code>/<code>--insecure</code> skips checking entirely: never in scripts</td></tr>
+    <tr><td><code>s_client -connect IP:443 -servername NAME</code></td><td>raw TLS client; <code>-servername</code> sets the SNI. <code>&lt;/dev/null</code> closes it right after the handshake</td></tr>
+    <tr><td><code>-showcerts</code></td><td>print every cert the server sent, in PEM (save one to a file and use tour 2's commands on it)</td></tr>
+    <tr><td><code>depth=N … verify return:1</code></td><td>the client climbing the ladder: 2 = root, 0 = leaf; <code>1</code> = this rung OK</td></tr>
+    <tr><td><code>Verify return code: 0 (ok)</code></td><td>the final verdict. <b>s_client connects even when this is an error</b>; add <code>-verify_return_error</code> to make it abort like a browser</td></tr>
+  </table>
+  <p><b>0-RTT, for real.</b> Save the session ticket, reconnect with it and send a request as early data (server started with <code>-early_data</code>):</p>
+  <div class="term">
+    <pre class="cmd">printf 'GET /hello.txt HTTP/1.0\r\n\r\n' &gt; early.txt
+$B exec hostB openssl s_server -accept 443 -cert lab.pem -key lab.key -cert_chain inter.pem -early_data -naccept 2 -quiet &amp;
+(sleep 0.5) | $B exec hostA openssl s_client -connect 10.0.0.2:443 -servername lab.test -CAfile root.pem -sess_out sess.pem -quiet
+(sleep 0.5) | $B exec hostA openssl s_client -connect 10.0.0.2:443 -servername lab.test -CAfile root.pem -sess_in sess.pem -early_data early.txt | grep -iE "reused|early|Verify return"</pre>
+    <pre class="out"><mark>Reused</mark>, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+<mark>Early data was accepted</mark>
+Verify return code: 0 (ok)
+    Verify return code: 0 (ok)
+    Max Early Data: 16384</pre>
+  </div>
+  <p>The server printed <code>GET /hello.txt HTTP/1.0</code> before the handshake had finished. <code>Max Early Data: 16384</code> is the limit
+    the server's ticket allowed. Remember: that request could be replayed by anyone who recorded it.</p>
+  <p><b>Plan B, Python:</b> the same server in five lines with the standard <code>ssl</code> module:</p>
+  <div class="term">
+    <pre class="cmd">cat &gt; serve_tls.py &lt;&lt;'EOF'
+import http.server, ssl
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain("fullchain.pem", "lab.key")
+httpd = http.server.HTTPServer(("0.0.0.0", 443), http.server.SimpleHTTPRequestHandler)
+httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+httpd.handle_request()          # serve one request, then exit
+EOF
+$B exec hostB python3 serve_tls.py &amp;
+$B exec hostA curl -sS --cacert root.pem --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt</pre>
+    <pre class="out">10.0.0.1 - - [16/Nov/2026 14:31:20] "GET /hello.txt HTTP/1.1" 200 -
+hello from lab.test</pre>
+  </div>
+  <p><code>load_cert_chain("fullchain.pem", …)</code> sends leaf + intermediate; nginx (<code>ssl_certificate fullchain.pem</code>), Caddy
+    and Xray's <code>certificateFile</code> work the same way.</p>
+
+  <h3 id="tool-break">🛠 Tool tour 4 · Break it on purpose: read each error like a sysadmin</h3>
+  <p>Extra certificates for the tests (same <code>lab.csr</code> unless noted):</p>
+  <div class="term">
+    <pre class="cmd">openssl x509 -req -in lab.csr -CA inter.pem -CAkey inter.key -not_before 20250101000000Z -not_after 20250401000000Z -extfile leaf.ext -out expired.pem
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout rogue.key -out rogue.pem -days 365 -subj "/CN=Totally Real Root CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign"
+openssl x509 -req -in lab.csr -CA rogue.pem -CAkey rogue.key -days 90 -extfile leaf.ext -out rogue-lab.pem
+sed 's/serverAuth/clientAuth/' leaf.ext &gt; clientonly.ext
+openssl x509 -req -in lab.csr -CA inter.pem -CAkey inter.key -days 90 -extfile clientonly.ext -out clientonly.pem
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout self.key -out self.pem -days 30 -subj "/CN=lab.test" -addext "subjectAltName=DNS:lab.test"
+openssl x509 -in expired.pem -noout -dates</pre>
+    <pre class="out">notBefore=Jan  1 00:00:00 2025 GMT
+notAfter=Apr  1 00:00:00 2025 GMT</pre>
+  </div>
+  <p>Then, for each row, start <code>s_server</code> in hostB with the "server sends" certs and run curl in hostA
+    (<code>curl -sS --cacert root.pem --resolve lab.test:443:10.0.0.2 --resolve wrong.test:443:10.0.0.2 https://NAME/hello.txt</code>):</p>
+  <div class="table-scroll">
+  <table class="kv wide">
+    <tr><th>Break</th><th>Server sends</th><th>Client</th><th>Real curl error (exit 60 unless noted)</th></tr>
+    <tr><td>expired</td><td><code>-cert expired.pem -cert_chain inter.pem</code></td><td>lab.test</td><td><code>SSL certificate problem: certificate has expired</code></td></tr>
+    <tr><td>wrong name</td><td><code>-cert lab.pem -cert_chain inter.pem</code></td><td>wrong.test</td><td><code>SSL: no alternative certificate subject name matches target hostname 'wrong.test'</code></td></tr>
+    <tr><td>untrusted CA (system store)</td><td>the good chain</td><td>no <code>--cacert</code></td><td><code>SSL certificate problem: unable to get local issuer certificate</code></td></tr>
+    <tr><td>untrusted CA (rogue)</td><td><code>-cert rogue-lab.pem</code></td><td>lab.test</td><td><code>SSL certificate problem: unable to get local issuer certificate</code></td></tr>
+    <tr><td>rogue root sent too</td><td><code>-cert rogue-lab.pem -cert_chain rogue.pem</code></td><td>lab.test</td><td><code>SSL certificate problem: self-signed certificate in certificate chain</code></td></tr>
+    <tr><td>self-signed leaf</td><td><code>-cert self.pem -key self.key</code></td><td>lab.test</td><td><code>SSL certificate problem: self-signed certificate</code></td></tr>
+    <tr><td>missing intermediate</td><td><code>-cert lab.pem</code> only</td><td>lab.test</td><td><code>SSL certificate problem: unable to get local issuer certificate</code></td></tr>
+    <tr><td>wrong purpose</td><td><code>-cert clientonly.pem -cert_chain inter.pem</code></td><td>lab.test</td><td><code>SSL certificate problem: unsuitable certificate purpose</code></td></tr>
+    <tr><td>by IP</td><td>the good chain</td><td><code>https://10.0.0.2/</code></td><td><code>hello from lab.test</code> (exit 0: the SAN has <code>IP:10.0.0.2</code>)</td></tr>
+    <tr><td><code>-k</code> on the expired one</td><td><code>-cert expired.pem …</code></td><td><code>curl -k</code></td><td><code>hello from lab.test</code> (exit 0: nothing was checked)</td></tr>
+  </table>
+  </div>
+  <p>The full message the first time, which every curl error 60 ends with:</p>
+  <div class="term">
+    <pre class="out">curl: (60) SSL certificate problem: certificate has expired
+More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the webpage mentioned above.</pre>
+  </div>
+  <p>Note that three different problems give the <i>same</i> curl message, "unable to get local issuer certificate". <code>s_client</code>
+    tells them apart, because it prints each rung (<code>-verify_hostname</code> makes it check the name too):</p>
+  <div class="term">
+    <pre class="cmd">$B exec hostA openssl s_client -connect 10.0.0.2:443 -servername lab.test -verify_hostname lab.test -CAfile root.pem &lt;/dev/null   # server: expired.pem + inter</pre>
+    <pre class="out">depth=2 O=Net Lab, CN=Net Lab Root CA
+verify return:1
+depth=1 O=Net Lab, CN=Net Lab Issuing CA 1
+verify return:1
+depth=0 CN=lab.test
+<mark class="leak">verify error:num=10:certificate has expired</mark>
+verify return:1
+…
+Verify return code: 10 (certificate has expired)</pre>
+    <pre class="cmd">… same, server: lab.pem only (no -cert_chain)</pre>
+    <pre class="out">depth=0 CN=lab.test
+<mark class="leak">verify error:num=20:unable to get local issuer certificate</mark>
+verify return:1
+depth=0 CN=lab.test
+verify error:num=21:unable to verify the first certificate
+verify return:1
+…
+Certificate chain
+ <mark>0 s:CN=lab.test
+   i:O=Net Lab, CN=Net Lab Issuing CA 1</mark>
+Verify return code: 21 (unable to verify the first certificate)</pre>
+    <pre class="cmd">… same, server: the good chain, -servername wrong.test -verify_hostname wrong.test</pre>
+    <pre class="out">depth=0 CN=lab.test
+<mark class="leak">verify error:num=62:hostname mismatch</mark>
+verify return:1
+…
+Verify return code: 62 (hostname mismatch)</pre>
+    <pre class="cmd">… -verify_return_error -brief, server: lab.pem only</pre>
+    <pre class="out">Connecting to 10.0.0.2
+depth=0 CN=lab.test
+verify error:num=20:unable to get local issuer certificate
+0093618E0E7F0000:error:0A000086:SSL routines:tls_post_process_server_certificate:<mark class="leak">certificate verify failed</mark>:ssl/statem/statem_clnt.c:2124:</pre>
+  </div>
+  <p class="muted">Trimmed: repeated rung lines and the chain listing cut with "…" (the missing-intermediate one keeps its one-cert chain).</p>
+  <p><b>How to read the missing intermediate:</b> the chain has only cert <code>0</code>, its issuer (<code>i:</code>) is
+    "Net Lab Issuing CA 1", and the client can't find that issuer anywhere. Error 21 "unable to verify the first certificate" = the very
+    first rung already fails. Fix: serve <code>fullchain.pem</code>. Browsers sometimes hide this bug by fetching or caching intermediates
+    (AIA), so "works in Chrome, fails in curl / Python / Android / Xray" is the classic symptom.</p>
+
+  <h3 id="tool-revoke">🛠 Tool tour 5 · Revocation (CRL + OCSP stapling), interception and pinning</h3>
+  <p><code>openssl ca</code> keeps a small database of what the CA issued. Register <code>lab.pem</code>, revoke it, publish a CRL:</p>
+  <div class="term">
+    <pre class="cmd">cat &gt; ca.cnf &lt;&lt;'EOF'
+[ ca ]
+default_ca = issuing
+[ issuing ]
+database      = index.txt
+crlnumber     = crlnumber
+certificate   = inter.pem
+private_key   = inter.key
+default_md    = sha256
+default_crl_days = 7
+EOF
+touch index.txt; echo 1000 &gt; crlnumber
+openssl ca -config ca.cnf -valid lab.pem
+openssl ca -config ca.cnf -revoke lab.pem -crl_reason keyCompromise
+cat index.txt</pre>
+    <pre class="out">Using configuration from ca.cnf
+Adding Entry with serial number 499FA879523C4992510F32F780E2E1E9861DADC1 to DB for /CN=lab.test
+Database updated
+Using configuration from ca.cnf
+Revoking Certificate 499FA879523C4992510F32F780E2E1E9861DADC1.
+Database updated
+<mark>R</mark>	270214192741Z	261116193058Z,keyCompromise	499FA879523C4992510F32F780E2E1E9861DADC1	unknown	/CN=lab.test</pre>
+    <pre class="cmd">openssl ca -config ca.cnf -gencrl -out inter.crl
+openssl crl -in inter.crl -noout -text | head -15
+cat root.pem inter.pem &gt; cas.pem
+openssl verify -crl_check -CAfile cas.pem -CRLfile inter.crl lab.pem
+openssl verify -CAfile cas.pem lab.pem</pre>
+    <pre class="out">Certificate Revocation List (CRL):
+        Version 2 (0x1)
+        Signature Algorithm: ecdsa-with-SHA256
+        Issuer: O=Net Lab, CN=Net Lab Issuing CA 1
+        Last Update: Nov 16 19:30:58 2026 GMT
+        Next Update: Nov 23 19:30:58 2026 GMT
+        CRL extensions:
+            X509v3 CRL Number:
+                4096
+Revoked Certificates:
+    <mark>Serial Number: 499FA879523C4992510F32F780E2E1E9861DADC1</mark>
+        Revocation Date: Nov 16 19:30:58 2026 GMT
+        CRL entry extensions:
+            X509v3 CRL Reason Code:
+                Key Compromise
+CN=lab.test
+error 23 at 0 depth lookup: <mark class="leak">certificate revoked</mark>
+error lab.pem: verification failed
+lab.pem: OK</pre>
+  </div>
+  <p>Without the CRL, the same cert is "OK": revocation only works if the client actually checks. Now staple an OCSP answer:</p>
+  <div class="term">
+    <pre class="cmd">openssl ocsp -index index.txt -CA inter.pem -rsigner inter.pem -rkey inter.key -issuer inter.pem -cert lab.pem -ndays 1 -respout ocsp-revoked.der
+$B exec hostB openssl s_server -accept 443 -cert lab.pem -key lab.key -cert_chain inter.pem -status_file ocsp-revoked.der -WWW -quiet &amp;
+$B exec hostA openssl s_client -connect 10.0.0.2:443 -servername lab.test -CAfile root.pem -status &lt;/dev/null</pre>
+    <pre class="out">OCSP response:
+======================================
+OCSP Response Data:
+    OCSP Response Status: successful (0x0)
+    Response Type: Basic OCSP Response
+    Version: 1 (0x0)
+    Responder Id: O = Net Lab, CN = Net Lab Issuing CA 1
+    Produced At: Nov 16 19:31:06 2026 GMT
+    Responses:
+    Certificate ID:
+      Hash Algorithm: sha1
+      Issuer Name Hash: F336F29AEBCC6210F0A544F25B22A608A27D24AC
+      Issuer Key Hash: 754CF2A9853766BA8DEF663096E6A2DD96298502
+      Serial Number: 499FA879523C4992510F32F780E2E1E9861DADC1
+    <mark class="leak">Cert Status: revoked</mark>
+    Revocation Time: Nov 16 19:30:58 2026 GMT
+    Revocation Reason: keyCompromise (0x1)
+    This Update: Nov 16 19:31:06 2026 GMT
+    Next Update: Nov 17 19:31:06 2026 GMT
+…</pre>
+    <pre class="cmd">$B exec hostA curl -sS --cert-status --cacert root.pem --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt
+$B exec hostA curl -sS --cacert root.pem --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt</pre>
+    <pre class="out">curl: (91) <mark class="leak">SSL certificate revocation reason: keyCompromise (1)</mark>
+hello from lab.test</pre>
+  </div>
+  <p class="muted">Trimmed: the OCSP signature and the rest of s_client's output. Each curl ran against a fresh server with the same stapled answer.</p>
+  <table class="parts">
+    <tr><td><code>ca -valid / -revoke / -gencrl</code></td><td>add a cert to the database · mark it revoked (<code>R</code>) with a reason · write a signed CRL</td></tr>
+    <tr><td><code>verify -crl_check -CRLfile</code></td><td>check the leaf against the CRL (<code>-crl_check_all</code> checks every rung)</td></tr>
+    <tr><td><code>ocsp -index … -respout</code></td><td>act as an OCSP responder once and save the signed answer to a file (<code>-port 8888</code> runs a real responder)</td></tr>
+    <tr><td><code>s_server -status_file</code> · <code>s_client -status</code></td><td>staple that answer in the handshake · ask for and print a stapled answer</td></tr>
+    <tr><td><code>curl --cert-status</code></td><td>require a good stapled OCSP answer. <b>Without it, curl accepted the revoked cert</b> (second line)</td></tr>
+  </table>
+  <p><b>Interception and pinning, in miniature.</b> Pretend a middlebox owns the "Totally Real Root CA" and the victim's device trusts it.
+    The middlebox makes its own key and a <code>lab.test</code> cert (here it simply answers instead of relaying; a real one would also connect
+    onward to the real server):</p>
+  <div class="term">
+    <pre class="cmd">openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout mitm.key -out mitm.csr -subj "/CN=lab.test"
+openssl x509 -req -in mitm.csr -CA rogue.pem -CAkey rogue.key -days 30 -extfile leaf.ext -out mitm.pem
+PIN=$(openssl x509 -in lab.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64); echo "PIN=$PIN"</pre>
+    <pre class="out">PIN=JDVq/KSGse/AVCJObyKKiZLtTDx6THY8sifgdoTUWyw=</pre>
+    <pre class="cmd"># server: -cert mitm.pem -key mitm.key -cert_chain rogue.pem      victim trusts the rogue root:
+$B exec hostA curl -sS --cacert rogue.pem --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt
+$B exec hostA curl -sS --cacert rogue.pem --pinnedpubkey sha256//$PIN --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt
+# server: the real lab.pem chain
+$B exec hostA curl -sS --cacert root.pem --pinnedpubkey sha256//$PIN --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt</pre>
+    <pre class="out">hello from lab.test
+curl: (90) <mark class="leak">SSL: public key does not match pinned public key</mark>
+hello from lab.test</pre>
+  </div>
+  <p>Line 1: the interception is invisible, the chain is "valid" because the victim trusts the rogue root. Line 2: the pinned client knows
+    which key <code>lab.test</code> must have and refuses. Line 3: the real server still passes the pin.</p>
+
+  <h3 id="tool-decrypt">🛠 Tool tour 6 · Capture and decrypt your own session (<code>SSLKEYLOGFILE</code> + <code>tshark</code>)</h3>
+  <div class="term">
+    <pre class="cmd">$B exec hostB tcpdump -i vethB -w lab.pcap -U -Z root 'tcp port 443' &amp;
+$B exec hostB openssl s_server -accept 443 -cert lab.pem -key lab.key -cert_chain inter.pem -WWW -quiet -naccept 1 &amp;
+$B exec hostA env SSLKEYLOGFILE=$PWD/keys.log curl -sS --cacert root.pem --resolve lab.test:443:10.0.0.2 https://lab.test/hello.txt
+# second server with expired.pem, same curl → certificate has expired
+awk '{print $1, substr($2,1,16) "…", substr($3,1,8) "…"}' keys.log</pre>
+    <pre class="out">hello from lab.test
+SERVER_HANDSHAKE_TRAFFIC_SECRET 8c6f79758465c6b2… 3fd6ed13…
+EXPORTER_SECRET 8c6f79758465c6b2… f2179275…
+SERVER_TRAFFIC_SECRET_0 8c6f79758465c6b2… cf7e5b48…
+CLIENT_HANDSHAKE_TRAFFIC_SECRET 8c6f79758465c6b2… 1a358398…
+CLIENT_TRAFFIC_SECRET_0 8c6f79758465c6b2… b38bb2d3…
+SERVER_HANDSHAKE_TRAFFIC_SECRET 645d0bd57361e142… e679da3a…</pre>
+  </div>
+  <p>Five secrets for the good session, matching the key-schedule picture, and only one for the failed session (the client stopped before
+    deriving the rest). What the censor sees, then what you see with the keys (good session, TLS records only):</p>
+  <div class="grid">
+    <div class="term" style="margin:0">
+      <pre class="cmd">tshark -r lab.pcap -Y "tls &amp;&amp; tcp.stream==0" -T fields -e frame.number -e _ws.col.Info</pre>
+      <pre class="out">4	Client Hello (SNI=lab.test)
+6	Server Hello, Change Cipher Spec, <mark>Application Data</mark>, Application Data, Application Data, Application Data
+8	Change Cipher Spec, Application Data
+9	Application Data
+10	Application Data
+11	Application Data
+13	Application Data
+14	Application Data
+16	Application Data</pre>
+    </div>
+    <div class="term" style="margin:0">
+      <pre class="cmd">tshark -r lab.pcap -o tls.keylog_file:keys.log -Y "tls &amp;&amp; tcp.stream==0" -T fields -e frame.number -e _ws.col.Info</pre>
+      <pre class="out">4	Client Hello (SNI=lab.test)
+6	Server Hello, Change Cipher Spec, <mark>Encrypted Extensions, Certificate, Certificate Verify, Finished</mark>
+8	Change Cipher Spec, Finished
+9	GET /hello.txt HTTP/1.1
+10	New Session Ticket
+11	New Session Ticket
+13	[TLS segment of a reassembled PDU]
+16	Alert (Level: Warning, Description: Close Notify)</pre>
+    </div>
+  </div>
+  <p class="muted">Real output of both commands. Frame 14 drops out on the right because, once decrypted, tshark reassembles frames 13 + 14 into one HTTP response and shows 14 as TCP.</p>
+  <div class="term">
+    <pre class="cmd">tshark -r lab.pcap -Y "frame.number==4" -T fields -e tls.handshake.extensions_key_share_group -e tls.handshake.extensions_key_share_key_exchange_length -e tls.handshake.extensions_server_name -e tls.handshake.extensions.supported_version
+tshark -r lab.pcap -Y "tls.handshake.type==2" -T fields -e frame.number -e tls.handshake.extensions_key_share_group -e tls.handshake.extensions_key_share_key_exchange_length -e tls.handshake.ciphersuite
+tshark -r lab.pcap -o tls.keylog_file:keys.log -Y "frame.number==6" -T fields -e tls.handshake.type -e tls.handshake.certificate_length -e x509ce.dNSName</pre>
+    <pre class="out"><mark>4588,29	1216,32</mark>	lab.test	0x0304,0x0303
+6	<mark>4588	1120</mark>	0x1302
+25	4588	1120	0x1302
+2,8,11,15,20	491,457	lab.test,www.lab.test</pre>
+    <pre class="cmd">tshark -r lab.pcap -o tls.keylog_file:keys.log -q -z follow,tls,ascii,0</pre>
+    <pre class="out">Follow: tls,ascii
+Filter: tls.stream eq 0
+Node 0: 10.0.0.2:443
+Node 1: 10.0.0.1:41144
+	81
+GET /hello.txt HTTP/1.1
+Host: lab.test
+User-Agent: curl/8.15.0
+Accept: */*
+
+65
+HTTP/1.0 200 ok
+Content-type: text/plain
+
+<mark>hello from lab.test</mark></pre>
+    <pre class="cmd">tshark -r lab.pcap -Y "tcp.stream==1 &amp;&amp; tcp.len&gt;0"      # the expired-cert session, NO key log</pre>
+    <pre class="out">   23   0.722344     10.0.0.1 → 10.0.0.2     TLSv1.2 1638 Client Hello (SNI=lab.test)
+   25   0.722990     10.0.0.2 → 10.0.0.1     TLSv1.3 2477 Server Hello, Change Cipher Spec, Application Data, Application Data, Application Data, Application Data
+   27   0.723499     10.0.0.1 → 10.0.0.2     TLSv1.3 73 <mark class="leak">Alert (Level: Fatal, Description: Certificate Expired)</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>env SSLKEYLOGFILE=$PWD/keys.log curl …</code></td><td>the client (OpenSSL inside curl) appends each session's secrets, labelled by the ClientHello random (<code>8c6f7975…</code>)</td></tr>
+    <tr><td><code>tcpdump -i vethB -w … -U -Z root</code></td><td>record on the server's cable; <code>-U</code> write each packet at once; <code>-Z root</code> needed inside a user namespace</td></tr>
+    <tr><td><code>-o tls.keylog_file:keys.log</code></td><td>give tshark the keys for this run (Wireshark: <i>Preferences → Protocols → TLS → (Pre)-Master-Secret log filename</i>)</td></tr>
+    <tr><td><code>extensions_key_share_group</code> 4588,29</td><td>the client offered X25519MLKEM768 (4588) and plain X25519 (29), sizes 1216 and 32 bytes; the server picked 4588 and answered with 1120 bytes</td></tr>
+    <tr><td><code>tls.handshake.type</code> 2,8,11,15,20</td><td>ServerHello, EncryptedExtensions, Certificate, CertificateVerify, Finished, all in frame 6; certs of 491 and 457 bytes</td></tr>
+    <tr><td><code>-z follow,tls,ascii,0</code></td><td>print the decrypted application data of TLS stream 0</td></tr>
+    <tr><td><code>-x</code></td><td>(how the hex views in section 5 were made) show the packet bytes <i>and</i> every "Decrypted TLS" buffer</td></tr>
+  </table>
+  <p><b>A surprise worth knowing:</b> the failed client's <code>Certificate Expired</code> alert (frame 27, 7 bytes of TLS) went out
+    <b>unencrypted</b>, readable without any keys. OpenSSL hadn't switched its own sending side to the handshake keys yet when it gave up.
+    So an on-path observer can see not just that a TLS connection failed, but <i>why</i> the client rejected the certificate.</p>
+
+  <h3 id="tool-trust">🛠 Tool tour 7 · Your trust store, and one real chain</h3>
+  <div class="term">
+    <pre class="cmd">openssl version -d
+ls -l /etc/pki/tls/certs/ca-bundle.crt
+grep -c "BEGIN CERT" /etc/pki/tls/certs/ca-bundle.crt
+trust list --filter=ca-anchors | grep -B2 -A3 "ISRG Root X1"</pre>
+    <pre class="out">OPENSSLDIR: "/etc/pki/tls"
+lrwxrwxrwx. 1 root root 49 Oct 21 19:22 /etc/pki/tls/certs/ca-bundle.crt -&gt; /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+<mark>122</mark>
+pkcs11:id=%79%B4%59%E6%7B%B6%E5%E4%01%73%80%08%88%C8%1A%58%F6%E9%9B%6E;type=cert
+    type: certificate
+    label: ISRG Root X1
+    trust: anchor
+    category: authority</pre>
+  </div>
+  <p>122 roots that this machine trusts for TLS: Fedora builds them from Mozilla's root program. ISRG Root X1 is Let's Encrypt's root.
+    <b>Look through the whole list</b> (<code>trust list --filter=ca-anchors | grep label</code>): any root you didn't expect, for example one
+    added by a VPN app, an antivirus or a "security" profile, can sign a certificate for every site you visit. Adding your own lab root for
+    real would be <code>sudo trust anchor root.pem</code> (and <code>sudo trust anchor --remove root.pem</code>); we didn't, on purpose.</p>
+  <div class="term">
+    <pre class="cmd">openssl s_client -connect example.com:443 -servername example.com -showcerts -status &lt;/dev/null</pre>
+    <pre class="out">Connecting to 172.66.147.243
+depth=3 C=US, O=SSL Corporation, CN=SSL.com TLS ECC Root CA 2022
+verify return:1
+depth=2 C=US, O=SSL Corporation, CN=SSL.com TLS Transit ECC CA R2
+verify return:1
+depth=1 C=US, O=SSL Corporation, CN=Cloudflare TLS Issuing ECC CA 3
+verify return:1
+depth=0 CN=example.com
+verify return:1
+CONNECTED(00000003)
+OCSP response:
+…
+    <mark>Cert Status: good</mark>
+    This Update: Nov 11 19:41:00 2026 GMT
+    Next Update: Nov 18 19:41:00 2026 GMT
+---
+Certificate chain
+ 0 s:CN=example.com
+   i:C=US, O=SSL Corporation, CN=Cloudflare TLS Issuing ECC CA 3
+   v:NotBefore: Sep 26 22:49:11 2026 GMT; NotAfter: Dec 25 22:56:35 2026 GMT
+ 1 s:C=US, O=SSL Corporation, CN=Cloudflare TLS Issuing ECC CA 3
+   i:C=US, O=SSL Corporation, CN=SSL.com TLS Transit ECC CA R2
+ 2 s:C=US, O=SSL Corporation, CN=SSL.com TLS Transit ECC CA R2
+   i:C=US, O=SSL Corporation, CN=SSL.com TLS ECC Root CA 2022
+ 3 s:C=US, O=SSL Corporation, CN=SSL.com TLS ECC Root CA 2022
+   <mark>i:C=GB, ST=Greater Manchester, L=Salford, O=Comodo CA Limited, CN=AAA Certificate Services</mark>
+---
+Negotiated TLS1.3 group: X25519MLKEM768
+Verification: OK</pre>
+    <pre class="cmd">openssl x509 -in ex-leaf.pem -noout -text -certopt no_pubkey,no_sigdump    # cert 0, saved from the output above</pre>
+    <pre class="out">        Validity
+            Not Before: Sep 26 22:49:11 2026 GMT
+            Not After : Dec 25 22:56:35 2026 GMT
+        Subject: CN=example.com
+            Authority Information Access:
+                CA Issuers - URI:http://i.cf-i.ssl.com/Cloudflare-TLS-I-E3.cer
+                <mark>OCSP - URI:http://o.cf-i.ssl.com</mark>
+            X509v3 Subject Alternative Name:
+                <mark>DNS:example.com, DNS:*.example.com</mark>
+            X509v3 Certificate Policies:
+                Policy: 2.23.140.1.2.1
+            X509v3 CRL Distribution Points:
+                Full Name:
+                  URI:http://c.cf-i.ssl.com/ae801ed1c55bb579d79208b0d772acfb8cc3a208.crl
+            <mark>CT Precertificate SCTs:</mark>
+                Signed Certificate Timestamp:
+                    Log ID    : 94:4E:43:87:FA:EC:C1:EF:81:F3:19:24:26:A8:18:65:
+                    Timestamp : Sep 26 22:59:12.866 2026 GMT
+                Signed Certificate Timestamp:
+                    Log ID    : CB:38:F7:15:89:7C:84:A1:44:5F:5B:C1:DD:FB:C9:6E:
+                    Timestamp : Sep 26 22:59:12.894 2026 GMT</pre>
+  </div>
+  <p class="muted">Captured once from this machine on 2026-11-16 (the connection went to a Cloudflare address). Heavily trimmed: PEM blocks,
+    OCSP details, key lines and some extensions cut.</p>
+  <p>Reading it: a <b>90-day</b> leaf for <code>example.com</code> and <code>*.example.com</code> from a Cloudflare-branded intermediate
+    run by SSL.com; a stapled OCSP answer (Cert Status: good); two SCTs proving CT logging. Cert 3 is a <b>cross-sign</b>: the 2022 SSL.com
+    root, signed by an old Comodo root so that old devices which only know "AAA Certificate Services" still accept the chain. This machine
+    already trusts the SSL.com root itself, so OpenSSL stopped climbing there (depth 3).</p>
+
+  <h3 id="acme">🛠 Not runnable here · ACME with a real domain</h3>
+  <p>Let's Encrypt only issues for names it can reach on the public internet, so this can't run in the bench (and <code>lab.test</code>
+    is a reserved name that never resolves publicly, RFC 2606). On a VPS with a domain pointing to it, the usual command is:</p>
+  <div class="term">
+    <pre class="cmd">sudo certbot certonly --standalone -d vpn.example.org</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>certonly</code></td><td>get the cert, don't edit any web-server config</td></tr>
+    <tr><td><code>--standalone</code></td><td>certbot briefly listens on port 80 itself for the http-01 challenge (needs port 80 open; use <code>--webroot</code> if nginx already runs, or <code>--preferred-challenges dns</code> for dns-01 and wildcards)</td></tr>
+    <tr><td><code>-d NAME</code></td><td>the name(s) for the SAN</td></tr>
+  </table>
+  <p>Result: <code>/etc/letsencrypt/live/NAME/fullchain.pem</code> and <code>privkey.pem</code>, the same two files you made in tour 1,
+    plus a timer that renews before expiry. (No output shown: not run on this machine.)</p>
+
+  <h3 id="build">🏗 Build scenario · Run a tiny CA for lab.test, then be its help desk</h3>
+  <ol>
+    <li>Bring the bench up and make the root, intermediate and <code>lab.test</code> leaf (tour 1). Check with <code>openssl verify … -show_chain</code>.</li>
+    <li>Serve it from hostB with <code>openssl s_server … -cert_chain inter.pem -WWW</code> (or the Python Plan B) and fetch
+      <code>hello.txt</code> from hostA with <code>curl -v --cacert root.pem --resolve …</code>. Note version, cipher suite, group.</li>
+    <li>Inspect with <code>s_client -showcerts</code>: two certs sent, <code>Verify return code: 0</code>.</li>
+    <li>Break it six ways (tour 4): expired, wrong name, untrusted CA, missing intermediate, wrong purpose, self-signed. For each, write the
+      exact error and the fix.</li>
+    <li>Revoke the leaf, make a CRL and an OCSP answer, staple it, and compare <code>curl --cert-status</code> with plain curl (tour 5).</li>
+    <li>Capture one good and one failed session with <code>SSLKEYLOGFILE</code>; list them with and without the key log (tour 6).</li>
+    <li>Optional: <code>curl --tls-max 1.2</code> while capturing; find the certificate in clear (section 6).</li>
+    <li>Clean up: <code>$B down</code>, then <code>rm keys.log *.key</code> (keys!). Confirm nothing outside the folder changed.</li>
+  </ol>
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Leaf serial <code>49:9f:a8:79:…</code>, SAN <code>DNS:lab.test, DNS:www.lab.test, IP Address:10.0.0.2</code>, 90 days, leaf AKI <code>75:4C:…</code> = intermediate SKI</span></label></li>
+    <li><label><input type="checkbox"> <span>curl: <code>TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519MLKEM768 / id-ecPublicKey</code>, <code>SSL certificate verify ok.</code></span></label></li>
+    <li><label><input type="checkbox"> <span>s_client: chain of 2 sent, <code>depth=2 … depth=0</code>, <code>SSL handshake has read 2411 bytes</code>, <code>Verify return code: 0 (ok)</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Errors: 10 expired · 62 hostname mismatch · 20/21 missing intermediate · "unsuitable certificate purpose" · "self-signed certificate (in certificate chain)"</span></label></li>
+    <li><label><input type="checkbox"> <span>CRL: <code>error 23 … certificate revoked</code>; staple: <code>Cert Status: revoked</code>; <code>curl --cert-status</code> exit 91; plain curl exit 0</span></label></li>
+    <li><label><input type="checkbox"> <span>Pin <code>sha256//JDVq/KSG…</code>: rogue chain refused with exit 90, real chain accepted</span></label></li>
+    <li><label><input type="checkbox"> <span>Key log: 5 lines per good session; tshark shows <code>Certificate, Certificate Verify, Finished</code> and <code>GET /hello.txt</code> only with it</span></label></li>
+    <li><label><input type="checkbox"> <span>Key shares: client 1216 + 32 bytes, server 1120 (group 4588); ClientHello 1638 bytes vs 583 with <code>--curves X25519</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Failed session: plaintext <code>Alert (Level: Fatal, Description: Certificate Expired)</code>, then RST</span></label></li>
+    <li><label><input type="checkbox"> <span>TLS 1.2: <code>Server Hello, Certificate, Server Key Exchange, Server Hello Done</code>, names readable with no keys; suite <code>0xc02c</code></span></label></li>
+    <li><label><input type="checkbox"> <span>0-RTT: <code>Reused … Early data was accepted</code>, <code>Max Early Data: 16384</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Trust store: 122 certs in <code>tls-ca-bundle.pem</code>; example.com chain depth 3, cross-signed by "AAA Certificate Services", 2 SCTs, OCSP good</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>unable to get local issuer certificate</code></strong>The client can't finish the ladder. Three causes: the server
+      doesn't send the intermediate (s_client shows a chain of 1: serve <code>fullchain.pem</code>), the root isn't in the trust store (private CA:
+      pass <code>--cacert</code>), or an old trust store / Docker image without CA certs (install <code>ca-certificates</code>).</div>
+    <div class="card"><strong><code>certificate has expired</code> / <code>is not yet valid</code></strong>Check <code>openssl x509 -dates</code> on the server
+      cert, then the <b>client's clock</b> (<code>date -u</code>): a phone with the wrong date rejects every site. Renewal timer failed? Check certbot's logs.</div>
+    <div class="card"><strong><code>no alternative certificate subject name matches</code> / <code>hostname mismatch</code> / <code>ERR_CERT_COMMON_NAME_INVALID</code></strong>The name
+      you used isn't in the SAN. Look at <code>-ext subjectAltName</code>. Typical: visiting by IP, a missing <code>www.</code>, a wildcard one level too shallow,
+      or the server picked the wrong cert because the SNI didn't match any <code>server_name</code> (default cert served).</div>
+    <div class="card"><strong><code>self-signed certificate</code> / <code>… in certificate chain</code></strong>The chain ends at a root this client doesn't
+      trust: a lab or default cert, a router's admin page, or <b>an interception box</b> on the network. On a public site you didn't expect this on, stop and look at the issuer.</div>
+    <div class="card"><strong>A big site suddenly shows an issuer you've never heard of</strong>Something is intercepting: a corporate proxy, antivirus "web shield",
+      or a network-level box. Compare the issuer with what <code>crt.sh</code> lists for that site; check your trust store for added anchors.</div>
+    <div class="card"><strong><code>unsuitable certificate purpose</code></strong>The EKU doesn't include <code>serverAuth</code> (a client or email cert used for a
+      server), or a CA cert lacks <code>keyCertSign</code>.</div>
+    <div class="card"><strong><code>Verify return code: 0 (ok)</code> but the browser still warns</strong>s_client checks the chain, not the name, unless you add
+      <code>-verify_hostname</code>; browsers also need CT SCTs and a lifetime within the CA/B limits, which a private cert lacks unless the root is installed locally.</div>
+    <div class="card"><strong>s_client prints an error but still says <code>CONNECTED</code></strong>Normal: s_client reports and continues. Use
+      <code>-verify_return_error</code> to fail like a real client.</div>
+    <div class="card"><strong><code>wrong version number</code> or <code>packet length too long</code></strong>You spoke TLS to something that isn't TLS on that port
+      (plain HTTP, or a proxy protocol). Or a middlebox answered for the server: in Iran, a block page or a reset at that point is a common sign of filtering (reported).</div>
+    <div class="card"><strong><code>Connection reset</code> right after the ClientHello</strong>The server or a middlebox didn't like the ClientHello: often SNI
+      filtering (compare with a different <code>-servername</code>), sometimes a box that chokes on the 1.6 KB post-quantum ClientHello (try <code>--curves X25519</code>).</div>
+    <div class="card"><strong><code>bind: Address already in use</code> from s_server</strong>An earlier s_server is still listening on 443 in that namespace. Use
+      <code>-naccept 1</code>, or stop it by its PID (<code>$!</code> right after starting it).</div>
+    <div class="card"><strong>tshark still shows only "Application Data" with the key log</strong>The log is from a different run (the client random doesn't match),
+      the path is relative, or the capture missed the ClientHello. Capture first, then connect; use an absolute path.</div>
+    <div class="card"><strong>curl uses TLS 1.2, or <code>X25519</code> not <code>X25519MLKEM768</code></strong>The server doesn't support more (old OpenSSL, old
+      CDN config). That's the server's choice from what the client offered; <code>tls.handshake.extensions_key_share_group</code> shows both sides.</div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: TLS &amp; certificates</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>TLS 1.3 handshake (1-RTT)</h3>
+        <ul>
+          <li>C→S <b>ClientHello</b>: random, suites, versions, groups, <b>key_share</b>, sig algs, <b>SNI</b>, ALPN (clear)</li>
+          <li>S→C <b>ServerHello</b>: suite, 0x0304, key_share (clear) → handshake keys</li>
+          <li>S→C 🔒 EncryptedExtensions · <b>Certificate</b> · <b>CertificateVerify</b> (signs transcript) · Finished (HMAC)</li>
+          <li>C→S 🔒 Finished + request · S→C NewSessionTicket</li>
+          <li>0-RTT: PSK from a ticket + early data (replayable) · 1.2: 2-RTT, cert in clear</li>
+          <li>Suites: AES-128/256-GCM, ChaCha20-Poly1305 (AEAD only) · groups: X25519MLKEM768 (4588), X25519 (29), P-256</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Crypto in one line each</h3>
+        <ul>
+          <li>symmetric = 1 shared key, fast · asymmetric = key pair, slow, for starting</li>
+          <li>hash = fingerprint · MAC = hash + shared key · signature = private signs, public checks</li>
+          <li>ECDHE = shared secret never sent; ephemeral → forward secrecy · hybrid ML-KEM vs quantum</li>
+          <li>HKDF ladder: Early → Handshake (+ECDHE) → Master; every step + transcript hash</li>
+        </ul>
+        <h3>Certificate check</h3>
+        <ul>
+          <li>path to a trusted root · signatures · dates · CA:TRUE / EKU serverAuth · <b>SAN</b> = name (CN ignored) · revocation · CT SCTs · then CertificateVerify</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Errors → cause</h3>
+        <ul>
+          <li><code>unable to get local issuer certificate</code> (20/21) → missing intermediate, or root not trusted</li>
+          <li><code>certificate has expired</code> (10) → renew; check client clock</li>
+          <li><code>hostname mismatch</code> (62) / <code>no alternative … name matches</code> → name not in SAN</li>
+          <li><code>self-signed certificate (in chain)</code> (18/19) → private CA or interception</li>
+          <li><code>unsuitable certificate purpose</code> → EKU · <code>certificate revoked</code> (23) / curl 91</li>
+          <li>TLS hides content, not IP / SNI / sizes; ECH hides SNI; installed root = interception; pin = refuse other keys</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout K -out C -subj /CN=X</code></li>
+          <li><code>openssl x509 -req -in CSR -CA I.pem -CAkey I.key -days 90 -extfile ext -out C</code></li>
+          <li><code>openssl x509 -in C -noout -text</code> · <code>-dates -ext subjectAltName</code> · <code>-checkend N</code></li>
+          <li><code>openssl verify -CAfile root -untrusted inter -show_chain leaf</code></li>
+          <li><code>openssl s_client -connect H:443 -servername N -showcerts -status -verify_hostname N</code></li>
+          <li><code>openssl s_server -accept 443 -cert C -key K -cert_chain I -WWW</code></li>
+          <li><code>curl -v --cacert root --resolve N:443:IP</code> · <code>--cert-status</code> · <code>--pinnedpubkey sha256//…</code></li>
+          <li><code>SSLKEYLOGFILE=$PWD/keys.log curl …</code> · <code>tshark -o tls.keylog_file:keys.log</code></li>
+          <li><code>trust list --filter=ca-anchors</code> · <code>/etc/pki/tls/certs/ca-bundle.crt</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc9846">RFC 9846</a> (TLS 1.3, 2026 revision; §2 has the handshake overview, §7 the key schedule) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5280">RFC 5280</a> (X.509) · <a href="https://www.rfc-editor.org/rfc/rfc9525">RFC 9525</a> (name checks) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849</a> (ECH) · <a href="https://www.rfc-editor.org/rfc/rfc10024">RFC 10024</a> (PQ hybrids) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc8555">RFC 8555</a> (ACME) · <a href="https://www.rfc-editor.org/rfc/rfc9162">RFC 9162</a> (CT) ·
+    <a href="https://tls13.xargs.org/">The Illustrated TLS 1.3 Connection</a> (every byte, explained) ·
+    <code>man openssl-s_client</code>, <code>man openssl-x509</code>, <code>man openssl-verify</code>, <code>man openssl-ca</code>, <code>man curl</code> ·
+    Next: <a href="02-journey-to-youtube.html">L24 Journey to YouTube</a> (all six leaks on one real visit), <a href="06-fingerprints.html">L44 Fingerprints</a>,
+    <a href="04-evasion-ideas.html">L46 Evasion map</a> (REALITY), <a href="09-quic-and-udp.html">L48 QUIC</a>, <a href="08-tiny-tunnel.html">L51 Tiny tunnel</a>.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L20-tcp-udp.html"><small>← previous</small>L20 · TCP &amp; UDP in depth</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① section 5: real bytes (lab session with --curves X25519, decrypted with our key log) ══════════ */
+const SH_HEX = "160303007a020000760303cf67fa283f1c61bc9bec9bb6bba897a227592a41dcdcc096e8fdd2694911415820c0aeef48a7fab7c2340dad5a0fd39bbd34648c44cd7776acd7d28554a4b1814a130200002e002b0002030400330024001d00209f1694fb558b0b4e78598c89df0f1f6160f98c7f47c04e4a322ec169ff57041b";
+const SH_FIELDS = [
+  { name: "Record header: content type", start: 0, end: 1, cls: "l4", meaning: "<code>0x16</code> = handshake record. A DPI box reads this first byte to spot TLS." },
+  { name: "Record header: legacy version", start: 1, end: 3, cls: "l4", meaning: "<code>0x0303</code> (\"TLS 1.2\"), frozen for middlebox compatibility. Not the real version." },
+  { name: "Record header: length", start: 3, end: 5, cls: "l4", meaning: "<code>0x007a</code> = 122 bytes of handshake data follow." },
+  { name: "Handshake type", start: 5, end: 6, cls: "l7", big: true, meaning: "<code>0x02</code> = ServerHello (ClientHello is 1, Certificate 11, CertificateVerify 15, Finished 20: the numbers curl -v prints)." },
+  { name: "Handshake length", start: 6, end: 9, cls: "l7", meaning: "<code>0x000076</code> = 118 bytes (3-byte length)." },
+  { name: "legacy_version", start: 9, end: 11, cls: "l7", meaning: "<code>0x0303</code> again; TLS 1.3 is announced in the supported_versions extension below." },
+  { name: "Server random", start: 11, end: 43, cls: "l2", meaning: "32 fresh random bytes. Mixed into the transcript, so every handshake is unique. (A server asked to downgrade puts a special marker in the last 8 bytes.)" },
+  { name: "Session ID length", start: 43, end: 44, cls: "secret", meaning: "<code>0x20</code> = 32 bytes." },
+  { name: "Legacy session ID (echo)", start: 44, end: 76, cls: "secret", meaning: "The server copies the client's random-looking session ID back. Meaningless in TLS 1.3; kept so the message looks like 1.2 to old boxes (and REALITY hides its secret in the client's copy)." },
+  { name: "Cipher suite", start: 76, end: 78, cls: "l7", big: true, meaning: "<code>0x1302</code> = TLS_AES_256_GCM_SHA384: AES-256 in GCM mode (AEAD) and SHA-384 for the key schedule." },
+  { name: "Compression", start: 78, end: 79, cls: "secret", meaning: "<code>0x00</code> = none. Always, since the CRIME attack (2012)." },
+  { name: "Extensions length", start: 79, end: 81, cls: "secret", meaning: "<code>0x002e</code> = 46 bytes of extensions." },
+  { name: "ext: supported_versions", start: 81, end: 87, cls: "l3", big: true, meaning: "type <code>0x002b</code>, length 2, value <code>0x0304</code> = <b>TLS 1.3</b>. This is where the real version lives." },
+  { name: "ext: key_share header", start: 87, end: 95, cls: "censor", meaning: "type <code>0x0033</code>, length 36; group <code>0x001d</code> = X25519; key length 32. (With the default X25519MLKEM768, group <code>0x11ec</code> and 1120 bytes.)" },
+  { name: "Server's X25519 public key", start: 95, end: 127, cls: "censor", big: true, meaning: "The server's half of ECDHE (\"B\" in the paint picture). With the client's share, both sides now compute the same secret. Seen by everyone, useless without a private half." },
+];
+const CERT_HEX = "0b0003c2000003be0001eb308201e73082018ca0030201020214499fa879523c4992510f32f780e2e1e9861dadc1300a06082a8648ce3d04030230313110300e060355040a0c074e6574204c6162311d301b06035504030c144e6574204c61622049737375696e672043412031301e170d3236313131363139323734315a170d3237303231343139323734315a30133111300f06035504030c086c61622e746573743059301306072a8648ce3d020106082a8648ce3d030107034200045c3289048d1aa091d5bcd3ed610a5afaba38df25a38d20a71ae8c7c43c9a120a76ca83b8add59cdc79ebd8d1b637573545341c111d2c3ce49a16d263bd9c11c6a3819f30819c300c0603551d130101ff04023000300e0603551d0f0101ff04040302078030130603551d25040c300a06082b0601050507030130270603551d110420301e82086c61622e74657374820c7777772e6c61622e7465737487040a000002301d0603551d0e041604142d15f05531ad58a5c6116548dd071ebb5fd9b9a4301f0603551d23041830168014754cf2a9853766ba8def663096e6a2dd96298502300a06082a8648ce3d0403020349003046022100c744aae83d9a00cb04e622866bcebd5bb05c7c08c7d6f36f4bf0463b447bfc330221008dd03a6a6722ea0af3eee6920a4045daf6332de1a0be6e4a5345d3237926f42200000001c9308201c53082016ba003020102021419b05361cbdb33039dfb28a85dd75dba8dc9fd5b300a06082a8648ce3d040302302c3110300e060355040a0c074e6574204c61623118301606035504030c0f4e6574204c616220526f6f74204341301e170d3236313131363139323734315a170d3331313131353139323734315a30313110300e060355040a0c074e6574204c6162311d301b06035504030c144e6574204c61622049737375696e6720434120313059301306072a8648ce3d020106082a8648ce3d0301070342000464d3524012d28fac8077918ef556b067599dcf28b7ce9bb1e8a59d9f473bdb51802249e535f4a962824d820bec1452e15dc36fd3eb7046d94382aa25171b47b4a366306430120603551d130101ff040830060101ff020100300e0603551d0f0101ff040403020106301d0603551d0e04160414754cf2a9853766ba8def663096e6a2dd96298502301f0603551d2304183016801489877dc8e5cab527deb79ee1990c65b023c5d8e8300a06082a8648ce3d04030203480030450220060b1af63163591dc7ee046ad07ae4b275dd03fc882df318359846b03ac0491b02210084ff8e83376013f3a8452bc65476525a2f436dfa1d64e17d6c777792ac1f9f200000";
+const L = 11; // the leaf's DER starts at byte 11 of the Certificate message
+const CERT_FIELDS = [
+  { name: "Handshake type", start: 0, end: 1, cls: "l7", big: true, meaning: "<code>0x0b</code> = 11 = Certificate. Sent encrypted with the server handshake key." },
+  { name: "Handshake length", start: 1, end: 4, cls: "l7", meaning: "<code>0x0003c2</code> = 962 bytes." },
+  { name: "Request context", start: 4, end: 5, cls: "secret", meaning: "Length 0: empty (used only for certificates requested after the handshake)." },
+  { name: "Certificate list length", start: 5, end: 8, cls: "secret", meaning: "<code>0x0003be</code> = 958 bytes for all entries." },
+  { name: "Entry 1 length", start: 8, end: 11, cls: "secret", meaning: "<code>0x0001eb</code> = 491 bytes: the leaf certificate, in DER." },
+  { name: "Leaf: Certificate SEQUENCE", start: L + 0, end: L + 4, cls: "secret", meaning: "<code>30 82 01 e7</code>: SEQUENCE of 487 bytes = { tbsCertificate, signatureAlgorithm, signature }." },
+  { name: "Leaf: tbsCertificate SEQUENCE", start: L + 4, end: L + 8, cls: "secret", meaning: "<code>30 82 01 8c</code>: the 396-byte \"to be signed\" part: everything the CA's signature covers." },
+  { name: "Leaf: version", start: L + 8, end: L + 13, cls: "l3", meaning: "<code>a0 03 02 01 02</code>: explicit tag [0], INTEGER 2 = X.509 <b>v3</b> (v3 is needed for extensions)." },
+  { name: "Leaf: serial number", start: L + 13, end: L + 35, cls: "l3", meaning: "INTEGER, 20 bytes: <code>49:9F:A8:79…</code>. Unique per CA; what CRLs and OCSP refer to." },
+  { name: "Leaf: signature algorithm", start: L + 35, end: L + 47, cls: "l3", meaning: "OID 1.2.840.10045.4.3.2 = ecdsa-with-SHA256." },
+  { name: "Leaf: issuer", start: L + 47, end: L + 98, cls: "l2", big: true, meaning: "<code>O=Net Lab, CN=Net Lab Issuing CA 1</code>: who signed this. The client looks for a cert with this subject (and a matching key ID) to climb the ladder." },
+  { name: "Leaf: validity header", start: L + 98, end: L + 100, cls: "l7", meaning: "SEQUENCE of two times." },
+  { name: "Leaf: notBefore", start: L + 100, end: L + 115, cls: "l7", big: true, meaning: "UTCTime <code>261116192741Z</code> = 2026-11-16 19:27:41 UTC." },
+  { name: "Leaf: notAfter", start: L + 115, end: L + 130, cls: "l7", big: true, meaning: "UTCTime <code>270214192741Z</code> = 2027-02-14 19:27:41 UTC (90 days)." },
+  { name: "Leaf: subject", start: L + 130, end: L + 151, cls: "l2", meaning: "<code>CN=lab.test</code>. Shown to humans; browsers match the SAN instead." },
+  { name: "Leaf: public key algorithm", start: L + 151, end: L + 174, cls: "l4", meaning: "id-ecPublicKey on prime256v1 (P-256)." },
+  { name: "Leaf: public key", start: L + 174, end: L + 242, cls: "l4", big: true, meaning: "BIT STRING: <code>04</code> + 64 bytes (x, y) of the server's public key. CertificateVerify must be signed by the private half of exactly this key; <code>--pinnedpubkey</code> pins its SHA-256." },
+  { name: "Leaf: extensions [3] header", start: L + 242, end: L + 248, cls: "secret", meaning: "<code>a3 81 9f</code> + SEQUENCE: 156 bytes of v3 extensions." },
+  { name: "ext: basicConstraints", start: L + 248, end: L + 262, cls: "censor", meaning: "OID 2.5.29.19, critical, value <code>30 00</code> = CA:FALSE. This cert may not sign others." },
+  { name: "ext: keyUsage", start: L + 262, end: L + 278, cls: "censor", meaning: "OID 2.5.29.15, critical, <code>03 02 07 80</code> = digitalSignature only." },
+  { name: "ext: extendedKeyUsage", start: L + 278, end: L + 299, cls: "censor", meaning: "OID 2.5.29.37, value 1.3.6.1.5.5.7.3.1 = serverAuth. Change this to clientAuth and curl says \"unsuitable certificate purpose\"." },
+  { name: "ext: subjectAltName", start: L + 299, end: L + 340, cls: "l7", big: true, meaning: "OID 2.5.29.17. <code>82 08 \"lab.test\"</code>, <code>82 0c \"www.lab.test\"</code> (tag 82 = DNS name), <code>87 04 0a 00 00 02</code> (tag 87 = IP 10.0.0.2). <b>The names the client matches.</b>" },
+  { name: "ext: subjectKeyIdentifier", start: L + 340, end: L + 371, cls: "secret", meaning: "OID 2.5.29.14: <code>2D:15:F0…</code>, an ID for this cert's key." },
+  { name: "ext: authorityKeyIdentifier", start: L + 371, end: L + 404, cls: "secret", meaning: "OID 2.5.29.35: <code>75:4C:F2…</code> = the issuer's SKI. The pointer to the next rung." },
+  { name: "Leaf: signature algorithm (again)", start: L + 404, end: L + 416, cls: "l3", meaning: "ecdsa-with-SHA256, repeated outside the signed part." },
+  { name: "Leaf: CA's signature", start: L + 416, end: L + 491, cls: "l2", big: true, meaning: "BIT STRING with the ECDSA signature (72 bytes) made with <code>inter.key</code> over the tbsCertificate. Change one byte above and this check fails." },
+  { name: "Entry 1 extensions", start: 502, end: 504, cls: "secret", meaning: "Length 0. (OCSP staples and SCTs can go here in TLS 1.3.)" },
+  { name: "Entry 2 length", start: 504, end: 507, cls: "secret", meaning: "<code>0x0001c9</code> = 457 bytes." },
+  { name: "Intermediate certificate (DER)", start: 507, end: 964, cls: "l3", meaning: "<code>Net Lab Issuing CA 1</code>, signed by the root. Same structure as the leaf. Without <code>-cert_chain inter.pem</code> this whole block is missing and the client can't climb." },
+  { name: "Entry 2 extensions", start: 964, end: 966, cls: "secret", meaning: "Length 0. Note: the root is <b>not</b> sent: the client must already have it." },
+];
+PacketLab.createHexView(document.getElementById("sh-hex"), document.getElementById("sh-info"), SH_FIELDS, SH_HEX, 16);
+PacketLab.createHexView(document.getElementById("cert-hex"), document.getElementById("cert-info"), CERT_FIELDS, CERT_HEX, 16);
+
+/* ══════════ ① section 4: the TLS 1.3 handshake ══════════ */
+const ENC = "secret";
+const HS_BADGE = { kind: "measured", text: "our lab capture (tour 6): sizes from tshark" };
+PacketLab.createScene(document.getElementById("hs-scene"), {
+  title: "The TLS 1.3 handshake between curl on hostA and lab.test on hostB, with an on-path observer in between",
+  nodes: [
+    { id: "c", kind: "laptop", label: "curl", sub: "hostA · 10.0.0.1", x: 60, y: 320, compact: { x: 50, y: 360 } },
+    { id: "x", kind: "censor", label: "Observer", sub: "on the path", x: 240, y: 190, compact: { x: 170, y: 200 } },
+    { id: "s", kind: "server", label: "lab.test", sub: "hostB · 10.0.0.2", x: 420, y: 320, compact: { x: 290, y: 360 } },
+  ],
+  links: [["c", "x"], ["x", "s"]],
+  steps: [
+    { title: "TCP is connected", short: "TCP",
+      text: "<p>SYN, SYN-ACK, ACK to port 443 (L20). Nothing about TLS yet. Everything from here rides inside this TCP connection.</p>",
+      censor: "IP addresses and port 443: probably TLS, maybe not (a port is only a hint).",
+      packets: [{ from: "c", to: "s", type: "handshake", layers: [["SYN", "l4"]] }, { from: "s", to: "c", type: "handshake", layers: [["SYN-ACK", "l4"]] }, { from: "c", to: "s", type: "handshake", layers: [["ACK", "l4"]] }] },
+    { title: "ClientHello (clear)", short: "ClientHello", highlight: ["x"], badge: HS_BADGE,
+      text: "<p>The client says what it can do and <b>already sends its key share</b>, guessing the group the server will pick:</p><ul><li>32-byte random, legacy session ID</li><li>cipher suites (AES-GCM, ChaCha20…), <code>supported_versions</code> 1.3 and 1.2</li><li><code>key_share</code>: X25519MLKEM768 (1216 B) + X25519 (32 B)</li><li><code>signature_algorithms</code>, <b>SNI</b> <code>lab.test</code>, ALPN <code>h2, http/1.1</code></li></ul><p>Our real one: 1638 bytes (583 with only X25519).</p>",
+      censor: "everything: SNI lab.test, the offered suites and groups, the ALPN, and the exact shape (the client's fingerprint, L44).",
+      notes: { x: "reads SNI: lab.test" },
+      packets: [{ from: "c", to: "s", type: "request", layers: [["ClientHello", "l7"], ["SNI lab.test", "censor"], ["key_share", "l2"]] }] },
+    { title: "ServerHello (clear)", short: "ServerHello", badge: HS_BADGE,
+      text: "<p>The server picks: suite <code>TLS_AES_256_GCM_SHA384</code>, version 1.3, group X25519MLKEM768, and sends its own key share (1120 B). <b>Now both sides compute the shared secret</b> and derive the handshake keys. From the next message on, the server encrypts.</p><p>This step and the next four all left the server in <b>one</b> TCP packet (frame 6, 2478 bytes); they're split here so you can see each.</p>",
+      censor: "the choice of suite, version and group, and the server's key share. Not yet who the server is in TLS 1.3.",
+      packets: [{ from: "s", to: "c", type: "response", layers: [["ServerHello", "l7"], ["key_share", "l2"]] }] },
+    { title: "EncryptedExtensions (encrypted)", short: "EncExt", badge: HS_BADGE,
+      text: "<p>Answers to the client's other extensions (the chosen ALPN, the server's preferred groups). Encrypted because none of it is needed to start encryption. In our X25519-only session it was 38 bytes and listed the groups the server prefers.</p>",
+      censor: "a record labelled \"Application Data\" and its length. The 1-byte fake ChangeCipherSpec before it is there only to please old middleboxes.",
+      packets: [{ from: "s", to: "c", type: "encrypted", layers: [["🔒 EncryptedExtensions", ENC]] }] },
+    { title: "Certificate (encrypted)", short: "Certificate", badge: HS_BADGE,
+      text: "<p>The chain: leaf <code>lab.test</code> (491 B) + intermediate (457 B). Not the root: the client must already have it. The client now climbs the trust ladder (section 8): signatures, dates, purpose, name, revocation.</p>",
+      censor: "about 1 KB of ciphertext. In TLS 1.2 this message was in clear and the censor could read every name in it.",
+      packets: [{ from: "s", to: "c", type: "encrypted", layers: [["🔒 Certificate: lab.test + CA 1", ENC]] }] },
+    { title: "CertificateVerify (encrypted)", short: "CertVerify",
+      text: "<p>The server signs the <b>hash of every handshake message so far</b> with <code>lab.key</code> (ECDSA P-256 + SHA-256, code 0x0403). This is the face check: a thief who copied the certificate but not the private key can't make this signature. It also locks in everything both sides said, so nobody could have edited the ClientHello in transit.</p>",
+      censor: "~80 bytes of ciphertext.",
+      packets: [{ from: "s", to: "c", type: "encrypted", layers: [["🔒 CertificateVerify ✍", ENC]] }] },
+    { title: "Server Finished (encrypted)", short: "Finished",
+      text: "<p>An HMAC over the transcript with a key from the server handshake secret. If any byte of the handshake differed between the two sides, the client computes a different value and aborts. The server can now already send application data (0.5-RTT).</p>",
+      censor: "52 bytes of ciphertext. That's the server's whole first flight: one round trip after the ClientHello.",
+      packets: [{ from: "s", to: "c", type: "encrypted", layers: [["🔒 Finished (HMAC)", ENC]] }] },
+    { title: "Client Finished + the request (encrypted)", short: "GET",
+      text: "<p>The client checks the chain, the CertificateVerify signature and the Finished. All good: it sends its own Finished and, right behind it, <code>GET /hello.txt</code> under the <b>application traffic keys</b>. One round trip from ClientHello to request: <b>1-RTT</b>.</p>",
+      censor: "two small records. Not the URL, not the headers. (If any check had failed, the client would send an alert instead; ours went out in clear: tour 6.)",
+      keyIdea: "TLS 1.3 = <b>1-RTT</b>: the key share rides in the very first message, so the request leaves after one round trip.",
+      packets: [{ from: "c", to: "s", type: "encrypted", layers: [["🔒 Finished", ENC]] }, { from: "c", to: "s", type: "encrypted", layers: [["🔒 GET /hello.txt", ENC]] }] },
+    { title: "Response + NewSessionTicket (encrypted)", short: "Response",
+      text: "<p>The page comes back. The server also sends two <b>NewSessionTicket</b> messages: encrypted tickets the client can present next time to resume without a full handshake (a pre-shared key, PSK).</p>",
+      censor: "record sizes and timing: from them alone one can often guess what kind of page or file it was (L44).",
+      packets: [{ from: "s", to: "c", type: "encrypted", layers: [["🔒 NewSessionTicket ×2", ENC]] }, { from: "s", to: "c", type: "encrypted", layers: [["🔒 200 ok · hello from lab.test", ENC]] }] },
+    { kind: "case", title: "Case · Next visit: resumption with 0-RTT", short: "Case: 0-RTT", reset: true,
+      text: "<p>Change <b>one</b> thing: the client has a ticket from last time. The ClientHello now carries a <code>pre_shared_key</code> (from the ticket) <b>and early data</b>: the request itself, encrypted with a key from the PSK, sent before the server has said anything. Fast, but an attacker who recorded it can <b>replay</b> it. We tested this in tour 3: <code>Early data was accepted</code>.</p>",
+      censor: "the SNI again (resumption doesn't hide it), a pre_shared_key extension, and that early data was sent.",
+      changed: [["~", "full handshake → ticket (PSK) + early data"], ["+", "the GET leaves in the first flight"]],
+      packets: [{ from: "c", to: "s", type: "request", layers: [["ClientHello + PSK", "l7"], ["🔒 early GET", ENC]] }, { from: "s", to: "c", type: "response", layers: [["ServerHello", "l7"], ["🔒 … Finished", ENC]] }] },
+  ],
+});
+
+/* ══════════ ① section 4b: the round-trip budget (RTT from L24's measurement; totals = our model) ══════════ */
+const RTT_MS = 117;
+const RTT_BADGE = { kind: "illustrative", text: "RTT 117 ms (measured, L24) × round trips" };
+PacketLab.createScene(document.getElementById("rtt-scene"), {
+  title: "Your browser, an on-path observer at the ISP and a web server one 117 ms round trip away",
+  nodes: [
+    { id: "you", kind: "laptop", label: "Browser", sub: "you", x: 60, y: 320, compact: { x: 50, y: 360 } },
+    { id: "obs", kind: "censor", label: "Observer", sub: "ISP, on-path", x: 260, y: 190, compact: { x: 170, y: 200 } },
+    { id: "web", kind: "server", label: "Web server", sub: "1 RTT = 117 ms", x: 460, y: 320, compact: { x: 290, y: 360 } },
+  ],
+  links: [["you", "obs"], ["obs", "web"]],
+  metrics: [
+    { id: "tcp", label: "TCP", unit: "ms" },
+    { id: "tls", label: "TLS", unit: "ms" },
+    { id: "http", label: "Request → page", unit: "ms" },
+  ],
+  total: { label: "Total", unit: "ms" },
+  steps: [
+    { title: "TCP handshake: 1 round trip", short: "TCP", badge: RTT_BADGE,
+      text: "<p>SYN out, SYN-ACK back: one round trip before the connection exists (the ACK leaves at once, it doesn't wait).</p>",
+      censor: "the server's IP and port 443.",
+      packets: [
+        { from: "you", to: "web", type: "handshake", label: "SYN" },
+        { from: "web", to: "you", type: "handshake", label: "SYN-ACK" },
+        { from: "you", to: "web", type: "handshake", label: "ACK" }],
+      metrics: { tcp: { value: RTT_MS, note: "1 RTT" } },
+      keyIdea: "Round trips, not bandwidth, set the waiting time for small things like handshakes.",
+      changed: [["~", "TCP: – → <b>117 ms</b> (1 RTT)"]] },
+    { title: "TLS 1.3 full handshake: 1 round trip", short: "TLS 1.3", badge: RTT_BADGE,
+      text: "<p>ClientHello (with its key share) out; ServerHello … Finished back in one flight. The client's Finished leaves with the request, so TLS 1.3 costs <b>one</b> round trip.</p>",
+      censor: "the SNI in the ClientHello and the ServerHello; the certificate is encrypted.",
+      packets: [
+        { from: "you", to: "web", type: "handshake", label: "ClientHello + key_share" },
+        { from: "web", to: "you", type: "handshake", label: "ServerHello … 🔒 Finished" }],
+      metrics: { tls: { value: RTT_MS, note: "1 RTT" } },
+      keyIdea: "TLS 1.3 = <b>1-RTT</b>.",
+      changed: [["~", "TLS: – → <b>117 ms</b> (1 RTT)"], ["~", "total: 117 → 234 ms"]] },
+    { title: "The request and the page: 1 more round trip", short: "Page", badge: RTT_BADGE,
+      text: "<p>The GET rides right behind the client's Finished; the page comes back. Three round trips in all: <b>351 ms</b> before the first byte of the page, with a server that answers instantly.</p>",
+      censor: "only sizes and timing.",
+      packets: [
+        { from: "you", to: "web", type: "encrypted", label: "🔒 Finished + GET /" },
+        { from: "web", to: "you", type: "encrypted", label: "🔒 200 OK + page" }],
+      metrics: { http: { value: RTT_MS, note: "1 RTT" } },
+      keyIdea: "A fresh HTTPS page over TCP + TLS 1.3 = <b>3 RTT</b> (DNS not counted).",
+      changed: [["~", "request → page: – → <b>117 ms</b>"], ["~", "total: 234 → <b>351 ms</b> (3 RTT)"]] },
+    { kind: "case", title: "Case 1 · The same page over TLS 1.2: 2 round trips of handshake", short: "Case: TLS 1.2", reset: true, badge: RTT_BADGE,
+      text: "<p>Change <b>one</b> thing: the TLS version. In TLS 1.2 the client only learns the server's key-exchange values in the second message, so it needs a second round trip (ClientKeyExchange + Finished, then the server's Finished) before it may send data.</p>",
+      censor: "more than in 1.3: the <b>certificate</b> travels in clear, with every name in it.",
+      notes: { obs: "reads the certificate too" },
+      packets: [
+        { from: "you", to: "web", type: "handshake", label: "SYN" }, { from: "web", to: "you", type: "handshake", label: "SYN-ACK" },
+        { from: "you", to: "web", type: "handshake", label: "ClientHello" },
+        { from: "web", to: "you", type: "handshake", label: "SH + Certificate + SKE" },
+        { from: "you", to: "web", type: "handshake", label: "CKE + Finished" },
+        { from: "web", to: "you", type: "handshake", label: "Finished" },
+        { from: "you", to: "web", type: "encrypted", label: "🔒 GET /" },
+        { from: "web", to: "you", type: "encrypted", label: "🔒 page" }],
+      metrics: { tcp: { value: RTT_MS, note: "1 RTT" }, tls: { value: 2 * RTT_MS, tone: "censor", note: "2 RTT" }, http: { value: RTT_MS, note: "1 RTT" } },
+      keyIdea: "TLS 1.2 = <b>2-RTT</b>: 4 round trips in all, 468 ms, one RTT more than 1.3.",
+      changed: [["~", "TLS 1.3 → <b>TLS 1.2</b>"], ["~", "TLS: 117 → <b>234 ms</b> (2 RTT)"], ["~", "total: 351 → <b>468 ms</b>"], ["+", "the certificate is readable on the path"]] },
+    { kind: "case", title: "Case 2 · A second visit: resumption with 0-RTT", short: "Case: 0-RTT", reset: true, badge: RTT_BADGE,
+      text: "<p>Change <b>one</b> thing: the browser still has a session ticket (a PSK) from last time. TCP still costs its round trip, but the ClientHello now carries the <b>request itself</b> as early data, so the page comes back in the TLS round trip. No separate request round trip.</p><p>The price: early data can be <b>replayed</b> by someone who recorded it, so servers only allow it for safe requests, if at all. (With TCP Fast Open or QUIC, L48, even the TCP round trip can merge in.)</p>",
+      censor: "the SNI again, a <code>pre_shared_key</code> extension, and that early data was sent.",
+      packets: [
+        { from: "you", to: "web", type: "handshake", label: "SYN" }, { from: "web", to: "you", type: "handshake", label: "SYN-ACK" },
+        { from: "you", to: "web", type: "request", label: "ClientHello + PSK + 🔒 early GET" },
+        { from: "web", to: "you", type: "encrypted", label: "ServerHello … 🔒 page" }],
+      metrics: { tcp: { value: RTT_MS, note: "1 RTT" }, tls: { value: RTT_MS, note: "page arrives here" }, http: { value: 0, note: "merged into TLS" } },
+      keyIdea: "0-RTT means zero round trips <b>of TLS before data</b>: 2 RTT in all over TCP, 234 ms.",
+      changed: [["~", "full handshake → <b>ticket + early data</b>"], ["-", "the separate request round trip"], ["~", "total: 351 → <b>234 ms</b>"]] },
+    { kind: "case", title: "Case 3 · The certificate fails validation", short: "Case: bad cert", reset: true, highlight: ["obs"],
+      badge: { kind: "measured", text: "our lab, tours 4–6: curl error + tshark frame 27" },
+      text: "<p>Change <b>one</b> thing: the server's certificate has expired. The handshake runs as normal until the client checks the chain. Then it <b>stops</b>: no Finished, no request. It sends a fatal <code>Certificate Expired</code> alert and closes the connection, and curl prints <code>curl: (60) SSL certificate problem: certificate has expired</code>. A browser shows a full-page warning instead.</p><p>Our capture surprise: that alert went out <b>unencrypted</b>.</p>",
+      censor: "that the connection failed, and <b>why</b>: the 7-byte alert “Certificate Expired” is readable in clear (frame 27, tour 6).",
+      notes: { obs: "alert in clear: Certificate Expired" },
+      packets: [
+        { from: "you", to: "web", type: "handshake", label: "SYN" }, { from: "web", to: "you", type: "handshake", label: "SYN-ACK" },
+        { from: "you", to: "web", type: "handshake", label: "ClientHello" },
+        { from: "web", to: "you", type: "handshake", label: "ServerHello … 🔒 Certificate (expired)" },
+        { from: "you", to: "web", type: "request", layers: [["Alert (clear)", "l7"], ["Certificate Expired", "censor"]] }],
+      metrics: { tcp: { value: RTT_MS, note: "1 RTT" }, tls: { value: RTT_MS, tone: "censor", note: "then an alert" }, http: { value: "never", tone: "censor" },
+                 total: { value: "error", tone: "censor", note: "curl exit 60 after ~2 RTT" } },
+      keyLabel: "🔍 What the client does",
+      keyIdea: "Fail closed: abort, send the alert, show the error. Never send the request. <code>curl -k</code> skips the checks, so it would load the page: don't.",
+      changed: [["~", "good chain → <b>expired leaf</b>"], ["+", "a fatal alert instead of Finished"], ["-", "the request and the page"]] },
+  ],
+});
+
+/* ══════════ ① section 8: break one rung of the trust ladder (real errors from tour 4/5) ══════════ */
+const LADDER = {
+  ok: { out: "* subjectAltName: host \"lab.test\" matched cert's \"lab.test\"\n* SSL certificate verify ok.\nhello from lab.test", ok: true,
+    visit: "curl https://lab.test/", bad: [],
+    why: "Every rung holds: the leaf names <code>lab.test</code>, is in date, allows serverAuth; the intermediate signed it; the root signed the intermediate and is in the trust store." },
+  expired: { out: "curl: (60) SSL certificate problem: certificate has expired", visit: "curl https://lab.test/", bad: ["rung-leaf"],
+    why: "The leaf's <code>notAfter</code> (2025-04-01) is in the past. Fix: renew. If many sites fail at once, suspect the <i>client's</i> clock." },
+  name: { out: "curl: (60) SSL: no alternative certificate subject name matches target hostname 'wrong.test'", visit: "curl https://wrong.test/", bad: ["rung-leaf"],
+    why: "The chain is fine, but <code>wrong.test</code> isn't in the SAN list. The CN doesn't count. Fix: put every name in the SAN, or use the right name." },
+  missing: { out: "curl: (60) SSL certificate problem: unable to get local issuer certificate", visit: "curl https://lab.test/", gone: ["rung-inter"], badRails: true,
+    why: "The server sent only the leaf. Its issuer, \"Net Lab Issuing CA 1\", isn't in the trust store (intermediates never are), so the climb stops at rung one (s_client: error 21). Fix: serve <code>fullchain.pem</code>." },
+  untrusted: { out: "curl: (60) SSL certificate problem: unable to get local issuer certificate", visit: "curl https://lab.test/  (rogue CA)", bad: ["rung-root"],
+    why: "Signed by \"Totally Real Root CA\", which isn't on the client's list. Same message as a missing intermediate. If the server also sends that root: \"self-signed certificate in certificate chain\"." },
+  purpose: { out: "curl: (60) SSL certificate problem: unsuitable certificate purpose", visit: "curl https://lab.test/", bad: ["rung-leaf"],
+    why: "The leaf's extended key usage says <code>clientAuth</code>, not <code>serverAuth</code>. A valid cert, for a different job." },
+  revoked: { out: "$ curl --cert-status …\ncurl: (91) SSL certificate revocation reason: keyCompromise (1)\n$ curl …            # without --cert-status\nhello from lab.test", visit: "curl --cert-status https://lab.test/", bad: ["rung-leaf"],
+    why: "The intermediate's OCSP answer, stapled by the server, says <i>revoked</i>. Only a client that checks notices: plain curl connected anyway. That's soft revocation in one picture." },
+};
+(function wireLadder() {
+  const root = document.getElementById("ladder-widget");
+  const out = document.getElementById("ladder-out");
+  const why = document.getElementById("ladder-why");
+  const visit = document.getElementById("ladder-visit");
+  const rungs = ["rung-root", "rung-inter", "rung-leaf"].map((id) => document.getElementById(id));
+  const rails = [document.getElementById("rail-l"), document.getElementById("rail-r")];
+  function show(key) {
+    const scenario = LADDER[key];
+    rungs.forEach((rung) => {
+      rung.classList.toggle("bad", (scenario.bad || []).includes(rung.id));
+      rung.classList.toggle("gone", (scenario.gone || []).includes(rung.id));
+    });
+    rails.forEach((rail) => rail.classList.toggle("bad", Boolean(scenario.badRails)));
+    out.textContent = scenario.out;
+    out.className = `ladder-out ${scenario.ok ? "ok" : "err"}`;
+    why.innerHTML = scenario.why;
+    visit.textContent = scenario.visit;
+    root.querySelectorAll("[data-break]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.break === key)));
+  }
+  root.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-break]");
+    if (button) show(button.dataset.break);
+  });
+  show("ok");
+})();
+
+/* ══════════ ③ questions ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What does a TLS server certificate actually say?",
+    options: [
+      { text: "“This website is safe and run by honest people.”",
+        explain: "No. A domain-validated cert only says someone controlled the name when it was issued. Phishing sites get valid certs for their own look-alike names every day." },
+      { text: "“This public key belongs to these names (the SAN), until this date”, signed by a CA.", correct: true,
+        explain: "Right. A certificate binds names to a public key for a time window, and a CA vouches for that binding with its signature. Everything else (honesty, safety) is outside it." },
+      { text: "The secret key that encrypts the session.",
+        explain: "No. The certificate holds only a <i>public</i> key, used to check the server's signature. Session keys come from ECDHE and are never in any certificate." },
+      { text: "A password the browser sends to the server.",
+        explain: "No. The certificate goes from the server to the client. Passwords (if any) are sent later, inside the encrypted connection." },
+    ] },
+  { tag: "what",
+    prompt: "TLS 1.3 only allows <b>AEAD</b> ciphers such as AES-GCM and ChaCha20-Poly1305. What does AEAD give you that plain encryption doesn't?",
+    options: [
+      { text: "Compression, so pages load faster.",
+        explain: "No. TLS compression was removed (the CRIME attack, 2012). AEAD has nothing to do with size." },
+      { text: "Encryption and a tamper check (the tag) in one operation.", correct: true,
+        explain: "Right. Every record gets a 16-byte tag; change one bit on the way and decryption fails. Doing encryption and MAC as one step removed a whole family of attacks on old CBC + HMAC suites (Lucky 13, POODLE)." },
+      { text: "It hides the packet sizes.",
+        explain: "No. Ciphertext is about as long as plaintext plus the tag. Sizes and timing still leak; hiding them needs padding or a tunnel that shapes traffic." },
+      { text: "It proves who the server is.",
+        explain: "No. AEAD protects records <i>between</i> two parties that share a key. Who the server is comes from the certificate and CertificateVerify." },
+    ] },
+  { tag: "how",
+    prompt: "In the TLS 1.3 handshake, which message proves that the server <b>holds the private key</b> for the certificate it sent?",
+    options: [
+      { text: "ServerHello",
+        explain: "No. ServerHello carries the server's key share and choices. Anyone could send one; it proves nothing about the certificate." },
+      { text: "Certificate",
+        explain: "No. The certificate is public: anyone can copy it from a real server and send it. That's exactly why a second proof is needed." },
+      { text: "CertificateVerify", correct: true,
+        explain: "Right. The server signs the hash of the whole handshake so far with the certificate's private key. Only the real key holder can make that signature, and it also seals the transcript against edits." },
+      { text: "NewSessionTicket",
+        explain: "No. That comes after the handshake and is only for resuming later." },
+    ] },
+  { tag: "how",
+    prompt: "Our <code>lab.test</code> cert has SAN <code>DNS:lab.test, DNS:www.lab.test, IP:10.0.0.2</code> and CN <code>lab.test</code>. Which URL fails the name check?",
+    options: [
+      { text: "<code>https://10.0.0.2/</code>",
+        explain: "It passes: the SAN has an IP entry for 10.0.0.2. We ran it in tour 4: <code>hello from lab.test</code>." },
+      { text: "<code>https://www.lab.test/</code>",
+        explain: "It passes: <code>www.lab.test</code> is listed explicitly." },
+      { text: "<code>https://api.lab.test/</code>", correct: true,
+        explain: "Right. It's not in the SAN, and there's no wildcard. Even <code>*.lab.test</code> would cover one label only (<code>api.lab.test</code> yes, <code>v1.api.lab.test</code> no)." },
+      { text: "None: the CN <code>lab.test</code> covers all subdomains.",
+        explain: "No. Browsers ignore the CN for name matching when a SAN is present (Chrome stopped using CN entirely in 2017), and a CN never acted as a wildcard." },
+    ] },
+  { tag: "why",
+    prompt: "TLS 1.3 removed RSA key transport and allows only ephemeral (EC)DHE or PSK. Why was that worth breaking old clients for?",
+    options: [
+      { text: "Ephemeral keys are faster to compute than RSA.",
+        explain: "Speed is a nice side effect of X25519, but not the reason. The reason is what happens when a key leaks." },
+      { text: "Forward secrecy: if the server's long-term key leaks later, recorded sessions still can't be decrypted.", correct: true,
+        explain: "Right. With RSA transport, the session secret was encrypted to the server's key: steal that key, decrypt every recording. With ECDHE, each session's secret is thrown away; the long-term key only signs." },
+      { text: "So the certificate is no longer needed.",
+        explain: "No. ECDHE alone doesn't say who you're talking to; a man-in-the-middle could run DH with both sides. The certificate + CertificateVerify still authenticate the server." },
+      { text: "To hide the SNI.",
+        explain: "No. The key exchange happens in the ClientHello, which still carries the SNI in clear. Hiding it needs ECH." },
+    ] },
+  { tag: "why",
+    prompt: "Certificate Transparency (public logs of every certificate) was pushed hard after 2011. What happened?",
+    options: [
+      { text: "Let's Encrypt started issuing free certificates.",
+        explain: "That was 2015, and it wasn't the trigger. CT addresses a different problem: certificates nobody knows were issued." },
+      { text: "The Dutch CA DigiNotar was hacked and a fake <code>*.google.com</code> cert was used to intercept users, almost all in Iran.", correct: true,
+        explain: "Right. About 300,000 IPs, over 99% in Iran, hit the fake cert (Fox-IT, 2011). The fake was valid to every browser. CT makes such misissuing visible in public logs within minutes." },
+      { text: "TLS 1.3 was published.",
+        explain: "No, TLS 1.3 is from 2018, and CT isn't part of the TLS protocol itself; it's a rule browsers enforce on certificates." },
+      { text: "SSL 3.0 was broken by POODLE.",
+        explain: "POODLE (2014) was an attack on SSL 3.0's encryption, not on certificate issuance. Different problem, different fix (turn SSL 3.0 off)." },
+    ] },
+  { tag: "where",
+    prompt: "On this Fedora machine, where does <code>curl</code> get the root CAs it trusts when you don't pass <code>--cacert</code>?",
+    options: [
+      { text: "From the website itself, which sends its root in the handshake.",
+        explain: "No. Servers usually don't send the root, and a root sent by the server is never trusted just because it was sent (that would make the check meaningless: \"self-signed certificate in certificate chain\")." },
+      { text: "It downloads them from Let's Encrypt each time.",
+        explain: "No. Trust must be local; downloading roots over the network you're trying to verify would be circular." },
+      { text: "The system trust store: <code>/etc/pki/tls/certs/ca-bundle.crt</code> → <code>/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem</code> (122 certs here), built from Mozilla's list.", correct: true,
+        explain: "Right. <code>trust list</code> shows them; <code>trust anchor</code> adds one. Firefox has its own copy (NSS), Chrome ships its own Chrome Root Store, Android and Windows have theirs." },
+      { text: "From DNS.",
+        explain: "No. (DANE can publish certificate info in DNSSEC-signed DNS, but browsers don't use it; it's used mostly for mail servers.)" },
+    ] },
+  { tag: "notfor",
+    prompt: "A friend says: “The site has a padlock, so my ISP can't tell I visited it.” What's the best reply?",
+    options: [
+      { text: "“True, the padlock hides everything.”",
+        explain: "No. The ClientHello carries the SNI in clear, the IP is on every packet, and the DNS lookup before it usually is clear too." },
+      { text: "“The padlock hides what you do there, not where: the IP, the SNI (unless ECH), the DNS lookup, sizes and timing still show.”", correct: true,
+        explain: "Right. TLS protects content and checks the server's identity. The destination leaks in several places (L24 counts six). ECH and DoH close some; the IP needs a tunnel." },
+      { text: "“Only in TLS 1.2; TLS 1.3 hides the site name.”",
+        explain: "Half true at best. TLS 1.3 encrypts the <i>certificate</i>, which helps, but the SNI is still in clear without ECH." },
+      { text: "“Only if the certificate is EV.”",
+        explain: "No. The validation level (DV/OV/EV) changes nothing on the wire." },
+    ] },
+  { tag: "notfor",
+    prompt: "In tour 5 the CA revoked <code>lab.test</code>'s cert and the server even stapled the \"revoked\" OCSP answer. What did plain <code>curl</code> (no <code>--cert-status</code>) do?",
+    options: [
+      { text: "Refused with \"certificate revoked\".",
+        explain: "That's what we'd hope, but no. Only <code>curl --cert-status</code> refused (exit 91)." },
+      { text: "Connected and printed <code>hello from lab.test</code>.", correct: true,
+        explain: "Right. Revocation only protects clients that check, and many don't, or soft-fail when they can't. That's why the industry is moving to short lifetimes (47 days by 2029) and browser-pushed CRL sets." },
+      { text: "Asked the user whether to continue.",
+        explain: "No. curl never asks; it either verifies or not. Browsers rarely ask about revocation either." },
+      { text: "Downloaded the CRL automatically.",
+        explain: "No. curl/OpenSSL don't fetch CRLs on their own; you pass them (<code>--crlfile</code>) or use OCSP stapling with <code>--cert-status</code>." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your friend set up an Xray/VLESS server with a fresh cert. Chrome on the laptop connects fine, but the phone client and <code>curl</code> say <code>unable to get local issuer certificate</code>. <code>openssl s_client -showcerts</code> shows only one cert, <code>0 s:CN=vpn.example.org</code>. Fix?",
+    options: [
+      { text: "The cert is expired; renew it.",
+        explain: "An expired cert gives \"certificate has expired\" (error 10), not this one. And Chrome would complain too." },
+      { text: "Point the server at <code>fullchain.pem</code> (leaf + intermediate) instead of <code>cert.pem</code>.", correct: true,
+        explain: "Right. A chain of one means the intermediate is missing. Chrome hid it by fetching or caching the intermediate (AIA); curl, Python, Android apps and Xray don't. Certbot writes both files: use <code>fullchain.pem</code>." },
+      { text: "Add the server's cert to the phone's trust store.",
+        explain: "That would \"work\" but it's the wrong fix: you'd be trusting one cert by hand instead of fixing the chain, and every other client would still fail." },
+      { text: "Turn off verification with <code>allowInsecure</code> / <code>-k</code>.",
+        explain: "Never. Without verification anyone on the path (including the censor) can impersonate your server; you lose the \"named\" piece of the padlock." },
+    ] },
+  { tag: "scenario",
+    prompt: "On an office or café network, you check <code>google.com</code>'s certificate and the issuer is \"NetShield Inspection Root\". Chrome shows no warning, but your banking app refuses to connect. What's going on?",
+    options: [
+      { text: "Google switched CA; the bank app is outdated.",
+        explain: "Possible in theory, but an unknown \"inspection\" issuer plus a pinning app failing is the classic sign of something else." },
+      { text: "TLS interception: a middlebox signs fake certs with a root that was installed on this computer; the bank app pins its server key and refuses the fake.", correct: true,
+        explain: "Right. The ladder is valid because the device trusts the box's root. The box decrypts everything. The pinned app knows the real key and stops. Check your trust store for roots you didn't add; on your own devices, remove them." },
+      { text: "The café's Wi-Fi is too slow for TLS 1.3.",
+        explain: "No. Speed doesn't change the certificate's issuer." },
+      { text: "Google's certificate expired.",
+        explain: "Then the issuer would still be Google's CA, and Chrome would warn." },
+    ] },
+  { tag: "how",
+    prompt: "Some tunnels (Xray's REALITY) don't get a certificate of their own at all: when a censor probes the server, it sees a real, big website's genuine certificate. Why is that useful, and what does it not protect against? Think, then reveal.",
+    hint: "What does an active prober check? What would Let's Encrypt + CT reveal? What does the prober not have?",
+    reveal: "<p><b>Useful:</b> an active prober connects to a suspicious IP and looks at what answers. A tunnel with its own cert shows an unusual name (often found in CT logs, freshly issued, served from a cheap VPS). REALITY instead forwards the handshake to a real site (say a big foreign site), so the prober gets that site's valid chain and nothing looks odd. No CT entry, no domain to block, and the SNI is a popular name.</p><p><b>Not protected:</b> the IP is still the VPS's (an IP that doesn't belong to that site's network is a clue), traffic shape and volume still show a tunnel, and the server never has the real site's private key, so it only works because the prober can't tell a relayed handshake from the real thing. See L46 for the evasion map and L53 for the protocol.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

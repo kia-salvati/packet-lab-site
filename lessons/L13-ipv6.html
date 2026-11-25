@@ -1,0 +1,1970 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IPv6</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* IPv6 header field colours (blue L3 family), Ethernet purple, ICMPv6 green, extension header amber */
+    .f-eth { --c: #b083f0; } .f-eth2 { --c: #d2a8ff; } .f-type { --c: #f778ba; }
+    .f-ver { --c: #79c0ff; } .f-len { --c: #58a6ff; } .f-nh { --c: #e3b341; } .f-hop { --c: #f0883e; }
+    .f-src { --c: #3fb9f0; } .f-dst { --c: #56d4dd; } .f-ext { --c: #d29922; }
+    .f-icmp { --c: #3fb950; } .f-data { --c: #2ea043; } .f-opt { --c: #7ee787; }
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .pkt-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .pkt-pick button[aria-pressed="true"] { border-color: var(--accent); background: #1c2a3d; }
+    /* address shortening player */
+    .shorten { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px 14px; margin: 12px 0; }
+    .v6row { display: flex; flex-wrap: wrap; gap: 4px 2px; align-items: center; font: 17px var(--mono); margin: 12px 0; min-height: 44px; }
+    .v6row .g { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; background: var(--bg-sunken);
+      animation: pop .35s ease; }
+    .v6row .sep { color: var(--text-dim); padding: 0 1px; }
+    .v6row .lz { color: var(--censor); text-decoration: line-through; }
+    .v6row .zr { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 22%, transparent); }
+    .v6row .dc { color: var(--warn); font-weight: 700; font-size: 20px; padding: 0 2px; animation: pop .35s ease; }
+    @keyframes pop { from { transform: scale(.85); opacity: .3; } to { transform: none; opacity: 1; } }
+    .shorten .say { font-size: 14.5px; min-height: 3em; }
+    .shorten .row, .classify .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .shorten input, .classify input { font: 16px var(--mono); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--bg-sunken); color: var(--text); width: 100%; max-width: 420px; min-height: 44px; }
+    /* classifier */
+    .classify { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px 14px; margin: 12px 0; }
+    .classify .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .classify .chips button { font: 13px var(--mono); }
+    .clsv { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border-left: 4px solid var(--vc, var(--accent));
+      background: var(--bg-sunken); }
+    .clsv h4 { margin: 0 0 4px; color: var(--vc, var(--accent)); }
+    .clsv dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 6px 0 0; font-size: 14px; }
+    .clsv dt { color: var(--text-dim); } .clsv dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); }
+    .clsv dd.txt { font-family: inherit; }
+    .clsv.bad { --vc: var(--censor); }
+    .ranges { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .ranges th, .ranges td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+    .ranges th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .ranges thead { display: none; }
+      .ranges tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .ranges td { display: block; border: 0; padding: 2px 4px; }
+      .ranges td:first-child { font-weight: 700; font-family: var(--mono); }
+    }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    /* EUI-64 builder */
+    .eui { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px 14px; margin: 12px 0; }
+    .eui ol { margin: 8px 0 0; padding-left: 1.4em; font-size: 14.5px; }
+    .eui ol code { font-size: 15px; }
+    .eui .flip { color: var(--warn); font-weight: 700; }
+    .eui .ins { color: var(--l7); font-weight: 700; }
+    .two-col { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L13 · Ch 3 · IPv6 · ~100 min (45 reading + 55 hands-on)</span>
+  <h1>IPv6</h1>
+  <p class="lede">IPv4 ran out. IPv6 is the replacement: 128-bit addresses written in hex, no broadcast at all, hosts that build their own
+    addresses from one message the router shouts, and a neighbour protocol (NDP) that replaces ARP. In this lesson we take an IPv6
+    address apart and shorten it, read a real IPv6 header byte by byte, watch a host build its own address (SLAAC), then build a
+    dual-stack LAN in namespaces. At the end we switch on a WireGuard VPN that only carries IPv4 and watch IPv6 leak around it.
+    The question we keep asking: <b>who gave this address, and which road will this packet take?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>write</b> any IPv6 address in full and in the shortest correct form (RFC 5952), and expand any shortened one</li>
+        <li><b>recognise</b> every address type on sight: global unicast, unique local, link-local, multicast (with scope), anycast,
+          loopback, unspecified, documentation, IPv4-mapped, 6to4, Teredo, NAT64. And say why there is no broadcast</li>
+        <li><b>read</b> the 40-byte IPv6 header field by field and follow an extension-header chain</li>
+        <li><b>explain</b> SLAAC, EUI-64, privacy addresses, NDP (RS/RA/NS/NA, DAD), RA flags and DHCPv6 stateful vs stateless</li>
+        <li><b>prove</b> an IPv6 leak around an IPv4-only VPN, and close it (kill-switch), plus name the migration tools and the IPv6 routing protocols</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip -6 addr / route / neigh / maddr</code>, <code>ip -6 route get</code> (iproute2 6.14), <code>sysctl</code></li>
+        <li><code>ping -6</code> (iputils), <code>curl -4/-6</code> 8.15, <code>tcpdump</code> 4.99 + <code>tshark</code> 4.6</li>
+        <li><code>dnsmasq</code> 2.92 as the Router-Advertisement + DHCPv6 server, <code>dhclient -6</code> 4.4.3 as a DHCPv6 client</li>
+        <li><code>wg</code> (WireGuard), <code>nft</code>, Python 3.14 <code>ipaddress</code></li>
+        <li>not installed here: <code>radvd</code>, <code>rdisc6</code>/<code>ndisc6</code> (<code>sudo dnf install radvd ndisc6</code>)</li>
+        <li>bench: <code>labs/bench/dual-stack.sh</code> (rootless namespaces, the L00 pattern)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L10-ipv4.html">L10 IPv4 addresses</a> (unicast/multicast/anycast, the IPv4 header) and
+          <a href="L11-subnetting.html">L11 Subnetting</a> (prefix lengths)</li>
+        <li><a href="L07-arp.html">L07 ARP</a>: NDP is ARP's replacement</li>
+        <li><a href="L12-dhcp.html">L12 DHCP</a>: DORA; here you'll meet its IPv6 cousin</li>
+        <li><a href="L01-binary-hex.html">L01 Binary &amp; hex</a>: IPv6 is written in hex</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">128 bits, a street and a house, and a host that builds its own address</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>IPv6</b>: Internet Protocol version 6, the successor of IPv4 (there was no "IPv5" in use: number 5 was taken by an experimental stream protocol).
+    <b>Hextet</b> (or <b>group</b>): 16 bits written as 4 hex digits; an IPv6 address is 8 of them, separated by <code>:</code>.
+    <b>Prefix</b> (<code>/64</code>): the network part, like an IPv4 prefix length (L11). <b>Interface ID</b> (IID): the host part, normally the right 64 bits.
+    <b>Link</b>: one L2 segment (one LAN or one cable) where hosts reach each other without a router.
+    <b>Link-local address</b> (<code>fe80::</code>): valid only on one link, every IPv6 interface has one.
+    <b>Global unicast address</b> (GUA): a public, routable address (starts with 2 or 3 today).
+    <b>ULA</b> (unique local address, <code>fd…</code>): IPv6's private addresses, the cousin of 10/8.
+    <b>Multicast</b>: to everyone who joined a group (IPv6 uses it instead of broadcast). <b>Anycast</b>: one address on many machines; the nearest answers.
+    <b>NDP</b> (Neighbor Discovery Protocol): ICMPv6 messages that find routers and neighbours: <b>RS</b> router solicitation, <b>RA</b> router advertisement,
+    <b>NS</b> neighbour solicitation, <b>NA</b> neighbour advertisement.
+    <b>SLAAC</b> (stateless address autoconfiguration): the host builds its own address from the RA's prefix.
+    <b>DAD</b> (duplicate address detection): "is anyone already using this address?" before using it.
+    <b>EUI-64</b>: a way to turn a 48-bit MAC into a 64-bit interface ID.
+    <b>DHCPv6</b>: DHCP for IPv6; <b>stateful</b> = it hands out addresses, <b>stateless</b> = only options like DNS.
+    <b>Dual stack</b>: a host or network running IPv4 and IPv6 side by side. <b>Leak</b>: traffic escaping the path you intended (here: around a VPN).
+  </div>
+
+  <h3 id="bits">1 · 128 bits, written as eight hex groups</h3>
+  <p>IPv4 had 32 bits. IPv6 has <b>128</b>: four times as many bits, which means 2<sup>128</sup> ≈ <b>3.4 × 10<sup>38</sup></b>
+    addresses (340 undecillion). Writing 128 bits in dotted decimal would need 16 numbers, so IPv6 uses <b>hex</b>: each hex digit is 4 bits
+    (L01), 4 digits make one 16-bit <b>group</b>, and 8 groups make the address. Our bench router's address, in full:</p>
+  <figure class="fig">
+    <svg viewBox="0 0 760 150" role="img" aria-label="2001:0db8:0001:0000 is the 64-bit prefix (48 bits routing prefix from the ISP, 16 bits subnet ID), 0000:0000:0000:0001 is the 64-bit interface ID.">
+      <g font-family="monospace" font-size="19" text-anchor="middle">
+        <rect x="10" y="20" width="84" height="40" rx="6" fill="#1c2a3d" stroke="#58a6ff"/><text x="52" y="47" fill="#58a6ff">2001</text>
+        <rect x="102" y="20" width="84" height="40" rx="6" fill="#1c2a3d" stroke="#58a6ff"/><text x="144" y="47" fill="#58a6ff">0db8</text>
+        <rect x="194" y="20" width="84" height="40" rx="6" fill="#1c2a3d" stroke="#58a6ff"/><text x="236" y="47" fill="#58a6ff">0001</text>
+        <rect x="286" y="20" width="84" height="40" rx="6" fill="#2a2416" stroke="#d29922"/><text x="328" y="47" fill="#d29922">0000</text>
+        <rect x="390" y="20" width="84" height="40" rx="6" fill="#2d1f12" stroke="#f0883e"/><text x="432" y="47" fill="#f0883e">0000</text>
+        <rect x="482" y="20" width="84" height="40" rx="6" fill="#2d1f12" stroke="#f0883e"/><text x="524" y="47" fill="#f0883e">0000</text>
+        <rect x="574" y="20" width="84" height="40" rx="6" fill="#2d1f12" stroke="#f0883e"/><text x="616" y="47" fill="#f0883e">0000</text>
+        <rect x="666" y="20" width="84" height="40" rx="6" fill="#2d1f12" stroke="#f0883e"/><text x="708" y="47" fill="#f0883e">0001</text>
+      </g>
+      <g font-family="sans-serif" font-size="13" fill="#9aa7b4" text-anchor="middle">
+        <path d="M10 72 H278" stroke="#58a6ff" stroke-width="2"/><text x="144" y="92" fill="#58a6ff">routing prefix /48 (from the ISP)</text>
+        <path d="M286 72 H370" stroke="#d29922" stroke-width="2"/><text x="328" y="92" fill="#d29922">subnet ID 16</text>
+        <path d="M390 72 H750" stroke="#f0883e" stroke-width="2"/><text x="570" y="92" fill="#f0883e">interface ID: 64 bits (the "house")</text>
+        <path d="M10 112 H370" stroke="#58a6ff" stroke-width="3" stroke-dasharray="6 4"/><text x="190" y="134" fill="#e6edf3">the /64 prefix: the "street" (one LAN)</text>
+        <text x="570" y="134" fill="#e6edf3">each group = 16 bits = 4 hex digits</text>
+      </g>
+    </svg>
+    <figcaption>A typical global address: the ISP routes a /48 (or /56) to a site, the site numbers up to 65,536 LANs with the subnet ID,
+      and every LAN is a /64. The right 64 bits name the interface. <code>2001:db8::/32</code> is the documentation range (RFC 3849): like
+      192.0.2.0/24, it's for examples only.</figcaption>
+  </figure>
+  <p><b>Why /64 everywhere?</b> SLAAC (below) needs a 64-bit interface ID, so a LAN is a /64 by convention (RFC 4291, RFC 7421).
+    That's 2<sup>64</sup> addresses on <i>one</i> LAN: more than the whole IPv4 internet, squared. You'll never "run out" inside a LAN.
+    Point-to-point router links may use /127 (RFC 6164) and loopbacks /128.</p>
+
+  <h3 id="shorten">2 · Shortening: two rules, one <code>::</code> <span class="muted">(animation)</span></h3>
+  <p>Nobody types 32 hex digits. RFC 4291 allows two shortcuts, and RFC 5952 says which <b>one</b> way to print it, so that every tool
+    shows the same text (important when you <code>grep</code> logs):</p>
+  <ol>
+    <li><b>Drop leading zeros</b> in each group: <code>0db8</code> → <code>db8</code>, <code>0000</code> → <code>0</code>. Never trailing zeros
+      (<code>db80</code> stays <code>db80</code>).</li>
+    <li><b>Replace ONE run of all-zero groups with <code>::</code></b>. Only once per address: with two <code>::</code> nobody could tell how many
+      zeros each one hides. RFC 5952 adds: use it on the <b>longest</b> run; on a tie, the <b>leftmost</b>; never for a single <code>0</code>
+      group; write hex in <b>lowercase</b>.</li>
+  </ol>
+  <div class="shorten" id="shorten-box">
+    <div class="row">
+      <label for="sh-in" class="muted" style="font-size:14px">Address</label>
+      <input id="sh-in" type="text" autocomplete="off" spellcheck="false" value="2001:0db8:0001:0000:0000:0000:0000:0001" aria-describedby="sh-say">
+    </div>
+    <div class="btn-row" style="margin-top:8px">
+      <button type="button" id="sh-back">◀ Back</button>
+      <button type="button" id="sh-next" class="primary">Next ▶</button>
+      <button type="button" id="sh-play">▶ Play shortening</button>
+      <span class="stepper-count" id="sh-count"></span>
+    </div>
+    <div class="v6row" id="sh-row" aria-hidden="true"></div>
+    <div class="say" id="sh-say" aria-live="polite"></div>
+    <div class="chips" style="display:flex;flex-wrap:wrap;gap:6px" id="sh-chips" aria-label="Examples"></div>
+  </div>
+
+  <h3 id="classify">3 · Expander, shortener and classifier <span class="muted">(type any IPv6 address)</span></h3>
+  <p>Type an address (shortened or not, with or without <code>/prefix</code> or <code>%zone</code>). The tool expands it, prints the RFC 5952
+    short form, and says which kind it is, most specific match first. It also spots an interface ID built from a MAC (EUI-64), and
+    IPv4 addresses hidden inside (mapped, 6to4, Teredo, NAT64).</p>
+  <div class="classify">
+    <div class="row">
+      <label for="cls-in" class="muted" style="font-size:14px">IPv6 address</label>
+      <input id="cls-in" type="text" autocomplete="off" spellcheck="false" value="fe80::5054:ff:fe12:3456%eth0" aria-describedby="cls-out">
+      <button type="button" id="cls-go" class="primary">Classify</button>
+    </div>
+    <div class="chips" id="cls-chips" aria-label="Examples"></div>
+    <div id="cls-out" aria-live="polite"></div>
+  </div>
+
+  <h3 id="types">4 · The address types (and the missing one: broadcast)</h3>
+  <table class="ranges">
+    <thead><tr><th>Block</th><th>Type</th><th>What it's for</th></tr></thead>
+    <tbody>
+      <tr><td>2000::/3</td><td>Global unicast (GUA)</td><td>public, routable addresses: everything starting with <code>2</code> or <code>3</code>. IANA hands blocks to RIRs (RIPE NCC for Iran), they hand /32s to ISPs, ISPs /48–/64 to customers.</td></tr>
+      <tr><td>fc00::/7</td><td>Unique local (ULA)</td><td>private addresses inside a site, never routed on the internet (RFC 4193). In practice <code>fd00::/8</code> + a random 40-bit Global ID, so two merged companies almost never collide (unlike two 10/8 networks).</td></tr>
+      <tr><td>fe80::/10</td><td>Link-local</td><td>made automatically on every IPv6 interface; valid only on that link; routers never forward it. NDP, RAs and routing protocols talk with these. Because every interface has <code>fe80::/64</code>, you must say which one: <code>fe80::1%eth0</code> (the "zone", RFC 4007).</td></tr>
+      <tr><td>ff00::/8</td><td>Multicast</td><td><code>ff0S</code>: the 4th hex digit S is the <b>scope</b> (1 interface, 2 link, 5 site, 8 organisation, e global). <code>ff02::1</code> all nodes, <code>ff02::2</code> all routers, <code>ff02::1:ff00:0/104</code> solicited-node (NDP), <code>ff02::1:2</code> DHCPv6 servers, <code>ff02::16</code> MLDv2 reports.</td></tr>
+      <tr><td>(any unicast)</td><td>Anycast</td><td>no special block: a unicast address configured on several machines; routing delivers to the nearest (the DNS root servers, CDNs). One built-in: the <b>subnet-router anycast</b> = the prefix with an all-zero IID (<code>2001:db8:1::</code>) reaches any router on that LAN.</td></tr>
+      <tr><td>::1/128</td><td>Loopback</td><td>yourself (IPv4's 127.0.0.1). Only one address, not a whole /8.</td></tr>
+      <tr><td>::/128</td><td>Unspecified</td><td>"I have no address yet": the source of a DAD probe. Also <code>::/0</code> = the default route.</td></tr>
+      <tr><td>::ffff:0:0/96</td><td>IPv4-mapped</td><td><code>::ffff:203.0.113.10</code>: how a dual-stack socket shows an IPv4 client (our web server logged <code>::ffff:10.99.0.2</code>).</td></tr>
+      <tr><td>2001:db8::/32 · 3fff::/20</td><td>Documentation</td><td>for books and examples only (RFC 3849, RFC 9637 added 3fff::/20 in 2024). This lesson's bench uses them.</td></tr>
+      <tr><td>64:ff9b::/96</td><td>NAT64 well-known prefix</td><td>IPv6-only hosts reach IPv4 sites through it: <code>64:ff9b::198.51.100.80</code> (RFC 6052).</td></tr>
+      <tr><td>2002::/16 · 2001::/32</td><td>6to4 · Teredo</td><td>old automatic tunnels that put an IPv4 address inside the IPv6 one (deprecated / rare today; see ②).</td></tr>
+      <tr><td>fec0::/10 · ::/96</td><td>(dead)</td><td>site-local (RFC 3879) and "IPv4-compatible" addresses: deprecated, don't use.</td></tr>
+    </tbody>
+  </table>
+  <div class="callout censor">
+    <strong>🚫 No broadcast in IPv6</strong>
+    IPv6 has <b>no broadcast address at all</b>. Everything IPv4 did by broadcast (ARP, DHCP DISCOVER) is done with <b>multicast</b>: only
+    interfaces that joined a group take the packet in. "Talk to everyone on the link" still exists as the <b>all-nodes multicast group</b>
+    <code>ff02::1</code>, but it's a group, and the messages sent to it are rare and specific (RAs). Ethernet carries IPv6 multicast in frames
+    to <code>33:33:</code> + the last 32 bits of the group (RFC 2464): <code>ff02::16</code> → <code>33:33:00:00:00:16</code>.
+  </div>
+
+  <h3 id="header">5 · The IPv6 header: 40 bytes, 8 fields <span class="muted">(real bytes)</span></h3>
+  <p>These frames were captured on the bench of ④ (2026-11-16, <code>lan.pcap</code>). Hover or tap a byte. Compare with the IPv4 header of
+    L10: IPv6 is <b>longer</b> (40 vs 20 bytes, because of the addresses) but <b>simpler</b>: fixed size, no checksum, no fragmentation fields,
+    no options. Anything extra goes in <b>extension headers</b> chained by the <i>Next Header</i> field.</p>
+  <div class="pkt-pick" id="pkt-pick" aria-label="Pick a packet"></div>
+  <div class="hex-wrap">
+    <div class="hex" id="ip-hex"></div>
+    <div class="hex-info" id="ip-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p id="pkt-say" class="muted" style="font-size:14px"></p>
+  <table class="ranges">
+    <thead><tr><th>IPv4 field (L10)</th><th>In IPv6</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Version 4, IHL</td><td>Version 6; IHL gone</td><td>the header is always 40 bytes, so no length is needed</td></tr>
+      <tr><td>DSCP + ECN</td><td>Traffic Class (8 bits)</td><td>same meaning: priority + congestion bits</td></tr>
+      <tr><td>(none)</td><td><b>Flow Label</b> (20 bits)</td><td>a per-flow number, so routers can keep one flow on one path (ECMP) without looking deeper (RFC 6437)</td></tr>
+      <tr><td>Total Length</td><td>Payload Length</td><td>counts only what comes <i>after</i> the 40-byte header</td></tr>
+      <tr><td>Protocol</td><td>Next Header</td><td>same numbers (6 TCP, 17 UDP, 58 ICMPv6) plus the extension headers (0, 43, 44, 60…)</td></tr>
+      <tr><td>TTL</td><td>Hop Limit</td><td>renamed to say what it really counts: hops</td></tr>
+      <tr><td>Identification, Flags, Fragment Offset</td><td>gone (→ Fragment extension header)</td><td>routers <b>never fragment</b> IPv6; only the sender may, after Path MTU Discovery (L16). Minimum link MTU is 1280 bytes</td></tr>
+      <tr><td>Header Checksum</td><td>gone</td><td>Ethernet's FCS and the TCP/UDP checksums already cover errors; routers no longer recompute anything per hop (only Hop Limit changes)</td></tr>
+      <tr><td>Options</td><td>gone (→ extension headers)</td><td>variable options slowed routers; extension headers are skipped by routers unless they are Hop-by-Hop</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="ext">6 · Extension headers: a chain of "next"</h3>
+  <p>Each header ends by saying what comes next. A plain ping has the chain <code>IPv6 (Next Header 58) → ICMPv6</code>. The MLD report
+    above (frame 9, hosts telling switches which multicast groups they joined) has one extension header in between:</p>
+  <figure class="fig">
+    <svg viewBox="0 0 760 120" role="img" aria-label="IPv6 header with Next Header 0, then a Hop-by-Hop Options header with Next Header 58 and a Router Alert option, then the ICMPv6 MLDv2 report.">
+      <g font-family="sans-serif" font-size="13">
+        <rect x="10" y="20" width="230" height="56" rx="8" fill="#1c2a3d" stroke="#58a6ff"/>
+        <text x="125" y="44" text-anchor="middle" fill="#58a6ff" font-weight="700">IPv6 header (40 B)</text>
+        <text x="125" y="64" text-anchor="middle" fill="#e6edf3">Next Header = 0</text>
+        <rect x="270" y="20" width="230" height="56" rx="8" fill="#2a2416" stroke="#d29922"/>
+        <text x="385" y="44" text-anchor="middle" fill="#d29922" font-weight="700">Hop-by-Hop Options (8 B)</text>
+        <text x="385" y="64" text-anchor="middle" fill="#e6edf3">Next Header = 58 · Router Alert</text>
+        <rect x="530" y="20" width="220" height="56" rx="8" fill="#14261a" stroke="#3fb950"/>
+        <text x="640" y="44" text-anchor="middle" fill="#3fb950" font-weight="700">ICMPv6 type 143</text>
+        <text x="640" y="64" text-anchor="middle" fill="#e6edf3">MLDv2 report</text>
+        <path d="M240 48 H266" stroke="#9aa7b4" stroke-width="2" marker-end="url(#ar)"/>
+        <path d="M500 48 H526" stroke="#9aa7b4" stroke-width="2" marker-end="url(#ar)"/>
+        <text x="380" y="104" text-anchor="middle" fill="#9aa7b4">numbers: 0 Hop-by-Hop · 43 Routing · 44 Fragment · 50 ESP · 51 AH · 60 Destination Options · 59 "nothing follows"</text>
+      </g>
+      <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#9aa7b4"/></marker></defs>
+    </svg>
+    <figcaption>RFC 8200 §4.1 recommends this order: Hop-by-Hop, Destination Options (for the routing hops), Routing, Fragment, AH, ESP,
+      Destination Options, upper layer. Hop-by-Hop is the only one every router must look at; the "Router Alert" option inside tells
+      routers "open this, it's for you" (MLD). Type 0 Routing headers were banned (RFC 5095, 2007): they let attackers bounce traffic
+      between routers.</figcaption>
+  </figure>
+  <div class="censor-view">extension headers are a classic DPI blind spot. A firewall that only parses "IPv6 → TCP" may miss the TCP port
+    behind a Fragment or Destination Options header, and many networks therefore <b>drop</b> packets with unusual extension headers (RFC 7872
+    measured this). Evasion tools have played with them; censors and firewalls answer by dropping anything unusual.</div>
+
+  <h3 id="slaac">7 · SLAAC: the router shouts a street name, the host builds its own house number <span class="muted">(animation)</span></h3>
+  <p>Exactly what happened on our bench when <code>h1</code>'s cable came up (frames from <code>lan.pcap</code>, ④). No DHCP server was
+    involved: the router only said "the street here is <code>2001:db8:1::/64</code>, and you may build your own address on it (A flag)".</p>
+  <div id="slaac-scene"></div>
+
+  <h3 id="eui64">8 · EUI-64, stable-privacy and temporary addresses: three ways to build the house number</h3>
+  <div class="eui">
+    <div class="row" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <label for="eui-in" class="muted" style="font-size:14px">MAC address</label>
+      <input id="eui-in" type="text" autocomplete="off" spellcheck="false" value="52:54:00:12:34:56"
+        style="font:16px var(--mono);padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg-sunken);color:var(--text);width:100%;max-width:260px;min-height:44px">
+      <button type="button" id="eui-go" class="primary">Build EUI-64</button>
+    </div>
+    <ol id="eui-out" aria-live="polite"></ol>
+  </div>
+  <div class="two-col">
+    <div class="card"><h3>EUI-64 (h1, <code>addr_gen_mode=0</code>)</h3>
+      <p>The MAC is inside the address: <code>2001:db8:1:0:<mark>5054:ff:fe12:3456</mark></code>. The same laptop has the same IID on every
+        network it joins, so websites and observers can <b>track one device across networks</b>, and the MAC's vendor (OUI) is visible.
+        RFC 8064 (2017) says: stop using it for stable addresses.</p></div>
+    <div class="card"><h3>Stable-privacy + temporary (h2, <code>addr_gen_mode=3</code>, <code>use_tempaddr=2</code>)</h3>
+      <p><b>Stable-privacy</b> (RFC 7217): a hash of the prefix, the interface and a secret. Stable on one network, different on every
+        other one. <b>Temporary</b> (RFC 8981): random, replaced regularly (Linux default: preferred for a day, valid for two), and used as
+        the <b>source</b> for outgoing connections. h2 got both: <code>…:50d8:f725:682f:d69d</code> (stable) and
+        <code>…:1c7:c1a0:269c:7a55</code> (temporary).</p></div>
+  </div>
+  <div class="censor-view">with EUI-64, an observer who sees your IPv6 address also sees your MAC address, the one thing that never
+    leaves your LAN in IPv4. The web server in ④ logged <code>2001:db8:1:0:5054:ff:fe12:3456</code>: that's h1's MAC <code>52:54:00:12:34:56</code>
+    in plain sight. Privacy addresses hide the device, <b>not</b> the network: the /64 prefix still says which ISP customer line you are on.</div>
+
+  <h3 id="ndp">9 · NDP replaces ARP <span class="muted">(animation)</span></h3>
+  <p>IPv4 asks "who has 10.0.1.1?" with an ARP <b>broadcast</b> that every host must open (L07). IPv6 asks with an ICMPv6 Neighbor
+    Solicitation sent to the target's <b>solicited-node multicast group</b>: <code>ff02::1:ff</code> + the <b>last 24 bits</b> of the
+    target address. Only hosts whose address ends the same way joined that group, so normally only the target's network card takes it in
+    (a switch with MLD snooping won't even deliver it elsewhere).</p>
+  <div id="ndp-scene"></div>
+  <table class="ranges">
+    <thead><tr><th>NDP message (ICMPv6 type)</th><th>Sent to</th><th>Replaces in IPv4</th></tr></thead>
+    <tbody>
+      <tr><td>RS, Router Solicitation (133)</td><td><code>ff02::2</code> all routers</td><td>(nothing: "is there a router?"; DHCP DISCOVER in spirit)</td></tr>
+      <tr><td>RA, Router Advertisement (134)</td><td><code>ff02::1</code> or the asker</td><td>DHCP's "router" and parts of "subnet mask" options; also announces prefixes, MTU, DNS (RDNSS, RFC 8106)</td></tr>
+      <tr><td>NS, Neighbor Solicitation (135)</td><td>solicited-node <code>ff02::1:ffXX:XXXX</code> (or unicast to re-check)</td><td>ARP request; also DAD (with source <code>::</code>)</td></tr>
+      <tr><td>NA, Neighbor Advertisement (136)</td><td>the asker, or <code>ff02::1</code> (DAD defence / "my MAC changed")</td><td>ARP reply, gratuitous ARP</td></tr>
+      <tr><td>Redirect (137)</td><td>the sender</td><td>ICMP redirect</td></tr>
+    </tbody>
+  </table>
+  <div class="censor-view">NDP has the same weakness as ARP: <b>no authentication</b>. Anyone on the link can send an RA ("I am your
+    router") or an NA ("that address is my MAC"). In ④ we make <code>h2</code> a rogue router and watch <code>h1</code> accept a second
+    prefix and a second default route. The switch-side defence is <b>RA Guard</b> (RFC 6105); the cryptographic fix, SEND (RFC 3971), is
+    almost never deployed.</div>
+
+  <h3 id="flags">10 · RA flags: who gives the address, who gives the DNS?</h3>
+  <p>Every RA carries two flags in its header, <b>M</b> (Managed) and <b>O</b> (Other config), and each prefix inside carries <b>A</b>
+    (Autonomous: "you may SLAAC from this") and <b>L</b> (on-link). Together they tell the host what to do. All three rows below were
+    captured from dnsmasq on the bench (<code>dhcp6.pcap</code>):</p>
+  <table class="ranges">
+    <thead><tr><th>M · O · A</th><th>Mode</th><th>The host…</th></tr></thead>
+    <tbody>
+      <tr><td>0 · 0 · 1</td><td>SLAAC only (dnsmasq <code>ra-only</code>)</td><td>builds its address from the prefix; DNS only if the RA carries an RDNSS option</td></tr>
+      <tr><td>0 · 1 · 1</td><td>SLAAC + <b>stateless DHCPv6</b> (<code>ra-stateless</code>)</td><td>builds its own address, then asks DHCPv6 only for options (DNS, domain): Information-request → Reply</td></tr>
+      <tr><td>1 · 1 · 0</td><td><b>stateful DHCPv6</b> (a range)</td><td>no SLAAC; gets its address from DHCPv6: Solicit → Advertise → Request → Reply (SARR). Note: the default gateway still comes <b>only from the RA</b>; DHCPv6 has no "router" option</td></tr>
+    </tbody>
+  </table>
+  <p>DHCPv6 (RFC 8415) uses UDP: clients on port <b>546</b>, servers on <b>547</b>, sent to <code>ff02::1:2</code>. Hosts are identified by a
+    <b>DUID</b> (DHCP Unique Identifier), not by MAC. Home routers also use <b>DHCPv6-PD</b> (prefix delegation) to get a whole /56 or /64
+    from the ISP to number the LAN. Android famously doesn't do stateful DHCPv6 at all, so most networks keep SLAAC on (reported, see
+    Google's issue tracker discussions; RFC 7934 explains why one address per host is not enough).</p>
+
+  <h3 id="leak">11 · Dual stack and the IPv6 leak <span class="muted">(animation)</span></h3>
+  <p><b>Dual stack</b> means two separate road systems. Your VPN may build a private tunnel on <b>one</b> of them. Many VPN configs only
+    route IPv4 (WireGuard <code>AllowedIPs = 0.0.0.0/0</code>, or a server with no IPv6). If the LAN also gives you IPv6 (an RA arrives), every
+    site with an AAAA record is reached <b>directly</b> over IPv6, and apps prefer IPv6 (Happy Eyeballs, RFC 8305). Real result from ④:</p>
+  <div id="leak-scene"></div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: a new city where every house paints its own number</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 210" role="img" aria-label="A city: the mayor announces the street name over a loudspeaker (RA). Each house paints its own house number (SLAAC) after asking whether the number is taken (DAD). Neighbours are reached by pager groups (solicited-node multicast), not a town crier (no broadcast). Two roads lead out of the city, and a tunnel on only one of them leaves the other road open (the leak).">
+        <rect x="0" y="0" width="420" height="210" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11.5" fill="#e6edf3">
+          <text x="14" y="26" font-size="13" font-weight="700"><tspan fill="#58a6ff">Street 2001:db8:1::/64</tspan> · <tspan fill="#f0883e">house 5054:ff:fe12:3456</tspan></text>
+          <text x="14" y="52">📣 the mayor's loudspeaker: Router Advertisement</text>
+          <text x="14" y="74">🖌 each house paints its own number: SLAAC</text>
+          <text x="14" y="96">🙋 "is this number taken?" before painting: DAD</text>
+          <text x="14" y="118">📟 pagers by last digits, not a town crier: NS/NA</text>
+          <text x="14" y="140">🚪 the door number inside the yard: fe80:: link-local</text>
+          <text x="14" y="162">🎭 a fresh disguise every day: temporary address</text>
+          <text x="14" y="184">🛣🛣 two roads out; a tunnel on one road only = leak</text>
+          <text x="318" y="80" font-size="42">🏙</text>
+          <text x="300" y="120" font-size="11" fill="#9aa7b4">no town crier</text>
+          <text x="300" y="136" font-size="11" fill="#9aa7b4">(no broadcast)</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Street + house</b>: /64 prefix + 64-bit interface ID</li>
+        <li><b>Loudspeaker</b>: the router's RA names the street, the gateway, and whether to ask DHCPv6 (M/O flags)</li>
+        <li><b>Paint your own number</b>: SLAAC (from the MAC = EUI-64, or hashed/random = privacy)</li>
+        <li><b>Ask first</b>: DAD; a "yes, it's mine" answer means <code>dadfailed</code></li>
+        <li><b>Pagers</b>: solicited-node multicast; no town crier: no broadcast</li>
+        <li><b>Two roads</b>: dual stack; guard both, or the VPN leaks</li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Street · Loudspeaker · Paint · Ask first · Pagers · Two roads</b>. Anyone can grab the loudspeaker (rogue RA),
+      so good switches only let the real mayor use it (RA Guard).</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">running out, 25 years of migration, and what IPv6 is not</span></h2>
+
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l3">1995 IPng chosen (RFC 1752)</li>
+    <li class="l3">1995 IPv6 spec (RFC 1883)</li>
+    <li class="l3">1996 NDP + SLAAC (RFC 1970/1971)</li>
+    <li class="l3">1998 RFC 2460</li>
+    <li class="l3">2001 6to4 · privacy addresses</li>
+    <li class="l3">2003 DHCPv6 (RFC 3315)</li>
+    <li class="l3">2006 Teredo</li>
+    <li class="l3">2011 IANA IPv4 pool empty · RA Guard · NAT64</li>
+    <li class="l3">2012 World IPv6 Launch</li>
+    <li class="l3">2017 Internet Standard (RFC 8200)</li>
+    <li class="censor">2024 · 2026 Iran IPv6 drops (reported)</li>
+  </ul>
+
+  <div class="card origin l3" id="why-ipv6">
+    <h3>🌐 IPv6 itself <span class="year">1995 → 2017</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>By the early 1990s it was clear IPv4's 32 bits would run out, and routing tables were exploding. The IETF ran the
+        "IP next generation" (IPng) process to choose a successor. IPv4 did run out: IANA gave away its last blocks on
+        <b>3 February 2011</b>, and RIPE NCC (Iran's registry) ran out on 25 November 2019 (L10).</dd>
+      <dt>🔧 Fix</dt><dd>RFC 1752 (Bradner &amp; Mankin, January 1995) recommended IPng; RFC 1883 (Deering &amp; Hinden, December 1995) was the
+        first IPv6 spec, replaced by RFC 2460 (1998) and RFC 8200 (July 2017, Internet Standard 86). Choices: 128-bit addresses, a fixed
+        header, no router fragmentation, no header checksum, extension headers, and autoconfiguration built in.</dd>
+      <dt>🌍 Used today</dt><dd>Google measures roughly half of its users reaching it over IPv6 (reported, 2025: see its live
+        statistics page); big mobile networks run IPv6-first or IPv6-only with NAT64 (e.g. T-Mobile US, reported). Cloud providers, CDNs
+        and every modern OS speak it; on this machine Linux made <code>fe80::db8:6c1:2f3a:9e10</code> on <code>eno1</code>, but the home LAN
+        sends no RAs, so there is no global IPv6 here (④).</dd>
+      <dt>🚫 NOT for</dt><dd>IPv6 is <b>not "more secure"</b>. IPsec was once mandatory to <i>implement</i> (RFC 4294), never to <i>use</i>, and
+        RFC 6434 (2011) relaxed even that to "should". NDP trusts everyone (rogue RAs), and a dual-stack host is a second, often forgotten
+        attack surface: firewalls and VPN configs written for IPv4 only. And it is not backwards compatible: an IPv4-only host can't talk to
+        an IPv6-only host without a translator.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1752">RFC 1752</a> · <a href="https://www.rfc-editor.org/rfc/rfc1883">RFC 1883</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2460">RFC 2460</a> · <a href="https://www.rfc-editor.org/rfc/rfc8200">RFC 8200</a> ·
+      <a href="https://www.nro.net/ipv4-free-pool-depleted/">NRO (3 Feb 2011)</a> ·
+      <a href="https://www.google.com/intl/en/ipv6/statistics.html">Google IPv6 statistics</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6434">RFC 6434</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-notation">
+    <h3>✍️ Address format and types <span class="year">1995 → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>128 bits had to be readable, and the same address must not be printed ten different ways (logs, ACLs, scripts).</dd>
+      <dt>🔧 Fix</dt><dd>RFC 4291 (2006, the addressing architecture) defines the text forms, <code>::</code>, the types, link-local and
+        multicast scopes, and the 64-bit IID. RFC 5952 (2010) fixes the one canonical form: lowercase, no leading zeros, longest zero run
+        (leftmost on ties), no <code>::</code> for a single group. RFC 4193 (2005) defines ULAs; RFC 4007 the <code>%zone</code>.</dd>
+      <dt>🌍 Used today</dt><dd>every <code>ip -6 addr</code> output (Linux prints RFC 5952 form), DNS AAAA records, URL brackets
+        (<code>http://[2001:db8:80::80]:8000/</code>, RFC 3986), firewall rules.</dd>
+      <dt>🚫 NOT for</dt><dd>ULAs are not NAT-style hiding: they're for internal addressing next to global ones. And <code>/64</code> is not
+        "one customer = one address": it's one LAN; rate limits and blocklists that act on single IPv6 addresses are easy to dodge, so
+        services block whole /64s (or /48s) instead.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4291">RFC 4291</a> · <a href="https://www.rfc-editor.org/rfc/rfc5952">RFC 5952</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4193">RFC 4193</a> · <a href="https://www.rfc-editor.org/rfc/rfc4007">RFC 4007</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3849">RFC 3849</a> · <a href="https://www.rfc-editor.org/rfc/rfc9637">RFC 9637</a> ·
+      <a href="https://www.iana.org/assignments/iana-ipv6-special-registry/">IANA IPv6 special-purpose registry</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-ndp">
+    <h3>📣 NDP and SLAAC <span class="year">1996 → 2007</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IPv4 needed three separate protocols to join a network: ARP for neighbours, ICMP router discovery or DHCP for the
+        gateway, DHCP for an address. And broadcast disturbed every host on the LAN.</dd>
+      <dt>🔧 Fix</dt><dd>One ICMPv6-based protocol: Neighbor Discovery (RFC 1970 in 1996 → RFC 2461 → <b>RFC 4861</b>, 2007), plus Stateless
+        Address Autoconfiguration (RFC 1971 → RFC 2462 → <b>RFC 4862</b>, 2007). Hosts build addresses themselves, so a LAN works with no server.
+        DAD protects against duplicates.</dd>
+      <dt>🌍 Used today</dt><dd>every IPv6 host, every time a link comes up; home routers send RAs every few minutes; phones on mobile networks
+        get their /64 by RA (3GPP gives each phone its own /64).</dd>
+      <dt>🚫 NOT for</dt><dd>trust. NDP has no authentication: rogue RAs (an attacker becomes your gateway) and NA spoofing work like ARP
+        spoofing (L07). SEND (RFC 3971) added signatures but is almost unused; switches use RA Guard instead (below).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4861">RFC 4861</a> · <a href="https://www.rfc-editor.org/rfc/rfc4862">RFC 4862</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1970">RFC 1970</a> · <a href="https://www.rfc-editor.org/rfc/rfc1971">RFC 1971</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8106">RFC 8106</a> (DNS in RAs) · <a href="https://www.rfc-editor.org/rfc/rfc6459">RFC 6459</a> (IPv6 in 3GPP)</p>
+  </div>
+
+  <div class="card origin l3" id="why-privacy">
+    <h3>🎭 Privacy addresses <span class="year">2001 → 2021</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>EUI-64 put the MAC in every address: the same IID followed a laptop from home to café to office.</dd>
+      <dt>🔧 Fix</dt><dd>Temporary random addresses (RFC 3041, 2001 → RFC 4941 → <b>RFC 8981</b>, 2021) for outgoing connections, and
+        stable-privacy IIDs (<b>RFC 7217</b>, 2014) for the long-lived address; RFC 8064 (2017) recommends RFC 7217 over EUI-64.</dd>
+      <dt>🌍 Used today</dt><dd>Windows, macOS, iOS and Android use temporary addresses by default; NetworkManager on Fedora defaults to
+        stable-privacy (this machine's <code>fe80::db8:6c1:2f3a:9e10</code> doesn't contain its MAC).</dd>
+      <dt>🚫 NOT for</dt><dd>anonymity: the /64 prefix still identifies your line, your ISP logs it, and a VPN leak exposes it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc8981">RFC 8981</a> · <a href="https://www.rfc-editor.org/rfc/rfc7217">RFC 7217</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8064">RFC 8064</a> · <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl (addr_gen_mode, use_tempaddr)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-dhcpv6">
+    <h3>🧾 DHCPv6 <span class="year">2003 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Companies wanted control: which host has which address (logs, IPAM), and options like DNS that early RAs
+        couldn't carry.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 3315 (2003) → <b>RFC 8415</b> (2018): stateful (addresses, SARR), stateless (options only, RFC 3736 originally),
+        and prefix delegation (DHCPv6-PD). The RA's M and O flags tell hosts whether to use it.</dd>
+      <dt>🌍 Used today</dt><dd>enterprises and ISPs (PD to home routers), Windows and macOS clients. Not Android.</dd>
+      <dt>🚫 NOT for</dt><dd>giving the default gateway (only RAs do), and it has no authentication in practice, so rogue DHCPv6 works like
+        rogue DHCP (L12); switches answer with DHCPv6 Guard.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc8415">RFC 8415</a> · <a href="https://www.rfc-editor.org/rfc/rfc3315">RFC 3315</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7934">RFC 7934</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-migration">
+    <h3>🛣 Migration: dual stack, tunnels, translation <span class="year">2000 → 2015</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IPv4 and IPv6 can't talk to each other directly, and the internet can't switch on one day.</dd>
+      <dt>🔧 Fix</dt><dd><b>Dual stack</b> (RFC 4213, 2005): run both; prefer IPv6. <b>Tunnels</b> carry IPv6 inside IPv4 across IPv4-only
+        parts: <b>6in4</b> (manual, IP protocol 41, RFC 4213; tunnel brokers like Hurricane Electric), <b>6to4</b> (automatic,
+        <code>2002:IPv4::/48</code>, RFC 3056, 2001), <b>Teredo</b> (IPv6 in UDP port 3544 to cross NAT, <code>2001::/32</code>, RFC 4380,
+        2006), 6rd (ISP version of 6to4, RFC 5969), ISATAP (inside companies). <b>Translation</b> lets IPv6-only hosts reach IPv4:
+        <b>NAT64</b> (RFC 6146) rewrites packets, <b>DNS64</b> (RFC 6147) invents AAAA records inside <code>64:ff9b::/96</code>; phones add
+        464XLAT (RFC 6877) so IPv4-only apps still work.</dd>
+      <dt>🌍 Used today</dt><dd>dual stack on most broadband and clouds; NAT64/DNS64 + 464XLAT on IPv6-only mobile networks; 6in4 tunnel
+        brokers for hobbyists; in ④ we build a 6in4 (<code>sit</code>) tunnel and see protocol 41.</dd>
+      <dt>🚫 NOT for</dt><dd>6to4 and Teredo are not for new deployments: 6to4's public relays were unreliable, and RFC 7526 (2015)
+        deprecated the 6to4 anycast relay; Teredo is legacy and off on most modern systems (reported). And a tunnel is not encryption: 6in4 is
+        plain IPv6 inside plain IPv4, readable by every middlebox.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4213">RFC 4213</a> · <a href="https://www.rfc-editor.org/rfc/rfc3056">RFC 3056</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4380">RFC 4380</a> · <a href="https://www.rfc-editor.org/rfc/rfc7526">RFC 7526</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6146">RFC 6146</a> · <a href="https://www.rfc-editor.org/rfc/rfc6147">RFC 6147</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6052">RFC 6052</a> · <a href="https://www.rfc-editor.org/rfc/rfc6877">RFC 6877</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8305">RFC 8305</a> (Happy Eyeballs v2)</p>
+  </div>
+
+  <div class="card origin l3" id="why-routing">
+    <h3>🗺 Routing protocols for IPv6 <span class="year">1997 → 2016</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IPv4 routing protocols carried 32-bit prefixes only.</dd>
+      <dt>🔧 Fix</dt><dd><b>RIPng</b> (RFC 2080, 1997; UDP 521, group <code>ff02::9</code>), <b>OSPFv3</b> (RFC 5340, 2008; groups
+        <code>ff02::5/6</code>), <b>EIGRP for IPv6</b> (Cisco; published as RFC 7868, 2016; <code>ff02::a</code>), <b>IS-IS</b> with IPv6 TLVs
+        (RFC 5308), and <b>MP-BGP</b> (RFC 4760; IPv6 next hops RFC 2545). All of them talk between routers using link-local addresses. L17
+        and L18 build them with FRRouting.</dd>
+      <dt>🌍 Used today</dt><dd>OSPFv3 and IS-IS inside ISPs and companies, BGP between ASes (about a quarter of a million IPv6 prefixes
+        globally, reported by route-table monitors).</dd>
+      <dt>🚫 NOT for</dt><dd>RIPng/OSPFv3 don't run between companies (that's BGP), and they carry only routes: hosts still find their
+        router by RA.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2080">RFC 2080</a> · <a href="https://www.rfc-editor.org/rfc/rfc5340">RFC 5340</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7868">RFC 7868</a> · <a href="https://www.rfc-editor.org/rfc/rfc5308">RFC 5308</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4760">RFC 4760</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-raguard">
+    <h3>🛡 RA Guard <span class="year">February 2011</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A laptop with "Internet Connection Sharing" on, or an attacker, sends RAs on an office or café LAN. Hosts accept the
+        new prefix and default route: traffic goes through the wrong machine (or into a black hole).</dd>
+      <dt>🔧 Fix</dt><dd>RFC 6105: the <b>switch</b> lets RAs in only on ports facing real routers and drops them on host ports. Our bench does
+        the same on a Linux bridge with one <code>nft</code> rule (④). Related: DHCPv6 Guard, ND inspection/snooping (the IPv6 versions of
+        DHCP snooping and DAI, L12/L09).</dd>
+      <dt>🌍 Used today</dt><dd>enterprise switches (Cisco <code>ipv6 nd raguard</code>), Wi-Fi controllers, and as "client isolation" on public Wi-Fi.</dd>
+      <dt>🚫 NOT for</dt><dd>perfect protection: RFC 7113 shows how an RA hidden behind extension headers or fragments slipped past simple RA
+        Guard implementations; good switches now drop such tricks.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6105">RFC 6105</a> · <a href="https://www.rfc-editor.org/rfc/rfc7113">RFC 7113</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3971">RFC 3971</a> (SEND)</p>
+  </div>
+
+  <div class="card origin censor" id="why-iran">
+    <h3>🇮🇷 IPv6 in Iran, and the VPN leak <span class="year">2023 → 2026 (reported)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>For a user in Iran, IPv6 is a second road the censor must also control, and a road your VPN might forget.</dd>
+      <dt>🔧 What happened (reported)</dt><dd>Iranian mobile operators rolled IPv6 out in recent years (MTN Irancell presented its IPv6
+        deployment at RIPE NCC's CAPIF 2 in 2023). APNIC measured Iran's IPv6 capability growing from about 2% to 16% in early 2024, with
+        AS197207 (MCI, Hamrah-e Aval) at about 33%. On <b>19 May 2024</b> networks in Iran stopped announcing nearly all their IPv6 space
+        (adoption 15–20% → about 2%, Cloudflare Radar via the Internet Society, which called the cause "not entirely clear"). On
+        <b>8 January 2026</b>, during protests, Cloudflare Radar reported Iran's announced IPv6 space down 98.5% and IPv6's traffic share
+        falling from 12% to 1.8%, attributed to selective blocking.</dd>
+      <dt>🌍 What it means</dt><dd>Withdrawing IPv6 routes is a cheap lever: everything falls back to IPv4, where the filtering stack is most
+        mature. When IPv6 is on, it's often on mobile first, and a VPN that only routes IPv4 then sends every AAAA-capable site
+        (Google, Cloudflare, Instagram…) directly over the operator's IPv6, with the operator's /64 as your identity.</dd>
+      <dt>🚫 NOT for</dt><dd>don't treat "IPv6 works today" as stable: it has vanished overnight twice. And never treat a VPN as protecting
+        you until you've checked both roads (④ shows the test, and the kill-switch fix).</dd>
+    </dl>
+    <p class="source">Sources (all reported, not measured here): <a href="https://pulse.internetsociety.org/blog/understanding-the-sudden-drop-in-ipv6-adoption-in-iran">Internet Society Pulse, 28 May 2024</a> ·
+      <a href="https://www.thenationalnews.com/news/mena/2026/01/08/iran-internet-blocked-ipv6/">The National, 8 Jan 2026 (citing Cloudflare Radar)</a> ·
+      <a href="https://www.ripe.net/participate/forms/uploads/fobi_plugins/file/capif-2-presentation-archive/IPv6%20Story%20-%20MTN%20Irancell%20-%20Abolfazl%20Najafi_5d06be33-8aaa-4df9-93ca-7a6ec0c6a6a5.pdf">MTN Irancell at CAPIF 2 (2023, PDF)</a> ·
+      <a href="https://radar.cloudflare.com/ir">Cloudflare Radar: Iran</a> · <a href="https://stats.labs.apnic.net/ipv6/IR">APNIC Labs: Iran</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
+  <div id="ipv6-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">your machine, then a dual-stack LAN, a rogue router and a leaking VPN</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Everything except Tool tour 1 runs inside <b>private network namespaces</b> with no internet: five "virtual machines" made by
+    <code>labs/bench/dual-stack.sh</code>. The rogue RA and the leak are done <b>only</b> there. <b>Never send RAs or DHCPv6 replies on a network
+    you don't run</b> (office, university, café): every host would take your prefix and route through you; it's an attack, and it breaks
+    people's internet. Test VPN leaks only on your own devices. No packet in this lesson leaves this machine. Every output below is
+    <b>real</b>, made on this machine on <b>2026-11-16</b> (Fedora 43, kernel 7.3.3, iproute2 6.14, dnsmasq 2.92, ISC dhclient 4.4.3-P1,
+    tcpdump 4.99.6, tshark 4.6.9, curl 8.15.0). Random parts (h2's addresses, WireGuard keys, PIDs) change every run.
+  </div>
+
+  <h3 id="permissions">Step 0 · Tools and permissions: no sudo, and two tools missing</h3>
+  <div class="term">
+    <pre class="cmd">bash -c 'which radvd rdisc6'</pre>
+    <pre class="out">which: no radvd in (~/.bun/bin:…:/usr/local/sbin:/usr/sbin)
+which: no rdisc6 in (~/.bun/bin:…:/usr/local/sbin:/usr/sbin)</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(PATH shortened with "…". In zsh, the built-in <code>which</code> prints <code>radvd not found</code> instead.)</p>
+  <p><code>radvd</code> (the classic RA daemon) and <code>ndisc6</code> (which gives <code>rdisc6</code>, "send an RS and print the RA", and
+    <code>ndisc6</code>, "send an NS and print the NA") aren't installed. To add them: <code>sudo dnf install radvd ndisc6</code>. This lesson
+    doesn't need them: <b>dnsmasq</b>, already installed, can send RAs <i>and</i> be a DHCPv6 server, and <code>tcpdump</code>/<code>tshark</code>
+    show every RS/RA/NS/NA. Inside the bench we're "root" of our own user namespace (<code>unshare -rnm</code>, L00), so no sudo. Three
+    things this machine taught us while building it:</p>
+  <ul>
+    <li><b>dnsmasq must run with <code>-d</code></b>: normally it switches to the <code>dnsmasq</code> user, which a user namespace can't do
+      (<code>failed to change group-id to dnsmasq: Operation not permitted</code>, real error).</li>
+    <li><b>tcpdump needs <code>-Z root</code></b> inside the namespace (no <code>tcpdump</code> user to drop to), and <code>--immediate-mode</code>,
+      or the last packets are lost when you stop it.</li>
+    <li><b>dhclient is confined by SELinux</b> (<code>dhcpc_t</code>, real label <code>system_u:object_r:dhcpc_exec_t:s0</code>). Run normally
+      it got its lease but could not write its lease file (<code>Permission denied</code>), could not set the address
+      (<code>RTNETLINK answers: Operation not permitted</code>), and its helper script even tried to replace the <b>real</b>
+      <code>/etc/resolv.conf</code> (<code>unlink: cannot unlink '/etc/resolv.conf': Permission denied</code>: SELinux and file permissions
+      protected the host). So the bench runs it with <code>-lf /dev/null -pf /dev/null -sf /usr/bin/true -d</code> and adds the leased address
+      with <code>ip</code> itself.</li>
+  </ul>
+
+  <h3 id="tool-real">🛠 Tool tour 1 · <code>ip -6 addr</code> and <code>ip -6 route</code>: your real machine</h3>
+  <div class="term">
+    <pre class="cmd">ip -6 addr</pre>
+    <pre class="out">1: lo: &lt;LOOPBACK,UP,LOWER_UP&gt; mtu 65536 state UNKNOWN qlen 1000
+    inet6 <mark>::1/128</mark> scope host noprefixroute
+       valid_lft forever preferred_lft forever
+2: eno1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 state UP qlen 1000
+    inet6 <mark>fe80::db8:6c1:2f3a:9e10/64</mark> scope link noprefixroute
+       valid_lft forever preferred_lft forever</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">ip -6 route</pre>
+    <pre class="out">fe80::/64 dev eno1 proto kernel metric 1024 pref medium</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">nmcli -f IP6 device show eno1</pre>
+    <pre class="out">IP6.ADDRESS[1]:                         fe80::db8:6c1:2f3a:9e10/64
+IP6.GATEWAY:                            <mark>--</mark>
+IP6.ROUTE[1]:                           dst = fe80::/64, nh = ::, mt = 1024</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-6</code></td><td>IPv6 only (<code>ip -6 addr</code> = <code>ip -6 address show</code>)</td></tr>
+    <tr><td><code>::1/128</code></td><td>loopback, one address</td></tr>
+    <tr><td><code>fe80::db8:6c1:2f3a:9e10/64</code></td><td>link-local, built by NetworkManager with stable-privacy (no <code>ff:fe</code> in the middle, so it's not from the MAC). Every IPv6 interface has one, even with no router</td></tr>
+    <tr><td><code>scope link</code> / <code>scope host</code></td><td>where the address is valid: this link only / this machine only (a global one says <code>scope global</code>)</td></tr>
+    <tr><td><code>noprefixroute</code></td><td>NetworkManager adds the route itself, not the kernel</td></tr>
+    <tr><td><code>IP6.GATEWAY: --</code></td><td><b>no default route</b>: this LAN's router sends no RAs. This machine has no global IPv6, so IPv6 can't leak here today. On mobile data or another Wi-Fi it might</td></tr>
+  </table>
+
+  <h3 id="tool-py">🛠 Tool tour 2 · Python <code>ipaddress</code>: expand, shorten, classify</h3>
+  <div class="term">
+    <pre class="cmd">python3 -I -c "
+import ipaddress as i
+a = i.IPv6Address('2001:0db8:0000:0000:0001:0000:0000:0001'); print(a.compressed); print(a.exploded)
+for s in ['fe80::5054:ff:fe12:3456', 'fd12:3456:789a::1', '::ffff:203.0.113.10', '2002:cb00:710a::1']:
+    x = i.ip_address(s); print(s, x.is_global, x.is_link_local, x.is_private, x.ipv4_mapped, x.sixtofour)"</pre>
+    <pre class="out"><mark>2001:db8::1:0:0:1</mark>
+2001:0db8:0000:0000:0001:0000:0000:0001
+fe80::5054:ff:fe12:3456 False True True None None
+fd12:3456:789a::1 False False True None None
+::ffff:203.0.113.10 False False True <mark>203.0.113.10</mark> None
+2002:cb00:710a::1 False False True None <mark>203.0.113.10</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-I</code></td><td>isolated mode: ignore the current folder and environment (safe habit)</td></tr>
+    <tr><td><code>.compressed</code> / <code>.exploded</code></td><td>RFC 5952 short form / all 32 digits. Two zero runs of equal length (groups 3–4 and 6–7): the <b>leftmost</b> got <code>::</code></td></tr>
+    <tr><td><code>.ipv4_mapped</code>, <code>.sixtofour</code></td><td>the IPv4 address hidden inside a mapped or a 6to4 address (<code>cb00:710a</code> = 203.0.113.10)</td></tr>
+    <tr><td><code>.is_private</code></td><td>Python's "not globally reachable" (IANA registry), not just ULAs</td></tr>
+  </table>
+
+  <h3 id="tool-bench">🛠 Tool tour 3 · The bench: <code>labs/bench/dual-stack.sh up</code></h3>
+  <figure class="fig">
+    <svg viewBox="0 0 760 210" role="img" aria-label="Bench topology: h1 and h2 plug into br0 inside the router r. r has two more links: to web (dual-stack website) and to vpn (IPv4-only WireGuard server).">
+      <g font-family="sans-serif" font-size="12.5" fill="#e6edf3">
+        <rect x="10" y="20" width="200" height="54" rx="8" fill="#161b22" stroke="#58a6ff"/>
+        <text x="20" y="40" font-weight="700">💻 h1  52:54:00:12:34:56</text><text x="20" y="60" fill="#9aa7b4">10.0.1.11 · SLAAC EUI-64</text>
+        <rect x="10" y="130" width="200" height="54" rx="8" fill="#161b22" stroke="#58a6ff"/>
+        <text x="20" y="150" font-weight="700">💻 h2  52:54:00:ab:cd:02</text><text x="20" y="170" fill="#9aa7b4">10.0.1.12 · stable-privacy + temp</text>
+        <rect x="270" y="60" width="210" height="84" rx="8" fill="#1c2a3d" stroke="#58a6ff"/>
+        <text x="282" y="82" font-weight="700">🛜 r (router)  br0</text>
+        <text x="282" y="102" fill="#9aa7b4">10.0.1.1 · 2001:db8:1::1/64</text>
+        <text x="282" y="120" fill="#9aa7b4">fe80::5054:ff:fe00:1</text>
+        <text x="282" y="138" fill="#d29922">dnsmasq sends RAs</text>
+        <rect x="540" y="20" width="210" height="54" rx="8" fill="#161b22" stroke="#3fb950"/>
+        <text x="550" y="40" font-weight="700">🌐 web (dual stack)</text><text x="550" y="60" fill="#9aa7b4">198.51.100.80 · 2001:db8:80::80</text>
+        <rect x="540" y="130" width="210" height="54" rx="8" fill="#161b22" stroke="#f0883e"/>
+        <text x="550" y="150" font-weight="700">🔒 vpn (IPv4 ONLY)</text><text x="550" y="170" fill="#9aa7b4">203.0.113.10 · WireGuard :51820</text>
+        <path d="M210 47 L270 90 M210 157 L270 120 M480 85 L540 47 M480 120 L540 157" stroke="#9aa7b4" stroke-width="2"/>
+        <text x="380" y="200" text-anchor="middle" fill="#9aa7b4">captures run on br0: everything the LAN sends, like the ISP's first router would see</text>
+      </g>
+    </svg>
+  </figure>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh up</pre>
+    <pre class="out">[dual] starting holder: unshare -rnm (user + network + mount namespaces)
+[dual] holder ready (pid 264273)
+[dual] namespace r: ip netns add r
+[dual] r: ip link add br0 type bridge (the LAN switch, inside the router like a home router)
+[dual] r/br0: ip addr add 10.0.1.1/24
+[dual] r/br0: ip -6 addr add 2001:db8:1::1/64
+[dual] namespace web: ip netns add web
+…
+[dual] vpn: ip link add wg0 type wireguard; listen on UDP 51820
+[dual] start ra-server in r: <mark>dnsmasq --conf-file=/dev/null -d --port=0 --enable-ra --interface=br0 --bind-interfaces --dhcp-leasefile=…/dhcp6.leases --log-dhcp --ra-param=br0,10,600 --dhcp-range=2001:db8:1::,ra-only,64,2h</mark>
+[dual] RA mode: slaac (hosts pick it up at the next RA; force one with: dual-stack.sh exec h1 ip link set eth0 down/up)
+[dual] namespace h1: ip netns add h1
+[dual] cable: ip link add to-h1 netns r type veth peer name eth0 netns h1
+[dual] h1/eth0: ip addr add 10.0.1.11/24
+…
+[dual] dual-stack is up: h1 and h2 built their own IPv6 addresses from the router's RA</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(Trimmed: "…" hides the cable and address lines for web, vpn and h2, and the long scratch path.)</p>
+  <table class="parts">
+    <tr><td><code>--conf-file=/dev/null</code></td><td>ignore <code>/etc/dnsmasq.conf</code>: only the options on this line count</td></tr>
+    <tr><td><code>-d</code></td><td>"debug": stay in the foreground and don't change user (needed in a user namespace)</td></tr>
+    <tr><td><code>--port=0</code></td><td>switch dnsmasq's DNS server off: we only want RAs (and later DHCPv6)</td></tr>
+    <tr><td><code>--enable-ra</code></td><td>send Router Advertisements (periodically, and in answer to every RS)</td></tr>
+    <tr><td><code>--interface=br0 --bind-interfaces</code></td><td>only on the LAN bridge</td></tr>
+    <tr><td><code>--ra-param=br0,10,600</code></td><td>an unsolicited RA every 10 s (short, for the lab), router lifetime 600 s</td></tr>
+    <tr><td><code>--dhcp-range=2001:db8:1::,ra-only,64,2h</code></td><td>advertise prefix 2001:db8:1::/64 with A=1 and lifetimes of 2 h; <code>ra-only</code> = no DHCPv6. Other modes: <code>ra-stateless</code> (O=1), or a range like <code>2001:db8:1::100,2001:db8:1::1ff</code> (M=1, stateful)</td></tr>
+    <tr><td>h1 <code>addr_gen_mode=0</code>, h2 <code>addr_gen_mode=3</code> + <code>use_tempaddr=2</code></td><td>sysctls set before the link comes up: 0 = EUI-64, 3 = random-secret stable-privacy; <code>use_tempaddr=2</code> = make temporary addresses and prefer them</td></tr>
+  </table>
+  <p>With <b>radvd</b> instead (after <code>sudo dnf install radvd</code>; <i>not run here</i>), the same RA would be this config, started with
+    <code>radvd -n -C radvd.conf</code>:</p>
+  <pre>interface br0 {
+    AdvSendAdvert on;          # be a router: send RAs
+    MaxRtrAdvInterval 10;
+    AdvDefaultLifetime 600;
+    prefix 2001:db8:1::/64 {
+        AdvOnLink on;          # L flag
+        AdvAutonomous on;      # A flag: SLAAC allowed
+    };
+};</pre>
+  <p>And <code>rdisc6 eth0</code> (from <code>ndisc6</code>, <i>not run here</i>) would send one RS and print the RA's flags, prefix and lifetimes:
+    the same facts tshark shows below.</p>
+
+  <h3 id="tool-addr">🛠 Tool tour 4 · <code>ip -6 addr / route / neigh / maddr</code> inside the hosts</h3>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh exec h1 ip -6 addr show dev eth0</pre>
+    <pre class="out">7: eth0@if10: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc noqueue state UP group default qlen 1000 link-netns r
+    inet6 <mark>2001:db8:1:0:5054:ff:fe12:3456/64</mark> scope global dynamic mngtmpaddr <mark>proto kernel_ra</mark>
+       valid_lft 7196sec preferred_lft 7196sec
+    inet6 <mark>fe80::5054:ff:fe12:3456/64</mark> scope link proto kernel_ll
+       valid_lft forever preferred_lft forever</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh exec h2 ip -6 addr show dev eth0</pre>
+    <pre class="out">7: eth0@if11: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc noqueue state UP group default qlen 1000 link-netns r
+    inet6 2001:db8:1:0:1c7:c1a0:269c:7a55/64 scope global <mark>temporary</mark> dynamic
+       valid_lft 7197sec preferred_lft 7197sec
+    inet6 2001:db8:1:0:50d8:f725:682f:d69d/64 scope global dynamic mngtmpaddr <mark>stable-privacy</mark> proto kernel_ra
+       valid_lft 7197sec preferred_lft 7197sec
+    inet6 fe80::d956:ae8f:3c9b:d8c0/64 scope link stable-privacy proto kernel_ll
+       valid_lft forever preferred_lft forever</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>exec h1 …</code></td><td>the bench runs the command inside namespace h1 (<code>ip netns exec h1</code> inside the holder)</td></tr>
+    <tr><td><code>show dev eth0</code></td><td>only this interface</td></tr>
+    <tr><td><code>proto kernel_ra</code></td><td>made by the kernel from an RA (SLAAC). <code>kernel_ll</code> = the automatic link-local</td></tr>
+    <tr><td><code>dynamic</code> + <code>valid_lft 7196sec</code></td><td>it expires unless RAs keep refreshing it (the RA said 7200 s = 2 h). <b>preferred</b> lifetime: used for new connections; <b>valid</b>: still accepted after that</td></tr>
+    <tr><td><code>mngtmpaddr</code></td><td>"manage temporary addresses": this is the base address temporary ones are made from</td></tr>
+    <tr><td><code>temporary</code></td><td>RFC 8981 random address; Linux prefers it as the source because <code>use_tempaddr=2</code></td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh exec h1 ip -6 route</pre>
+    <pre class="out">2001:db8:1::/64 dev eth0 proto kernel metric 256 expires 7195sec pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+<mark>default via fe80::5054:ff:fe00:1 dev eth0 proto ra</mark> metric 1024 expires 595sec hoplimit 64 pref medium</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>2001:db8:1::/64 … expires</code></td><td>the on-link route from the prefix (L flag): "this street is right here"</td></tr>
+    <tr><td><code>default via fe80::5054:ff:fe00:1</code></td><td>the gateway is the router's <b>link-local</b> address: normal in IPv6. It came from the RA's source address</td></tr>
+    <tr><td><code>proto ra … expires 595sec</code></td><td>learnt from an RA; dies after the router lifetime (600 s) unless refreshed</td></tr>
+    <tr><td><code>pref medium</code></td><td>the RA's router preference (high/medium/low, RFC 4191)</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh exec h1 ping -6 -c 2 -n 2001:db8:80::80</pre>
+    <pre class="out">PING 2001:db8:80::80 (2001:db8:80::80) 56 data bytes
+64 bytes from 2001:db8:80::80: icmp_seq=1 <mark>ttl=63</mark> time=0.072 ms
+64 bytes from 2001:db8:80::80: icmp_seq=2 ttl=63 time=0.037 ms
+
+--- 2001:db8:80::80 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1027ms
+rtt min/avg/max/mdev = 0.037/0.054/0.072/0.017 ms</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh exec h1 ip -6 neigh</pre>
+    <pre class="out">fe80::5054:ff:fe00:1 dev eth0 lladdr 52:54:00:00:00:01 <mark>router</mark> DELAY </pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-n</code></td><td>numeric output, no reverse DNS</td></tr>
+    <tr><td><code>ttl=63</code></td><td>ping still says "ttl"; it's the Hop Limit: 64 minus one router</td></tr>
+    <tr><td><code>ip -6 neigh</code></td><td>the IPv6 neighbour cache (L07's ARP table, filled by NS/NA). Same states: REACHABLE, STALE, DELAY, PROBE, FAILED</td></tr>
+    <tr><td><code>router</code></td><td>the neighbour said "I'm a router" (R flag in its NA/RA)</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh exec h1 ping -6 -c 2 -n ff02::1%eth0</pre>
+    <pre class="out">PING ff02::1%eth0 (ff02::1%eth0) 56 data bytes
+64 bytes from fe80::5054:ff:fe12:3456%eth0: icmp_seq=1 ttl=64 time=0.032 ms
+64 bytes from fe80::5054:ff:fe00:1%eth0: icmp_seq=1 ttl=64 time=0.070 ms
+64 bytes from fe80::d956:ae8f:3c9b:d8c0%eth0: icmp_seq=1 ttl=64 time=0.114 ms
+64 bytes from fe80::5054:ff:fe12:3456%eth0: icmp_seq=2 ttl=64 time=0.054 ms
+
+--- ff02::1%eth0 ping statistics ---
+2 packets transmitted, 2 received, <mark>+2 duplicates</mark>, 0% packet loss, time 1059ms</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/dual-stack.sh exec h1 ip -6 maddr show dev eth0</pre>
+    <pre class="out">7:	eth0
+	inet6 <mark>ff02::1:ff12:3456</mark> users 2
+	inet6 ff02::1
+	inet6 ff01::1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ff02::1%eth0</code></td><td>all-nodes multicast on link eth0: the closest thing to a broadcast ping. h1 itself, the router and h2 answered. Unlike IPv4 (L10), Linux answers multicast echo by default (<code>net.ipv6.icmp.echo_ignore_multicast = 0</code>)</td></tr>
+    <tr><td><code>%eth0</code></td><td>the zone: which link. A link-local or link-scope multicast address means nothing without it (ping guessed eth0 here because there's only one)</td></tr>
+    <tr><td><code>ip -6 maddr</code></td><td>multicast groups this interface joined: <code>ff02::1:ff12:3456</code> is h1's <b>solicited-node</b> group (last 24 bits <code>12:3456</code>), "users 2" = both h1 addresses end in the same 24 bits</td></tr>
+  </table>
+
+  <h3 id="build">🏗 Build scenario · A dual-stack LAN: SLAAC, DAD, DHCPv6, a rogue router, and a leaking VPN</h3>
+  <p>Everything with one bench script, so each step is one command you can repeat. Step 1 saves its path in <code>$B</code> (use the same shell for every step). Capture files go to the folder you're in.</p>
+  <ol>
+    <li><span><b>Build it and record the LAN from the start.</b> A link coming up is when a host does RS, DAD and SLAAC, so we
+      start the capture and then "replug" both hosts:
+      <div class="term"><pre class="cmd">cd ~/Desktop/learning/learning/packet-lab
+B=labs/bench/dual-stack.sh   # a short name for the bench script
+$B up
+$B capture start lan.pcap
+for h in h1 h2; do $B exec $h ip link set eth0 down; done
+$B exec h1 ip link set eth0 up; $B exec h2 ip link set eth0 up
+sleep 5; $B exec h1 ping -6 -c 2 -n 2001:db8:80::80
+$B exec h1 ping -6 -c 2 -n ff02::1%eth0
+$B dad-clash
+$B capture stop</pre></div>
+      <code>capture start</code> runs <code>tcpdump -Z root -U --immediate-mode -n -i br0 -w lan.pcap</code> inside the router (it stops it by its
+      saved PID).</span></li>
+    <li><span><b>Read the NDP story.</b> MLD reports (type 143, 15 of them) are filtered out to keep it short:
+      <div class="term"><pre class="cmd">tshark -r lan.pcap -Y 'icmpv6.type != 143' | sed 's/^ *//'</pre>
+      <pre class="out">2   0.239011           <mark>::</mark> → ff02::1:ff12:3456 ICMPv6 86 Neighbor Solicitation for fe80::5054:ff:fe12:3456
+4   0.447989           :: → ff02::1:ff9b:d8c0 ICMPv6 86 Neighbor Solicitation for fe80::d956:ae8f:3c9b:d8c0
+10   1.287022 fe80::5054:ff:fe12:3456 → <mark>ff02::2</mark>      ICMPv6 70 <mark>Router Solicitation</mark> from 52:54:00:12:34:56
+11   1.287223 fe80::5054:ff:fe00:1 → fe80::5054:ff:fe12:3456 ICMPv6 118 <mark>Router Advertisement</mark> from 52:54:00:00:00:01
+13   1.480024 fe80::d956:ae8f:3c9b:d8c0 → ff02::2      ICMPv6 70 Router Solicitation from 52:54:00:ab:cd:02
+14   1.480204 fe80::5054:ff:fe00:1 → fe80::d956:ae8f:3c9b:d8c0 ICMPv6 118 Router Advertisement from 52:54:00:00:00:01
+17   1.783006           :: → ff02::1:ff9c:7a55 ICMPv6 86 Neighbor Solicitation for 2001:db8:1:0:1c7:c1a0:269c:7a55
+18   1.927005 fe80::5054:ff:fe00:1 → fe80::d956:ae8f:3c9b:d8c0 ICMPv6 86 Neighbor Solicitation for fe80::d956:ae8f:3c9b:d8c0 from 52:54:00:00:00:01
+19   1.927000           :: → ff02::1:ff12:3456 ICMPv6 86 Neighbor Solicitation for <mark>2001:db8:1:0:5054:ff:fe12:3456</mark>
+20   1.927021 fe80::5054:ff:fe00:1 → fe80::5054:ff:fe12:3456 ICMPv6 86 Neighbor Solicitation for fe80::5054:ff:fe12:3456 from 52:54:00:00:00:01
+21   1.927033 fe80::d956:ae8f:3c9b:d8c0 → fe80::5054:ff:fe00:1 ICMPv6 78 Neighbor Advertisement fe80::d956:ae8f:3c9b:d8c0 (sol)
+22   1.927037 fe80::5054:ff:fe12:3456 → fe80::5054:ff:fe00:1 ICMPv6 78 Neighbor Advertisement fe80::5054:ff:fe12:3456 (sol)
+25   2.183003           :: → ff02::1:ff2f:d69d ICMPv6 86 Neighbor Solicitation for 2001:db8:1:0:50d8:f725:682f:d69d
+26   5.380098 2001:db8:1:0:5054:ff:fe12:3456 → 2001:db8:80::80 ICMPv6 118 Echo (ping) request id=0x0d3c, seq=1, hop limit=64
+27   5.380149 fe80::5054:ff:fe00:1 → <mark>ff02::1:ff12:3456</mark> ICMPv6 86 Neighbor Solicitation for 2001:db8:1:0:5054:ff:fe12:3456 from 52:54:00:00:00:01
+28   5.380159 2001:db8:1:0:5054:ff:fe12:3456 → fe80::5054:ff:fe00:1 ICMPv6 86 Neighbor Advertisement 2001:db8:1:0:5054:ff:fe12:3456 (sol, ovr) is at 52:54:00:12:34:56
+29   5.380161 2001:db8:80::80 → 2001:db8:1:0:5054:ff:fe12:3456 ICMPv6 118 Echo (ping) reply id=0x0d3c, seq=1, hop limit=63 (request in 26)
+30   6.407033 2001:db8:1:0:5054:ff:fe12:3456 → 2001:db8:80::80 ICMPv6 118 Echo (ping) request id=0x0d3c, seq=2, hop limit=64
+31   6.407052 2001:db8:80::80 → 2001:db8:1:0:5054:ff:fe12:3456 ICMPv6 118 Echo (ping) reply id=0x0d3c, seq=2, hop limit=63 (request in 30)
+32   6.436131 fe80::5054:ff:fe12:3456 → ff02::1      ICMPv6 118 Echo (ping) request id=0x0da2, seq=1, hop limit=1
+33   6.436160 fe80::5054:ff:fe00:1 → fe80::5054:ff:fe12:3456 ICMPv6 118 Echo (ping) reply id=0x0da2, seq=1, hop limit=64
+34   6.436180 fe80::d956:ae8f:3c9b:d8c0 → ff02::1:ff12:3456 ICMPv6 86 Neighbor Solicitation for fe80::5054:ff:fe12:3456 from 52:54:00:ab:cd:02
+35   6.436199 fe80::5054:ff:fe12:3456 → fe80::d956:ae8f:3c9b:d8c0 ICMPv6 86 Neighbor Advertisement fe80::5054:ff:fe12:3456 (sol, ovr) is at 52:54:00:12:34:56
+36   6.436206 fe80::d956:ae8f:3c9b:d8c0 → fe80::5054:ff:fe12:3456 ICMPv6 118 Echo (ping) reply id=0x0da2, seq=1, hop limit=64
+37   7.047995 fe80::d956:ae8f:3c9b:d8c0 → fe80::5054:ff:fe00:1 ICMPv6 86 Neighbor Solicitation for fe80::5054:ff:fe00:1 from 52:54:00:ab:cd:02
+38   7.048010 fe80::5054:ff:fe00:1 → fe80::d956:ae8f:3c9b:d8c0 ICMPv6 78 Neighbor Advertisement fe80::5054:ff:fe00:1 (rtr, sol)
+39   7.495082 fe80::5054:ff:fe12:3456 → ff02::1      ICMPv6 118 Echo (ping) request id=0x0da2, seq=2, hop limit=1
+40   7.495102 fe80::5054:ff:fe00:1 → fe80::5054:ff:fe12:3456 ICMPv6 118 Echo (ping) reply id=0x0da2, seq=2, hop limit=64
+41   7.495111 fe80::d956:ae8f:3c9b:d8c0 → fe80::5054:ff:fe12:3456 ICMPv6 118 Echo (ping) reply id=0x0da2, seq=2, hop limit=64
+44   8.015016           :: → ff02::1:ff12:3456 ICMPv6 86 Neighbor Solicitation for 2001:db8:1:0:5054:ff:fe12:3456
+45   8.015049 2001:db8:1:0:5054:ff:fe12:3456 → <mark class="leak">ff02::1</mark>      ICMPv6 86 Neighbor Advertisement 2001:db8:1:0:5054:ff:fe12:3456 (ovr) is at 52:54:00:12:34:56
+46   8.037168 fe80::5054:ff:fe00:1 → ff02::1      ICMPv6 118 Router Advertisement from 52:54:00:00:00:01</pre></div>
+      Frames 2/4: <b>DAD for the link-local</b> (source <code>::</code> = "I have no address yet"). 10–11: <b>RS → RA</b>. 17, 19, 25: DAD for the
+      new <b>global</b> addresses (h2 does two: temporary and stable). 27–28: the router does <b>address resolution</b> for h1 (the NDP version
+      of ARP) to deliver the ping reply. 44–45: the <b>DAD clash</b>: h2 probes for h1's address, and h1 <b>defends</b> it with an NA to all nodes.
+      46: an <b>unsolicited RA</b> (the 10 s timer).</span></li>
+    <li><span><b>Look inside the RA.</b>
+      <div class="term"><pre class="cmd">tshark -r lan.pcap -Y 'frame.number==11' -O icmpv6</pre>
+      <pre class="out">Internet Control Message Protocol v6
+    Type: Router Advertisement (134)
+    Code: 0
+    Checksum: 0x5f27 [correct]
+    [Checksum Status: Good]
+    Cur hop limit: 64
+    Flags: 0x00, Prf (Default Router Preference): Medium
+        <mark>0... .... = Managed address configuration: Not set</mark>
+        <mark>.0.. .... = Other configuration: Not set</mark>
+        ..0. .... = Home Agent: Not set
+        ...0 0... = Prf (Default Router Preference): Medium (0)
+        .... .0.. = ND Proxy: Not set
+        .... ..0. = SNAC Router: Not set
+        .... ...0 = Reserved: 0
+    Router lifetime (s): 600
+    Reachable time (ms): 0
+    Retrans timer (ms): 0
+    ICMPv6 Option (Prefix information : 2001:db8:1::/64)
+        Type: Prefix information (3)
+        Length: 4 (32 bytes)
+        Prefix Length: 64
+        Flag: 0xc0, On-link Flag (L), Autonomous Address Configuration Flag (A)
+            1... .... = On-link Flag (L): Set
+            <mark>.1.. .... = Autonomous Address Configuration Flag (A): Set</mark>
+            ..0. .... = Router Address Flag (R): Not set
+            ...0 .... = DHCPv6-PD Preferred Flag (P): Not set
+            .... 0000 = Reserved: 0
+        Valid Lifetime: 7200 (2 hours)
+        Preferred Lifetime: 7200 (2 hours)
+        Reserved
+        Prefix: 2001:db8:1::
+    ICMPv6 Option (MTU : 1500)
+        Type: MTU (5)
+        Length: 1 (8 bytes)
+        Reserved
+        MTU: 1500
+    ICMPv6 Option (Source link-layer address : 52:54:00:00:00:01)
+        Type: Source link-layer address (1)
+        Length: 1 (8 bytes)
+        Link-layer address: 52:54:00:00:00:01 (52:54:00:00:00:01)</pre></div>
+      <code>-O icmpv6</code> = print only the ICMPv6 layer in detail. M=0, O=0, A=1: pure SLAAC.</span></li>
+    <li><span><b>DAD refuses a duplicate.</b> <code>dad-clash</code> adds h1's global address to h2:
+      <div class="term"><pre class="cmd">$B dad-clash</pre>
+      <pre class="out">[dual] h2: ip -6 addr add 2001:db8:1:0:5054:ff:fe12:3456/64 dev eth0 (h1 already owns it)
+    inet6 2001:db8:1:0:5054:ff:fe12:3456/64 scope global <mark class="leak">dadfailed tentative</mark>
+       valid_lft forever preferred_lft forever
+[dual] clean up: dual-stack.sh exec h2 ip -6 addr del 2001:db8:1:0:5054:ff:fe12:3456/64 dev eth0</pre></div>
+      <code>tentative</code> = still being checked; <code>dadfailed</code> = someone answered (frame 45), so h2 will never use it. Run the clean-up line.</span></li>
+    <li><span><b>Stateful DHCPv6 (M flag).</b> Switch the router to a DHCPv6 range, replug h2, ask for a lease:
+      <div class="term"><pre class="cmd">$B capture start dhcp6.pcap
+$B ra-mode stateful
+$B exec h2 ip link set eth0 down; $B exec h2 ip link set eth0 up
+$B dhcp6 h2</pre>
+      <pre class="out">[dual] h2: timeout 6 dhclient -6 -d -v -lf /dev/null -pf /dev/null -sf /usr/bin/true eth0
+PRC: Soliciting for leases (INIT).
+XMT: Forming Solicit, 0 ms elapsed.
+XMT: <mark>Solicit</mark> on eth0, interval 1010ms.
+RCV: <mark>Advertise</mark> message on eth0 from fe80::5054:ff:fe00:1.
+RCV:  | | X-- IAADDR 2001:db8:1::151
+message status code Success: "success"
+PRC: Selecting best advertised lease.
+PRC: Considering best lease.
+XMT: Forming Request, 0 ms elapsed.
+XMT:  | | X-- IAADDR 2001:db8:1::151
+XMT: <mark>Request</mark> on eth0, interval 950ms.
+RCV: <mark>Reply</mark> message on eth0 from fe80::5054:ff:fe00:1.
+RCV:  | | X-- IAADDR 2001:db8:1::151
+message status code Success: "success"
+PRC: Bound to lease 00:01:00:01:32:8e:05:9e:00:00:00:00:00:00.
+PRC: Renewal event scheduled in 1800 seconds, to run for 1350 seconds.
+PRC: Depreference scheduled in 3600 seconds.
+PRC: Expiration scheduled in 3600 seconds.
+[dual] h2: ip -6 addr replace 2001:db8:1::151/128 dev eth0 valid_lft 3600 preferred_lft 3600 (dhclient-script's job)</pre></div>
+      <table class="parts">
+        <tr><td><code>-6</code></td><td>DHCPv6 (without it, dhclient does IPv4 DHCP)</td></tr>
+        <tr><td><code>-d -v</code></td><td>stay in the foreground (so <code>timeout 6</code> ends it), print every message</td></tr>
+        <tr><td><code>-lf /dev/null -pf /dev/null</code></td><td>lease file and PID file: nowhere (SELinux blocks writing them in your folders)</td></tr>
+        <tr><td><code>-sf /usr/bin/true</code></td><td>the helper script that would set the address and DNS: replaced by "do nothing" (the real one touches <code>/etc/resolv.conf</code>)</td></tr>
+        <tr><td><code>IAADDR</code></td><td>"identity association address": the leased address. Lines were filtered by the bench to the interesting ones</td></tr>
+        <tr><td><code>/128</code></td><td>DHCPv6 gives a single address; the /64 "on-link" knowledge comes from the RA's prefix (L flag)</td></tr>
+      </table>
+      The whole IPv4 DORA (L12) becomes <b>SARR</b>: Solicit, Advertise, Request, Reply.</span></li>
+    <li><span><b>Stateless DHCPv6 (O flag).</b>
+      <div class="term"><pre class="cmd">$B ra-mode stateless
+$B exec h1 ip link set eth0 down; $B exec h1 ip link set eth0 up
+$B dhcp6 h1 -S
+$B capture stop</pre>
+      <pre class="out">[dual] h1: timeout 6 dhclient -6 -d -v -lf /dev/null -pf /dev/null -sf /usr/bin/true -S eth0
+PRC: Requesting information (INIT).
+XMT: Forming Info-Request, 0 ms elapsed.
+XMT: <mark>Info-Request</mark> on eth0, interval 930ms.
+RCV: Reply message on eth0 from fe80::5054:ff:fe00:1.
+PRC: Done.</pre></div>
+      <div class="term"><pre class="cmd">tshark -r dhcp6.pcap -Y 'dhcpv6 or icmpv6.type==134'</pre>
+      <pre class="out">    6   1.545468 fe80::5054:ff:fe00:1 → ff02::1      ICMPv6 142 Router Advertisement from 52:54:00:00:00:01
+   12   3.008028 fe80::5054:ff:fe00:1 → fe80::d956:ae8f:3c9b:d8c0 ICMPv6 142 Router Advertisement from 52:54:00:00:00:01
+   14   6.065703 fe80::d956:ae8f:3c9b:d8c0 → <mark>ff02::1:2</mark>    DHCPv6 118 Solicit XID: 0xcb05b6 CID: 00040db80db80db80db80db80db80db80db8
+   15   6.065844 fe80::5054:ff:fe00:1 → fe80::d956:ae8f:3c9b:d8c0 DHCPv6 188 Advertise XID: 0xcb05b6 CID: 00040db80db80db80db80db80db80db80db8 IAA: 2001:db8:1::151
+   16   7.076757 fe80::d956:ae8f:3c9b:d8c0 → ff02::1:2    DHCPv6 164 Request XID: 0x9d21e0 CID: 00040db80db80db80db80db80db80db80db8 IAA: 2001:db8:1::151
+   17   7.076883 fe80::5054:ff:fe00:1 → fe80::d956:ae8f:3c9b:d8c0 DHCPv6 183 Reply XID: 0x9d21e0 CID: 00040db80db80db80db80db80db80db80db8 IAA: 2001:db8:1::151
+   18   9.077626 fe80::5054:ff:fe00:1 → ff02::1      ICMPv6 142 Router Advertisement from 52:54:00:00:00:01
+   25  12.620663 fe80::5054:ff:fe00:1 → ff02::1      ICMPv6 142 Router Advertisement from 52:54:00:00:00:01
+   35  13.822853 fe80::5054:ff:fe00:1 → fe80::5054:ff:fe12:3456 ICMPv6 142 Router Advertisement from 52:54:00:00:00:01
+   38  17.434762 fe80::5054:ff:fe12:3456 → ff02::1:2    DHCPv6 102 <mark>Information-request</mark> XID: 0x7b23c6 CID: 00040db80db80db80db80db80db80db80db8
+   39  17.434895 fe80::5054:ff:fe00:1 → fe80::5054:ff:fe12:3456 DHCPv6 134 Reply XID: 0x7b23c6 CID: 00040db80db80db80db80db80db80db80db8 </pre></div>
+      <div class="term"><pre class="cmd">tshark -r dhcp6.pcap -Y 'icmpv6.type==134' -T fields -e frame.number -e icmpv6.nd.ra.flag.m -e icmpv6.nd.ra.flag.o -e icmpv6.opt.prefix.flag.a</pre>
+      <pre class="out">6	<mark>True	True	False</mark>
+12	True	True	False
+18	True	True	False
+25	<mark>False	True	True</mark>
+35	False	True	True</pre></div>
+      <div class="term"><pre class="cmd">tshark -r dhcp6.pcap -Y 'dhcpv6.msgtype==11 or dhcpv6.msgtype==7' -O dhcpv6 | grep -E "Message type|DNS|Option:|recursive"</pre>
+      <pre class="out">    Message type: Reply (7)
+        Option: Client Identifier (1)
+        Option: Server Identifier (2)
+        Option: Identity Association for Non-temporary Address (3)
+            Option: IA Address (5)
+        Option: Status code (13)
+    DNS recursive name server
+        Option: DNS recursive name server (23)
+         1 DNS server address: 2001:db8:1::53
+    Message type: Information-request (11)
+        Option: Client Identifier (1)
+        Option: Option Request (6)
+        Requested Option code: DNS recursive name server (23)
+        Option: Elapsed time (8)
+    Message type: Reply (7)
+        Option: Client Identifier (1)
+        Option: Server Identifier (2)
+    DNS recursive name server
+        Option: DNS recursive name server (23)
+         1 DNS server address: <mark>2001:db8:1::53</mark></pre></div>
+      <table class="parts">
+        <tr><td><code>-T fields -e …</code></td><td>print only these fields: the RA's M and O flags and the prefix's A flag. Stateful mode: M=1 O=1 A=0. Stateless: M=0 O=1 A=1</td></tr>
+        <tr><td><code>dhcpv6.msgtype==11</code></td><td>Information-request (stateless); 7 = Reply, 1 Solicit, 2 Advertise, 3 Request</td></tr>
+        <tr><td><code>CID</code></td><td>Client ID = the DUID. Both hosts show the same DUID: it starts <code>0004</code> = DUID type 4 (UUID-based), made from the machine's identity (<code>/etc/machine-id</code>), which both namespaces share. Separate machines get different ones. The 16 UUID bytes are replaced here with a placeholder (<code>0db8…</code>): a real DUID is a stable machine identifier, so don't post yours</td></tr>
+      </table>
+      The DNS server <code>2001:db8:1::53</code> came from <code>--dhcp-option=option6:dns-server,[2001:db8:1::53]</code>; dnsmasq also puts it in the
+      RA as an RDNSS option (RFC 8106), so hosts that never speak DHCPv6 still learn it. Go back to SLAAC: <code>labs/bench/dual-stack.sh ra-mode slaac</code>.</span></li>
+    <li><span><b>A rogue router, then RA Guard.</b> h2 starts its own dnsmasq advertising <code>2001:db8:bad::/64</code>:
+      <div class="term"><pre class="cmd">$B capture start rogue.pcap
+$B rogue-ra on
+$B exec h1 ip link set eth0 down; $B exec h1 ip link set eth0 up
+$B exec h1 ip -6 route</pre>
+      <pre class="out">2001:db8:1::/64 dev eth0 proto kernel metric 256 expires 7197sec pref medium
+<mark class="leak">2001:db8:bad::/64</mark> dev eth0 proto kernel metric 256 expires 7196sec pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+default via fe80::5054:ff:fe00:1 dev eth0 proto ra metric 1024 expires 597sec hoplimit 64 pref medium
+<mark class="leak">default via fe80::d956:ae8f:3c9b:d8c0</mark> dev eth0 proto ra metric 1024 expires 596sec hoplimit 64 pref medium</pre></div>
+      h1 also built <code>2001:db8:bad:0:5054:ff:fe12:3456</code>, and now has <b>two default routers</b>, one of them h2. Turn on the guard
+      (a bridge-level <code>nft</code> rule in the router) and replug h1:
+      <div class="term"><pre class="cmd">$B ra-guard on
+$B exec h1 ip link set eth0 down; $B exec h1 ip link set eth0 up
+$B exec h1 ip -6 route
+$B exec r nft list table bridge ra_guard</pre>
+      <pre class="out">2001:db8:1::/64 dev eth0 proto kernel metric 256 expires 7196sec pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+default via fe80::5054:ff:fe00:1 dev eth0 proto ra metric 1024 expires 596sec hoplimit 64 pref medium
+table bridge ra_guard {
+	chain forward {
+		type filter hook forward priority 0; policy accept;
+		icmpv6 type nd-router-advert <mark>counter packets 1 bytes 104 drop</mark>
+	}
+}</pre></div>
+      <table class="parts">
+        <tr><td><code>table bridge</code></td><td>nftables' bridge family: rules on frames switched by <code>br0</code> (layer 2)</td></tr>
+        <tr><td><code>hook forward</code></td><td>frames going from one bridge port to another. The real router's own RAs leave from br0 itself (not forwarded), so they pass</td></tr>
+        <tr><td><code>icmpv6 type nd-router-advert … drop</code></td><td>drop RAs between host ports: RA Guard in one line. The counter proves one rogue RA was stopped</td></tr>
+      </table>
+      Clean up: <code>rogue-ra off</code>, <code>ra-guard off</code>, <code>capture stop</code>. (The old bad prefix ages out; replugging h1 cleared it here.)</span></li>
+    <li><span><b>The leak: a VPN that carries only IPv4.</b> h1 gets a real WireGuard tunnel to <code>vpn</code> with
+      <code>allowed-ips 0.0.0.0/0</code>: every IPv4 packet goes in the tunnel. IPv6 isn't touched:
+      <div class="term"><pre class="cmd">$B vpn on
+$B capture start leak.pcap
+$B exec h1 ip -4 route
+$B exec h1 ip -6 route
+$B exec h1 ip route get 198.51.100.80
+$B exec h1 ip -6 route get 2001:db8:80::80</pre>
+      <pre class="out">[dual] h1: ip link add wg0 type wireguard; peer 203.0.113.10:51820, allowed-ips 0.0.0.0/0 (IPv4 ONLY)
+[dual] vpn ON in h1: IPv4 default route -> wg0. IPv6 routes: untouched
+<mark>default dev wg0 scope link</mark>
+10.0.1.0/24 dev eth0 proto kernel scope link src 10.0.1.11
+10.99.0.0/24 dev wg0 proto kernel scope link src 10.99.0.2
+203.0.113.10 via 10.0.1.1 dev eth0
+2001:db8:1::/64 dev eth0 proto kernel metric 256 expires 7195sec pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+<mark class="leak">default via fe80::5054:ff:fe00:1 dev eth0 proto ra</mark> metric 1024 expires 595sec hoplimit 64 pref medium
+198.51.100.80 <mark>dev wg0</mark> src 10.99.0.2 uid 0
+    cache
+2001:db8:80::80 from :: via fe80::5054:ff:fe00:1 <mark class="leak">dev eth0</mark> proto ra src 2001:db8:1:0:5054:ff:fe12:3456 metric 1024 hoplimit 64 pref medium</pre></div>
+      <code>ip route get X</code> asks the kernel "which way would a packet to X go, right now?": the most useful leak test there is.
+      Now real requests to the dual-stack web server:
+      <div class="term"><pre class="cmd">$B exec h1 curl -sS -4 --max-time 5 -o /dev/null -w '%{remote_ip} %{http_code}\n' http://198.51.100.80:8000/
+$B exec h1 curl -sS -6 --max-time 5 -o /dev/null -w '%{remote_ip} %{http_code}\n' 'http://[2001:db8:80::80]:8000/'
+$B exec h1 curl -sS --max-time 5 --resolve web.lab:8000:2001:db8:80::80,198.51.100.80 -o /dev/null -w '%{remote_ip} %{http_code}\n' http://web.lab:8000/</pre>
+      <pre class="out">198.51.100.80 200
+2001:db8:80::80 200
+<mark class="leak">2001:db8:80::80 200</mark></pre></div>
+      <table class="parts">
+        <tr><td><code>-4</code> / <code>-6</code></td><td>force IPv4 / IPv6</td></tr>
+        <tr><td><code>-sS -o /dev/null -w '%{remote_ip} %{http_code}\n'</code></td><td>silent but show errors, throw the body away, print which address answered and the HTTP status</td></tr>
+        <tr><td><code>--resolve web.lab:8000:ADDR6,ADDR4</code></td><td>pretend DNS gave both an AAAA and an A record for <code>web.lab</code> (like a real dual-stack site). With no <code>-4/-6</code>, curl <b>chose IPv6</b> (Happy Eyeballs): the normal app behaviour, and the leak</td></tr>
+        <tr><td><code>[2001:db8:80::80]:8000</code></td><td>IPv6 literals in URLs need square brackets, or the port's <code>:</code> would be ambiguous</td></tr>
+      </table>
+      What the "ISP" (a capture on the LAN) saw:
+      <div class="term"><pre class="cmd">tshark -r leak.pcap | grep -v "Multicast Listener" | cut -c1-140 | head -20
+tshark -r leak.pcap -Y http.request -T fields -e ipv6.src -e http.host</pre>
+      <pre class="out">    1   0.000000 52:54:00:12:34:56 → Broadcast    ARP 42 Who has 10.0.1.1? Tell 10.0.1.11
+    2   0.000029 52:54:00:00:00:01 → 52:54:00:12:34:56 ARP 42 10.0.1.1 is at 52:54:00:00:00:01
+    3   0.000038    10.0.1.11 → 203.0.113.10 <mark>WireGuard</mark> 190 Handshake Initiation, sender=0x716C11AB
+    4   0.000287 203.0.113.10 → 10.0.1.11    WireGuard 134 Handshake Response, sender=0xA5B6FE03, receiver=0x716C11AB
+    5   0.000429    10.0.1.11 → 203.0.113.10 WireGuard 138 Transport Data, receiver=0xA5B6FE03, counter=0, datalen=64
+    6   0.000601 203.0.113.10 → 10.0.1.11    WireGuard 138 Transport Data, receiver=0x716C11AB, counter=0, datalen=64
+    7   0.000702    10.0.1.11 → 203.0.113.10 WireGuard 138 Transport Data, receiver=0xA5B6FE03, counter=1, datalen=64
+    8   0.000709    10.0.1.11 → 203.0.113.10 WireGuard 218 Transport Data, receiver=0xA5B6FE03, counter=2, datalen=144
+    9   0.000772 203.0.113.10 → 10.0.1.11    WireGuard 138 Transport Data, receiver=0x716C11AB, counter=1, datalen=64
+   10   0.006309 203.0.113.10 → 10.0.1.11    WireGuard 314 Transport Data, receiver=0x716C11AB, counter=2, datalen=240
+   11   0.006364    10.0.1.11 → 203.0.113.10 WireGuard 138 Transport Data, receiver=0xA5B6FE03, counter=3, datalen=64
+   12   0.006405 203.0.113.10 → 10.0.1.11    WireGuard 170 Transport Data, receiver=0x716C11AB, counter=3, datalen=96
+   13   0.006432    10.0.1.11 → 203.0.113.10 WireGuard 138 Transport Data, receiver=0xA5B6FE03, counter=4, datalen=64
+   14   0.006445 203.0.113.10 → 10.0.1.11    WireGuard 138 Transport Data, receiver=0x716C11AB, counter=4, datalen=64
+   15   0.006503    10.0.1.11 → 203.0.113.10 WireGuard 138 Transport Data, receiver=0xA5B6FE03, counter=5, datalen=64
+   16   0.006546 203.0.113.10 → 10.0.1.11    WireGuard 138 Transport Data, receiver=0x716C11AB, counter=5, datalen=64
+   17   0.045762 <mark class="leak">2001:db8:1:0:5054:ff:fe12:3456 → 2001:db8:80::80 TCP</mark> 94 56482 → 8000 [SYN] Seq=0 Win=64800 Len=0 MSS=1440 SACK_PERM TSval=1
+   18   0.045846 2001:db8:80::80 → 2001:db8:1:0:5054:ff:fe12:3456 TCP 94 8000 → 56482 [SYN, ACK] Seq=0 Ack=1 Win=64260 Len=0 MSS=1440 SACK_P
+   19   0.045894 2001:db8:1:0:5054:ff:fe12:3456 → 2001:db8:80::80 TCP 86 56482 → 8000 [ACK] Seq=1 Ack=1 Win=65536 Len=0 TSval=1449967208 TSe
+   20   0.046131 2001:db8:1:0:5054:ff:fe12:3456 → 2001:db8:80::80 <mark class="leak">HTTP 172 GET / HTTP/1.1</mark>
+2001:db8:1:0:5054:ff:fe12:3456	[2001:db8:80::80]:8000
+2001:db8:1:0:5054:ff:fe12:3456	<mark class="leak">web.lab:8000</mark></pre></div>
+      The IPv4 request is a blur of <b>WireGuard</b> UDP to <code>203.0.113.10</code>: the ISP sees "a VPN", not the site. The IPv6 requests are
+      <b>in the clear, straight to the site</b>, with the name <code>web.lab</code> readable, from h1's real address that even contains its MAC.
+      The web server's own log (<code>web.log</code>) agrees:
+      <div class="term"><pre class="cmd">cat "$BENCH_STATE_DIR/web.log"   # default: $XDG_RUNTIME_DIR/packet-lab-dual-stack/web.log</pre>
+      <pre class="out">::ffff:10.99.0.2 - - [16/Nov/2026 13:19:53] "GET / HTTP/1.1" 200 -
+<mark class="leak">2001:db8:1:0:5054:ff:fe12:3456</mark> - - [16/Nov/2026 13:19:53] "GET / HTTP/1.1" 200 -
+2001:db8:1:0:5054:ff:fe12:3456 - - [16/Nov/2026 13:19:53] "GET / HTTP/1.1" 200 -
+::ffff:10.99.0.2 - - [16/Nov/2026 13:19:56] "GET / HTTP/1.1" 200 -</pre></div>
+      (The last line is from step 9.) Over IPv4 the site saw the tunnel's address (a real VPN would also NAT it to the server's address).
+      Over IPv6 it saw <b>you</b>.</span></li>
+    <li><span><b>Close it: a kill-switch.</b> One <code>nft</code> table in h1 rejects any IPv6 packet leaving by anything but <code>wg0</code>
+      (link-local and link multicast stay allowed, or NDP would break):
+      <div class="term"><pre class="cmd">$B kill-switch on
+$B capture start ks.pcap
+$B exec h1 curl -sS -6 --max-time 5 -o /dev/null -w '%{remote_ip} %{http_code}\n' 'http://[2001:db8:80::80]:8000/'
+$B exec h1 curl -sS --max-time 5 --resolve web.lab:8000:2001:db8:80::80,198.51.100.80 -o /dev/null -w '%{remote_ip} %{http_code}\n' http://web.lab:8000/
+$B exec h1 nft list table inet kill_switch
+$B capture stop</pre>
+      <pre class="out">[dual] kill-switch ON in h1: IPv6 may only leave through wg0 (link-local NDP still allowed)
+curl: (7) Failed to connect to 2001:db8:80::80 port 8000 after 1047 ms: Could not connect to server
+ 000
+<mark>198.51.100.80 200</mark>
+table inet kill_switch {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		oifname "lo" accept
+		ip6 daddr { fe80::/10, ff02::/16 } accept
+		meta nfproto ipv6 oifname != "wg0" <mark>counter packets 3 bytes 240 reject</mark> with icmpv6 port-unreachable
+	}
+}</pre></div>
+      Forced IPv6 now fails, and the dual-stack request <b>falls back to IPv4 through the tunnel</b> (Happy Eyeballs again). <code>ks.pcap</code>
+      holds only one RA and WireGuard packets: nothing in the clear. Other fixes: carry IPv6 in the tunnel too (<code>AllowedIPs = 0.0.0.0/0, ::/0</code>
+      plus an IPv6 on the server), or disable IPv6 on the interface (<code>sysctl -w net.ipv6.conf.eth0.disable_ipv6=1</code>; blunt but
+      effective). Real VPN apps call this "IPv6 leak protection".</span></li>
+    <li><span><b>Bonus: 6in4, IPv6 inside IPv4.</b> Two namespaces with IPv6 <b>disabled</b> on their only cable, joined by a <code>sit</code>
+      tunnel (the kernel's 6in4). A separate tiny script (no bench needed):
+      <div class="term"><pre class="cmd">unshare -rnm bash
+mount -t tmpfs run /run &amp;&amp; mkdir -p /run/netns
+ip netns add a; ip netns add b
+ip link add eth0 netns a type veth peer name eth0 netns b
+ip -n a addr add 192.0.2.1/24 dev eth0; ip -n a link set eth0 up
+ip -n b addr add 192.0.2.2/24 dev eth0; ip -n b link set eth0 up
+ip netns exec a sysctl -qw net.ipv6.conf.eth0.disable_ipv6=1
+ip netns exec b sysctl -qw net.ipv6.conf.eth0.disable_ipv6=1
+ip -n a link add sit6 type sit local 192.0.2.1 remote 192.0.2.2 ttl 64
+ip -n b link add sit6 type sit local 192.0.2.2 remote 192.0.2.1 ttl 64
+ip -n a addr add 2001:db8:64::1/64 dev sit6; ip -n a link set sit6 up
+ip -n b addr add 2001:db8:64::2/64 dev sit6; ip -n b link set sit6 up
+ip netns exec b tcpdump -Z root -U --immediate-mode -n -i eth0 -w sit.pcap &amp;
+ip netns exec a ping -c 2 -n 2001:db8:64::2</pre>
+      <pre class="out">PING 2001:db8:64::2 (2001:db8:64::2) 56 data bytes
+64 bytes from 2001:db8:64::2: icmp_seq=1 ttl=64 time=0.144 ms
+64 bytes from 2001:db8:64::2: icmp_seq=2 ttl=64 time=0.218 ms
+
+--- 2001:db8:64::2 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1043ms
+rtt min/avg/max/mdev = 0.144/0.181/0.218/0.037 ms</pre></div>
+      <div class="term"><pre class="cmd">ip -n a -d link show sit6</pre>
+      <pre class="out">8: sit6@NONE: &lt;POINTOPOINT,NOARP,UP,LOWER_UP&gt; <mark>mtu 1480</mark> qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000
+    link/sit 192.0.2.1 peer 192.0.2.2 promiscuity 0 allmulti 0 minmtu 1280 maxmtu 65555
+    sit any remote 192.0.2.2 local 192.0.2.1 ttl 64 pmtudisc 6rd-prefix 2002::/16 addrgenmode eui64 numtxqueues 1 …</pre></div>
+      <div class="term"><pre class="cmd">tshark -r sit.pcap -Y 'frame.number==3' -T fields -e ip.src -e ip.dst -e ip.proto -e ipv6.src -e ipv6.dst -e frame.len</pre>
+      <pre class="out">192.0.2.1	192.0.2.2	<mark>41</mark>	2001:db8:64::1	2001:db8:64::2	138</pre></div>
+      <table class="parts">
+        <tr><td><code>type sit local … remote …</code></td><td>"simple internet transition": wrap IPv6 in an IPv4 header from local to remote</td></tr>
+        <tr><td><code>mtu 1480</code></td><td>1500 minus the 20-byte outer IPv4 header</td></tr>
+        <tr><td><code>ip.proto 41</code></td><td>the outer IPv4 header says "payload is IPv6": the 6in4 / 6to4 signature any firewall can match (and block) with one rule</td></tr>
+        <tr><td><code>frame.len 138</code></td><td>the same 118-byte IPv6 ping frame plus 20 bytes of IPv4: IPv6 inside IPv4, in plain view</td></tr>
+      </table>
+      <code>exit</code> the shell to free everything. (<code>-d</code> output trimmed after <code>numtxqueues 1</code>.)</span></li>
+    <li><span><b>Tear down:</b> <code>labs/bench/dual-stack.sh down</code> stops the daemons it started by their saved PIDs, then the holder:
+      <div class="term"><pre class="cmd">$B down</pre>
+      <pre class="out">[dual] stop ra-server (pid 267068)
+[dual] stop web (pid 264406)
+[dual] stopping holder pid 264273; the kernel frees every namespace, bridge and cable
+[dual] bench is down</pre></div></span></li>
+  </ol>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Real machine: only <code>::1</code> and <code>fe80::db8:6c1:2f3a:9e10</code>; <code>IP6.GATEWAY: --</code> (no RAs on this LAN)</span></label></li>
+    <li><label><input type="checkbox"> <span>h1's SLAAC address <code>2001:db8:1:0:5054:ff:fe12:3456</code> contains its MAC (EUI-64); the link-local has the same IID</span></label></li>
+    <li><label><input type="checkbox"> <span>h2 has a <code>stable-privacy</code> and a <code>temporary</code> global address, neither containing <code>ff:fe</code></span></label></li>
+    <li><label><input type="checkbox"> <span><code>tshark -Y 'icmpv6.type != 143'</code>: DAD NS from <code>::</code>, RS to <code>ff02::2</code>, RA back (M=0 O=0 A=1, lifetime 600 s, prefix valid 7200 s)</span></label></li>
+    <li><label><input type="checkbox"> <span>Default route <code>via fe80::5054:ff:fe00:1 … proto ra</code> (a link-local gateway)</span></label></li>
+    <li><label><input type="checkbox"> <span><code>ping ff02::1%eth0</code>: three answers, "+2 duplicates"; <code>ip -6 maddr</code> shows <code>ff02::1:ff12:3456</code></span></label></li>
+    <li><label><input type="checkbox"> <span><code>dad-clash</code> → <code>dadfailed tentative</code> on h2; h1's defending NA to <code>ff02::1</code> (frame 45)</span></label></li>
+    <li><label><input type="checkbox"> <span>Stateful: SARR, lease <code>2001:db8:1::151</code> (/128), RA M=1 O=1 A=0. Stateless: Information-request → Reply with DNS <code>2001:db8:1::53</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Rogue RA: second prefix <code>2001:db8:bad::/64</code> + second default route; RA Guard counter <code>packets 1</code>, routes back to one</span></label></li>
+    <li><label><input type="checkbox"> <span>VPN on: <code>ip route get 198.51.100.80</code> → <code>wg0</code>; <code>ip -6 route get 2001:db8:80::80</code> → <code>eth0</code>; dual-stack curl picked IPv6; capture shows <code>GET</code> and <code>web.lab</code> in the clear</span></label></li>
+    <li><label><input type="checkbox"> <span>Kill-switch: <code>curl -6</code> fails (exit 7), dual-stack curl falls back to <code>198.51.100.80</code> through the tunnel</span></label></li>
+    <li><label><input type="checkbox"> <span>6in4: outer <code>ip.proto 41</code>, sit MTU 1480, frame 138 bytes</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Only <code>fe80::</code> addresses, no <code>scope global</code></strong>
+      No router is sending RAs on this link (or <code>accept_ra=0</code>). Your network is IPv4-only for you: no IPv6 leak possible here, but check
+      again on mobile data and other Wi-Fi.</div>
+    <div class="card"><strong><code>dadfailed</code> or <code>tentative</code> stays on an address</strong>
+      <code>tentative</code> for a second is normal (DAD running). <code>dadfailed</code> means another host answered: a duplicate (two VMs with the
+      same MAC, a static address someone else uses, or a looping/reflecting link that echoes your own NS back).</div>
+    <div class="card"><strong>Two <code>default via</code> lines, or a prefix you don't know</strong>
+      A second router is advertising: a misconfigured device, a phone sharing its connection, or a rogue RA attack. Find its MAC in the RA
+      ("from 52:54:…") and ask for RA Guard on the switch.</div>
+    <div class="card"><strong><code>connect: Invalid argument</code> or "no route" pinging <code>fe80::…</code></strong>
+      Link-local addresses need a zone when there's more than one interface: <code>ping fe80::1%eth0</code>. In URLs: <code>http://[fe80::1%25eth0]/</code>.</div>
+    <div class="card"><strong>A VPN "works" but an IP-check site shows an IPv6 address from your ISP</strong>
+      An IPv6 leak: the VPN routes only IPv4. <code>ip -6 route get 2001:4860:4860::8888</code> will say <code>dev eth0</code>/<code>wlan0</code>, not the
+      tunnel. Fix: route <code>::/0</code> into the tunnel, a kill-switch, or disable IPv6 on that interface.</div>
+    <div class="card"><strong><code>ip -6 addr</code> shows an address with <code>ff:fe</code> in the middle</strong>
+      EUI-64: the MAC is inside (flip bit 0x02 of the first byte back to read it). Switch to stable-privacy
+      (<code>addr_gen_mode</code> 2/3, or NetworkManager's <code>ipv6.addr-gen-mode stable-privacy</code>) and enable temporary addresses.</div>
+    <div class="card"><strong>RA has M=1 but the host has no address</strong>
+      The host needs a DHCPv6 client (Android has none for stateful), or the DHCPv6 server is missing. With M=1 and A=0 there's no SLAAC fallback.</div>
+    <div class="card"><strong><code>failed to change group-id to dnsmasq</code>, or tcpdump exits at once in a namespace</strong>
+      Inside a user namespace: run <code>dnsmasq -d</code> and <code>tcpdump -Z root</code>.</div>
+    <div class="card"><strong>dhclient: <code>Permission denied</code> on its lease file, <code>RTNETLINK answers: Operation not permitted</code></strong>
+      SELinux confines dhclient (<code>dhcpc_t</code>). On a real host NetworkManager does DHCPv6 for you; in the lab use
+      <code>-lf /dev/null -pf /dev/null -sf /usr/bin/true -d</code> like the bench.</div>
+    <div class="card"><strong>IPv6 suddenly stops working on an Iranian network</strong>
+      It has happened nationally (May 2024, January 2026, reported): IPv6 routes withdrawn. Apps fall back to IPv4; your VPN config must work
+      on IPv4 alone.</div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: IPv6</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The address</h3>
+        <ul>
+          <li>128 bits = 8 groups × 16 bits (4 hex) · LAN = /64 · IID = right 64 bits</li>
+          <li>Shorten: drop leading zeros; ONE <code>::</code> for the longest zero run (leftmost on tie, never a single 0); lowercase (RFC 5952)</li>
+          <li><code>2001:0db8:0001:0000:0000:0000:0000:0001</code> = <code>2001:db8:1::1</code></li>
+          <li>EUI-64: MAC <code>52:54:00:12:34:56</code> → insert <code>ff:fe</code>, flip bit 0x02 → <code>5054:ff:fe12:3456</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Types</h3>
+        <ul>
+          <li>GUA <code>2000::/3</code> · ULA <code>fc00::/7</code> (fd…) · link-local <code>fe80::/10</code> (needs <code>%if</code>) · multicast <code>ff00::/8</code> (ff0<b>2</b> = link scope)</li>
+          <li><code>::1</code> loopback · <code>::</code> unspecified · <code>::/0</code> default · <code>::ffff:a.b.c.d</code> mapped</li>
+          <li>Docs <code>2001:db8::/32</code>, <code>3fff::/20</code> · NAT64 <code>64:ff9b::/96</code> · 6to4 <code>2002::/16</code> · Teredo <code>2001::/32</code></li>
+          <li>No broadcast: <code>ff02::1</code> all nodes · <code>ff02::2</code> routers · <code>ff02::1:ffXX:XXXX</code> solicited-node · <code>ff02::1:2</code> DHCPv6 · MAC <code>33:33:</code>+32 bits</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Header, NDP, DHCPv6</h3>
+        <ul>
+          <li>40 B: Version · Traffic Class · Flow Label · Payload Len · Next Header · Hop Limit · Src · Dst. No checksum, no router fragmentation, min MTU 1280</li>
+          <li>Ext headers: 0 HbH · 43 Routing · 44 Fragment · 50 ESP · 51 AH · 60 DestOpt · 59 none · 58 ICMPv6</li>
+          <li>ICMPv6 133 RS · 134 RA · 135 NS · 136 NA · 137 Redirect · 143 MLDv2 · DAD = NS from <code>::</code></li>
+          <li>RA flags M/O + prefix A/L · 0/0/1 SLAAC · 0/1/1 stateless DHCPv6 · 1/1/0 stateful (SARR, UDP 546/547) · gateway only from RA</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Migration, routing, commands</h3>
+        <ul>
+          <li>Dual stack · 6in4 (proto 41) · 6to4 · Teredo (UDP 3544) · 6rd · ISATAP · NAT64 + DNS64 · 464XLAT</li>
+          <li>RIPng (UDP 521) · OSPFv3 · EIGRPv6 · IS-IS · MP-BGP · RA Guard (RFC 6105) · DHCPv6 Guard</li>
+          <li><code>ip -6 addr/route/neigh/maddr</code> · <code>ip -6 route get X</code> · <code>ping -6 ff02::1%eth0</code> · <code>curl -6</code></li>
+          <li>Leak test: <code>ip -6 route get</code> must say the tunnel · fix: <code>::/0</code> in tunnel, kill-switch, or <code>disable_ipv6=1</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc8200">RFC 8200</a> (IPv6) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4291">RFC 4291</a> (addressing) · <a href="https://www.rfc-editor.org/rfc/rfc5952">RFC 5952</a> (text form) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4861">RFC 4861</a> (NDP) · <a href="https://www.rfc-editor.org/rfc/rfc4862">RFC 4862</a> (SLAAC) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc8415">RFC 8415</a> (DHCPv6) ·
+    <a href="https://www.iana.org/assignments/iana-ipv6-special-registry/">IANA IPv6 special registry</a> ·
+    <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl</a> ·
+    <a href="https://thekelleys.org.uk/dnsmasq/docs/dnsmasq-man.html">dnsmasq man page</a> (RA and DHCPv6 options) ·
+    <code>man ip-address</code>, <code>man ip-route</code>, <code>man radvd.conf</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L11-subnetting.html"><small>← previous</small>L11 · Subnetting &amp; CIDR</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ shared IPv6 helpers (parse, expand, RFC 5952 compress) ══════════ */
+const V6 = (() => {
+  // Parse "2001:db8::1", "::ffff:1.2.3.4", with optional "/len" and "%zone". Returns { groups: [8 numbers], zone, prefix } or { error }.
+  function parse(text) {
+    let s = String(text).trim();
+    let zone = null, prefix = null;
+    const slash = s.indexOf("/");
+    if (slash >= 0) {
+      const p = s.slice(slash + 1);
+      if (!/^\d{1,3}$/.test(p) || Number(p) > 128) return { error: "the prefix length after / must be 0–128" };
+      prefix = Number(p); s = s.slice(0, slash);
+    }
+    const pct = s.indexOf("%");
+    if (pct >= 0) { zone = s.slice(pct + 1); s = s.slice(0, pct); if (!zone) return { error: "empty zone after %" }; }
+    if (!s) return { error: "type an address" };
+    if (/[^0-9a-fA-F:.]/.test(s)) return { error: "only hex digits, ':' and (for an IPv4 tail) '.' are allowed" };
+    const doubles = s.split("::").length - 1;
+    if (doubles > 1) return { error: "'::' may appear only ONCE: with two, nobody can tell how many zero groups each one hides" };
+    if (/:::/.test(s)) return { error: "':::' is not valid" };
+    const toGroups = (part) => {
+      if (part === "") return [];
+      const items = part.split(":");
+      const out = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item.includes(".")) {
+          if (i !== items.length - 1) return null;
+          const oct = item.split(".");
+          if (oct.length !== 4 || oct.some((o) => !/^\d{1,3}$/.test(o) || Number(o) > 255)) return null;
+          out.push(Number(oct[0]) * 256 + Number(oct[1]), Number(oct[2]) * 256 + Number(oct[3]));
+        } else {
+          if (!/^[0-9a-fA-F]{1,4}$/.test(item)) return null;
+          out.push(parseInt(item, 16));
+        }
+      }
+      return out;
+    };
+    let groups;
+    if (doubles === 1) {
+      const [left, right] = s.split("::");
+      const l = toGroups(left), r = toGroups(right);
+      if (!l || !r) return { error: "each group is 1–4 hex digits (an IPv4 tail only at the very end)" };
+      const missing = 8 - l.length - r.length;
+      if (missing < 1) return { error: "'::' must stand for at least one zero group, but there are already 8 groups" };
+      groups = [...l, ...new Array(missing).fill(0), ...r];
+    } else {
+      groups = toGroups(s);
+      if (!groups) return { error: "each group is 1–4 hex digits (an IPv4 tail only at the very end)" };
+      if (groups.length !== 8) return { error: `without '::' you need exactly 8 groups (you have ${groups.length})` };
+    }
+    return { groups, zone, prefix };
+  }
+  const hex4 = (g) => g.toString(16).padStart(4, "0");
+  const exploded = (groups) => groups.map(hex4).join(":");
+  // The longest run of 2+ zero groups (leftmost on a tie): { start, len } or null.
+  function zeroRun(groups) {
+    let best = null;
+    for (let i = 0; i < 8;) {
+      if (groups[i] !== 0) { i += 1; continue; }
+      let j = i;
+      while (j < 8 && groups[j] === 0) j += 1;
+      if (j - i >= 2 && (!best || j - i > best.len)) best = { start: i, len: j - i };
+      i = j;
+    }
+    return best;
+  }
+  function compressed(groups) {
+    const parts = groups.map((g) => g.toString(16));
+    const run = zeroRun(groups);
+    if (!run) return parts.join(":");
+    const left = parts.slice(0, run.start).join(":");
+    const right = parts.slice(run.start + run.len).join(":");
+    return `${left}::${right}`;
+  }
+  function toBig(groups) { return groups.reduce((acc, g) => (acc << 16n) + BigInt(g), 0n); }
+  function inNet(value, netText, len) {
+    const net = toBig(parse(netText).groups);
+    const shift = BigInt(128 - len);
+    return (value >> shift) === (net >> shift);
+  }
+  const ipv4 = (n) => [24, 16, 8, 0].map((s) => (n >> s) & 255).join(".");
+  return { parse, exploded, compressed, zeroRun, toBig, inNet, ipv4, hex4 };
+})();
+
+/* ══════════ ① Shortening player ══════════ */
+(() => {
+  const input = document.getElementById("sh-in");
+  const row = document.getElementById("sh-row");
+  const say = document.getElementById("sh-say");
+  const count = document.getElementById("sh-count");
+  const back = document.getElementById("sh-back");
+  const next = document.getElementById("sh-next");
+  const play = document.getElementById("sh-play");
+  let step = 0, playing = 0;
+  const STEPS = 5;
+  const sep = '<span class="sep">:</span>';
+  function groupHtml(g, mode) {
+    const full = V6.hex4(g);
+    if (mode === "full") return `<span class="g">${full}</span>`;
+    const short = g.toString(16);
+    const lead = full.slice(0, 4 - short.length);
+    if (mode === "mark") return `<span class="g">${lead ? `<span class="lz">${lead}</span>` : ""}${short}</span>`;
+    return `<span class="g">${short}</span>`;
+  }
+  function render() {
+    const parsed = V6.parse(input.value);
+    count.textContent = `step ${step + 1} / ${STEPS}`;
+    back.disabled = step === 0; next.disabled = step === STEPS - 1;
+    if (parsed.error) { row.innerHTML = ""; say.innerHTML = `⚠️ ${parsed.error}`; return; }
+    const g = parsed.groups;
+    const run = V6.zeroRun(g);
+    const inRun = (i) => run && i >= run.start && i < run.start + run.len;
+    if (step === 0) {
+      row.innerHTML = g.map((x) => groupHtml(x, "full")).join(sep);
+      say.innerHTML = `<b>1 · The full form:</b> 8 groups × 4 hex digits = 32 digits = 128 bits. <code>${V6.exploded(g)}</code>`;
+    } else if (step === 1) {
+      row.innerHTML = g.map((x) => groupHtml(x, "mark")).join(sep);
+      say.innerHTML = "<b>2 · Rule 1, find the leading zeros</b> (red) in every group. Only zeros on the <i>left</i> of a group may go; a group of all zeros keeps one <code>0</code>.";
+    } else if (step === 2) {
+      row.innerHTML = g.map((x) => groupHtml(x, "short")).join(sep);
+      say.innerHTML = `<b>3 · Leading zeros dropped:</b> <code>${g.map((x) => x.toString(16)).join(":")}</code>`;
+    } else if (step === 3) {
+      row.innerHTML = g.map((x, i) => (inRun(i) ? groupHtml(x, "short").replace('class="g"', 'class="g zr"') : groupHtml(x, "short"))).join(sep);
+      say.innerHTML = run
+        ? `<b>4 · Rule 2, the longest run of zero groups</b> (amber): ${run.len} groups, starting at group ${run.start + 1}. If two runs were equally long, RFC 5952 takes the <b>leftmost</b>.`
+        : "<b>4 · Rule 2:</b> no run of two or more zero groups here, so there's nothing to collapse (a single <code>0</code> group is never replaced by <code>::</code>).";
+    } else {
+      if (run) {
+        const left = g.slice(0, run.start).map((x) => groupHtml(x, "short")).join(sep);
+        const right = g.slice(run.start + run.len).map((x) => groupHtml(x, "short")).join(sep);
+        row.innerHTML = `${left}<span class="dc">::</span>${right}`;
+      } else {
+        row.innerHTML = g.map((x) => groupHtml(x, "short")).join(sep);
+      }
+      say.innerHTML = `<b>5 · The RFC 5952 form:</b> <code>${V6.compressed(g)}</code> (lowercase). To expand, count the groups you can see and fill <code>::</code> with as many <code>0000</code> groups as are missing to reach 8.`;
+    }
+  }
+  back.addEventListener("click", () => { playing += 1; step = Math.max(0, step - 1); render(); });
+  next.addEventListener("click", () => { playing += 1; step = Math.min(STEPS - 1, step + 1); render(); });
+  play.addEventListener("click", async () => {
+    const me = ++playing;
+    for (step = 0; step < STEPS; step += 1) {
+      render();
+      await new Promise((r) => setTimeout(r, 1400));
+      if (me !== playing) return;
+    }
+    step = STEPS - 1; render();
+  });
+  input.addEventListener("input", () => { playing += 1; step = 0; render(); });
+  const chips = document.getElementById("sh-chips");
+  ["2001:0db8:0001:0000:0000:0000:0000:0001", "2001:0db8:0000:0000:0001:0000:0000:0001", "fe80:0000:0000:0000:5054:00ff:fe12:3456",
+   "ff02:0000:0000:0000:0000:0001:ff12:3456", "2001:0db8:0000:0001:0000:0001:0000:0001", "0000:0000:0000:0000:0000:0000:0000:0001"].forEach((ex) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = V6.compressed(V6.parse(ex).groups); b.style.font = "13px var(--mono)";
+    b.addEventListener("click", () => { input.value = ex; playing += 1; step = 0; render(); });
+    chips.append(b);
+  });
+  render();
+})();
+
+/* ══════════ ① Classifier ══════════ */
+(() => {
+  const input = document.getElementById("cls-in");
+  const out = document.getElementById("cls-out");
+  const KNOWN_GROUPS = {
+    "ff02::1": "all nodes on this link", "ff02::2": "all routers on this link", "ff02::5": "OSPFv3 all routers",
+    "ff02::6": "OSPFv3 designated routers", "ff02::9": "RIPng routers", "ff02::a": "EIGRP routers", "ff02::d": "PIM routers",
+    "ff02::16": "MLDv2-capable routers (where hosts send MLD reports)", "ff02::fb": "mDNS", "ff02::1:2": "all DHCPv6 servers and relays",
+    "ff05::1:3": "all DHCPv6 servers (site)", "ff01::1": "all nodes on this interface (loopback scope)",
+  };
+  const SCOPES = { 1: "interface-local", 2: "link-local", 3: "realm-local", 4: "admin-local", 5: "site-local", 8: "organization-local", 14: "global" };
+  function classify(g) {
+    const v = V6.toBig(g);
+    const low32 = Number(v & 0xffffffffn);
+    const is = (net, len) => V6.inNet(v, net, len);
+    if (v === 0n) return ["Unspecified address", "\"no address yet\": the source of a DAD probe; never a destination. <code>::/0</code> is the default route.", "RFC 4291"];
+    if (v === 1n) return ["Loopback", "this machine itself (IPv4's 127.0.0.1), one address only.", "RFC 4291"];
+    if (is("::ffff:0:0", 96)) return ["IPv4-mapped", `an IPv4 address <b>${V6.ipv4(low32)}</b> seen through a dual-stack IPv6 socket. Never on the wire.`, "RFC 4291 §2.5.5.2"];
+    if (is("64:ff9b::", 96)) return ["NAT64 well-known prefix", `an IPv6-only host talking to IPv4 <b>${V6.ipv4(low32)}</b> through a NAT64 gateway (DNS64 made this AAAA).`, "RFC 6052, RFC 6146"];
+    if (is("64:ff9b:1::", 48)) return ["NAT64 local-use prefix", "an operator's own NAT64 range.", "RFC 8215"];
+    if (is("100::", 64)) return ["Discard-only", "traffic to it is dropped on purpose (remote-triggered black holes).", "RFC 6666"];
+    if (is("2001::", 32)) {
+      const server = Number((v >> 64n) & 0xffffffffn);
+      return ["Teredo (deprecated tunnel)", `IPv6 inside UDP 3544 to cross NAT. Teredo server ${V6.ipv4(server)}, client's public IPv4 ${V6.ipv4((low32 ^ 0xffffffff) >>> 0)} (stored inverted).`, "RFC 4380"];
+    }
+    if (is("2001:db8::", 32) || is("3fff::", 20)) return ["Documentation", "for books, labs and examples only; never routed. This lesson's bench uses it.", is("3fff::", 20) ? "RFC 9637" : "RFC 3849"];
+    if (is("2002::", 16)) return ["6to4 (deprecated tunnel)", `the site's IPv4 <b>${V6.ipv4(Number((v >> 80n) & 0xffffffffn))}</b> is inside (groups 2–3); IPv6 carried in IPv4 protocol 41.`, "RFC 3056, RFC 7526"];
+    if (is("2000::", 3)) return ["Global unicast (GUA)", "a public, routable address; first 48 bits usually the ISP/site prefix, then 16 bits subnet, then the 64-bit interface ID.", "RFC 4291, RFC 3587"];
+    if (is("fc00::", 7)) return [g[0] >> 8 === 0xfd ? "Unique local (ULA)" : "Unique local, fc00::/8 half (undefined)", "private addresses inside a site; never routed on the internet. fd + 40-bit random Global ID + 16-bit subnet.", "RFC 4193"];
+    if (is("fe80::", 10)) return ["Link-local", "valid on one link only, made automatically on every interface; needs a zone like <code>%eth0</code>. NDP, RAs and routing protocols use it.", "RFC 4291 §2.5.6"];
+    if (is("fec0::", 10)) return ["Site-local (deprecated)", "an old idea replaced by ULAs. Don't use.", "RFC 3879"];
+    if (is("ff02::1:ff00:0", 104)) return ["Solicited-node multicast", `the NDP group for every address ending in <code>…${(low32 & 0xffffff).toString(16).padStart(6, "0").replace(/^(..)(....)$/, "$1:$2")}</code>: Neighbor Solicitations (and DAD) go here instead of a broadcast.`, "RFC 4291 §2.7.1"];
+    if (is("ff00::", 8)) {
+      const flags = (g[0] >> 4) & 15, scope = g[0] & 15;
+      const name = KNOWN_GROUPS[V6.compressed(g)];
+      return ["Multicast", `scope <b>${SCOPES[scope] || "reserved/unassigned (" + scope + ")"}</b>${flags & 1 ? ", transient (T flag: not a permanent IANA group)" : ", permanent (IANA-assigned)"}${name ? `: <b>${name}</b>` : ""}. Ethernet frame to <code>33:33:${[g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].map((b) => b.toString(16).padStart(2, "0")).join(":")}</code>.`, "RFC 4291 §2.7"];
+    }
+    if (is("::", 96)) return ["IPv4-compatible (deprecated)", "an obsolete transition format. Don't use.", "RFC 4291 §2.5.5.1"];
+    return ["Reserved / not yet assigned", "IANA hasn't given this block a job (only 2000::/3 is handed out for global unicast so far).", "IANA IPv6 address space registry"];
+  }
+  function eui64Mac(g) {
+    if ((g[5] & 255) !== 0xff || (g[6] >> 8) !== 0xfe) return null;
+    const bytes = [g[4] >> 8, g[4] & 255, g[5] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255];
+    bytes[0] ^= 0x02;
+    return bytes.map((b) => b.toString(16).padStart(2, "0")).join(":");
+  }
+  function show() {
+    const parsed = V6.parse(input.value);
+    if (parsed.error) { out.innerHTML = `<div class="clsv bad"><h4>Not a valid IPv6 address</h4>${parsed.error}</div>`; return; }
+    const g = parsed.groups;
+    const [kind, meaning, source] = classify(g);
+    const isMc = g[0] >> 8 === 0xff;
+    const mac = isMc ? null : eui64Mac(g);
+    const rows = [
+      ["Full", V6.exploded(g)],
+      ["Short (RFC 5952)", V6.compressed(g)],
+      ["First 64 bits", `${V6.exploded(g).slice(0, 19)}  (prefix, if this is a /64)`],
+      ["Last 64 bits", `${V6.exploded(g).slice(20)}  (interface ID)`],
+    ];
+    if (parsed.prefix !== null) rows.push(["Prefix length", `/${parsed.prefix}`]);
+    if (parsed.zone) rows.push(["Zone", `%${parsed.zone} (which interface, for link-local)`]);
+    let iid = "";
+    if (mac) iid = `<dt>Interface ID</dt><dd class="txt"><b>EUI-64</b>: built from MAC <code>${mac}</code> (ff:fe in the middle, bit 0x02 flipped back). Trackable across networks.</dd>`;
+    out.innerHTML = `<div class="clsv"><h4>${kind}</h4><div>${meaning}</div><dl>
+      ${rows.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join("")}${iid}
+      <dt>Defined in</dt><dd class="txt">${source}</dd></dl></div>`;
+  }
+  document.getElementById("cls-go").addEventListener("click", show);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") show(); });
+  const chips = document.getElementById("cls-chips");
+  ["2001:db8:1:0:5054:ff:fe12:3456", "fe80::5054:ff:fe12:3456%eth0", "fd12:3456:789a:1::1", "ff02::1:ff12:3456", "ff02::2", "ff05::1:3",
+   "::1", "::", "::ffff:203.0.113.10", "64:ff9b::198.51.100.80", "2002:cb00:710a::1", "2001:0:c000:201::34ff:8ef5",
+   "2a02:4540::1", "2001:db8::1::1"].forEach((ex) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = ex;
+    b.addEventListener("click", () => { input.value = ex; show(); });
+    chips.append(b);
+  });
+  show();
+})();
+
+/* ══════════ ① Hex view: four real frames (lan.pcap, 2026-11-16, bench of ④) ══════════ */
+const IP6_BASE = (p) => [
+  { name: "Ethernet destination MAC", start: 0, end: 6, cls: "f-eth", meaning: p.dmac },
+  { name: "Ethernet source MAC", start: 6, end: 12, cls: "f-eth2", meaning: p.smac },
+  { name: "EtherType", start: 12, end: 14, cls: "f-type", meaning: "<code>86 dd</code> = IPv6 (IPv4 was <code>08 00</code>). The IPv6 header starts at offset 14." },
+  { name: "Version · Traffic Class · Flow Label", start: 14, end: 18, cls: "f-ver", big: true, meaning: p.vtf },
+  { name: "Payload Length", start: 18, end: 20, cls: "f-len", meaning: p.plen },
+  { name: "Next Header", start: 20, end: 21, cls: "f-nh", big: true, meaning: p.nh },
+  { name: "Hop Limit", start: 21, end: 22, cls: "f-hop", big: true, meaning: p.hop },
+  { name: "Source address (16 bytes)", start: 22, end: 38, cls: "f-src", big: true, meaning: p.src },
+  { name: "Destination address (16 bytes)", start: 38, end: 54, cls: "f-dst", big: true, meaning: p.dst },
+];
+const PACKETS = [
+  { label: "① Echo request (GUA)", hex: "52540000000152540012345686dd600b21b200403a4020010db800010000505400fffe12345620010db800800000000000000000008080009bc70d3c00011749fb6a0000000017ca0d0000000000101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637",
+    say: "Frame 26: h1 → web, <code>ping -6 2001:db8:80::80</code>. 118 bytes = 14 Ethernet + 40 IPv6 + 64 ICMPv6.",
+    dmac: "the router's MAC <code>52:54:00:00:00:01</code> (web is on another network, so the frame goes to the gateway; learnt by NDP).",
+    smac: "h1's MAC <code>52:54:00:12:34:56</code>: look for it again inside the source address.",
+    vtf: "<code>60 0b 21 b2</code>: first nibble <b>6</b> = IPv6; Traffic Class <code>00</code>; Flow Label <code>0x0b21b2</code>, a random number Linux picks per connection so routers can keep the flow on one path.",
+    plen: "<code>00 40</code> = 64 bytes after the header (8 ICMPv6 header + 56 data). Unlike IPv4's Total Length, the header itself isn't counted.",
+    nh: "<code>3a</code> = 58 = ICMPv6 comes next (IPv4 ping used protocol 1, ICMP).",
+    hop: "<code>40</code> = 64 (Linux default). The reply came back with 63: one router.",
+    src: "<code>2001:0db8:0001:0000:5054:00ff:fe12:3456</code> = <b>2001:db8:1::5054:ff:fe12:3456</b> → printed as <code>2001:db8:1:0:5054:ff:fe12:3456</code> (one zero group: no <code>::</code>). The IID <code>5054:00ff:fe12:3456</code> is h1's MAC with <code>ff:fe</code> inserted and bit 0x02 flipped (EUI-64).",
+    dst: "<code>2001:0db8:0080:0000:0000:0000:0000:0080</code> = <b>2001:db8:80::80</b>, the web server.",
+    extra: [
+      { name: "ICMPv6 header", start: 54, end: 62, cls: "f-icmp", meaning: "type <code>80</code> = 128 echo request, code 0, checksum <code>9b c7</code> (covers a pseudo-header with both addresses, since IPv6 itself has no checksum), id <code>0d 3c</code>, seq 1." },
+      { name: "Ping data", start: 62, end: 118, cls: "f-data", meaning: "56 bytes: a timestamp, then <code>10 11 12 … 37</code>, Linux ping's pattern." },
+    ] },
+  { label: "② DAD probe (NS from ::)", hex: "3333ff12345652540012345686dd6000000000203aff00000000000000000000000000000000ff0200000000000000000001ff1234568700b8310000000020010db800010000505400fffe1234560e0132cd5653456e",
+    say: "Frame 19: h1 checks that nobody uses its new global address before using it.",
+    dmac: "<code>33:33:ff:12:34:56</code>: IPv6 multicast MAC = <code>33:33</code> + the last 32 bits of <code>ff02::1:ff12:3456</code>.",
+    smac: "h1's MAC.", vtf: "<code>60 00 00 00</code>: version 6, everything else 0.",
+    plen: "<code>00 20</code> = 32 bytes of ICMPv6.", nh: "<code>3a</code> = ICMPv6.",
+    hop: "<code>ff</code> = <b>255</b>. Every NDP message must be sent with 255 and the receiver drops it if it's lower: proof it wasn't routed from elsewhere (a cheap anti-spoofing rule, RFC 4861).",
+    src: "<code>00 … 00</code> = <b>::</b>, the unspecified address: h1 may not use the address it's testing yet.",
+    dst: "<code>ff02::1:ff12:3456</code>: the solicited-node group of the tested address (its last 24 bits <code>12:34:56</code>). Only an owner of an address ending like that listens.",
+    extra: [
+      { name: "ICMPv6 NS header", start: 54, end: 62, cls: "f-icmp", meaning: "type <code>87</code> = 135 Neighbor Solicitation, code 0, checksum, 4 reserved bytes." },
+      { name: "Target address", start: 62, end: 78, cls: "f-opt", meaning: "<code>2001:db8:1:0:5054:ff:fe12:3456</code>: the address being tested." },
+      { name: "Nonce option", start: 78, end: 86, cls: "f-data", meaning: "type 14, a random nonce (RFC 7527): lets a host recognise its own probe looping back, so a reflecting link doesn't cause a false \"duplicate\"." },
+    ] },
+  { label: "③ Router Advertisement", hex: "52540012345652540000000186dd6c06eacc00403afffe80000000000000505400fffe000001fe80000000000000505400fffe12345686005f27400002580000000000000000030440c000001c2000001c200000000020010db800010000000000000000000005010000000005dc0101525400000001",
+    say: "Frame 11: the router answers h1's RS. Everything h1 needs to build its address and route is in these 64 bytes of ICMPv6.",
+    dmac: "h1's MAC: a <b>solicited</b> RA is sent straight back to the asker (unsolicited ones go to <code>33:33:00:00:00:01</code>).",
+    smac: "the router's MAC <code>52:54:00:00:00:01</code>.",
+    vtf: "<code>6c 06 ea cc</code>: version 6, Traffic Class <code>0xc0</code> (DSCP CS6 = network control, like routing protocols), Flow Label <code>0x6eacc</code>.",
+    plen: "<code>00 40</code> = 64 bytes.", nh: "<code>3a</code> = ICMPv6.", hop: "<code>ff</code> = 255 (required for NDP).",
+    src: "<code>fe80::5054:ff:fe00:1</code>: RAs always come from the router's <b>link-local</b> address, which becomes the default gateway.",
+    dst: "<code>fe80::5054:ff:fe12:3456</code>: h1's link-local.",
+    extra: [
+      { name: "RA header", start: 54, end: 70, cls: "f-icmp", meaning: "type <code>86</code> = 134 RA; checksum; cur hop limit <code>40</code> = 64; flags <code>00</code> (<b>M=0, O=0</b>); router lifetime <code>02 58</code> = 600 s; reachable time 0, retrans timer 0 (\"use your defaults\")." },
+      { name: "Prefix Information option", start: 70, end: 102, cls: "f-opt", meaning: "type 3, length 4 (×8 = 32 bytes); prefix length <code>40</code> = /64; flags <code>c0</code> = <b>L=1</b> (on-link) <b>A=1</b> (SLAAC); valid <code>00 00 1c 20</code> = 7200 s, preferred 7200 s; prefix <code>2001:db8:1::</code>." },
+      { name: "MTU option", start: 102, end: 110, cls: "f-data", meaning: "type 5: link MTU <code>05 dc</code> = 1500." },
+      { name: "Source link-layer address option", start: 110, end: 118, cls: "f-ext", meaning: "type 1: the router's MAC, so h1 doesn't need an extra NS to find it." },
+    ] },
+  { label: "④ MLD report + Hop-by-Hop", hex: "33330000001652540012345686dd6000000000240001fe80000000000000505400fffe123456ff0200000000000000000000000000163a000502000001008f00b8e40000000104000000ff0200000000000000000001ff123456",
+    say: "Frame 9: h1 tells multicast-aware switches \"I joined ff02::1:ff12:3456\". The only extension header in our capture.",
+    dmac: "<code>33:33:00:00:00:16</code> for group <code>ff02::16</code> (MLDv2 routers).",
+    smac: "h1's MAC.", vtf: "<code>60 00 00 00</code>.",
+    plen: "<code>00 24</code> = 36 bytes: 8 Hop-by-Hop + 28 MLD.",
+    nh: "<code>00</code> = <b>Hop-by-Hop Options</b> header comes next, not ICMPv6 directly.",
+    hop: "<code>01</code> = 1: MLD must never leave the link.",
+    src: "<code>fe80::5054:ff:fe12:3456</code>, h1's link-local (MLD must use link-local).",
+    dst: "<code>ff02::16</code>, all MLDv2-capable routers.",
+    extra: [
+      { name: "Hop-by-Hop Options header", start: 54, end: 62, cls: "f-ext", meaning: "<code>3a</code> next header = ICMPv6 · <code>00</code> length (0 → 8 bytes) · <code>05 02 00 00</code> Router Alert option, value 0 = MLD (\"routers: open this\") · <code>01 00</code> PadN padding to 8 bytes." },
+      { name: "MLDv2 report", start: 62, end: 90, cls: "f-icmp", meaning: "type <code>8f</code> = 143, checksum, 1 record: type 4 (\"change to exclude\" = join), group <code>ff02::1:ff12:3456</code>." },
+    ] },
+];
+const pick = document.getElementById("pkt-pick");
+function showPacket(index) {
+  const p = PACKETS[index];
+  PacketLab.createHexView(document.getElementById("ip-hex"), document.getElementById("ip-info"), [...IP6_BASE(p), ...p.extra], p.hex, 14);
+  document.getElementById("ip-info").innerHTML = '<span class="muted">← hover or tap a byte</span>';
+  document.getElementById("ip-info").className = "hex-info";
+  document.getElementById("pkt-say").innerHTML = p.say;
+  pick.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+}
+PACKETS.forEach((p, i) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = p.label;
+  b.addEventListener("click", () => showPacket(i));
+  pick.append(b);
+});
+showPacket(0);
+
+/* ══════════ ① SLAAC scene (real sequence from lan.pcap) ══════════ */
+const LAN_PCAP = { kind: "measured", text: "lan.pcap + ip -6 addr, lab bench, 16 Nov 2026" };
+const DAD_NS = [["::→ff02::1:ff12:3456", "l3"], ["NS (DAD)", "l4"]];
+PacketLab.createScene(document.getElementById("slaac-scene"), {
+  title: "h1 joins a LAN through the switch br0; the router sends Router Advertisements and h1 builds its own IPv6 addresses",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "EUI-64 host", x: 60, y: 300, compact: { x: 50, y: 380 } },
+    { id: "sw", kind: "switch", glyph: "🔀", label: "switch", sub: "br0", x: 270, y: 210, compact: { x: 220, y: 190 } },
+    { id: "r", kind: "router", label: "router", sub: "fe80::…fe00:1", x: 480, y: 300, compact: { x: 390, y: 380 } },
+  ],
+  links: [["h1", "sw"], ["sw", "r"]],
+  metrics: [
+    { id: "ll", label: "link-local" },
+    { id: "gua", label: "global" },
+    { id: "gw", label: "default route" },
+  ],
+  steps: [
+    { title: "Cable up: build a link-local address alone", short: "fe80::",
+      text: "<p>Before talking to anyone, h1 makes <code>fe80::</code> + an interface ID. With <code>addr_gen_mode=0</code> it's EUI-64 from its MAC: <code>fe80::5054:ff:fe12:3456</code>. It's <i>tentative</i> until DAD passes.</p>",
+      censor: "nothing on the wire yet: the address is made inside the host.",
+      highlight: ["h1"], camera: { fit: ["h1", "sw"] },
+      notes: { h1: "fe80::…3456 (tentative)" },
+      metrics: { ll: { value: "tentative", tone: "censor" }, gua: "–", gw: "–" },
+      changed: [["+", "<code>fe80::5054:ff:fe12:3456</code>, tentative"]],
+      badge: LAN_PCAP },
+    { title: "DAD for the link-local (frame 2)", short: "DAD",
+      text: "<p>Neighbor Solicitation from <code>::</code> to the solicited-node group <code>ff02::1:ff12:3456</code>: \"does anyone own fe80::5054:ff:fe12:3456?\" Silence for ~1 s = it's free.</p>",
+      censor: "every host on the LAN can see the tested address (and, with EUI-64, the MAC in it).",
+      highlight: ["h1"],
+      notes: { h1: "no answer: it's mine" },
+      packets: [{ from: "h1", to: "r", type: "request", layers: DAD_NS }],
+      metrics: { ll: "valid" },
+      changed: [["~", "link-local: tentative → valid"]],
+      badge: LAN_PCAP },
+    { title: "Router Solicitation (frame 10)", short: "RS",
+      text: "<p>\"Any routers here?\" to <code>ff02::2</code>, from the now-valid link-local, carrying h1's MAC.</p>",
+      censor: "a new device announcing itself: its MAC and link-local address.",
+      highlight: ["r"],
+      packets: [{ from: "h1", to: "r", type: "request", layers: [["fe80::…3456→ff02::2", "l3"], ["RS", "l4"]] }],
+      badge: LAN_PCAP },
+    { title: "Router Advertisement (frame 11)", short: "RA",
+      text: "<p>The router answers within 0.2 ms: prefix <code>2001:db8:1::/64</code> with L=1, A=1, valid 7200 s; router lifetime 600 s; MTU 1500; M=0, O=0. That's the street name.</p>",
+      censor: "the RA reveals the LAN's prefix, which (on a real ISP) identifies the customer line.",
+      highlight: ["r"],
+      packets: [{ from: "r", to: "h1", type: "response", layers: [["fe80::…:1→h1", "l3"], ["RA 2001:db8:1::/64 A=1", "l4"]] }],
+      changed: [["+", "prefix <code>2001:db8:1::/64</code>, A=1 (\"build your own\")"]],
+      badge: LAN_PCAP },
+    { title: "Build the global address, DAD again (frame 19)", short: "Global",
+      text: "<p>Prefix + the same IID = <code>2001:db8:1:0:5054:ff:fe12:3456</code>. Another DAD probe for it, silence, and it becomes valid. The RA's source <code>fe80::5054:ff:fe00:1</code> becomes the default route.</p>",
+      censor: "from now on h1's packets to the internet carry this address: the prefix and the device ID.",
+      highlight: ["h1"],
+      notes: { h1: "global address built" },
+      packets: [{ from: "h1", to: "r", type: "request", layers: DAD_NS }],
+      metrics: { gua: "valid", gw: "via fe80::…fe00:1" },
+      changed: [["+", "global <code>2001:db8:1:0:5054:ff:fe12:3456</code>"], ["+", "default via <code>fe80::5054:ff:fe00:1</code> (proto ra)"]],
+      keyIdea: "No DHCP server anywhere: the router gave the street, h1 painted its own house number.",
+      badge: LAN_PCAP },
+    { title: "Every 10 s: unsolicited RA to everyone (frame 46)", short: "Refresh",
+      text: "<p>The router keeps repeating the RA to <code>ff02::1</code>, refreshing lifetimes. If it stops, the default route expires after 600 s and the address after 7200 s.</p>",
+      censor: "anyone on the LAN can send this too: that's the rogue-RA problem (defence: RA Guard on the switch, see ④).",
+      highlight: ["r"],
+      packets: [{ from: "r", to: "h1", type: "response", layers: [["fe80::…:1→ff02::1", "l3"], ["RA", "l4"]] }],
+      metrics: { gw: "refreshed: 600 s" },
+      changed: [["~", "lifetimes reset: route 600 s, address 7200 s"]],
+      badge: LAN_PCAP },
+  ],
+});
+
+/* ══════════ ① NDP vs ARP scene ══════════ */
+PacketLab.createScene(document.getElementById("ndp-scene"), {
+  title: "h1, h2 and the router on one switch: an ARP broadcast reaches everyone, an IPv6 Neighbor Solicitation goes to a solicited-node group",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "…fe12:3456", x: 60, y: 200, compact: { x: 60, y: 200 } },
+    { id: "sw", kind: "switch", glyph: "🔀", label: "switch", sub: "br0", x: 270, y: 300, compact: { x: 220, y: 330 } },
+    { id: "h2", kind: "laptop", label: "h2", sub: "another host", x: 60, y: 430, compact: { x: 60, y: 470 } },
+    { id: "r", kind: "router", label: "router", sub: "10.0.1.1", x: 480, y: 300, compact: { x: 390, y: 220 } },
+  ],
+  links: [["h1", "sw"], ["h2", "sw"], ["sw", "r"]],
+  steps: [
+    { title: "IPv4: ARP broadcast (L07)", short: "ARP",
+      text: "<p>\"Who has 10.0.1.1?\" goes to <code>ff:ff:ff:ff:ff:ff</code>. Every host's network card and IP stack must open it; only the router answers. (Real: frames 1–2 of <code>leak.pcap</code>.)</p>",
+      censor: "every host on the LAN hears every ARP question.",
+      highlight: ["h2"],
+      notes: { h2: "opens it, throws it away" },
+      packets: [
+        { from: "h1", to: "sw", type: "request", layers: [["to ff:ff:ff:ff:ff:ff", "l2"], ["ARP who has 10.0.1.1", "l3"]] },
+        { from: "sw", to: "h2", type: "request", layers: [["broadcast", "l2"], ["ARP", "l3"]], parallel: true },
+        { from: "sw", to: "r", type: "request", layers: [["broadcast", "l2"], ["ARP", "l3"]] },
+        { from: "r", to: "h1", type: "response", layers: [["to h1", "l2"], ["ARP 10.0.1.1 is at …:01", "l3"]] },
+      ],
+      badge: { kind: "measured", text: "leak.pcap frames 1–2, lab bench, 16 Nov 2026" } },
+    { title: "IPv6: NS to the solicited-node group (frame 27)", short: "NS",
+      text: "<p>The router needs h1's MAC to deliver the ping reply. It sends an NS to <code>ff02::1:ff12:3456</code> (MAC <code>33:33:ff:12:34:56</code>). Our plain bridge floods it, but <b>h2's card filters it out</b>: h2 never joined that group. A switch with MLD snooping wouldn't even send it to h2.</p>",
+      censor: "only hosts whose address ends in 12:34:56 process the question.",
+      highlight: ["h1", "h2"],
+      notes: { h2: "not my group: NIC drops it", h1: "that's me" },
+      packets: [
+        { from: "r", to: "sw", type: "request", layers: [["to 33:33:ff:12:34:56", "l2"], ["NS who has …fe12:3456", "l4"]] },
+        { from: "sw", to: "h1", type: "request", layers: [["33:33:ff:12:34:56", "l2"], ["NS", "l4"]], parallel: true },
+        { from: "sw", to: "h2", type: "request", layers: [["33:33:ff:12:34:56", "l2"], ["NS", "l4"]], fate: "drop", until: "h2" },
+      ],
+      changed: [["~", "broadcast → solicited-node multicast"]],
+      keyIdea: "IPv6 has no broadcast: a question goes only to hosts whose address ends the same way.",
+      badge: { kind: "measured", text: "lan.pcap frame 27, lab bench, 16 Nov 2026" } },
+    { title: "NA: the answer, unicast (frame 28)", short: "NA",
+      text: "<p>h1 replies with a Neighbor Advertisement: \"2001:db8:1:0:5054:ff:fe12:3456 is at 52:54:00:12:34:56\" (flags S = solicited, O = override). Both caches now hold each other: <code>ip -6 neigh</code>.</p>",
+      censor: "same as ARP: nothing stops another host from sending a fake NA (no authentication).",
+      highlight: ["r"],
+      packets: [{ from: "h1", to: "r", type: "response", layers: [["to router", "l2"], ["NA is at 52:54:00:12:34:56", "l4"]] }],
+      changed: [["+", "router's neighbour cache: h1 → 52:54:00:12:34:56"]],
+      badge: { kind: "measured", text: "lan.pcap frame 28, lab bench, 16 Nov 2026" } },
+    { kind: "case", title: "Case: DAD clash, h1 defends its address (frames 44–45)", short: "DAD clash", reset: true,
+      text: "<p>h2 tries to use h1's address. Its DAD probe reaches h1, who answers with an NA to <b>all nodes</b> (<code>ff02::1</code>): \"it's mine\". h2 marks the address <code>dadfailed</code>.</p>",
+      censor: "duplicate detection is just one more unauthenticated message: an attacker can answer every DAD and stop newcomers from getting an address (a known DoS).",
+      highlight: ["h2"],
+      notes: { h2: "dadfailed" },
+      packets: [
+        { from: "h2", to: "h1", type: "request", layers: [["::→ff02::1:ff12:3456", "l3"], ["NS (DAD)", "l4"]] },
+        { from: "h1", to: "sw", type: "response", layers: [["→ff02::1", "l3"], ["NA: mine!", "l4"]] },
+        { from: "sw", to: "h2", type: "response", layers: [["→ff02::1", "l3"], ["NA", "l4"]], parallel: true },
+        { from: "sw", to: "r", type: "response", layers: [["→ff02::1", "l3"], ["NA", "l4"]] },
+      ],
+      changed: [["~", "h2 configures <b>h1's</b> address by hand"]],
+      badge: { kind: "measured", text: "lan.pcap frames 44–45 + ip -6 addr, 16 Nov 2026" } },
+  ],
+});
+
+/* ══════════ ① Dual-stack leak scene (real result from ④ steps 8–9) ══════════ */
+const LEAK_RUN = { kind: "measured", text: "curl + ip route get + leak.pcap, lab bench, 16 Nov 2026" };
+const KS_RUN = { kind: "measured", text: "curl + nft + ks.pcap, lab bench, 16 Nov 2026" };
+const WG = [["10.0.1.11→203.0.113.10", "l3"], ["UDP 51820", "l4"], ["WireGuard 🔒", "secret"]];
+const V6LEAK = [["2001:db8:1::…3456→site", "l3"], ["TCP 8000", "l4"], ["GET Host: web.lab", "l7"]];
+const VPN_TO_SITE = [["vpn→site", "l3"], ["GET", "l7"]];
+PacketLab.createScene(document.getElementById("leak-scene"), {
+  title: "h1 has an IPv4-only WireGuard VPN to 203.0.113.10; the dual-stack site 198.51.100.80 / 2001:db8:80::80 is reachable directly over IPv6 through the ISP",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "VPN: IPv4 only", x: 60, y: 300, compact: { x: 60, y: 330 } },
+    { id: "isp", kind: "censor", label: "ISP / censor", sub: "the LAN capture", x: 250, y: 300, compact: { x: 210, y: 330 } },
+    { id: "vpn", kind: "cloud", label: "VPN server", sub: "203.0.113.10", x: 420, y: 170, compact: { x: 370, y: 190 } },
+    { id: "web", kind: "server", label: "web.lab", sub: "dual-stack site", x: 560, y: 340, compact: { x: 390, y: 470 } },
+  ],
+  links: [["h1", "isp"], ["isp", "vpn"], ["vpn", "web"], ["isp", "web"]],
+  metrics: [
+    { id: "tun", label: "via the tunnel", unit: "req" },
+    { id: "leak", label: "leaked (IPv6)", unit: "req" },
+    { id: "block", label: "blocked in h1", unit: "req" },
+  ],
+  total: { label: "Requests", unit: "req" },
+  steps: [
+    { title: "VPN on: ask the kernel which way each road goes", short: "Routes",
+      text: "<p><code>allowed-ips 0.0.0.0/0</code>: every IPv4 packet goes into <code>wg0</code>. IPv6 isn't touched. <code>ip route get 198.51.100.80</code> → <code>dev wg0</code>; <code>ip -6 route get 2001:db8:80::80</code> → <code>via fe80::5054:ff:fe00:1 dev eth0</code>, the LAN router. Two roads, a tunnel on one.</p>",
+      censor: "so far only the WireGuard handshake to 203.0.113.10.",
+      highlight: ["h1"],
+      notes: { h1: "IPv4 → wg0 · IPv6 → eth0" },
+      metrics: { tun: 0, leak: 0, block: 0 },
+      keyIdea: "<code>ip route get X</code> is the leak test: it says which way a packet to X would go right now.",
+      badge: LEAK_RUN },
+    { title: "curl -4: inside the tunnel", short: "IPv4",
+      text: "<p>The kernel routes 198.51.100.80 into <code>wg0</code>. On the LAN it's WireGuard UDP to <code>203.0.113.10</code>; the VPN server unwraps it and asks the site. Result: <code>198.51.100.80 200</code>; the site logged the tunnel's address <code>::ffff:10.99.0.2</code>.</p>",
+      censor: "\"this user talks WireGuard to 203.0.113.10\": not which site. (WireGuard itself is easy to fingerprint; that's another lesson.)",
+      highlight: ["vpn"],
+      packets: [
+        { from: "h1", to: "vpn", type: "encrypted", layers: WG },
+        { from: "vpn", to: "web", type: "request", layers: VPN_TO_SITE },
+      ],
+      metrics: { tun: 1 },
+      changed: [["~", "via the tunnel: 0 → 1"]],
+      badge: LEAK_RUN },
+    { title: "curl -6: straight past the tunnel", short: "IPv6 leak",
+      text: "<p>The IPv6 default route still points at the LAN router. The request goes <b>directly</b> to the site, unencrypted here, from h1's real address: <code>2001:db8:80::80 200</code>.</p>",
+      censor: "the destination, the Host name, and h1's /64 + device ID (its MAC, via EUI-64). The VPN never saw this packet.",
+      highlight: ["isp", "web"],
+      packets: [{ from: "h1", to: "web", via: ["isp"], type: "request", layers: V6LEAK }],
+      metrics: { leak: { value: 1, tone: "censor", note: "in the clear" } },
+      changed: [["~", "leaked: 0 → 1"]],
+      badge: LEAK_RUN },
+    { title: "Plain curl to a dual-stack name: apps pick IPv6", short: "Dual-stack",
+      text: "<p><code>curl --resolve web.lab:8000:2001:db8:80::80,198.51.100.80</code> (like a site with AAAA and A): with no <code>-4/-6</code>, curl chose IPv6 (Happy Eyeballs, RFC 8305), the normal app behaviour. Result: <code>2001:db8:80::80 200</code>, and leak.pcap frame 20 shows <code>GET / HTTP/1.1</code> with Host <code>web.lab:8000</code> in clear.</p>",
+      censor: "<code>2001:db8:1:0:5054:ff:fe12:3456 → 2001:db8:80::80 HTTP GET</code>, Host web.lab: the site and the device.",
+      highlight: ["isp"],
+      packets: [{ from: "h1", to: "web", via: ["isp"], type: "request", layers: V6LEAK }],
+      metrics: { leak: { value: 2, tone: "censor", note: "Happy Eyeballs chose IPv6" } },
+      changed: [["~", "leaked: 1 → 2, without forcing anything"]],
+      keyIdea: "An IPv4-only VPN on a dual-stack LAN leaks by default: apps <b>prefer</b> the road you didn't protect.",
+      badge: LEAK_RUN },
+    { kind: "case", title: "Case: kill-switch on, IPv6 may only leave through wg0", short: "Kill-switch", reset: true,
+      text: "<p>One <code>nft</code> table in h1: <code>meta nfproto ipv6 oifname != \"wg0\" … reject</code> (link-local and link multicast stay allowed, or NDP would break). <code>curl -6</code> now fails (<code>curl: (7) … after 1047 ms</code>, exit 7), and the dual-stack request <b>falls back to IPv4 through the tunnel</b>: <code>198.51.100.80 200</code>. The rule's counter: <code>packets 3 bytes 240</code>.</p>",
+      censor: "only one RA and WireGuard packets (ks.pcap): nothing in the clear.",
+      highlight: ["h1"],
+      notes: { h1: "nft rejects IPv6" },
+      packets: [
+        { from: "h1", to: "vpn", type: "encrypted", layers: WG },
+        { from: "vpn", to: "web", type: "request", layers: VPN_TO_SITE },
+      ],
+      metrics: { tun: 1, leak: 0, block: { value: 1, note: "curl -6, exit 7" } },
+      changed: [["+", "kill-switch: <code>table inet kill_switch</code> in h1"], ["~", "leaked: 2 → 0 · dual-stack curl → IPv4 tunnel"]],
+      keyIdea: "Guard <b>both</b> roads. Other fixes: <code>AllowedIPs = 0.0.0.0/0, ::/0</code> with IPv6 on the server, or <code>disable_ipv6=1</code> on the interface.",
+      badge: KS_RUN },
+  ],
+});
+
+/* ══════════ ① EUI-64 builder ══════════ */
+(() => {
+  const input = document.getElementById("eui-in");
+  const out = document.getElementById("eui-out");
+  function build() {
+    const m = input.value.trim().toLowerCase().replace(/-/g, ":");
+    if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(m)) { out.innerHTML = "<li>⚠️ type a MAC like <code>52:54:00:12:34:56</code></li>"; return; }
+    const b = m.split(":").map((x) => parseInt(x, 16));
+    const h = (n) => n.toString(16).padStart(2, "0");
+    const flipped = b[0] ^ 0x02;
+    const iidBytes = [flipped, b[1], b[2], 0xff, 0xfe, b[3], b[4], b[5]];
+    const groups = [0, 2, 4, 6].map((i) => (iidBytes[i] << 8) | iidBytes[i + 1]);
+    const iid = groups.map((g) => g.toString(16)).join(":");
+    const ul = (b[0] & 0x02) ? "1 (locally administered: random, VM or set by hand)" : "0 (universal: burnt in by the vendor)";
+    out.innerHTML = `
+      <li>Split the MAC in half: <code>${h(b[0])}:${h(b[1])}:${h(b[2])}</code> | <code>${h(b[3])}:${h(b[4])}:${h(b[5])}</code></li>
+      <li>Insert <code class="ins">ff:fe</code> in the middle: <code>${h(b[0])}:${h(b[1])}:${h(b[2])}:<span class="ins">ff:fe</span>:${h(b[3])}:${h(b[4])}:${h(b[5])}</code> (64 bits now)</li>
+      <li>Flip bit 0x02 of the first byte (the U/L bit; in the MAC it is ${ul}): <code>${h(b[0])}</code> → <code class="flip">${h(flipped)}</code>
+        (${b[0].toString(2).padStart(8, "0")} → ${flipped.toString(2).padStart(8, "0")})</li>
+      <li>Group by 16 bits: interface ID <code>${iidBytes.map(h).join("").replace(/(....)/g, "$1:").slice(0, -1)}</code> → short <code>${iid}</code></li>
+      <li>Link-local: <code>fe80::${iid}</code> · on our bench LAN: <code>2001:db8:1:0:${iid}</code></li>`;
+  }
+  document.getElementById("eui-go").addEventListener("click", build);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") build(); });
+  build();
+})();
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("ipv6-quiz"), [
+  { tag: "what",
+    prompt: "What does <code>::</code> mean in <code>2001:db8:1::1</code>?",
+    options: [
+      { text: "Exactly one group of zeros", explain: "No: <code>::</code> stands for <i>one or more</i> zero groups, as many as needed to reach 8 groups. Here 4 groups are visible, so it hides 4." },
+      { text: "As many all-zero groups as needed to make 8 groups in total", correct: true, explain: "Right. Expand by counting: <code>2001</code>, <code>db8</code>, <code>1</code>, <code>1</code> = 4 groups, so <code>::</code> = 4 × <code>0000</code>: <code>2001:0db8:0001:0000:0000:0000:0000:0001</code>." },
+      { text: "A separator between the network and the host part", explain: "No: there is no special separator. The split is given by the prefix length (/64), not by the notation. <code>::</code> can fall anywhere, even inside the IID." },
+      { text: "The address is a multicast address", explain: "No: multicast addresses start with <code>ff</code>. <code>::</code> is just shorthand for zeros and appears in every type." },
+    ] },
+  { tag: "how",
+    prompt: "Which is the correct RFC 5952 short form of <code>2001:0db8:0000:0000:0001:0000:0000:0001</code>?",
+    options: [
+      { text: "<code>2001:db8::1::1</code>", explain: "Invalid: two <code>::</code>. A reader can't tell whether they hide 2+2, 1+3 or 3+1 groups. Only one is allowed." },
+      { text: "<code>2001:db8::1:0:0:1</code>", correct: true, explain: "Right. Two zero runs of equal length (2 groups each); RFC 5952 says shorten the <b>leftmost</b>. Python and Linux print exactly this (Tool tour 2)." },
+      { text: "<code>2001:db8:0:0:1::1</code>", explain: "Valid as input (it expands to the same address), but not the canonical form: on a tie, the leftmost run gets <code>::</code>." },
+      { text: "<code>2001:DB8::1:0:0:1</code>", explain: "Same address, but RFC 5952 requires lowercase hex, so logs and <code>grep</code> match." },
+    ] },
+  { tag: "what",
+    prompt: "Why does <code>ping fe80::5054:ff:fe00:1</code> often need <code>%eth0</code> at the end?",
+    options: [
+      { text: "Because link-local addresses are encrypted per interface", explain: "No encryption is involved. It's about ambiguity, not secrecy." },
+      { text: "Because every interface has its own <code>fe80::/64</code>, so the kernel can't know which link you mean", correct: true, explain: "Right. <code>fe80::/64</code> exists on every IPv6 interface at once; the zone (<code>%eth0</code>, RFC 4007) says which link. Our bench guessed because h1 has only one interface." },
+      { text: "Because <code>fe80::</code> addresses can only be pinged by root", explain: "No: a normal user can ping link-local addresses with a zone. Permissions aren't the issue." },
+      { text: "Because the router blocks link-local pings without it", explain: "The zone never leaves your machine; routers never see it. It only picks the outgoing interface." },
+    ] },
+  { tag: "why",
+    prompt: "IPv6 removed broadcast. What does NDP use instead to ask \"who has this address?\"",
+    options: [
+      { text: "A unicast to the router, which answers for everyone", explain: "No: the router doesn't keep everyone's MAC; that's what address resolution finds out. (A proxy can, but that's not how NDP works by default.)" },
+      { text: "A Neighbor Solicitation to the solicited-node multicast group <code>ff02::1:ff</code> + the last 24 bits of the target", correct: true, explain: "Right. Only hosts whose address ends the same way joined that group, so other hosts' NICs filter it out, and MLD-snooping switches don't even deliver it. Frame 27 of our capture: NS to <code>ff02::1:ff12:3456</code>." },
+      { text: "A message to <code>ff02::1</code> that every host must open", explain: "<code>ff02::1</code> (all nodes) exists, but NDP's questions don't use it: that would recreate broadcast. RAs and DAD defences use it." },
+      { text: "ARP, which still works on IPv6 networks", explain: "No: ARP is IPv4-only (EtherType 0x0806). IPv6 hosts never send ARP; NDP (ICMPv6) replaced it." },
+    ] },
+  { tag: "how",
+    prompt: "Put SLAAC in order, as it happened for h1 on the bench.",
+    options: [
+      { text: "RS → RA → build link-local → build global", explain: "The RS needs a source address: the link-local must exist (and pass DAD) <i>before</i> the RS." },
+      { text: "Build link-local → DAD → RS → RA → build global from the prefix → DAD → use it", correct: true, explain: "Right: frames 2 (DAD), 10 (RS), 11 (RA), 19 (DAD for the global). Without an RA the host still has its link-local." },
+      { text: "DHCPv6 Solicit → Advertise → RA → address", explain: "That's stateful DHCPv6 (M flag). SLAAC needs no server at all, only the RA." },
+      { text: "Build global → RA → DAD", explain: "The host can't build the global address before it knows the prefix, which only the RA gives." },
+    ] },
+  { tag: "how",
+    prompt: "A NIC has MAC <code>00:1b:21:aa:bb:cc</code>. What is its EUI-64 interface ID?",
+    options: [
+      { text: "<code>001b:21ff:feaa:bbcc</code>", explain: "Close: you inserted <code>ff:fe</code> correctly but forgot to flip bit 0x02 of the first byte (<code>00</code> → <code>02</code>)." },
+      { text: "<code>21b:21ff:feaa:bbcc</code>", correct: true, explain: "Right. Insert <code>ff:fe</code> → <code>00:1b:21:ff:fe:aa:bb:cc</code>; flip the U/L bit: <code>00</code> → <code>02</code>; group: <code>021b:21ff:feaa:bbcc</code>, printed without the leading zero. Try it in the EUI-64 builder." },
+      { text: "<code>001b:21aa:bbcc:fffe</code>", explain: "No: <code>ff:fe</code> goes in the <i>middle</i>, between the vendor half (OUI) and the device half." },
+      { text: "A random number; EUI-64 doesn't use the MAC", explain: "That describes temporary/stable-privacy addresses. EUI-64 is exactly the MAC-based method (which is why it's discouraged)." },
+    ] },
+  { tag: "where",
+    prompt: "Where is IPv6 most likely to be on by default for a user in Iran (and elsewhere)?",
+    options: [
+      { text: "On mobile data: operators give each phone a /64 by RA, often IPv6-first", correct: true, explain: "Right (reported): mobile operators deployed it first (Irancell, MCI's AS197207 measured ~33% by APNIC in 2024). Many networks worldwide run IPv6-only + NAT64/464XLAT on phones. It has also vanished overnight (May 2024, Jan 2026)." },
+      { text: "Only in data centres; home and mobile users never get IPv6", explain: "No: home broadband and especially mobile networks are where most IPv6 users are (Google sees about half its users over IPv6, reported)." },
+      { text: "Only on networks that use IPsec", explain: "IPv6 doesn't require IPsec; deployment has nothing to do with it." },
+      { text: "Nowhere: IPv6 is still experimental", explain: "No: IPv6 has been an Internet Standard since 2017 (RFC 8200) and carries a large share of traffic." },
+    ] },
+  { tag: "notfor",
+    prompt: "A friend says: \"IPv6 is more secure than IPv4 because it has IPsec built in.\" Best reply?",
+    options: [
+      { text: "\"True, IPv6 traffic is always encrypted.\"", explain: "No: our capture shows a plain HTTP <code>GET</code> over IPv6, readable by anyone on the path." },
+      { text: "\"IPsec support was once mandatory to implement, never to use. And NDP trusts everyone, and IPv6 is often a forgotten second path past IPv4-only firewalls and VPNs.\"", correct: true, explain: "Right. RFC 6434 even relaxed the IPsec requirement to \"should\". Real IPv6 risks: rogue RAs (we did one), NA spoofing, and leaks around IPv4-only VPNs (we did one)." },
+      { text: "\"True, because IPv6 addresses can't be scanned.\"", explain: "A /64 is too big to scan blindly, but addresses leak through DNS, logs, EUI-64 patterns and NDP. \"Hard to scan\" isn't \"secure\"." },
+      { text: "\"IPv6 is less secure because it has no firewall support.\"", explain: "No: nftables, iptables and every firewall support IPv6. The problem is people forgetting to write the IPv6 rules." },
+    ] },
+  { tag: "notfor",
+    prompt: "Which transition technology should you NOT pick for a new deployment?",
+    options: [
+      { text: "Dual stack", explain: "Dual stack is the main recommended path (RFC 4213): run both protocols." },
+      { text: "NAT64 + DNS64 for IPv6-only clients", explain: "That's actively used on IPv6-only mobile networks (often with 464XLAT)." },
+      { text: "6to4 with the public anycast relay (<code>192.88.99.1</code>)", correct: true, explain: "Right: RFC 7526 (2015) deprecated it because public relays were unreliable and hard to debug. Teredo is also legacy. A manual 6in4 tunnel (like our <code>sit</code> demo) still has uses." },
+      { text: "A manual 6in4 tunnel from a tunnel broker", explain: "Still in use for people whose ISP has no IPv6 (protocol 41). It's not encrypted, but it's not deprecated." },
+    ] },
+  { tag: "how",
+    prompt: "An RA arrives with <b>M=1, O=1</b> and a prefix with <b>A=0</b>. What does a host do?",
+    options: [
+      { text: "Builds its own address with SLAAC and ignores DHCPv6", explain: "A=0 forbids SLAAC from that prefix, and M=1 says addresses come from DHCPv6." },
+      { text: "Gets its address and DNS from DHCPv6 (Solicit, Advertise, Request, Reply), and its default gateway from the RA", correct: true, explain: "Right: stateful DHCPv6. Our bench's <code>ra-mode stateful</code> sent exactly M=1 O=1 A=0, and h2 got <code>2001:db8:1::151/128</code>. DHCPv6 has no gateway option; the RA's source is the gateway." },
+      { text: "Gets everything, including the default gateway, from DHCPv6", explain: "A common mistake: DHCPv6 has <b>no</b> router option. The default route always comes from RAs." },
+      { text: "Uses APIPA, like IPv4", explain: "APIPA (169.254) is IPv4's fallback. IPv6 always has its link-local anyway." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran on mobile data uses a VPN app. An IP-check site shows the VPN's IPv4 address, but also an IPv6 address starting <code>2a02:4540:</code> (an MCI block). What's going on?",
+    options: [
+      { text: "Nothing: the VPN works, IPv6 addresses are random anyway", explain: "Random IIDs hide the device, not the line: the prefix is MCI's, so the site (and MCI) see a direct connection." },
+      { text: "An IPv6 leak: the VPN tunnels only IPv4, so IPv6-capable sites are reached directly over the operator's network", correct: true, explain: "Right, exactly what ④ step 8 reproduced. Fix: enable the app's IPv6 leak protection / kill-switch, route <code>::/0</code> into the tunnel, or turn IPv6 off for that connection. Check with <code>ip -6 route get</code> or an IP-check site." },
+      { text: "The VPN is using IPv6 to encrypt better", explain: "If the VPN carried IPv6, the site would see the VPN server's IPv6, not an MCI address." },
+      { text: "The site is lying; MCI doesn't use IPv6", explain: "MCI (AS197207) does announce IPv6 (reported; it also withdrew it during shutdowns)." },
+    ] },
+  { tag: "scenario",
+    prompt: "In a café, <code>ip -6 route</code> on your laptop shows <b>two</b> <code>default via fe80::…</code> lines and a prefix you've never seen. What is the most likely explanation, and the right defence?",
+    options: [
+      { text: "Normal load balancing; nothing to do", explain: "Two routers can be legitimate in big networks, but in a café a second, unknown prefix is the classic rogue-RA sign." },
+      { text: "Another device is sending Router Advertisements (a phone sharing its connection, or an attacker); the network should use RA Guard, and you should use a VPN with leak protection", correct: true, explain: "Right: exactly the bench's <code>rogue-ra</code> result. RA Guard on the switch/AP drops RAs from client ports (our one <code>nft</code> rule). As a user you can't fix the café's switch, so protect yourself." },
+      { text: "Your DHCPv6 lease expired", explain: "DHCPv6 never gives default routes; they only come from RAs." },
+      { text: "DAD failed for your address", explain: "DAD failure shows <code>dadfailed</code> on an address, not extra routes." },
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

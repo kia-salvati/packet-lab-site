@@ -1,0 +1,1443 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NAT &amp; PAT</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* Address colours used in every figure: inside (private) = purple, outside (public) = teal, ports = yellow. */
+    .a-in { color: #d2a8ff; } .a-out { color: #39c5cf; } .a-port { color: #e3b341; } .a-new { color: #f778ba; font-weight: 700; }
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 600px; }
+      .swipe-hint { display: block; }
+    }
+    /* The live conntrack table under the scene */
+    .ct { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 10px 12px; margin: 10px 0; }
+    .ct h4 { margin: 0 0 6px; font-size: 14px; }
+    .ct table { width: 100%; border-collapse: collapse; font: 13px var(--mono); }
+    .ct th, .ct td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top; }
+    .ct th { color: var(--text-dim); font-weight: 400; font-family: inherit; }
+    .ct tr.ct-new td { background: #2a2410; }
+    .ct tr.ct-gone td { opacity: .45; text-decoration: line-through; }
+    .ct .ct-empty td { color: var(--text-dim); font-style: italic; }
+    .ct-note { font-size: 13px; color: var(--text-dim); margin: 6px 0 0; }
+    /* Tables */
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .tbl thead, .ct thead { display: none; }
+      .tbl tr, .ct tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td, .ct td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child, .ct td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before, .ct td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .three { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .three > *, .side > * { min-width: 0; }
+    .three .card > h3:first-child { margin-top: 0; }
+    @media (max-width: 860px) { .three { grid-template-columns: 1fr; } }
+    .three svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border-radius: 8px; margin: 6px 0; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .names { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 10px 0; }
+    @media (max-width: 600px) { .names { grid-template-columns: 1fr; } }
+    .names div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg-raised); font-size: 14px; }
+    .names b { display: block; font-family: var(--mono); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L14 · Ch 3 · NAT &amp; PAT · ~80 min (35 reading + 45 hands-on)</span>
+  <h1>NAT &amp; PAT</h1>
+  <p class="lede">Your home has one public IPv4 address and a dozen devices. Your phone on mobile data probably doesn't even have a
+    public address of its own: it shares one with hundreds of strangers. The trick that makes this work is <b>Network Address
+    Translation</b>: a router that <b>rewrites addresses and ports</b> on every packet that crosses it and keeps a table so it can undo
+    the rewrite on the replies. In this lesson we watch that rewrite happen, packet by packet, in two captures taken on either side of
+    a real Linux NAT router, read the router's translation table, make two PCs share one address, punch a port-forward through, and
+    prove that NAT is <b>not</b> a firewall. The question we keep asking: <b>which address does the other side see, and who keeps the
+    list that undoes it?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> why NAT exists (RFC 1631, 1994) and how static NAT, dynamic NAT and PAT ("overload") differ</li>
+        <li><b>name</b> the four addresses of a translation: inside local, inside global, outside local, outside global</li>
+        <li><b>read</b> a connection-tracking table (<code>conntrack -L</code>) and say which entry belongs to which packet</li>
+        <li><b>build</b> a NAT router with <code>nft … masquerade</code>, a port-forward with <code>dnat to</code> and a 1:1 static NAT, all without sudo</li>
+        <li><b>predict</b> what NAT and carrier-grade NAT break: inbound connections, FTP/SIP, IPsec, peer-to-peer, idle VPN tunnels; and why
+          NAT is not a firewall</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>nft</code> 1.1.3 (nftables): <code>masquerade</code>, <code>snat to</code>, <code>dnat to</code>, rule counters</li>
+        <li><code>conntrack</code> 1.4.9 (conntrack-tools): <code>-L</code>, <code>-E</code>, <code>-F</code>, <code>-C</code>; and <code>/proc/net/nf_conntrack</code></li>
+        <li><code>tcpdump</code> + <code>tshark</code>: one capture on each side of the router</li>
+        <li><code>ncat</code> / <code>socat</code>: tiny servers that tell you which address they saw</li>
+        <li>a new rootless bench, <code>labs/bench/nat.sh</code>: two home PCs, a NAT router and "the internet", no sudo</li>
+        <li>optional 🔷 Cisco Packet Tracer (IOS commands, not run here)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L11-subnetting.html">L11 Subnetting &amp; CIDR</a> (prefixes, the default gateway)</li>
+        <li><a href="L10-ipv4.html">L10 IPv4 addresses</a> (RFC 1918 private ranges, 100.64.0.0/10)</li>
+        <li>ports and the TCP handshake from <a href="01-packets-and-layers.html">Packets &amp; layers</a>; <a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces without sudo)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">addresses rewritten at the door, and the list that undoes it</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>NAT</b> (Network Address Translation): a router changes the IP addresses written in a packet's header as it passes through.
+    <b>Inside / outside</b>: the two sides of a NAT router; "inside" is usually your private LAN, "outside" the internet.
+    <b>Private address</b>: one from RFC 1918 (<code>10/8</code>, <code>172.16/12</code>, <code>192.168/16</code>), never routed on the internet (L10).
+    <b>Public address</b>: one that is unique worldwide and routed on the internet.
+    <b>Port</b>: the 16-bit number in a TCP/UDP header that says which program a packet belongs to (0–65535).
+    <b>PAT</b> (Port Address Translation), also <b>NAPT</b> or, on Cisco, <b>overload</b>: NAT that also rewrites ports, so many inside
+    hosts share one outside address. Linux calls the common form <b>masquerade</b>.
+    <b>SNAT / DNAT</b>: source NAT (rewrite the sender's address, for outgoing traffic) and destination NAT (rewrite the receiver's
+    address, for incoming traffic). A <b>port-forward</b> is a DNAT rule.
+    <b>Flow</b> / <b>connection</b>: all packets with the same <b>5-tuple</b>: protocol, source address, source port, destination address, destination port.
+    <b>Connection tracking</b> (<b>conntrack</b>): the kernel's table of every flow it has seen, with the translation to undo on replies.
+    <b>CGNAT</b> (Carrier-Grade NAT): a NAT run by your ISP, in front of your own router's NAT.
+    <b>ALG</b> (Application Layer Gateway): a NAT helper that also fixes addresses written <i>inside</i> a protocol's payload.
+  </div>
+
+  <h3 id="problem">1 · The problem: one public address, many devices</h3>
+  <p>Your ISP gives your home router <b>one</b> public address. Every device in the house has a private one, like
+    <code>192.168.1.11</code>. Thousands of other homes use exactly the same <code>192.168.1.x</code> addresses, so no router on the
+    internet can deliver a packet addressed "to 192.168.1.11": it would not know <i>which</i> one. If your laptop's packet left the house
+    with its private source address, the server would answer to an address that leads nowhere, and the reply would be lost. In ④ that
+    is exactly what happens with NAT switched off: the server's capture shows the SYN arriving <b>from 192.168.1.11</b> and no answer ever
+    comes back.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 220" role="img" aria-label="Two homes both use 192.168.1.11 inside. Each home router has a different public address. The server only ever sees the public addresses 203.0.113.2 and 198.51.100.7.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <rect x="10" y="20" width="200" height="80" rx="10" fill="#1a1530" stroke="#6e40c9"/>
+        <text x="110" y="40" font-weight="700">🏠 home A</text>
+        <text x="60" y="68" font-size="18">💻</text><text x="60" y="88" font-size="11" fill="#d2a8ff">192.168.1.11</text>
+        <text x="160" y="68" font-size="18">📱</text><text x="160" y="88" font-size="11" fill="#d2a8ff">192.168.1.12</text>
+        <rect x="10" y="120" width="200" height="80" rx="10" fill="#1a1530" stroke="#6e40c9"/>
+        <text x="110" y="140" font-weight="700">🏠 home B</text>
+        <text x="60" y="168" font-size="18">💻</text><text x="60" y="188" font-size="11" fill="#d2a8ff">192.168.1.11</text>
+        <text x="160" y="168" font-size="18">🖨</text><text x="160" y="188" font-size="11" fill="#d2a8ff">192.168.1.20</text>
+        <rect x="240" y="40" width="110" height="40" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="295" y="58">router A</text><text x="295" y="73" font-size="11" fill="#39c5cf">203.0.113.2</text>
+        <rect x="240" y="140" width="110" height="40" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="295" y="158">router B</text><text x="295" y="173" font-size="11" fill="#39c5cf">198.51.100.7</text>
+        <line x1="210" y1="60" x2="240" y2="60" stroke="#6e40c9" stroke-width="2"/><line x1="210" y1="160" x2="240" y2="160" stroke="#6e40c9" stroke-width="2"/>
+        <ellipse cx="460" cy="110" rx="80" ry="55" fill="#0f2a2c" stroke="#39c5cf"/><text x="460" y="106">🌍 internet</text><text x="460" y="122" font-size="10.5" fill="#9aa7b4">only public addresses</text>
+        <line x1="350" y1="60" x2="395" y2="85" stroke="#39c5cf" stroke-width="2"/><line x1="350" y1="160" x2="395" y2="135" stroke="#39c5cf" stroke-width="2"/>
+        <line x1="540" y1="110" x2="580" y2="110" stroke="#39c5cf" stroke-width="2"/>
+        <text x="625" y="105" font-size="22">🖥</text><text x="625" y="128" font-size="11" fill="#39c5cf">server</text><text x="625" y="143" font-size="10.5" fill="#9aa7b4">203.0.113.1</text>
+        <text x="460" y="200" font-size="11" fill="#e3b341">the server sees 203.0.113.2 and 198.51.100.7, never 192.168.1.11</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Private addresses repeat in every home. NAT replaces them with the router's public address at the border, so the
+      internet only ever sees unique addresses. (All addresses here are documentation ranges, RFC 5737.)</figcaption>
+  </figure>
+
+  <h3 id="animation">2 · Watch the router rewrite, and the table fill</h3>
+  <p>This is the bench you build in ④: two PCs (<b>h1</b> <code>192.168.1.11</code>, <b>h2</b> <code>192.168.1.12</code>), the NAT router
+    <b>r</b> with one outside address <code>203.0.113.2</code>, and a server on the "internet" at <code>203.0.113.1:80</code>. Every
+    address and port in the packets and in the table below is copied from the real captures and <code>conntrack -L</code> output in ④.
+    In the moving packets: <b>purple</b> = an inside (private) address, <b>blue</b> = an outside address, <b>orange</b> =
+    the field r just rewrote, green = TCP flags. The table under the picture follows every step; in it, the <b>bold</b> part is the
+    translated address. Click a step on the timeline, or press <b>Next</b>; the three <b>cases</b> at the end change one thing each.</p>
+  <div id="nat-scene"></div>
+  <div class="ct" id="ct-box" aria-live="polite">
+    <h4>📒 r's connection-tracking table (what <code>conntrack -L</code> would show now)</h4>
+    <table>
+      <thead><tr><th>#</th><th>original direction (as the inside host sent it)</th><th>reply direction (what r expects back)</th><th>state</th></tr></thead>
+      <tbody id="ct-rows"></tbody>
+    </table>
+    <p class="ct-note" id="ct-note"></p>
+  </div>
+
+  <h3 id="names">3 · The four names of one connection: inside/outside, local/global</h3>
+  <p>Cisco's documentation (and the exam) gives every address in a translation a two-word name. The first word says <b>whose</b>
+    address it is (an <b>inside</b> host's, or an <b>outside</b> host's). The second says <b>where you are standing</b> when you read it:
+    <b>local</b> = as seen on the inside network, <b>global</b> = as seen on the outside. With our bench, for h1 talking to the server:</p>
+  <div class="names">
+    <div><b class="a-in">inside local = 192.168.1.11</b>h1's real address, as h1 and the LAN see it. Usually private.</div>
+    <div><b class="a-out">inside global = 203.0.113.2</b>h1's address as the internet sees it: the router's public address (after translation).</div>
+    <div><b class="a-out">outside global = 203.0.113.1</b>the server's real address, as the internet sees it.</div>
+    <div><b class="a-out">outside local = 203.0.113.1</b>the server's address as the inside sees it. Normally the same as outside global; it only
+      differs when the router <i>also</i> translates the outside host (twice NAT, used when two networks overlap).</div>
+  </div>
+  <p>Memory trick: <b>inside/outside = who owns it</b>, <b>local/global = which side of the router you're looking from</b>. A
+    Cisco <code>show ip nat translations</code> line lists exactly these four columns (see the <a href="#cisco">🔷 Cisco view</a>).
+    Linux's <code>conntrack -L</code> shows the same facts differently: the first half of a line is the packet as the inside host sent
+    it (inside local → outside), the second half is the reply the router expects (outside → inside global).</p>
+
+  <h3 id="kinds">4 · Three kinds of NAT: static, dynamic, PAT</h3>
+  <div class="three">
+    <div class="card">
+      <h3>1:1 Static NAT</h3>
+      <svg viewBox="0 0 240 110" role="img" aria-label="One inside address is permanently mapped to one public address, in both directions.">
+        <g font-family="monospace" font-size="11" fill="#e6edf3">
+          <text x="10" y="30" fill="#d2a8ff">192.168.1.12</text><text x="112" y="30">⇄</text><text x="135" y="30" fill="#39c5cf">203.0.113.3</text>
+          <text x="10" y="60" fill="#9aa7b4">always the same pair,</text><text x="10" y="76" fill="#9aa7b4">both directions</text>
+          <text x="10" y="100" fill="#e3b341">ports unchanged</text>
+        </g>
+      </svg>
+      <p>One inside address ⇄ one public address, permanently. Outsiders can start connections to it (it's reachable). Costs one public
+        address per host. Used for servers behind a firewall, and in clouds: an AWS "Elastic IP" or a GCP external IP on a VM is a 1:1 NAT
+        done by the provider (the VM itself only has a private address). Built in ④ with <code>nat.sh static-on</code>.</p>
+    </div>
+    <div class="card">
+      <h3>N:M Dynamic NAT</h3>
+      <svg viewBox="0 0 240 110" role="img" aria-label="Inside hosts borrow a free public address from a pool while they need one.">
+        <g font-family="monospace" font-size="11" fill="#e6edf3">
+          <text x="10" y="24" fill="#d2a8ff">192.168.1.11</text><text x="112" y="24">→</text><text x="135" y="24" fill="#39c5cf">203.0.113.10</text>
+          <text x="10" y="44" fill="#d2a8ff">192.168.1.12</text><text x="112" y="44">→</text><text x="135" y="44" fill="#39c5cf">203.0.113.11</text>
+          <text x="10" y="64" fill="#d2a8ff">192.168.1.13</text><text x="112" y="64">→</text><text x="135" y="64" fill="#f85149">pool empty!</text>
+          <text x="10" y="92" fill="#9aa7b4">borrowed from a pool,</text><text x="10" y="106" fill="#9aa7b4">returned when idle</text>
+        </g>
+      </svg>
+      <p>A <b>pool</b> of public addresses; an inside host borrows a free one while it has traffic, and it returns to the pool after
+        a timeout. Still one public address <i>per active host</i>: when the pool is empty, the next host can't get out. The original
+        RFC 1631 design. Rare today; on Cisco: <code>ip nat pool</code> + <code>ip nat inside source list … pool …</code>.</p>
+    </div>
+    <div class="card">
+      <h3>N:1 PAT / overload / masquerade</h3>
+      <svg viewBox="0 0 240 110" role="img" aria-label="Many inside hosts share one public address; the router tells them apart by port.">
+        <g font-family="monospace" font-size="11" fill="#e6edf3">
+          <text x="4" y="24" fill="#d2a8ff">.11:40000</text><text x="86" y="24">→</text><text x="104" y="24" fill="#39c5cf">203.0.113.2:</text><text x="200" y="24" fill="#e3b341">40000</text>
+          <text x="4" y="44" fill="#d2a8ff">.12:40000</text><text x="86" y="44">→</text><text x="104" y="44" fill="#39c5cf">203.0.113.2:</text><text x="200" y="44" fill="#f778ba">21208</text>
+          <text x="4" y="64" fill="#d2a8ff">.12:45042</text><text x="86" y="64">→</text><text x="104" y="64" fill="#39c5cf">203.0.113.2:</text><text x="200" y="64" fill="#e3b341">45042</text>
+          <text x="4" y="92" fill="#9aa7b4">one address, told apart</text><text x="4" y="106" fill="#9aa7b4">by the port number</text>
+        </g>
+      </svg>
+      <p>Everyone shares <b>one</b> public address; the router tells the flows apart by <b>port</b>. It keeps a host's own source port if
+        it's free and picks another one if two hosts collide (the pink <code>21208</code> is real, from ④). Up to ~64,000 simultaneous flows
+        per public address <i>per destination</i>. This is what every home router does. Linux: <code>masquerade</code>; Cisco: <code>overload</code>.</p>
+    </div>
+  </div>
+
+  <h3 id="dnat">5 · Port forwarding (DNAT): letting the outside in</h3>
+  <p>PAT only creates table entries for connections that <b>start inside</b>. A packet that arrives from outside with no matching
+    entry has nowhere to go: which of your devices should get it? A <b>port-forward</b> is a standing rule you write: "anything arriving
+    on my outside address, TCP port 2222, goes to <code>192.168.1.11</code> port 8080". The router rewrites the <b>destination</b> (that's
+    DNAT) and keeps the source: in ④ h1's server reported <code>you came from 203.0.113.1:58524</code>, the real outside client. This is
+    how you'd run a game server or a self-hosted VPN at home, and it is exactly what <b>CGNAT takes away</b>: you can't add a rule to your
+    ISP's router.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 150" role="img" aria-label="An outside client sends to 203.0.113.2 port 2222. The router rewrites the destination to 192.168.1.11 port 8080. The reply is rewritten back so it seems to come from 203.0.113.2 port 2222.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="70" y="60" font-size="22">🖥</text><text x="70" y="82" font-size="11">outside client</text><text x="70" y="96" font-size="11" fill="#39c5cf">203.0.113.1</text>
+        <rect x="290" y="45" width="100" height="50" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="340" y="66">r</text><text x="340" y="82" font-size="10.5" fill="#9aa7b4">dnat rule</text>
+        <text x="610" y="60" font-size="22">💻</text><text x="610" y="82" font-size="11">h1</text><text x="610" y="96" font-size="11" fill="#d2a8ff">192.168.1.11</text>
+        <line x1="110" y1="60" x2="288" y2="60" stroke="#39c5cf" stroke-width="2" marker-end="url(#arr)"/>
+        <line x1="392" y1="60" x2="570" y2="60" stroke="#d2a8ff" stroke-width="2" marker-end="url(#arr)"/>
+        <text x="200" y="50" font-family="monospace" font-size="11" fill="#39c5cf">dst 203.0.113.2:2222</text>
+        <text x="480" y="50" font-family="monospace" font-size="11" fill="#f778ba">dst 192.168.1.11:8080</text>
+        <line x1="570" y1="100" x2="392" y2="100" stroke="#d2a8ff" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+        <line x1="288" y1="100" x2="110" y2="100" stroke="#39c5cf" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+        <text x="480" y="118" font-family="monospace" font-size="11" fill="#d2a8ff">src 192.168.1.11:8080</text>
+        <text x="200" y="118" font-family="monospace" font-size="11" fill="#f778ba">src 203.0.113.2:2222</text>
+        <text x="340" y="140" font-size="11" fill="#e3b341">the source 203.0.113.1:58524 is never changed: h1 sees the real client</text>
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9aa7b4"/></marker></defs>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Solid = the request, dashed = the reply. Real values from the ④ captures on both sides of r.</figcaption>
+  </figure>
+
+  <h3 id="linux">6 · Where Linux does it: two hooks and one table</h3>
+  <p>Inside the Linux kernel, <b>netfilter</b> gives programs "hooks" at fixed points of a packet's trip. NAT uses two of them:
+    <b>prerouting</b> (just after a packet arrives, before the routing decision: the place for <b>DNAT</b>, because changing the destination
+    changes where it will be routed) and <b>postrouting</b> (just before it leaves: the place for <b>SNAT/masquerade</b>, because only then
+    is the outgoing interface known). The important detail: <b>only the first packet of a flow goes through the NAT rules</b>.
+    Conntrack remembers the decision, and every later packet, both directions, is rewritten from the table. That's why in ④ the
+    masquerade rule's counter said <code>packets 3</code> after three whole TCP connections of about 7 packets each.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 170" role="img" aria-label="A packet enters, passes conntrack lookup, prerouting (DNAT), the routing decision, forward, postrouting (SNAT or masquerade), and leaves. Only the first packet of a flow is checked against the NAT rules; the rest use the conntrack table.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="40" y="70" font-size="20">📥</text><text x="40" y="92" font-size="11">in</text>
+        <rect x="75" y="50" width="110" height="44" rx="8" fill="#2a2410" stroke="#e3b341"/><text x="130" y="68">conntrack</text><text x="130" y="84" font-size="10.5" fill="#9aa7b4">known flow?</text>
+        <rect x="205" y="50" width="105" height="44" rx="8" fill="#1f2630" stroke="#f778ba"/><text x="257" y="68">prerouting</text><text x="257" y="84" font-size="10.5" fill="#f778ba">DNAT here</text>
+        <rect x="330" y="50" width="90" height="44" rx="8" fill="#1f2630" stroke="#58a6ff"/><text x="375" y="68">routing</text><text x="375" y="84" font-size="10.5" fill="#9aa7b4">which iface?</text>
+        <rect x="440" y="50" width="80" height="44" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="480" y="68">forward</text><text x="480" y="84" font-size="10.5" fill="#9aa7b4">(filter)</text>
+        <rect x="540" y="50" width="100" height="44" rx="8" fill="#1f2630" stroke="#39c5cf"/><text x="590" y="68">postrouting</text><text x="590" y="84" font-size="10.5" fill="#39c5cf">SNAT/masq</text>
+        <text x="660" y="70" font-size="20">📤</text>
+        <g stroke="#9aa7b4" stroke-width="1.5"><line x1="55" y1="72" x2="75" y2="72"/><line x1="185" y1="72" x2="205" y2="72"/><line x1="310" y1="72" x2="330" y2="72"/><line x1="420" y1="72" x2="440" y2="72"/><line x1="520" y1="72" x2="540" y2="72"/><line x1="640" y1="72" x2="650" y2="72"/></g>
+        <path d="M130 94 C 130 140, 590 140, 590 94" fill="none" stroke="#e3b341" stroke-dasharray="5 4"/>
+        <text x="360" y="132" font-size="11" fill="#e3b341">packet 2, 3, 4…: already in the table → rewritten from conntrack, NAT rules skipped</text>
+        <text x="360" y="30" font-size="11" fill="#9aa7b4">packet 1 of a flow (state NEW) walks every box and the NAT rules decide the translation</text>
+        <text x="360" y="160" font-size="11" fill="#9aa7b4">packets for the router itself go to "input" instead of "forward"; its own packets start at "output"</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The netfilter hooks a forwarded packet passes. nftables NAT chains attach with <code>type nat hook prerouting priority dstnat</code>
+      and <code>type nat hook postrouting priority srcnat</code> (the exact lines in ④'s <code>nft list table</code>).</figcaption>
+  </figure>
+
+  <h3 id="cgnat">7 · Carrier-grade NAT: NAT on top of NAT</h3>
+  <p>When an ISP doesn't have a public address for every customer, it puts a big NAT box (a <b>CGN</b>) in its own network. Your
+    router's outside interface then gets an address from <code>100.64.0.0/10</code> (the "Shared Address Space", RFC 6598, 2012), or
+    sometimes a <code>10.x</code> one, and is NATed <i>again</i> by the ISP. Mobile networks almost everywhere work like this: your phone
+    gets a private address and the carrier's NAT shares one public address between many subscribers.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 150" role="img" aria-label="Phone 10.x or 192.168.x, home router NAT 1 to 100.64.12.34, ISP CGN NAT 2 to a public address shared by many subscribers, then the internet.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="45" y="60" font-size="20">💻</text><text x="45" y="82" font-size="11" fill="#d2a8ff">192.168.1.11</text>
+        <rect x="100" y="40" width="120" height="50" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="160" y="60">home router</text><text x="160" y="76" font-size="10.5" fill="#f778ba">NAT #1</text>
+        <rect x="290" y="30" width="150" height="70" rx="8" fill="#2a1416" stroke="#f85149"/><text x="365" y="52">ISP's CGN</text><text x="365" y="68" font-size="10.5" fill="#f778ba">NAT #2</text><text x="365" y="84" font-size="10.5" fill="#9aa7b4">port blocks per subscriber</text>
+        <ellipse cx="580" cy="65" rx="80" ry="40" fill="#0f2a2c" stroke="#39c5cf"/><text x="580" y="62">🌍 internet</text><text x="580" y="78" font-size="10.5" fill="#39c5cf">198.51.100.50</text>
+        <g stroke-width="2"><line x1="65" y1="65" x2="100" y2="65" stroke="#d2a8ff"/><line x1="220" y1="65" x2="290" y2="65" stroke="#e3b341"/><line x1="440" y1="65" x2="500" y2="65" stroke="#39c5cf"/></g>
+        <text x="255" y="115" font-size="11" fill="#e3b341">100.64.12.34</text><text x="255" y="130" font-size="10.5" fill="#9aa7b4">(RFC 6598)</text>
+        <text x="470" y="125" font-size="11" fill="#9aa7b4">shared with hundreds of other subscribers</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Illustrative addresses. To check your own line: compare the WAN address on your router (or your phone's IP in its
+      status screen) with what a "what is my IP" page shows. Different, and in 100.64–100.127 or 10.x? You're behind a carrier NAT.</figcaption>
+  </figure>
+  <div class="card">
+    <h3>What CGNAT means for you, especially in Iran</h3>
+    <ul>
+      <li><b>No inbound connections.</b> You can't port-forward on the ISP's box. A home server, a self-hosted VPN endpoint, a game host or
+        a camera you reach from outside won't work. The workaround is to connect <b>outwards</b> to something public (a VPS, a reverse
+        tunnel), or to use IPv6 if the provider gives real IPv6.</li>
+      <li><b>A shared public address.</b> Hundreds of people look like one address. If one of them gets the address rate-limited, banned
+        or CAPTCHA'd by a website, everybody on it does. Websites can't tell you apart by IP.</li>
+      <li><b>Port limits.</b> A CGN gives each subscriber a limited number of outside ports (RFC 6888 requires CGNs to support per-subscriber
+        port limits). Apps that open hundreds of connections at once (torrents, some scanners) can run out.</li>
+      <li><b>Logs that undo the sharing.</b> Because one address is shared, an ISP that wants to know who did something must log
+        <i>which subscriber used which port at which time</i>, and RFC 6302 asks internet servers to log the <b>source port</b> for the same
+        reason. NAT hides you from a website's eyes a little; it hides nothing from your ISP.</li>
+      <li><b>Iran (reported, not measured here):</b> Iranian mobile operators are widely reported by users to put subscribers behind CGNAT,
+        which is one reason community VPN guides insist on servers <i>outside</i> and on client-initiated connections. Some fixed-line
+        plans reportedly still hand out a public IPv4 address. We did not measure any Iranian network for this lesson; check your own line
+        with the comparison in the caption above.</li>
+    </ul>
+  </div>
+
+  <h3 id="types">8 · NAT types, and how two NATed peers still meet (hole punching)</h3>
+  <p>Not all NATs map and filter the same way. RFC 4787 (2007) describes two separate behaviours. <b>Mapping</b>: when one inside
+    socket talks to two different servers, does it get the <b>same</b> outside port for both (<i>endpoint-independent</i>) or a new one per
+    destination (<i>address-dependent</i> / <i>address-and-port-dependent</i>)? <b>Filtering</b>: once a mapping exists, who may send
+    packets <i>in</i> through it: anyone, only addresses you've sent to, or only the exact address and port you've sent to? The older
+    STUN RFC 3489 (2003) called the combinations <b>full cone</b>, <b>restricted cone</b>, <b>port-restricted cone</b> and <b>symmetric</b>;
+    games and consoles still show "NAT type" labels built on that idea.</p>
+  <p><b>Hole punching</b> lets two peers that are both behind NATs talk directly. Each one first asks a public helper server (a
+    <b>STUN</b> server) "what address and port do you see me as?". The helper passes each peer the other's answer. Then both send UDP
+    packets to each other at the same time. Each peer's outgoing packet creates a mapping (a "hole") in its own NAT, so the other peer's
+    packet, arriving a moment later, matches it and is let in. This works when mappings are endpoint-independent; with symmetric NATs
+    (common in CGNs) the port seen by STUN is not the port used towards the peer, and the traffic must be relayed through a public
+    server (<b>TURN</b>). WebRTC calls, many games and mesh VPNs such as Tailscale use this ladder: try direct, then hole punching, then relay
+    (the procedure is called <b>ICE</b>, RFC 8445).</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 190" role="img" aria-label="Peer A and peer B behind their own NATs. Step 1 both ask a STUN server for their public address. Step 2 the server swaps the answers. Step 3 both send to each other at the same time; each outgoing packet opens a hole for the other's packet.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="50" y="100" font-size="20">💻</text><text x="50" y="122" font-size="11">peer A</text>
+        <rect x="100" y="80" width="80" height="36" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="140" y="103">NAT A</text>
+        <text x="630" y="100" font-size="20">💻</text><text x="630" y="122" font-size="11">peer B</text>
+        <rect x="500" y="80" width="80" height="36" rx="8" fill="#1f2630" stroke="#3a4350"/><text x="540" y="103">NAT B</text>
+        <rect x="290" y="10" width="100" height="36" rx="8" fill="#0f2a2c" stroke="#39c5cf"/><text x="340" y="33">STUN server</text>
+        <line x1="180" y1="88" x2="295" y2="42" stroke="#e3b341" stroke-width="1.5"/><line x1="500" y1="88" x2="385" y2="42" stroke="#e3b341" stroke-width="1.5"/>
+        <text x="210" y="55" font-size="11" fill="#e3b341">① who am I?</text><text x="470" y="55" font-size="11" fill="#e3b341">① who am I?</text>
+        <text x="340" y="68" font-size="11" fill="#9aa7b4">② "A is 203.0.113.2:40000, B is 198.51.100.7:51000"</text>
+        <line x1="180" y1="105" x2="335" y2="105" stroke="#3fb950" stroke-width="2.5"/><line x1="500" y1="105" x2="345" y2="105" stroke="#3fb950" stroke-width="2.5"/>
+        <text x="340" y="130" font-size="11" fill="#3fb950">③ both send at once: each outgoing packet opens its own NAT's "hole"</text>
+        <text x="340" y="150" font-size="11" fill="#9aa7b4">works with endpoint-independent mapping (cone NATs)</text>
+        <text x="340" y="170" font-size="11" fill="#f85149">symmetric NAT / many CGNs: new port per destination → fall back to a relay (TURN)</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Concept diagram (not run in ④). UDP hole punching is described in RFC 5128 (2008); STUN is RFC 8489, TURN RFC 8656, ICE RFC 8445.</figcaption>
+  </figure>
+
+  <h3 id="nat64">9 · NAT64: IPv6-only phones reaching IPv4-only sites</h3>
+  <p>Some mobile networks give phones <b>only IPv6</b> (no IPv4 at all) and still let them reach IPv4-only websites. The trick is a
+    translator that speaks both: <b>NAT64</b> (RFC 6146, 2011). When the phone asks DNS for an IPv4-only name, a <b>DNS64</b> resolver
+    (RFC 6147) makes up an IPv6 answer by gluing the IPv4 address onto the well-known prefix <code>64:ff9b::/96</code> (RFC 6052), e.g.
+    <code>203.0.113.1</code> becomes <code>64:ff9b::cb00:7101</code>. The phone sends IPv6 packets there; the NAT64 box rewrites the whole
+    header from IPv6 to IPv4 and does PAT on the way out, just like masquerade. On Android, <b>464XLAT</b> (RFC 6877) adds a small
+    translator on the phone itself so IPv4-only apps work too. IPv6 itself comes in L13.</p>
+
+  <h3 id="breaks">10 · What NAT breaks, and why NAT is not a firewall</h3>
+  <div class="side">
+    <div class="card">
+      <h3>🧩 Protocols with addresses inside the payload</h3>
+      <p>NAT rewrites the <b>headers</b>. Some protocols also write an IP address <b>inside their data</b>, and that copy stays private:</p>
+      <ul>
+        <li><b>FTP</b> (RFC 959, 1985): in "active" mode the client sends <code>PORT 192,168,1,11,156,64</code> (its address and a port) and the
+          server connects back to it. Behind NAT that's an unreachable address. Fixes: passive mode (<code>PASV</code>, the client connects
+          out) and <code>EPSV</code> (RFC 2428), or an FTP <b>ALG</b> in the router that rewrites the text and opens the matching port. RFC 1631
+          already described adjusting FTP's sequence numbers, because the rewritten text changes length.</li>
+        <li><b>SIP</b> (VoIP): the call setup carries the phone's IP and the media (RTP) ports in SDP text. Without help, calls connect but
+          you hear nothing in one direction. Fixes: SIP ALGs (often buggy; VoIP providers frequently tell you to switch them off),
+          STUN/ICE, or a relay.</li>
+        <li>Linux has helpers for these (modules <code>nf_conntrack_ftp</code>, <code>nf_nat_ftp</code>, <code>nf_conntrack_sip</code>), but they are
+          no longer attached to traffic automatically (a switch for that arrived in Linux 3.5 and was off by default from 4.7; on this machine's kernel 7.3 the switch
+          <code>net.netfilter.nf_conntrack_helper</code> doesn't exist any more: "No such file or directory"): you assign them with an nftables
+          <code>ct helper</code> rule. Not run in ④.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🔐 VPNs and tunnels through NAT</h3>
+      <ul>
+        <li><b>IPsec</b>: AH signs the IP header, so any NAT breaks it; ESP has no ports for PAT to use. The fix, <b>NAT-T</b> (RFC 3947/3948,
+          2005), wraps ESP in <b>UDP port 4500</b>.</li>
+        <li><b>UDP VPNs</b> (WireGuard, OpenVPN-UDP, QUIC tunnels): the NAT forgets an idle UDP mapping. On Linux the default is
+          <b>30 s</b> for a flow that has only been answered once and <b>120 s</b> once it is a two-way "stream" (both values measured in ④);
+          RFC 4787 asks NATs for at least 2 minutes, but carrier NATs vary. A silent tunnel loses its mapping and the server can no longer
+          reach you. WireGuard's <code>PersistentKeepalive = 25</code> sends a tiny packet every 25 s to keep the hole open.</li>
+        <li><b>A VPN server at home</b> needs a port-forward, and so is impossible behind CGNAT. Put the server on a VPS outside and let the client
+          connect out.</li>
+        <li><b>TCP</b> mappings live much longer on Linux (<code>established</code> = 432,000 s = 5 days, measured), but home routers and CGNs
+          often drop idle TCP after minutes to hours.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout warn">
+    <strong>🚫 NAT is not a firewall (but it acts a bit like one)</strong>
+    PAT drops unsolicited inbound packets only as a <i>side effect</i>: there's no table entry saying where they should go. That is not a
+    security policy. In ④ we gave the "internet" namespace a route to <code>192.168.1.0/24</code> via the router (as your ISP, or anyone on the
+    same ISP segment, could do) and then connected <b>straight to h1's private address</b>: it worked, with the masquerade rule still in
+    place. NAT only rewrites; a firewall decides. A real home router has both: NAT plus a stateful filter rule like
+    <code>ct state established,related accept</code> + "drop everything else from the WAN". RFC 4864 (2007) makes the same point:
+    the protection people credit to NAT comes from that stateful filtering, which works without NAT too (and is how IPv6 homes are protected).
+  </div>
+
+  <div class="censor-view">
+    (and your ISP) Outside your router, every device in your home looks like one address. Behind CGNAT, your
+    whole neighbourhood can look like one address to a website. But the ISP runs the CGN, so its translation logs map
+    <i>public address + port + time</i> back to your line. NAT is address sharing, not anonymity. A DPI box placed <i>after</i> the CGN sees the
+    shared public address; one placed <i>before</i> it sees your subscriber address. Either way it sees your packets, SNI and timing just as
+    before: NAT changes addresses, not contents.
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: the hotel switchboard</h3>
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 One hotel phone number, many rooms</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 190" role="img" aria-label="A hotel with one outside phone number. Rooms have extension numbers. The receptionist writes every outgoing call in a logbook so she can route the callback. An unknown incoming call has no line in the logbook and goes nowhere, unless there is a standing instruction.">
+        <rect x="0" y="0" width="420" height="190" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11.5" fill="#e6edf3" text-anchor="middle">
+          <rect x="20" y="30" width="140" height="130" rx="8" fill="#1a1530" stroke="#6e40c9"/><text x="90" y="48" font-weight="700">🏨 rooms</text>
+          <text x="90" y="74" fill="#d2a8ff">room 11 (ext. 40000)</text><text x="90" y="96" fill="#d2a8ff">room 12 (ext. 40000)</text><text x="90" y="118" fill="#d2a8ff">room 12 (ext. 45042)</text>
+          <text x="90" y="146" font-size="10.5" fill="#9aa7b4">private extensions</text>
+          <rect x="185" y="55" width="110" height="80" rx="8" fill="#2a2410" stroke="#e3b341"/><text x="240" y="76">💁 reception</text><text x="240" y="96" font-size="10.5">📒 logbook</text><text x="240" y="112" font-size="10.5" fill="#9aa7b4">= conntrack</text>
+          <text x="355" y="80" font-size="20">☎</text><text x="355" y="100" fill="#39c5cf">one number</text><text x="355" y="115" fill="#39c5cf">203.0.113.2</text>
+          <line x1="160" y1="95" x2="185" y2="95" stroke="#6e40c9" stroke-width="2"/><line x1="295" y1="95" x2="330" y2="95" stroke="#39c5cf" stroke-width="2"/>
+          <text x="240" y="160" font-size="10.5" fill="#f85149">unknown caller, no line in the logbook → nowhere to put it</text>
+          <text x="240" y="178" font-size="10.5" fill="#3fb950">unless: "calls for line 2222 → room 11" (port-forward)</text>
+          <text x="240" y="22" font-size="10.5" fill="#9aa7b4">two guests both dial out from "ext. 40000"? reception picks another line number for one</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Rooms</b> = inside hosts with private numbers (<code>192.168.1.x</code>); the same room numbers exist in every hotel</li>
+        <li><b>The one outside number</b> = the router's public address</li>
+        <li><b>Reception's logbook</b> = the conntrack table: who called whom, from which line, so the callback reaches the right room</li>
+        <li><b>Two guests on the same extension</b> = a port collision: reception gives one a different line number (PAT)</li>
+        <li><b>An unknown caller</b> = an unsolicited inbound packet: dropped because nobody knows where it goes, not because reception is a guard</li>
+        <li><b>A standing instruction</b> = a port-forward (DNAT); <b>a room with its own outside number</b> = static NAT</li>
+        <li><b>A hotel inside a big shared office tower with one switchboard</b> = CGNAT: two receptions, and you can't leave instructions at the tower's</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">a "short-term" patch that is now 30 years old</span></h2>
+  <ul class="timeline">
+    <li class="l3">1993 Francis &amp; Eng paper on address reuse</li>
+    <li class="l3">May 1994 RFC 1631 NAT</li>
+    <li class="l3">Feb 1996 RFC 1918 private ranges</li>
+    <li class="l4">1999–2001 RFC 2663 / 3022: NAPT (PAT)</li>
+    <li class="l4">2003–2020 STUN, ICE, TURN (traversal)</li>
+    <li class="l4">2005 IPsec NAT-T</li>
+    <li class="l3">2011 NAT64 / DNS64</li>
+    <li class="l3">2011 IANA's IPv4 pool empty</li>
+    <li class="censor">2012–2013 CGNAT: 100.64/10, RFC 6888</li>
+  </ul>
+
+  <div class="card origin l3" id="why-nat">
+    <h3>📖 NAT (basic, address-only) <span class="year">1993 → May 1994</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>By the early 1990s IPv4 addresses were running out and routing tables were exploding. RFC 1631 opens with:
+        "The two most compelling problems facing the IP Internet are IP address depletion and scaling in routing." CIDR (L11) was the
+        short-term fix for routing; a bigger address format (it became IPv6) was years away.</dd>
+      <dt>🔧 Fix</dt><dd><b>RFC 1631</b> (Kjeld Egevang and Paul Francis, May 1994), based on a January 1993 paper by Francis and Tony Eng:
+        "place Network Address Translators (NAT) at the borders of stub domains. Each NAT box has a table consisting of pairs of local IP
+        addresses and globally unique addresses." Inside addresses could then be reused in every network. Its selling point: "it can be
+        installed without changes to routers or hosts."</dd>
+      <dt>🌍 Used today</dt><dd>1:1 static NAT on firewalls for published servers; cloud "public IPs" mapped onto private VM addresses;
+        overlapping networks after company mergers (twice NAT).</dd>
+      <dt>🚫 NOT for</dt><dd>It was proposed as "another short-term solution". It breaks the end-to-end idea (a host no longer knows the
+        address others see; RFC 2993, 2000, lists the damage), breaks protocols that carry addresses in their data, and was never meant as
+        security.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1631">RFC 1631</a> (quotes from the abstract) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2993">RFC 2993 Architectural Implications of NAT</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-private">
+    <h3>🏠 Private address space <span class="year">February 1996</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>NAT needs inside addresses that will never clash with a real internet host. People were inventing addresses
+        that belonged to someone else.</dd>
+      <dt>🔧 Fix</dt><dd><b>RFC 1918</b> (Rekhter, Moskowitz, Karrenberg, de Groot, Lear) reserved <code>10.0.0.0/8</code>,
+        <code>172.16.0.0/12</code> and <code>192.168.0.0/16</code> for private use: anyone may use them, nobody routes them on the internet.</dd>
+      <dt>🌍 Used today</dt><dd>Every home LAN (<code>192.168.x</code>), cloud VPCs (<code>10.x</code>), Docker (<code>172.17.0.0/16</code>).</dd>
+      <dt>🚫 NOT for</dt><dd>Reaching from outside: a private address only means something inside its own network. Two merged companies that
+        both used <code>10.0.0.0/8</code> must renumber or NAT between them.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1918">RFC 1918</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-pat">
+    <h3>🔢 PAT / NAPT / masquerade <span class="year">mid-1990s → August 1999 → January 2001</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Basic NAT still needs one public address per active host. A home or small office with a single dial-up or DSL
+        address could only put one machine online at a time.</dd>
+      <dt>🔧 Fix</dt><dd>Translate the <b>port</b> too, so one public address carries many hosts. Linux shipped it early as <b>IP masquerade</b>
+        (the mid-1990s kernels; netfilter/iptables from Linux 2.4 in 2001, nftables from Linux 3.13 in 2014). The IETF wrote it down as
+        <b>NAPT</b> in <b>RFC 2663</b> (Srisuresh &amp; Holdrege, August 1999, terminology) and <b>RFC 3022</b> "Traditional NAT"
+        (Srisuresh &amp; Egevang, January 2001). Cisco calls it <b>PAT</b> or "overload".</dd>
+      <dt>🌍 Used today</dt><dd>Every home router, every phone hotspot, Docker's default bridge network, Kubernetes egress, cloud "NAT gateways".</dd>
+      <dt>🚫 NOT for</dt><dd>Inbound service (needs a port-forward), protocols without ports (IPsec ESP, until NAT-T), very many parallel flows
+        from one address to one server (the port numbers run out).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2663">RFC 2663</a> · <a href="https://www.rfc-editor.org/rfc/rfc3022">RFC 3022</a> ·
+      <a href="https://netfilter.org/about.html">netfilter.org: about</a> · <a href="https://wiki.nftables.org/wiki-nftables/index.php/Performing_Network_Address_Translation_(NAT)">nftables wiki: NAT</a> · <code>man nft</code> (section NAT STATEMENTS)</p>
+  </div>
+
+  <div class="card origin l4" id="why-traversal">
+    <h3>🕳 NAT traversal: STUN, hole punching, ICE, TURN <span class="year">March 2003 → July 2018 → February 2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Voice calls, games and peer-to-peer apps need two hosts that are <i>both</i> behind NATs to reach each other,
+        and NATs behaved differently from vendor to vendor.</dd>
+      <dt>🔧 Fix</dt><dd><b>STUN</b> (RFC 3489, March 2003; redone as RFC 5389, 2008, and RFC 8489, 2020) tells a host its public mapping;
+        <b>RFC 4787</b> (February 2007) defined how a well-behaved NAT should map and filter UDP; <b>RFC 5128</b> (March 2008) documented hole
+        punching; <b>ICE</b> (RFC 8445, 2018) tries every path; <b>TURN</b> (RFC 8656, 2020) relays when nothing else works.</dd>
+      <dt>🌍 Used today</dt><dd>Every WebRTC call in a browser (Google Meet, Jitsi), WhatsApp/Telegram calls, online games, Tailscale and
+        similar mesh VPNs.</dd>
+      <dt>🚫 NOT for</dt><dd>Guaranteeing a direct path: symmetric NATs and many CGNs defeat hole punching, and the fallback relay costs
+        bandwidth and adds a middleman who sees your traffic's metadata.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3489">RFC 3489</a> · <a href="https://www.rfc-editor.org/rfc/rfc4787">RFC 4787</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5128">RFC 5128</a> · <a href="https://www.rfc-editor.org/rfc/rfc8445">RFC 8445</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8489">RFC 8489</a> · <a href="https://www.rfc-editor.org/rfc/rfc8656">RFC 8656</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-alg">
+    <h3>🧩 ALGs and IPsec NAT-T <span class="year">1994 → 1998 → January 2005</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>FTP (RFC 959, 1985), SIP and others write IP addresses in their payload; IPsec authenticates or hides the
+        headers NAT needs to change.</dd>
+      <dt>🔧 Fix</dt><dd>Application Layer Gateways (the term is defined in RFC 2663) patch the payload; FTP got <code>EPSV</code> in RFC 2428
+        (September 1998), titled "FTP Extensions for IPv6 and NATs"; IPsec got <b>NAT-T</b> (RFC 3947 negotiation and RFC 3948 UDP
+        encapsulation, January 2005), which wraps ESP in UDP 4500.</dd>
+      <dt>🌍 Used today</dt><dd>Linux <code>nf_conntrack_ftp</code>/<code>_sip</code> helpers; SIP ALGs in home routers; NAT-T in every IPsec/IKEv2 VPN.</dd>
+      <dt>🚫 NOT for</dt><dd>Encrypted protocols: an ALG can't read or fix a TLS-protected payload. That's one reason modern protocols avoid
+        putting addresses in their data at all.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc959">RFC 959</a> · <a href="https://www.rfc-editor.org/rfc/rfc2428">RFC 2428</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3947">RFC 3947</a> · <a href="https://www.rfc-editor.org/rfc/rfc3948">RFC 3948</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-nat64">
+    <h3>🔁 NAT64 / DNS64 <span class="year">October 2010 → April 2011 → April 2013</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Operators wanted IPv6-only networks (one protocol to run), but most websites were still IPv4-only.</dd>
+      <dt>🔧 Fix</dt><dd><b>RFC 6052</b> (October 2010) defined the prefix <code>64:ff9b::/96</code>; <b>RFC 6146</b> (stateful NAT64) and
+        <b>RFC 6147</b> (DNS64), both April 2011; <b>464XLAT</b>, RFC 6877 (April 2013), for IPv4-only apps.</dd>
+      <dt>🌍 Used today</dt><dd>IPv6-only mobile networks (464XLAT on Android); Apple has required iOS apps to work on IPv6-only (NAT64) networks
+        since 2016 (reported from Apple's App Review guidance).</dd>
+      <dt>🚫 NOT for</dt><dd>Apps that hard-code IPv4 literals, or VPNs that only tunnel IPv4: on an IPv6-only network they can break or leak
+        around the tunnel (L13).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6052">RFC 6052</a> · <a href="https://www.rfc-editor.org/rfc/rfc6146">RFC 6146</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6147">RFC 6147</a> · <a href="https://www.rfc-editor.org/rfc/rfc6877">RFC 6877</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-cgnat">
+    <h3>🏢 Carrier-grade NAT <span class="year">February 2011 → April 2012 → April 2013</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IANA gave out its last free IPv4 blocks in February 2011 and the regional registries followed. ISPs could no
+        longer get a public address for every new customer, and couldn't use RFC 1918 for the CGN-to-customer link because customers already
+        use those ranges at home.</dd>
+      <dt>🔧 Fix</dt><dd><b>RFC 6598</b> (April 2012) reserved <code>100.64.0.0/10</code> as "Shared Address Space" for exactly that link;
+        <b>RFC 6888</b> (April 2013) lists what a CGN must do (e.g. "A CGN MUST support limiting the number of external ports … that are
+        assigned per subscriber"); <b>RFC 6302</b> (June 2011) asks servers to log source ports so abuse can still be traced.</dd>
+      <dt>🌍 Used today</dt><dd>Nearly every mobile network; many fixed-line and satellite ISPs; reported widely for Iranian mobile operators.</dd>
+      <dt>🚫 NOT for</dt><dd>Hosting anything (no inbound), fairness (shared reputation and bans), privacy from the ISP (it logs the mappings).
+        The real fix is IPv6; a "port control" protocol (PCP, RFC 6887) exists but is rarely offered.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6598">RFC 6598</a> · <a href="https://www.rfc-editor.org/rfc/rfc6888">RFC 6888</a> (quote: REQ-4) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6302">RFC 6302</a> · <a href="https://www.rfc-editor.org/rfc/rfc6887">RFC 6887</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4864">RFC 4864 §2.2 "Simple Security Due to Stateful Filter Implementation"</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">11 questions</span></h2>
+  <div id="nat-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">a home network with a NAT router, captured on both sides</span></h2>
+
+  <div class="callout warn">
+    <strong>Safety first</strong>
+    Everything below runs inside private network namespaces on your own machine. The "internet" is one namespace called <code>net</code>
+    and every address is a documentation range (<code>203.0.113.0/24</code>, RFC 5737) that is never routed for real. Nothing leaves your
+    computer, nothing is scanned. All output on this page was captured on this machine (Fedora 43, kernel 7.3.3) on 16 November 2026.
+    If you try NAT on a real router, only do it on equipment you own.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? No, inside the bench</h3>
+  <p>NAT rules and conntrack belong to a <b>network namespace</b>, and inside a rootless user namespace you are "root" for that namespace
+    only. Here is what worked and what didn't on this machine:</p>
+  <div class="term">
+    <pre class="cmd">conntrack -L                                   # on the real host, as a normal user</pre>
+    <pre class="out">conntrack v1.4.9 (conntrack-tools): Operation failed: sorry, you must be root or get CAP_NET_ADMIN capability to do this</pre>
+    <pre class="cmd">cat /proc/net/nf_conntrack                     # on the real host</pre>
+    <pre class="out">cat: /proc/net/nf_conntrack: Permission denied</pre>
+    <pre class="cmd">unshare -rn sh -c 'ls -l /proc/net/nf_conntrack; cat /proc/net/nf_conntrack'</pre>
+    <pre class="out">-r--r-----. 1 nobody nobody 0 Nov 16 13:08 /proc/net/nf_conntrack
+cat: /proc/net/nf_conntrack: Permission denied</pre>
+  </div>
+  <table class="tbl">
+    <thead><tr><th>Method</th><th>Real host, no sudo</th><th>Inside the bench (rootless namespaces)</th></tr></thead>
+    <tbody>
+      <tr><td><code>nft add … masquerade / dnat / snat</code></td><td data-h="Real host">no (needs root)</td><td data-h="Bench">✅ works; the kernel loaded <code>nft_masq</code>/<code>nft_nat</code> by itself</td></tr>
+      <tr><td><code>conntrack -L / -E / -F / -C</code></td><td data-h="Real host">❌ "must be root or get CAP_NET_ADMIN"</td><td data-h="Bench">✅ works (shows only that namespace's flows)</td></tr>
+      <tr><td><code>/proc/net/nf_conntrack</code></td><td data-h="Real host">❌ Permission denied</td><td data-h="Bench">✅ readable in namespaces made by <code>ip netns add</code>; ❌ in a bare <code>unshare -rn</code> shell (file owned by <code>nobody</code>, above)</td></tr>
+      <tr><td><code>nft list … counter</code></td><td data-h="Real host">no</td><td data-h="Bench">✅ per-rule packet/byte counters</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Why the difference for <code>/proc</code>? Our best explanation: the bare <code>unshare -rn</code> shell creates its network namespace
+    in the same step as the user namespace, before the user mapping exists, so the file's owner shows as the "overflow" user <code>nobody</code>;
+    the bench creates its namespaces later with <code>ip netns add</code>, when our mapped root exists. On a real router you'd simply use
+    <code>sudo conntrack -L</code> (not run here).</p>
+
+  <h3 id="tool-nft">🛠 Tool tour 1 · <code>nft</code>: the NAT rules</h3>
+  <p>nftables keeps rules in <b>tables</b> → <b>chains</b> → <b>rules</b>. A NAT chain is a "base chain" bolted onto a netfilter hook. The bench's
+    <code>nat-on</code> and <code>forward-on</code> run exactly these commands inside the router namespace <code>r</code>:</p>
+  <div class="term">
+    <pre class="cmd">nft add table ip home_nat
+nft add chain ip home_nat postrouting '{ type nat hook postrouting priority srcnat; policy accept; }'
+nft add chain ip home_nat prerouting  '{ type nat hook prerouting priority dstnat; policy accept; }'
+nft add rule ip home_nat postrouting oifname "wan0" counter masquerade
+nft add rule ip home_nat prerouting iifname "wan0" tcp dport 2222 counter dnat to 192.168.1.11:8080
+nft list table ip home_nat</pre>
+    <pre class="out">table ip home_nat {
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "wan0" counter packets 3 bytes 180 masquerade
+	}
+
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname "wan0" tcp dport 2222 counter packets 1 bytes 60 dnat to 192.168.1.11:8080
+	}
+}</pre>
+  </div>
+  <p class="muted">Output after the build scenario below (three outgoing connections, one forwarded one).</p>
+  <table class="parts">
+    <tr><td><code>table ip home_nat</code></td><td>a container for our rules, family <code>ip</code> (IPv4 only), name of our choice; <code>nft delete table ip home_nat</code> removes everything at once</td></tr>
+    <tr><td><code>type nat hook postrouting</code></td><td>a NAT base chain on the postrouting hook (just before packets leave)</td></tr>
+    <tr><td><code>priority srcnat</code> / <code>dstnat</code></td><td>named priorities (100 and −100): where in the hook's queue the chain runs</td></tr>
+    <tr><td><code>policy accept</code></td><td>packets that match no rule are left untranslated (NAT chains don't drop)</td></tr>
+    <tr><td><code>oifname "wan0"</code></td><td>match: only packets leaving through the outside interface (so LAN-to-LAN traffic isn't NATed)</td></tr>
+    <tr><td><code>counter</code></td><td>count packets and bytes that hit this rule; in a NAT chain that's <b>one per new flow</b></td></tr>
+    <tr><td><code>masquerade</code></td><td>SNAT to whatever address <code>wan0</code> has right now, plus port rewriting when needed (PAT). Use <code>snat to 203.0.113.2</code> if the address is fixed</td></tr>
+    <tr><td><code>iifname "wan0" tcp dport 2222</code></td><td>match: TCP arriving from outside to port 2222</td></tr>
+    <tr><td><code>dnat to 192.168.1.11:8080</code></td><td>rewrite the destination address and port: the port-forward</td></tr>
+  </table>
+  <p>A dynamic NAT pool is one rule too. We checked that it's valid with <code>nft -c</code> (check only, nothing changed):</p>
+  <div class="term">
+    <pre class="cmd">nat.sh exec r nft -c add rule ip home_nat postrouting oifname wan0 snat to 203.0.113.10-203.0.113.20 persistent; echo "check rc=$?"</pre>
+    <pre class="out">check rc=0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-c</code></td><td>"check": parse and validate against the kernel, but don't apply</td></tr>
+    <tr><td><code>snat to A-B</code></td><td>a pool of outside addresses (Linux still rewrites ports if needed, so it's a pooled PAT rather than pure dynamic NAT)</td></tr>
+    <tr><td><code>persistent</code></td><td>give the same inside host the same outside address each time</td></tr>
+  </table>
+
+  <h3 id="tool-conntrack">🛠 Tool tour 2 · <code>conntrack</code>: read the translation table</h3>
+  <div class="term">
+    <pre class="cmd">nat.sh conntrack -p tcp --orig-port-src 40000</pre>
+    <pre class="out">conntrack v1.4.9 (conntrack-tools): 2 flow entries have been shown.
+tcp      6 115 TIME_WAIT src=192.168.1.11 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=40000 [ASSURED] mark=0 secctx=system_u:object_r:unlabeled_t:s0 use=1
+tcp      6 115 TIME_WAIT src=192.168.1.12 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=<mark>21208</mark> [ASSURED] mark=0 secctx=system_u:object_r:unlabeled_t:s0 use=1</pre>
+  </div>
+  <p>How to read one line, left to right:</p>
+  <table class="parts">
+    <tr><td><code>tcp 6</code></td><td>protocol name and number (6 = TCP, 17 = UDP, 1 = ICMP)</td></tr>
+    <tr><td><code>115</code></td><td>seconds until this entry expires (TIME_WAIT starts at 120)</td></tr>
+    <tr><td><code>TIME_WAIT</code></td><td>conntrack's view of the TCP state (SYN_SENT, ESTABLISHED, FIN_WAIT, TIME_WAIT…)</td></tr>
+    <tr><td>1st <code>src= dst= sport= dport=</code></td><td>the <b>original</b> direction, exactly as the inside host sent it: inside local → outside</td></tr>
+    <tr><td>2nd <code>src= dst= sport= dport=</code></td><td>the <b>reply</b> the router expects: from the server to <code>203.0.113.2:21208</code>. Where this differs from the
+      mirror image of the first half, there's NAT. Here <code>dst=203.0.113.2</code> (not .12) and <code>dport=21208</code> (not 40000): SNAT + port rewrite</td></tr>
+    <tr><td><code>[ASSURED]</code></td><td>traffic was seen both ways; the entry won't be thrown out early when the table is full</td></tr>
+    <tr><td><code>[UNREPLIED]</code></td><td>(when shown) nothing has come back yet</td></tr>
+    <tr><td><code>mark= secctx= use=</code></td><td>firewall mark, SELinux label (Fedora), and an internal reference count</td></tr>
+  </table>
+  <table class="parts">
+    <tr><td><code>-L</code></td><td>list the table (<code>--dump</code>)</td></tr>
+    <tr><td><code>-p tcp</code></td><td>filter by protocol</td></tr>
+    <tr><td><code>--orig-port-src 40000</code></td><td>filter: original-direction source port 40000. Also <code>--orig-src</code>, <code>--reply-dst</code>, <code>--dst</code>, <code>--orig-port-dst</code></td></tr>
+    <tr><td><code>-E</code></td><td>live events: NEW, UPDATE, DESTROY as they happen (add <code>-o timestamp</code>)</td></tr>
+    <tr><td><code>-F</code> / <code>-C</code></td><td>flush the table / print the number of entries</td></tr>
+  </table>
+  <p>The live event stream for two connections, h1 then h2, both from source port 40000 (<code>conntrack -E -o timestamp</code>, real, run during the PAT capture):</p>
+  <div class="term">
+    <pre class="cmd">nat.sh exec r conntrack -E -o timestamp</pre>
+    <pre class="out">[1794852467.202409]	    [NEW] tcp      6 120 SYN_SENT src=192.168.1.11 dst=203.0.113.1 sport=40000 dport=80 [UNREPLIED] src=203.0.113.1 dst=203.0.113.2 sport=80 dport=40000
+[1794852467.202445]	 [UPDATE] tcp      6 60 SYN_RECV src=192.168.1.11 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=40000
+[1794852467.202448]	 [UPDATE] tcp      6 432000 ESTABLISHED src=192.168.1.11 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=40000 [ASSURED]
+[1794852467.204013]	 [UPDATE] tcp      6 120 FIN_WAIT src=192.168.1.11 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=40000 [ASSURED]
+[1794852467.204039]	 [UPDATE] tcp      6 30 LAST_ACK src=192.168.1.11 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=40000 [ASSURED]
+[1794852467.204063]	 [UPDATE] tcp      6 120 TIME_WAIT src=192.168.1.11 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=40000 [ASSURED]
+[1794852467.220901]	    [NEW] tcp      6 120 SYN_SENT src=192.168.1.12 dst=203.0.113.1 sport=40000 dport=80 [UNREPLIED] src=203.0.113.1 dst=203.0.113.2 sport=80 dport=<mark>17671</mark>
+[1794852467.220931]	 [UPDATE] tcp      6 60 SYN_RECV src=192.168.1.12 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=17671
+[1794852467.220938]	 [UPDATE] tcp      6 432000 ESTABLISHED src=192.168.1.12 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=17671 [ASSURED]
+[1794852467.222508]	 [UPDATE] tcp      6 120 FIN_WAIT src=192.168.1.12 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=17671 [ASSURED]
+[1794852467.222524]	 [UPDATE] tcp      6 30 LAST_ACK src=192.168.1.12 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=17671 [ASSURED]
+[1794852467.222547]	 [UPDATE] tcp      6 120 TIME_WAIT src=192.168.1.12 dst=203.0.113.1 sport=40000 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=17671 [ASSURED]</pre>
+  </div>
+  <p class="muted">From an earlier run than the build listing below, so the rewritten port is 17671 there and 21208 below: the router picks a
+    free port at random each time. The entry is born <b>at the first SYN</b> (NEW, already holding the translation) and its timer jumps to
+    432,000 s while ESTABLISHED.</p>
+  <p>UDP and ICMP get entries too. ICMP echo has no ports, so PAT uses the echo <b>identifier</b> instead; UDP entries are short-lived:</p>
+  <div class="term">
+    <pre class="cmd">nat.sh exec h1 ping -c1 -W1 203.0.113.1 | sed -n 2p; nat.sh exec h2 ping -c1 -W1 203.0.113.1 | sed -n 2p; nat.sh conntrack -p icmp</pre>
+    <pre class="out">64 bytes from 203.0.113.1: icmp_seq=1 ttl=63 time=0.152 ms
+64 bytes from 203.0.113.1: icmp_seq=1 ttl=63 time=0.090 ms
+conntrack v1.4.9 (conntrack-tools): 2 flow entries have been shown.
+icmp     1 29 src=192.168.1.11 dst=203.0.113.1 type=8 code=0 id=13117 src=203.0.113.1 dst=203.0.113.2 type=0 code=0 id=13117 mark=0 secctx=system_u:object_r:unlabeled_t:s0 use=1
+icmp     1 29 src=192.168.1.12 dst=203.0.113.1 type=8 code=0 id=13131 src=203.0.113.1 dst=203.0.113.2 type=0 code=0 id=13131 mark=0 secctx=system_u:object_r:unlabeled_t:s0 use=1</pre>
+    <pre class="cmd">echo ping | nat.sh exec h1 socat -t1 - UDP:203.0.113.1:51820,sourceport=51820 2&gt;/dev/null | head -1; nat.sh conntrack -p udp</pre>
+    <pre class="out">pong
+conntrack v1.4.9 (conntrack-tools): 1 flow entries have been shown.
+udp      17 29 src=192.168.1.11 dst=203.0.113.1 sport=51820 dport=51820 src=203.0.113.1 dst=203.0.113.2 sport=51820 dport=51820 mark=0 secctx=system_u:object_r:unlabeled_t:s0 use=1</pre>
+    <pre class="cmd">nat.sh exec r sysctl net.netfilter.nf_conntrack_udp_timeout net.netfilter.nf_conntrack_udp_timeout_stream net.netfilter.nf_conntrack_tcp_timeout_established net.netfilter.nf_conntrack_icmp_timeout net.netfilter.nf_conntrack_max</pre>
+    <pre class="out">net.netfilter.nf_conntrack_udp_timeout = 30
+net.netfilter.nf_conntrack_udp_timeout_stream = 120
+net.netfilter.nf_conntrack_tcp_timeout_established = 432000
+net.netfilter.nf_conntrack_icmp_timeout = 30
+net.netfilter.nf_conntrack_max = 262144</pre>
+  </div>
+  <p class="muted">The UDP lab used port 51820 (WireGuard's usual port) only as a label; a socat server in <code>net</code> answered "pong". The UDP entry
+    will vanish 30 s after the last packet unless traffic keeps flowing: that's the idle-tunnel problem from ① section 10, in numbers.
+    For ICMP, our two pings already had different identifiers, so nothing needed rewriting.</p>
+  <table class="parts">
+    <tr><td><code>nf_conntrack_udp_timeout</code></td><td>UDP flow seen in one direction or answered once: forgotten after 30 s of silence</td></tr>
+    <tr><td><code>…_udp_timeout_stream</code></td><td>UDP flow with traffic both ways repeatedly ("stream", ASSURED): 120 s</td></tr>
+    <tr><td><code>…_tcp_timeout_established</code></td><td>an idle ESTABLISHED TCP flow: 432,000 s = 5 days</td></tr>
+    <tr><td><code>nf_conntrack_max</code></td><td>table size; when full, new flows are dropped (a busy NAT router can run out)</td></tr>
+  </table>
+
+  <h3 id="tool-capture">🛠 Tool tour 3 · <code>tcpdump</code> on both sides + <code>tshark</code> fields</h3>
+  <p>The only way to <i>see</i> NAT is two captures at once: one on the inside of the router, one on the outside. Inside the bench,
+    tcpdump needs <code>-Z root</code> (it otherwise tries to drop to a user that doesn't exist in the namespace). Then print only the
+    four fields that matter:</p>
+  <div class="term">
+    <pre class="cmd">timeout 5 nat.sh exec r   tcpdump -Z root -nn -i br-lan -w pat-in.pcap  'tcp[tcpflags] &amp; tcp-syn != 0' &amp;
+timeout 5 nat.sh exec net tcpdump -Z root -nn -i isp0   -w pat-out.pcap 'tcp[tcpflags] &amp; tcp-syn != 0' &amp;
+sleep 1; nat.sh whoami h1 40000; nat.sh whoami h2 40000; wait
+tshark -r pat-in.pcap  -T fields -e ip.src -e tcp.srcport -e ip.dst -e tcp.dstport -e tcp.flags.str
+tshark -r pat-out.pcap -T fields -e ip.src -e tcp.srcport -e ip.dst -e tcp.dstport -e tcp.flags.str</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-Z root</code></td><td>don't switch to the <code>tcpdump</code> user after opening the interface (that user isn't mapped in our namespace)</td></tr>
+    <tr><td><code>-nn</code></td><td>no name or port lookups</td></tr>
+    <tr><td><code>-i br-lan</code> / <code>-i isp0</code></td><td>the router's LAN bridge (inside) / the internet's end of the WAN cable (outside)</td></tr>
+    <tr><td><code>-w FILE</code></td><td>write a pcap for tshark or Wireshark</td></tr>
+    <tr><td><code>'tcp[tcpflags] &amp; tcp-syn != 0'</code></td><td>BPF filter: only packets with SYN set (SYN and SYN-ACK): one line per connection direction</td></tr>
+    <tr><td><code>timeout 5</code></td><td>stop the capture by itself after 5 s (never <code>pkill</code>)</td></tr>
+    <tr><td><code>-T fields -e …</code></td><td>tshark: print just these fields, tab-separated</td></tr>
+    <tr><td><code>tcp.flags.str</code></td><td>the flags as a 12-character picture: <code>··········S·</code> = SYN, <code>·······A··S·</code> = SYN+ACK</td></tr>
+  </table>
+  <p>The output is in step 4 of the build. In Wireshark, open both files side by side and use the filter <code>tcp.flags.syn == 1</code>;
+    the same connection has the same TCP timestamps (<code>tcp.options.timestamp.tsval</code>) on both sides, which is a neat way to match packets
+    across a NAT.</p>
+
+  <h3 id="build">🏗 Build scenario · A home network behind a NAT router</h3>
+  <p>The new bench <code>labs/bench/nat.sh</code> (built on <code>bench-lib.sh</code> like <code>star.sh</code> and <code>vlsm.sh</code>) makes four
+    namespaces with three roles: <b>home PCs</b> h1 and h2 on the router's built-in switch, the <b>NAT router</b> r, and the <b>internet</b> net
+    with a tiny "who am I" server on port 80 (<code>ncat</code> that answers <i>"you came from ADDRESS:PORT"</i>). Below, <code>nat.sh</code> means
+    <code>labs/bench/nat.sh</code>; set <code>BENCH_STATE_DIR</code> to your own folder if other benches run at the same time.</p>
+  <figure class="fig">
+    <div class="fig-scroll"><svg viewBox="0 0 680 160" role="img" aria-label="h1 192.168.1.11 and h2 192.168.1.12 connect to br-lan in router r (192.168.1.1). r's wan0 203.0.113.2 connects to net's isp0 203.0.113.1, which runs a server on port 80.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="50" y="45" font-size="20">💻</text><text x="50" y="65" font-size="11">h1</text><text x="50" y="79" font-size="11" fill="#d2a8ff">192.168.1.11</text>
+        <text x="50" y="115" font-size="20">💻</text><text x="50" y="135" font-size="11">h2</text><text x="50" y="149" font-size="11" fill="#d2a8ff">192.168.1.12</text>
+        <rect x="150" y="30" width="250" height="100" rx="10" fill="#1f2630" stroke="#3a4350"/><text x="275" y="50" font-weight="700">r (NAT router)</text>
+        <rect x="165" y="62" width="95" height="50" rx="6" fill="#1a1530" stroke="#6e40c9"/><text x="212" y="82">br-lan</text><text x="212" y="98" font-size="10.5" fill="#d2a8ff">192.168.1.1</text>
+        <rect x="290" y="62" width="95" height="50" rx="6" fill="#0f2a2c" stroke="#39c5cf"/><text x="337" y="82">wan0</text><text x="337" y="98" font-size="10.5" fill="#39c5cf">203.0.113.2</text>
+        <line x1="90" y1="60" x2="165" y2="80" stroke="#6e40c9" stroke-width="2"/><line x1="90" y1="125" x2="165" y2="98" stroke="#6e40c9" stroke-width="2"/>
+        <text x="125" y="58" font-size="10" fill="#9aa7b4">lan-h1</text><text x="125" y="130" font-size="10" fill="#9aa7b4">lan-h2</text>
+        <line x1="385" y1="87" x2="520" y2="87" stroke="#39c5cf" stroke-width="2"/>
+        <rect x="520" y="55" width="140" height="65" rx="10" fill="#0f2a2c" stroke="#39c5cf"/><text x="590" y="75" font-weight="700">net ("internet")</text>
+        <text x="590" y="92" font-size="10.5" fill="#39c5cf">isp0 203.0.113.1</text><text x="590" y="108" font-size="10.5" fill="#e3b341">who-am-I server :80</text>
+        <text x="455" y="78" font-size="10" fill="#9aa7b4">"WAN cable"</text>
+        <text x="275" y="150" font-size="10.5" fill="#9aa7b4">capture points: r br-lan (inside) · net isp0 (outside) · h1 eth0 (for the port-forward)</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>net has <b>no route</b> to <code>192.168.1.0/24</code>, just like the real internet.</figcaption>
+  </figure>
+
+  <ol>
+    <li><span><b>Build it, NAT off.</b></span>
+      <div class="term"><pre class="cmd">export BENCH_STATE_DIR=$HOME/.cache/pl-nat; labs/bench/nat.sh up</pre>
+      <pre class="out">[nat] starting holder: unshare -rnm (user + network + mount namespaces)
+[nat] holder ready (pid 227709)
+[nat] namespace r: ip netns add r
+[nat] namespace net: ip netns add net
+[nat] bridge: ip -n r link add br-lan type bridge (the home router's built-in switch)
+[nat] r/br-lan: ip addr add 192.168.1.1/24
+[nat] namespace h1: ip netns add h1
+[nat] cable: ip link add eth0 netns h1 type veth peer name lan-h1 netns r
+[nat] h1/eth0: ip addr add 192.168.1.11/24
+[nat] namespace h2: ip netns add h2
+[nat] cable: ip link add eth0 netns h2 type veth peer name lan-h2 netns r
+[nat] h2/eth0: ip addr add 192.168.1.12/24
+[nat] cable: ip link add wan0 netns r type veth peer name isp0 netns net
+[nat] r/wan0: ip addr add 203.0.113.2/24
+[nat] net/isp0: ip addr add 203.0.113.1/24
+[nat] server web: ncat -lk 80 in net (replies with the address it sees)
+[nat] home network is up, NAT is OFF. Try: nat.sh whoami h1   then: nat.sh nat-on</pre></div>
+      <p>The router forwards (<code>ip_forward=1</code>) but doesn't translate yet. <code>nat.sh status</code> shows each namespace's addresses and routes.</p></li>
+
+    <li><span><b>Try to reach the server without NAT</b>, capturing on both sides of r (same capture commands as tool tour 3, with <code>nat.sh whoami h1</code>).</span>
+      <div class="term"><pre class="cmd">nat.sh whoami h1</pre>
+      <pre class="out">Ncat: TIMEOUT.
+(no answer within 2 s)
+-- inside (r br-lan)
+192.168.1.11	47286	203.0.113.1	80	··········S·
+192.168.1.11	47286	203.0.113.1	80	··········S·
+-- outside (net isp0)
+<mark class="leak">192.168.1.11</mark>	47286	203.0.113.1	80	··········S·
+<mark class="leak">192.168.1.11</mark>	47286	203.0.113.1	80	··········S·</pre></div>
+      <p>The SYN reaches the server <b>with the private source address</b>, unchanged. The server tries to answer 192.168.1.11, has no route
+        to it, and the reply never leaves. h1 retries once, then gives up. This is "forgot to turn on NAT" in one picture.</p></li>
+
+    <li><span><b>Turn on masquerade</b> and try again.</span>
+      <div class="term"><pre class="cmd">nat.sh nat-on; nat.sh whoami h1</pre>
+      <pre class="out">[nat] nft add rule ip home_nat postrouting oifname wan0 counter masquerade
+net: you came from <mark>203.0.113.2:47294</mark>
+-- inside (r br-lan)
+192.168.1.11	47294	203.0.113.1	80	··········S·
+203.0.113.1	80	192.168.1.11	47294	·······A··S·
+-- outside (net isp0)
+<mark>203.0.113.2</mark>	47294	203.0.113.1	80	··········S·
+203.0.113.1	80	<mark>203.0.113.2</mark>	47294	·······A··S·</pre></div>
+      <div class="term"><pre class="cmd">nat.sh conntrack</pre>
+      <pre class="out">conntrack v1.4.9 (conntrack-tools): 1 flow entries have been shown.
+tcp      6 115 TIME_WAIT src=192.168.1.11 dst=203.0.113.1 sport=47294 dport=80 src=203.0.113.1 dst=203.0.113.2 sport=80 dport=47294 [ASSURED] mark=0 secctx=system_u:object_r:unlabeled_t:s0 use=1</pre></div>
+      <p>Same connection, two views: inside it's <code>192.168.1.11:47294</code>, outside it's <code>203.0.113.2:47294</code>. The port was free, so
+        masquerade kept it. The SYN-ACK comes back to <code>203.0.113.2</code>, conntrack finds the entry, and r rewrites the destination back to
+        <code>192.168.1.11</code>.</p></li>
+
+    <li><span><b>Two hosts, one address (PAT).</b> Force h1 and h2 to use the <b>same</b> source port, 40000, so the router has to step in.</span>
+      <div class="term"><pre class="cmd">nat.sh exec r conntrack -F; nat.sh whoami h1 40000; nat.sh whoami h2 40000</pre>
+      <pre class="out">conntrack v1.4.9 (conntrack-tools): connection tracking table has been emptied.
+net: you came from 203.0.113.2:40000
+net: you came from 203.0.113.2:<mark>21208</mark>
+-- inside (r br-lan)
+192.168.1.11	40000	203.0.113.1	80	··········S·
+203.0.113.1	80	192.168.1.11	40000	·······A··S·
+192.168.1.12	40000	203.0.113.1	80	··········S·
+203.0.113.1	80	192.168.1.12	40000	·······A··S·
+-- outside (net isp0)
+203.0.113.2	40000	203.0.113.1	80	··········S·
+203.0.113.1	80	203.0.113.2	40000	·······A··S·
+203.0.113.2	<mark>21208</mark>	203.0.113.1	80	··········S·
+203.0.113.1	80	203.0.113.2	<mark>21208</mark>	·······A··S·</pre></div>
+      <p>Inside, two different hosts both used port 40000. Outside, both are <code>203.0.113.2</code>, so they'd be indistinguishable: h1's
+        connection still held <code>203.0.113.2:40000</code> (in TIME_WAIT), so r gave h2's connection <b>21208</b>. That is PAT/overload.
+        The two conntrack entries are the ones in tool tour 2. <code>whoami HOST PORT</code> runs <code>ncat --recv-only -w 2 -p PORT 203.0.113.1 80</code>
+        inside HOST (<code>-p</code> = source port).</p></li>
+
+    <li><span><b>Try to come in from outside</b>, then add a <b>port-forward</b>.</span>
+      <div class="term"><pre class="cmd">nat.sh exec net ncat --recv-only -w 2 203.0.113.2 2222; echo "exit=$?"</pre>
+      <pre class="out">Ncat: Connection refused.
+exit=1</pre>
+      <pre class="cmd">nat.sh forward-on; nat.sh exec net ncat --recv-only -w 2 203.0.113.2 2222</pre>
+      <pre class="out">[nat] server h1-app: ncat -lk 8080 in h1 (replies with the address it sees)
+[nat] nft add rule ip home_nat prerouting iifname wan0 tcp dport 2222 counter dnat to 192.168.1.11:8080
+h1: you came from <mark>203.0.113.1:58524</mark>
+-- inside (h1 eth0)
+203.0.113.1	58524	<mark>192.168.1.11	8080</mark>	··········S·
+192.168.1.11	8080	203.0.113.1	58524	·······A··S·
+-- outside (net isp0)
+203.0.113.1	58524	<mark>203.0.113.2	2222</mark>	··········S·
+203.0.113.2	2222	203.0.113.1	58524	·······A··S·</pre>
+      <pre class="cmd">nat.sh conntrack -p tcp --orig-port-dst 2222</pre>
+      <pre class="out">conntrack v1.4.9 (conntrack-tools): 1 flow entries have been shown.
+tcp      6 115 TIME_WAIT src=203.0.113.1 dst=203.0.113.2 sport=58524 dport=2222 src=192.168.1.11 dst=203.0.113.1 sport=8080 dport=58524 [ASSURED] mark=0 secctx=system_u:object_r:unlabeled_t:s0 use=1</pre></div>
+      <p>Before: "Connection refused". The router itself has nothing on port 2222 and answers with a TCP RST. After: the outside client
+        talks to <code>203.0.113.2:2222</code>, h1 receives the same packet addressed to <code>192.168.1.11:8080</code>, and h1 sees the
+        <b>real</b> client address. In the conntrack line, this time the <i>original</i> direction starts outside and the reply half shows
+        the rewritten destination (<code>src=192.168.1.11 … sport=8080</code>). The <code>nft list table</code> in tool tour 1 is from right here:
+        masquerade <code>packets 3</code> (three outgoing connections, one count each) and dnat <code>packets 1</code>.</p></li>
+
+    <li><span><b>Static NAT (1:1)</b>: give h2 its own public address, both ways.</span>
+      <div class="term"><pre class="cmd">nat.sh static-on; nat.sh rules</pre>
+      <pre class="out">[nat] r/wan0: ip addr add 203.0.113.3/24
+[nat] nft insert rule ip home_nat postrouting ip saddr 192.168.1.12 oifname wan0 counter snat to 203.0.113.3
+[nat] nft add rule ip home_nat prerouting ip daddr 203.0.113.3 counter dnat to 192.168.1.12
+table ip home_nat {
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 192.168.1.12 oifname "wan0" counter packets 0 bytes 0 snat to 203.0.113.3
+		oifname "wan0" counter packets 9 bytes 588 masquerade
+	}
+
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname "wan0" tcp dport 2222 counter packets 1 bytes 60 dnat to 192.168.1.11:8080
+		ip daddr 203.0.113.3 counter packets 0 bytes 0 dnat to 192.168.1.12
+	}
+}</pre>
+      <pre class="cmd">nat.sh whoami h2; nat.sh whoami h1
+timeout 3 nat.sh exec h2 ncat -l 9000 --sh-exec 'echo "h2 static: hi $NCAT_REMOTE_ADDR"' &amp; sleep 0.5
+nat.sh exec net ncat --recv-only -w 2 203.0.113.3 9000</pre>
+      <pre class="out">net: you came from <mark>203.0.113.3</mark>:36956
+net: you came from 203.0.113.2:38588
+h2 static: hi 203.0.113.1</pre></div>
+      <p class="muted">From the first exploratory run (its masquerade counter had reached 9); the commands and behaviour are identical on a fresh bench.</p>
+      <p>h2 now leaves as <code>203.0.113.3</code> while h1 still shares <code>.2</code>, and the outside can open a connection to <b>any</b>
+        port on <code>.3</code>: it lands on h2. <code>nft insert</code> puts the snat rule <b>before</b> masquerade (rules are checked in
+        order; first match wins). <code>nat.sh static-off</code> removes it.</p></li>
+
+    <li><span><b>Prove NAT is not a firewall.</b> Let the "internet" know a route to the private LAN, then connect straight to h1.</span>
+      <div class="term"><pre class="cmd">nat.sh exec net ncat --recv-only -w 2 192.168.1.11 8080; echo rc=$?</pre>
+      <pre class="out">Ncat: Network is unreachable.
+rc=1</pre>
+      <pre class="cmd">nat.sh exec net ip route add 192.168.1.0/24 via 203.0.113.2
+nat.sh exec net ncat --recv-only -w 2 192.168.1.11 8080; echo rc=$?
+nat.sh exec net ping -c 2 -W 1 192.168.1.12</pre>
+      <pre class="out">h1: you came from 203.0.113.1:49852
+rc=0
+PING 192.168.1.12 (192.168.1.12) 56(84) bytes of data.
+64 bytes from 192.168.1.12: icmp_seq=1 ttl=63 time=0.037 ms
+64 bytes from 192.168.1.12: icmp_seq=2 ttl=63 time=0.034 ms
+
+--- 192.168.1.12 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1045ms
+rtt min/avg/max/mdev = 0.034/0.035/0.037/0.001 ms</pre>
+      <pre class="cmd">nat.sh exec net ip route del 192.168.1.0/24 via 203.0.113.2</pre></div>
+      <p>The only thing that stopped the outside before was the <b>missing route</b> on the outside, not the NAT. With a route (which an attacker
+        on the same ISP segment, or the ISP itself, can have), the masquerade rule did nothing to stop it: both hosts were reachable directly.
+        To actually block it you'd add a filter chain on r:
+        <code>nft add table ip home_fw; nft add chain ip home_fw forward '{ type filter hook forward priority filter; policy drop; }'</code>
+        then allow <code>ct state established,related accept</code>, <code>iifname "br-lan" accept</code> and the forwarded port (firewalls are L33; not
+        run here).</p></li>
+
+    <li><span><b>Clean up:</b> <code>nat.sh down</code>. It stops the ncat servers <b>by their saved PIDs</b>, then the holder; the kernel frees every
+      namespace, cable and conntrack entry.</span></li>
+  </ol>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>NAT off: the outside capture shows <code>192.168.1.11 → 203.0.113.1</code> SYNs and no SYN-ACK; <code>whoami</code> times out</span></label></li>
+    <li><label><input type="checkbox"> <span>NAT on: inside <code>192.168.1.11:47294</code>, outside <code>203.0.113.2:47294</code>; the server says <code>you came from 203.0.113.2:…</code></span></label></li>
+    <li><label><input type="checkbox"> <span><code>conntrack -L</code>: the reply half has <code>dst=203.0.113.2</code>; state TIME_WAIT, timer ≤ 120 after the connection ends</span></label></li>
+    <li><label><input type="checkbox"> <span>PAT: h1 and h2 both from port 40000 → outside <code>40000</code> and a different port (21208 here, random each run)</span></label></li>
+    <li><label><input type="checkbox"> <span>Masquerade counter = number of <b>connections</b>, not packets (<code>packets 3</code> after 3 connections)</span></label></li>
+    <li><label><input type="checkbox"> <span>Port-forward: refused before; after <code>forward-on</code> the outside reaches <code>h1:8080</code> via <code>203.0.113.2:2222</code> and h1 sees <code>203.0.113.1</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Static NAT: h2 leaves as <code>203.0.113.3</code>; outside → <code>203.0.113.3:9000</code> reaches h2</span></label></li>
+    <li><label><input type="checkbox"> <span>Not a firewall: with a route on <code>net</code>, <code>192.168.1.11:8080</code> and a ping to <code>.12</code> succeed straight through</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>The outside capture shows a 192.168.x source</strong>
+      The packet wasn't NATed: no masquerade rule, a wrong <code>oifname</code> (typo, or the interface is called <code>eth0</code>/<code>ppp0</code> on a real
+      router), or the rule is in a chain that isn't a <code>type nat</code> base chain. Check <code>nft list ruleset</code> and that the counter rises.</div>
+    <div class="card"><strong>Masquerade counter stays at 0 although traffic flows</strong>
+      The flow existed in conntrack <i>before</i> you added the rule, so its first packet never met it. <code>conntrack -F</code> (or wait for the
+      entry to expire) and try again. Same reason a new port-forward can seem "ignored" for a minute.</div>
+    <div class="card"><strong>Nothing works at all, not even without NAT</strong>
+      <code>ip_forward</code> is 0 on the router (<code>sysctl net.ipv4.ip_forward</code>), or the hosts have no default route to the router
+      (<code>ip route</code> on the host). NAT never fixes routing.</div>
+    <div class="card"><strong>The port-forward works from outside but not from inside the LAN</strong>
+      Classic <b>hairpin NAT</b> (NAT loopback) problem: h2 → <code>203.0.113.2:2222</code> gets DNATed to h1, but h1 replies directly to h2 (same LAN),
+      bypassing r, so h2 drops the reply. Fix: also SNAT LAN-to-LAN traffic that was DNATed (<code>ct status dnat</code> + masquerade on br-lan), or use the
+      inside address from inside.</div>
+    <div class="card"><strong>The forwarded service sees every client as the router's address</strong>
+      There's an SNAT/masquerade rule that also matches the forwarded traffic (e.g. no <code>oifname</code> limit). Good for hairpin, bad for logs.
+      In our bench h1 saw the real <code>203.0.113.1</code>.</div>
+    <div class="card"><strong><code>conntrack -L</code> says "must be root or get CAP_NET_ADMIN"</strong>
+      You ran it on the real host, not inside the bench. Use <code>nat.sh conntrack</code>, or <code>sudo conntrack -L</code> on a real router.</div>
+    <div class="card"><strong>An outside port shows different numbers each run</strong>
+      Expected: on a collision the kernel picks a random free port (we saw 17671 and 21208). Without a collision it keeps the original port.
+      <code>masquerade random</code> / <code>fully-random</code> randomise always.</div>
+    <div class="card"><strong>tcpdump: "Couldn't change to 'tcpdump' uid"</strong>
+      Inside a user namespace that user doesn't exist. Add <code>-Z root</code>.</div>
+    <div class="card"><strong>Your VPN or call drops after a quiet minute</strong>
+      A NAT (yours or the carrier's) forgot the UDP mapping: 30/120 s on Linux, often less on CGNs. Use keepalives (WireGuard
+      <code>PersistentKeepalive = 25</code>) or a TCP-based transport.</div>
+  </div>
+
+  <h3 id="cisco">🔷 Cisco view (optional) · the same bench in Packet Tracer</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer is Cisco's free simulator.
+      It needs a <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is <b>unconfirmed</b>
+      (Cisco lists Iran as an embargoed destination), so it may not work for you and that's fine: nothing in this course depends on it.
+      On Fedora it runs via Distrobox (the official script is tested only up to Fedora 37); see
+      <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. The outputs below are <b>typical output in the format
+      of Cisco's documentation</b>, with our bench's addresses filled in, not captured on this machine.</p>
+    <p><b>Topology:</b> PCs h1 (192.168.1.11) and h2 (192.168.1.12) on a 2960 switch, a 2911 router R1 with Gi0/0 = 192.168.1.1/24 (inside)
+      and Gi0/1 = 203.0.113.2/24 (outside), and a "Server-PT" at 203.0.113.1 on Gi0/1's side, with HTTP on.</p>
+  </div>
+  <div class="term">
+    <pre class="out">R1&gt; enable
+R1# configure terminal
+R1(config)# interface gi0/0
+R1(config-if)# ip address 192.168.1.1 255.255.255.0
+R1(config-if)# ip nat inside
+R1(config-if)# no shutdown
+R1(config-if)# interface gi0/1
+R1(config-if)# ip address 203.0.113.2 255.255.255.0
+R1(config-if)# ip nat outside
+R1(config-if)# no shutdown
+R1(config-if)# exit
+R1(config)# access-list 1 permit 192.168.1.0 0.0.0.255
+R1(config)# ip nat inside source list 1 interface gi0/1 overload
+R1(config)# ip nat inside source static tcp 192.168.1.11 8080 203.0.113.2 2222
+R1(config)# ip nat inside source static 192.168.1.12 203.0.113.3
+R1(config)# end</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip nat inside</code> / <code>ip nat outside</code></td><td>mark each interface's side. Translation only happens for packets crossing from an inside to an outside interface (or back). Linux has no such flag: our <code>oifname "wan0"</code> / <code>iifname "wan0"</code> matches do the job</td></tr>
+    <tr><td><code>access-list 1 permit 192.168.1.0 0.0.0.255</code></td><td>which inside <b>local</b> addresses may be translated. <code>0.0.0.255</code> is a <b>wildcard mask</b>, the inverted subnet mask (L11)</td></tr>
+    <tr><td><code>ip nat inside source list 1 interface gi0/1 overload</code></td><td>translate the <b>source</b> of inside hosts matching ACL 1 to the address of gi0/1, sharing it by port (<code>overload</code> = PAT). Linux: <code>masquerade</code></td></tr>
+    <tr><td><code>ip nat inside source static tcp 192.168.1.11 8080 203.0.113.2 2222</code></td><td>a static port mapping: inside local 192.168.1.11:8080 ⇄ inside global 203.0.113.2:2222, i.e. a port-forward. Linux: <code>dnat to 192.168.1.11:8080</code></td></tr>
+    <tr><td><code>ip nat inside source static 192.168.1.12 203.0.113.3</code></td><td>1:1 static NAT, both directions. Linux: our <code>static-on</code> (snat + dnat pair)</td></tr>
+    <tr><td><code>ip nat pool POOL 203.0.113.10 203.0.113.20 netmask 255.255.255.0</code> + <code>ip nat inside source list 1 pool POOL</code></td><td>dynamic NAT from a pool (add <code>overload</code> at the end for pooled PAT)</td></tr>
+  </table>
+  <p>Checking it (typical output, not captured here), after h1 and h2 both browsed to the server and the outside client used the port-forward:</p>
+  <div class="term">
+    <pre class="out">R1# show ip nat translations
+Pro  Inside global        Inside local         Outside local        Outside global
+tcp  203.0.113.2:1025     192.168.1.11:1025    203.0.113.1:80       203.0.113.1:80
+tcp  203.0.113.2:1024     192.168.1.12:1025    203.0.113.1:80       203.0.113.1:80
+tcp  203.0.113.2:2222     192.168.1.11:8080    203.0.113.1:49852    203.0.113.1:49852
+tcp  203.0.113.2:2222     192.168.1.11:8080    ---                  ---
+---  203.0.113.3          192.168.1.12         ---                  ---</pre>
+  </div>
+  <div class="side">
+    <div class="term">
+      <pre class="out">R1# show ip nat statistics
+Total active translations: 5 (2 static, 3 dynamic; 4 extended)
+Outside interfaces:
+  GigabitEthernet0/1
+Inside interfaces:
+  GigabitEthernet0/0
+Hits: 42  Misses: 0
+…</pre>
+    </div>
+    <div class="term">
+      <pre class="out">R1# clear ip nat translation *
+R1# debug ip nat
+NAT: s=192.168.1.11-&gt;203.0.113.2, d=203.0.113.1 [12]
+NAT*: s=203.0.113.1, d=203.0.113.2-&gt;192.168.1.11 [13]</pre>
+    </div>
+  </div>
+  <p>Read each <code>show ip nat translations</code> line with the four names from ① section 3: the second line is the PAT collision (both PCs
+    used local port 1025; Cisco gave h2 global port 1024). Lines with <code>---</code> are the static entries waiting for traffic. The port numbers
+    are typical of Packet Tracer PCs, not our Linux ports. In <b>Simulation Mode</b>, filter the event list to TCP/HTTP, click a PDU on each side
+    of R1 and compare "Inbound PDU Details" with "Outbound PDU Details": the source IP and port change at R1, exactly like our two captures.</p>
+  <table class="tbl">
+    <thead><tr><th>Job</th><th>Linux (run in ④)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td>Mark inside / outside</td><td data-h="Linux"><code>iifname</code> / <code>oifname "wan0"</code> in the rules</td><td data-h="IOS"><code>ip nat inside</code> / <code>ip nat outside</code> per interface</td></tr>
+      <tr><td>Allow forwarding</td><td data-h="Linux"><code>sysctl -w net.ipv4.ip_forward=1</code></td><td data-h="IOS">on by default (<code>ip routing</code>)</td></tr>
+      <tr><td>PAT on the outside address</td><td data-h="Linux"><code>nft add rule ip T postrouting oifname "wan0" masquerade</code></td><td data-h="IOS"><code>ip nat inside source list 1 interface gi0/1 overload</code></td></tr>
+      <tr><td>Which hosts get translated</td><td data-h="Linux"><code>ip saddr 192.168.1.0/24</code> in the rule</td><td data-h="IOS"><code>access-list 1 permit 192.168.1.0 0.0.0.255</code></td></tr>
+      <tr><td>Port-forward</td><td data-h="Linux"><code>iifname "wan0" tcp dport 2222 dnat to 192.168.1.11:8080</code></td><td data-h="IOS"><code>ip nat inside source static tcp 192.168.1.11 8080 203.0.113.2 2222</code></td></tr>
+      <tr><td>Static 1:1</td><td data-h="Linux"><code>snat to 203.0.113.3</code> + <code>dnat to 192.168.1.12</code></td><td data-h="IOS"><code>ip nat inside source static 192.168.1.12 203.0.113.3</code></td></tr>
+      <tr><td>Dynamic pool</td><td data-h="Linux"><code>snat to 203.0.113.10-203.0.113.20</code></td><td data-h="IOS"><code>ip nat pool …</code> + <code>ip nat inside source list 1 pool …</code></td></tr>
+      <tr><td>Show translations</td><td data-h="Linux"><code>conntrack -L</code></td><td data-h="IOS"><code>show ip nat translations</code></td></tr>
+      <tr><td>Counters / statistics</td><td data-h="Linux"><code>nft list table …</code> (counter), <code>conntrack -C</code>, <code>-S</code></td><td data-h="IOS"><code>show ip nat statistics</code></td></tr>
+      <tr><td>Clear the table</td><td data-h="Linux"><code>conntrack -F</code></td><td data-h="IOS"><code>clear ip nat translation *</code></td></tr>
+      <tr><td>Watch it live</td><td data-h="Linux"><code>conntrack -E</code></td><td data-h="IOS"><code>debug ip nat</code></td></tr>
+    </tbody>
+  </table>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: NAT &amp; PAT</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The idea</h3>
+        <ul>
+          <li>NAT rewrites IP addresses at a border router; conntrack remembers the rewrite to undo it on replies</li>
+          <li>Static 1:1 (both ways, reachable) · Dynamic N:M from a pool · PAT/overload/masquerade N:1 by port</li>
+          <li>SNAT = source, outgoing, postrouting · DNAT = destination, incoming, prerouting (port-forward)</li>
+          <li>Only a flow's 1st packet hits NAT rules; the rest use conntrack</li>
+          <li>Inside/outside = whose address; local/global = seen from which side</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Key facts &amp; numbers</h3>
+        <ul>
+          <li>RFC 1631 (May 1994) NAT · RFC 1918 (1996) private · RFC 2663/3022 NAPT · RFC 4787 behaviour</li>
+          <li>CGNAT: <code>100.64.0.0/10</code> (RFC 6598), RFC 6888; NAT64: <code>64:ff9b::/96</code>, RFC 6146/6147</li>
+          <li>Linux timeouts: UDP 30 s / 120 s stream, TCP established 432,000 s; table max 262,144 (here)</li>
+          <li>IPsec through NAT: NAT-T, UDP 4500 · FTP/SIP need ALGs (payload addresses)</li>
+          <li>NAT ≠ firewall; NAT ≠ anonymity (the CGN logs address+port+time)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Linux commands</h3>
+        <ul>
+          <li><code>nft add table ip T; nft add chain ip T post '{ type nat hook postrouting priority srcnat; }'</code></li>
+          <li><code>nft add rule ip T post oifname "wan0" masquerade</code> · <code>snat to A[-B]</code></li>
+          <li><code>… pre '{ type nat hook prerouting priority dstnat; }'</code> + <code>iifname "wan0" tcp dport 2222 dnat to 192.168.1.11:8080</code></li>
+          <li><code>conntrack -L [-p tcp --orig-port-src N]</code> · <code>-E</code> · <code>-F</code> · <code>-C</code></li>
+          <li><code>sysctl net.ipv4.ip_forward=1</code> · <code>tcpdump -Z root -nn -i IF</code> on both sides</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Diagnosis &amp; Cisco</h3>
+        <ul>
+          <li>Private source seen outside → no/incorrect SNAT rule (<code>oifname</code>?)</li>
+          <li>Counter 0 → flow predates the rule: <code>conntrack -F</code></li>
+          <li>Forward works outside, not inside → hairpin NAT</li>
+          <li>VPN dies when idle → UDP mapping expired: keepalive 25 s</li>
+          <li>IOS: <code>ip nat inside/outside</code> · <code>ip nat inside source list 1 interface g0/1 overload</code> ·
+            <code>… static [tcp] L [p] G [p]</code> · <code>show ip nat translations</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc1631">RFC 1631</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc3022">RFC 3022 Traditional NAT</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4787">RFC 4787 NAT behaviour for UDP</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc6888">RFC 6888 CGN requirements</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5128">RFC 5128 P2P across NATs</a> ·
+    <a href="https://wiki.nftables.org/wiki-nftables/index.php/Performing_Network_Address_Translation_(NAT)">nftables wiki: NAT</a> ·
+    <a href="https://www.cisco.com/c/en/us/support/docs/ip/network-address-translation-nat/26704-nat-faq-00.html">Cisco: NAT FAQ</a> (vendor doc) ·
+    <code>man nft</code> (NAT STATEMENTS), <code>man conntrack</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L11-subnetting.html"><small>← previous</small>L11 · Subnetting &amp; CIDR</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① Story scene + live conntrack table ══════════ */
+/* Layers: [label, class]. Inside addresses purple, outside blue, the field r just rewrote orange, TCP flags green. */
+const IN = "l2", OUT = "l3", NEW = "l7", PORT = "l4";
+const pkt = (src, sport, dst, dport, srcClass, dstClass, flags) =>
+  [[`${src}:${sport} →`, srcClass], [`${dst}:${dport}`, dstClass], [flags, PORT]];
+
+/* Real values from the ④ captures and conntrack -L. */
+const ROW_H1_47294 = { orig: "192.168.1.11:47294 → 203.0.113.1:80", reply: "203.0.113.1:80 → <b>203.0.113.2:47294</b>" };
+const ROW_H1_40000 = { orig: "192.168.1.11:40000 → 203.0.113.1:80", reply: "203.0.113.1:80 → <b>203.0.113.2:40000</b>" };
+const ROW_H2_40000 = { orig: "192.168.1.12:40000 → 203.0.113.1:80", reply: "203.0.113.1:80 → <b>203.0.113.2:21208</b>" };
+const ROW_FWD = { orig: "203.0.113.1:58524 → 203.0.113.2:2222", reply: "<b>192.168.1.11:8080</b> → 203.0.113.1:58524" };
+const MEASURED_NAT = { kind: "measured", text: "tcpdump + conntrack -L, 16 Nov 2026 (④)" };
+
+const natSteps = [
+  { title: "h1 sends a SYN with its private address", short: "SYN out", highlight: ["h1"], badge: MEASURED_NAT,
+    text: "<p>h1 (<code>192.168.1.11</code>) opens a TCP connection to the server. Its kernel picks source port <b>47294</b>. The packet goes to the default gateway, r. Nothing is translated yet, and the table is empty.</p>",
+    censor: "on the LAN: a private source address. Anyone on your Wi-Fi sees which device is talking.",
+    ct: [], note: "Empty: no flow has crossed the router yet.",
+    packets: [{ from: "h1", to: "r", type: "request", layers: pkt("192.168.1.11", 47294, "203.0.113.1", 80, IN, OUT, "SYN") }],
+    metrics: { inside: "192.168.1.11:47294", outside: "–", entries: "0" },
+    keyIdea: "Inside the house, every device has its own private address. Only r has an address the internet can answer.",
+    changed: [["+", "h1's SYN: source <code>192.168.1.11:47294</code>"]] },
+  { title: "r rewrites the source and writes it down", short: "SNAT", highlight: ["r"], badge: MEASURED_NAT,
+    text: "<p>This is the first packet of a new flow, so it walks the NAT rules: <code>oifname \"wan0\" masquerade</code> matches. r replaces the source address with its own <code>203.0.113.2</code> (orange in the chip). Port 47294 is free on that address, so it keeps it. Before the packet leaves, conntrack stores the flow and the reply it now expects.</p>",
+    censor: "outside: only 203.0.113.2. The ISP can't tell which device in the house sent it (but it knows the house).",
+    ct: [{ ...ROW_H1_47294, state: "SYN_SENT [UNREPLIED]", fresh: true }], note: "Born at the first SYN, already holding the translation.",
+    notes: { r: "masquerade: source → 203.0.113.2" },
+    packets: [{ from: "r", to: "s", type: "request", layers: pkt("203.0.113.2", 47294, "203.0.113.1", 80, NEW, OUT, "SYN") }],
+    metrics: { outside: "203.0.113.2:47294", entries: "1" },
+    keyIdea: "SNAT happens on the way <b>out</b> (postrouting), and only the first packet of a flow meets the rule: the rest follow the table.",
+    changed: [["~", "source <code>192.168.1.11</code> → <code>203.0.113.2</code> (port 47294 kept)"], ["+", "conntrack #1, state SYN_SENT [UNREPLIED]"]] },
+  { title: "The reply comes back to the public address", short: "Reply", highlight: ["r"], badge: MEASURED_NAT,
+    text: "<p>The server answers the address it saw: <code>203.0.113.2:47294</code>. r looks it up in the table: the reply half of entry 1 matches, so r rewrites the <b>destination</b> back to <code>192.168.1.11:47294</code> and forwards it into the LAN. No NAT rule is consulted: conntrack does it.</p>",
+    censor: "the server only ever saw 203.0.113.2. Matching replies is the whole job of the table.",
+    ct: [{ ...ROW_H1_47294, state: "ESTABLISHED [ASSURED]" }], note: "Traffic both ways: ASSURED. Idle timer now 432,000 s (5 days) on Linux.",
+    packets: [
+      { from: "s", to: "r", type: "response", layers: pkt("203.0.113.1", 80, "203.0.113.2", 47294, OUT, OUT, "SYN-ACK") },
+      { from: "r", to: "h1", type: "response", layers: pkt("203.0.113.1", 80, "192.168.1.11", 47294, OUT, NEW, "SYN-ACK") },
+    ],
+    metrics: { inside: "192.168.1.11:47294", outside: "203.0.113.2:47294", entries: "1" },
+    keyIdea: "The table is the undo list: it turns <code>203.0.113.2:47294</code> back into <code>192.168.1.11:47294</code>.",
+    changed: [["~", "conntrack #1: SYN_SENT → ESTABLISHED [ASSURED]"], ["~", "destination <code>203.0.113.2</code> → <code>192.168.1.11</code>"]] },
+  { title: "Two hosts, the same port: PAT steps in", short: "PAT", highlight: ["r", "h2"], badge: MEASURED_NAT,
+    text: "<p>Now h1 <i>and</i> h2 both connect from source port <b>40000</b> (we force it in ④). h1 goes first and keeps 40000. When h2's SYN arrives, <code>203.0.113.2:40000 → 203.0.113.1:80</code> is already taken, so r picks a free port: <b>21208</b>. Two inside hosts, one outside address, told apart by port.</p>",
+    censor: "the server sees two connections from one address. It can't know they're two different people.",
+    ct: [{ ...ROW_H1_47294, state: "TIME_WAIT", gone: true }, { ...ROW_H1_40000, state: "ESTABLISHED", fresh: true }, { ...ROW_H2_40000, state: "ESTABLISHED", fresh: true }],
+    note: "Same original port 40000 twice; the reply halves differ (40000 vs 21208). That difference is PAT.",
+    notes: { r: ":40000 taken → 21208" },
+    packets: [
+      { from: "h1", to: "r", type: "request", layers: pkt("192.168.1.11", 40000, "203.0.113.1", 80, IN, OUT, "SYN") },
+      { from: "r", to: "s", type: "request", layers: pkt("203.0.113.2", 40000, "203.0.113.1", 80, NEW, OUT, "SYN") },
+      { from: "h2", to: "r", type: "request", layers: pkt("192.168.1.12", 40000, "203.0.113.1", 80, IN, OUT, "SYN") },
+      { from: "r", to: "s", type: "request", layers: pkt("203.0.113.2", 21208, "203.0.113.1", 80, NEW, OUT, "SYN") },
+    ],
+    metrics: { inside: "h1 :40000 · h2 :40000", outside: ":40000 · :21208", entries: "2 (+1 TIME_WAIT)" },
+    keyIdea: "PAT = many inside hosts on one outside address, told apart by the outside <b>port</b>. Without a collision the port stays; with one, the kernel picks a random free one.",
+    changed: [["-", "conntrack #1 (47294) → TIME_WAIT"], ["+", "h1 <code>:40000</code> → outside <code>:40000</code> (kept)"], ["~", "h2 <code>:40000</code> → outside <code>:21208</code> (collision)"]] },
+  { kind: "case", title: "Case · an unsolicited packet from outside", short: "Case: inbound", reset: true, highlight: ["r"], badge: MEASURED_NAT,
+    text: "<p>Change one thing: the connection now starts <b>outside</b>. A client on the internet sends a SYN to <code>203.0.113.2:2222</code>. No entry's reply half matches, and no rule says where it should go. The router handles it itself: nothing listens on 2222, so it answers with a TCP RST (<i>Connection refused</i> in ④).</p>",
+    censor: "this 'protection' is a side effect of the missing entry, not a policy. The last case gets in anyway.",
+    ct: [{ ...ROW_H1_40000, state: "TIME_WAIT" }, { ...ROW_H2_40000, state: "TIME_WAIT" }], note: "No new entry useful for inbound: nothing to match.",
+    notes: { r: "no entry, no rule → RST" },
+    packets: [
+      { from: "s", to: "r", type: "request", layers: pkt("203.0.113.1", 58524, "203.0.113.2", 2222, OUT, OUT, "SYN") },
+      { from: "r", to: "s", type: "response", layers: [["RST", "censor"], ["Connection refused", PORT]] },
+    ],
+    metrics: { inside: "–", outside: "→ 203.0.113.2:2222", entries: "no match" },
+    keyIdea: "Outgoing connections create their own entries. An incoming one finds nothing to match, so it ends at the router.",
+    changed: [["~", "direction: inside → out becomes outside → in"], ["-", "no conntrack entry matches <code>203.0.113.2:2222</code>"], ["+", "r answers RST itself"]] },
+  { kind: "case", title: "Case · add a port-forward (DNAT) and try again", short: "Case: DNAT", reset: true, highlight: ["r", "h1"], badge: MEASURED_NAT,
+    text: "<p>Change one thing: add <code>iifname \"wan0\" tcp dport 2222 dnat to 192.168.1.11:8080</code>. The same SYN now matches a rule in <b>prerouting</b>: r rewrites the <b>destination</b> to h1's port 8080, routes it into the LAN, and the source stays the real client, <code>203.0.113.1:58524</code>. The reply is rewritten back so it seems to come from <code>203.0.113.2:2222</code>.</p>",
+    censor: "the outside client never learns h1's private address. h1 sees the real client address.",
+    ct: [{ ...ROW_H1_40000, state: "TIME_WAIT" }, { ...ROW_H2_40000, state: "TIME_WAIT" }, { ...ROW_FWD, state: "ESTABLISHED", fresh: true }],
+    note: "This time the original direction starts OUTSIDE; the reply half shows the rewritten destination.",
+    notes: { r: "dnat → 192.168.1.11:8080" },
+    packets: [
+      { from: "s", to: "r", type: "request", layers: pkt("203.0.113.1", 58524, "203.0.113.2", 2222, OUT, OUT, "SYN") },
+      { from: "r", to: "h1", type: "request", layers: pkt("203.0.113.1", 58524, "192.168.1.11", 8080, OUT, NEW, "SYN") },
+      { from: "h1", to: "r", type: "response", layers: pkt("192.168.1.11", 8080, "203.0.113.1", 58524, IN, OUT, "SYN-ACK") },
+      { from: "r", to: "s", type: "response", layers: pkt("203.0.113.2", 2222, "203.0.113.1", 58524, NEW, OUT, "SYN-ACK") },
+    ],
+    metrics: { inside: "192.168.1.11:8080", outside: "203.0.113.2:2222", entries: "1 new (DNAT)" },
+    keyIdea: "DNAT rewrites the <b>destination</b> on the way <b>in</b> (prerouting); SNAT rewrites the source on the way out. Same table undoes both.",
+    changed: [["+", "rule: <code>tcp dport 2222 dnat to 192.168.1.11:8080</code>"], ["~", "destination <code>203.0.113.2:2222</code> → <code>192.168.1.11:8080</code>"], ["+", "conntrack: <code>203.0.113.1:58524 → 203.0.113.2:2222</code>, reply from <code>192.168.1.11:8080</code>"]] },
+  { kind: "case", title: "Case · NAT is not a firewall: a route straight to the LAN", short: "Case: no firewall", reset: true,
+    highlight: ["n", "h1", "h2"], badge: MEASURED_NAT,
+    text: "<p>Change one thing: the outside learns a route, <code>ip route add 192.168.1.0/24 via 203.0.113.2</code> (your ISP, or someone on the same ISP segment, can have one). Before it, the outside got <i>Network is unreachable</i> without sending anything. Now it connects <b>straight to h1's private address</b>, with the masquerade rule still in place: <code>h1: you came from 203.0.113.1:49852</code>. A ping to h2 works too (<code>ttl=63</code>, 0% loss).</p>",
+    censor: "nothing blocked it: NAT rewrites addresses, it doesn't decide what may come in.",
+    ct: [], ctNone: "Not printed in ④. Masquerade only matches new flows leaving <code>wan0</code>, so this inbound flow gets no rewrite in either direction.",
+    note: "The only thing that kept the outside out before was the missing <b>route</b>, not the NAT.",
+    notes: { n: "route 192.168.1.0/24 via r" },
+    packets: [
+      { from: "s", to: "h1", type: "request", layers: pkt("203.0.113.1", 49852, "192.168.1.11", 8080, OUT, IN, "SYN") },
+      { from: "h1", to: "s", type: "response", layers: pkt("192.168.1.11", 8080, "203.0.113.1", 49852, IN, OUT, "SYN-ACK") },
+      { from: "s", to: "h2", type: "request", layers: [["203.0.113.1 →", OUT], ["192.168.1.12", IN], ["ICMP echo", PORT]] },
+      { from: "h2", to: "s", type: "response", layers: [["192.168.1.12 →", IN], ["203.0.113.1", OUT], ["ICMP reply", PORT]] },
+    ],
+    metrics: { inside: "192.168.1.11:8080 (direct)", outside: "none: not rewritten", entries: "no rewrite" },
+    keyLabel: "🔍 How you can tell",
+    keyIdea: "h1 saw the real client address and the outside used h1's private address: no field was rewritten. A firewall rule (<code>ct state established,related accept</code>, drop the rest from the WAN) is what actually blocks this.",
+    changed: [["+", "outside route: <code>192.168.1.0/24 via 203.0.113.2</code>"], ["~", "<i>Network is unreachable</i> → connected to <code>192.168.1.11:8080</code>"], ["+", "ping <code>192.168.1.12</code>: 2 sent, 2 received"]] },
+  { kind: "recap", title: "Recap: one table, three rewrites", short: "Recap", reset: true, highlight: ["r"], badge: MEASURED_NAT,
+    text: "<p>Going out, r rewrote the <b>source</b> (SNAT/masquerade) and, on a collision, the <b>port</b> too (PAT: 40000 → 21208). Coming in, a port-forward rewrote the <b>destination</b> (DNAT). Every time, conntrack wrote down how to undo it for the replies.</p><p>And the protection people credit to NAT is a side effect: give the outside a route and it walks straight in.</p>",
+    ct: [{ ...ROW_H1_40000, state: "TIME_WAIT" }, { ...ROW_H2_40000, state: "TIME_WAIT" }, { ...ROW_FWD, state: "TIME_WAIT" }],
+    note: "Three flows, three different rewrites, one table.",
+    metrics: { inside: "192.168.1.x", outside: "203.0.113.2", entries: "1 per flow" },
+    keyIdea: "NAT changes addresses and ports, never contents, and it is not a firewall.",
+    changed: [["+", "SNAT: <code>192.168.1.11:47294</code> → <code>203.0.113.2:47294</code>"], ["+", "PAT: h2 <code>:40000</code> → <code>:21208</code>"], ["+", "DNAT: <code>203.0.113.2:2222</code> → <code>192.168.1.11:8080</code>"]] },
+];
+
+function renderConntrack(step) {
+  const body = document.getElementById("ct-rows");
+  if (!step.ct || !step.ct.length) {
+    body.innerHTML = `<tr class="ct-empty"><td colspan="4">${step.ctNone || "(no entries)"}</td></tr>`;
+  } else {
+    body.innerHTML = step.ct.map((row, index) => {
+      const cls = row.gone ? "ct-gone" : row.fresh ? "ct-new" : "";
+      return `<tr class="${cls}"><td>${index + 1}</td><td data-h="original">${row.orig}</td>` +
+             `<td data-h="reply">${row.reply}</td><td data-h="state">${row.state}</td></tr>`;
+    }).join("");
+  }
+  document.getElementById("ct-note").innerHTML = step.note || "";
+}
+
+PacketLab.createScene(document.getElementById("nat-scene"), {
+  title: "Two home PCs h1 and h2, the NAT router r with one public address, the internet and a server at 203.0.113.1",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "192.168.1.11", x: 60, y: 180, compact: { x: 40, y: 150 } },
+    { id: "h2", kind: "laptop", label: "h2", sub: "192.168.1.12", x: 60, y: 400, compact: { x: 40, y: 400 } },
+    { id: "r", kind: "router", label: "r (NAT)", sub: "out: 203.0.113.2", x: 250, y: 290, compact: { x: 170, y: 275 } },
+    { id: "n", kind: "isp", label: "internet", sub: "WAN cable", x: 440, y: 200, compact: { x: 300, y: 150 } },
+    { id: "s", kind: "server", label: "server", sub: "203.0.113.1:80", x: 620, y: 310, compact: { x: 300, y: 420 } },
+  ],
+  links: [["h1", "r"], ["h2", "r"], ["r", "n"], ["n", "s"]],
+  metrics: [
+    { id: "inside", label: "inside (h sent)" },
+    { id: "outside", label: "outside (server saw)" },
+    { id: "entries", label: "conntrack" },
+  ],
+  steps: natSteps,
+  onStep: (step) => renderConntrack(step),
+});
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("nat-quiz"), [
+  { tag: "what",
+    prompt: "What is the difference between basic (static or dynamic) NAT and PAT?",
+    options: [
+      { text: "Basic NAT rewrites only addresses (one public address per active inside host); PAT also rewrites ports, so many hosts share one address", correct: true,
+        explain: "Right. Static = a permanent 1:1 pair, dynamic = borrowed from a pool, PAT (overload, masquerade) = N:1 told apart by port number. In ④ h1 and h2 both appeared as 203.0.113.2." },
+      { text: "PAT is the encrypted version of NAT",
+        explain: "No: neither encrypts anything. Both only rewrite header fields; the payload is untouched and readable (or not) exactly as before." },
+      { text: "NAT works for TCP, PAT works for UDP",
+        explain: "No: both handle TCP and UDP (and ICMP, where PAT uses the echo identifier instead of a port, as seen in ④'s icmp conntrack lines)." },
+      { text: "PAT translates destination addresses, NAT translates source addresses",
+        explain: "That's the SNAT/DNAT distinction, a different axis. PAT on a home router is SNAT; a port-forward is DNAT with a port change." },
+    ] },
+  { tag: "why",
+    prompt: "Why was NAT invented (RFC 1631, 1994)?",
+    options: [
+      { text: "To protect home computers from hackers",
+        explain: "No. Security isn't in RFC 1631's motivation at all. The \"protection\" is a side effect, and ④ step 7 showed it disappears as soon as the outside has a route." },
+      { text: "Because IPv4 addresses were running out; reusing private addresses behind a translator was a short-term fix until a bigger address format arrived", correct: true,
+        explain: "Right: \"IP address depletion and scaling in routing\" were the problems, and NAT was proposed as \"another short-term solution\" next to CIDR. IPv6 was the long-term one; 30 years later NAT is still here." },
+      { text: "To make the internet faster by shortening addresses",
+        explain: "No: addresses keep their 32-bit size. NAT costs a little work per packet; it doesn't speed anything up." },
+      { text: "Because routers could not handle private addresses",
+        explain: "Backwards: private ranges (RFC 1918) came in 1996, two years after NAT, so that NAT had addresses that never clash with real hosts." },
+    ] },
+  { tag: "where",
+    prompt: "Where does a phone on mobile data typically meet NAT?",
+    options: [
+      { text: "Nowhere: phones always get a public IPv4 address",
+        explain: "Rarely true today. Mobile operators almost never have enough IPv4 for every phone." },
+      { text: "Only inside the phone's own apps",
+        explain: "No: the translation happens in the network. (464XLAT puts a small translator on the phone, but that's for IPv6-only networks.)" },
+      { text: "At the operator's carrier-grade NAT (and, on IPv6-only networks, at a NAT64 gateway), which shares public addresses among many subscribers", correct: true,
+        explain: "Right. The phone's address is private or from 100.64.0.0/10, and the operator's CGN shares a public address. That's why you can't host anything on mobile data, and why one abusive user can get a shared address blocked for everyone." },
+      { text: "At the website's server, which translates the phone's address",
+        explain: "No: servers usually see the CGN's public address; they don't translate anything (unless they run a load balancer, L25)." },
+    ] },
+  { tag: "how",
+    prompt: "In ④, why did the masquerade rule's counter say <code>packets 3</code> after three complete TCP connections of about 7 packets each?",
+    options: [
+      { text: "Because the counter is broken in user namespaces",
+        explain: "No: it worked as designed; the DNAT rule's counter behaved the same (1 per forwarded connection)." },
+      { text: "Because only SYN packets are translated; the rest pass unchanged",
+        explain: "No: every packet of the flow is rewritten (the outside capture shows 203.0.113.2 on the SYN-ACK direction too). They're just rewritten by conntrack, not by the rule." },
+      { text: "Because only the first packet of each flow goes through the NAT chain; conntrack stores the decision and rewrites all later packets itself", correct: true,
+        explain: "Right. NAT chains only see packets in state NEW. This is also why a new rule doesn't affect a flow that already exists: flush with <code>conntrack -F</code>." },
+      { text: "Because the router dropped the other packets",
+        explain: "No: the whoami replies arrived, so the packets got through. Dropped packets would have broken the connections." },
+    ] },
+  { tag: "how",
+    prompt: "In <code>show ip nat translations</code>, what is the <b>inside global</b> address in our bench when h1 talks to the server?",
+    options: [
+      { text: "192.168.1.11",
+        explain: "That's the <b>inside local</b>: h1's own address as seen on the inside." },
+      { text: "203.0.113.2", correct: true,
+        explain: "Right: an inside host's address (inside), as seen from the outside (global). It's the router's public address because of PAT." },
+      { text: "203.0.113.1",
+        explain: "That's the server's address: <b>outside global</b> (and here also outside local, since the server isn't translated)." },
+      { text: "192.168.1.1",
+        explain: "That's the router's LAN address, the hosts' default gateway. It doesn't appear in a translation." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your friend says: \"I don't need a firewall, I'm behind NAT.\" What did ④ step 7 show?",
+    options: [
+      { text: "They're right: NAT blocked the direct connection to h1",
+        explain: "It only \"blocked\" it while the outside had no route. With <code>ip route add 192.168.1.0/24 via 203.0.113.2</code> on net, h1:8080 and a ping to h2 worked straight through the masquerading router." },
+      { text: "NAT only rewrites addresses; unsolicited packets are dropped only when nothing says where they go. A firewall rule (ct state established,related accept; drop the rest) is what actually blocks", correct: true,
+        explain: "Right. RFC 4864 says the same: the protection credited to NAT comes from stateful filtering, which works without NAT (IPv6 homes rely on it)." },
+      { text: "NAT is a firewall, but only for UDP",
+        explain: "No: the TCP test and the ICMP ping both went through with a route in place, and UDP behaves the same way." },
+      { text: "NAT encrypts the inside traffic, so it's safe",
+        explain: "NAT encrypts nothing; the captures showed every header and payload unchanged except the addresses and ports." },
+    ] },
+  { tag: "notfor",
+    prompt: "Why does active-mode FTP (or a SIP call without help) break behind NAT, while web browsing works?",
+    options: [
+      { text: "FTP and SIP are too old to use TCP",
+        explain: "FTP runs over TCP; SIP over UDP or TCP. Transport isn't the problem." },
+      { text: "NAT routers block ports 21 and 5060",
+        explain: "Not normally. The connection setup succeeds; it's the second connection (FTP data, SIP media) that fails." },
+      { text: "They write the host's IP address and port inside their payload; NAT rewrites only headers, so the peer is told a private address it can't reach", correct: true,
+        explain: "Right. That's why ALGs exist (Linux nf_conntrack_ftp/sip), why FTP grew PASV/EPSV (RFC 2428 \"FTP Extensions for IPv6 and NATs\"), and why VoIP uses STUN/ICE. HTTP never puts the client's address in the payload." },
+      { text: "Because NAT changes the TTL",
+        explain: "Forwarding decrements TTL (ttl=63 in our pings) with or without NAT; that doesn't break FTP." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran wants to run a WireGuard server on a Raspberry Pi at home, using mobile internet (a 4G modem). Their router shows a WAN address of <code>100.71.4.9</code>. What's the best advice?",
+    options: [
+      { text: "Add a port-forward for UDP 51820 on the 4G router; it will work",
+        explain: "The port-forward only fixes the first NAT. <code>100.71.4.9</code> is in 100.64.0.0/10 (RFC 6598): there's a carrier NAT in front, and nobody can add a rule to the operator's box." },
+      { text: "100.71.x is Shared Address Space, so they're behind CGNAT: inbound connections can't reach them. Run the server on a VPS outside and have the Pi connect out (with PersistentKeepalive)", correct: true,
+        explain: "Right. Behind CGNAT only outgoing connections work, so the server must be public and the home side must dial out, keeping its UDP mapping alive. (Iranian mobile CGNAT is reported, not measured here; this WAN address is a made-up example.)" },
+      { text: "Use a different port such as 443; CGNAT only blocks 51820",
+        explain: "CGNAT doesn't block specific ports; it has no mapping for <i>any</i> unsolicited inbound packet." },
+      { text: "Turn off the 4G router's firewall",
+        explain: "The router's own firewall isn't the blocker; the operator's NAT is, and it's outside their control." },
+    ] },
+  { tag: "scenario",
+    prompt: "In your bench you add the masquerade rule while a long-running download from h1 is already in progress. The outside capture keeps showing <code>192.168.1.11</code> for that download, but new connections show <code>203.0.113.2</code>. What's going on?",
+    options: [
+      { text: "The rule only works for new hosts, not for h1",
+        explain: "No: new connections from h1 are translated, so h1 isn't the issue." },
+      { text: "The download's flow already had a conntrack entry (with no translation) before the rule existed; NAT rules only see a flow's first packet, so it stays untranslated until it ends or you flush it", correct: true,
+        explain: "Right. <code>conntrack -F</code> (or <code>conntrack -D</code> for that flow) forces a fresh decision. In real life that download would already have been broken without NAT, of course: this is a lab effect." },
+      { text: "Masquerade needs a reboot to take effect",
+        explain: "No: nft rules apply instantly. New connections proved it." },
+      { text: "The capture is on the wrong interface",
+        explain: "Then new connections would show the wrong address too. Here only the old flow is different." },
+    ] },
+  { tag: "where",
+    prompt: "Two gamers, both behind home routers, want a direct UDP connection with no server in between. Which technique and which condition?",
+    options: [
+      { text: "Port-forwarding on both routers is the only way",
+        explain: "That works if both can configure their routers, but it isn't the only way: hole punching needs no configuration." },
+      { text: "Hole punching via a STUN server; it works when both NATs use endpoint-independent mapping, and falls back to a TURN relay with symmetric NATs/CGNs", correct: true,
+        explain: "Right. Each peer learns its public mapping from STUN, they swap them, and both send at once so each NAT sees an outgoing packet first. ICE (RFC 8445) automates trying direct → punched → relayed." },
+      { text: "NAT64, because it translates between the two NATs",
+        explain: "NAT64 translates IPv6 to IPv4; it doesn't help two IPv4 peers behind NATs." },
+      { text: "Static NAT on the game server",
+        explain: "There is no game server in this setup; the question is about peer-to-peer." },
+    ] },
+  { tag: "how",
+    prompt: "Think, then reveal: why does masquerade need the conntrack table at all? Couldn't the router just rewrite each packet with a fixed rule, both ways?",
+    hint: "Look at step 4 of the animation: two replies arrive for 203.0.113.2. Where does each one go?",
+    reveal: "<p>Outgoing, a fixed rule works: \"source becomes 203.0.113.2\". But a reply addressed to <code>203.0.113.2:21208</code> carries no trace of h2: the only way to know it belongs to <code>192.168.1.12:40000</code> is to have <b>remembered</b> the choice made when h2's first packet went out. That memory is the conntrack table (Cisco: the translation table). Static 1:1 NAT could work statelessly, because the pair never changes; PAT can't. The table is also why NAT breaks when it fills up or forgets (timeouts), and why unsolicited inbound packets have nowhere to go.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

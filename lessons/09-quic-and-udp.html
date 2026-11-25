@@ -1,0 +1,1485 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QUIC and UDP</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .hol-grid { display: grid; gap: 8px; margin: 12px 0; }
+    .hol-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .hol-row .who { font: 600 12.5px var(--mono); width: 92px; color: var(--text-dim); }
+    .hol-pkt { font: 700 12px var(--mono); padding: 5px 8px; border-radius: 6px; border: 2px solid var(--c);
+      background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--text); transition: opacity .3s, transform .3s; }
+    .hol-pkt.lost { border-style: dashed; opacity: .55; text-decoration: line-through; --c: var(--censor); }
+    .hol-pkt.waiting { opacity: .45; transform: translateY(4px); }
+    .hol-pkt.waiting::after { content: " ⏳"; }
+    .hol-pkt.done::after { content: " ✓"; }
+    .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin: 12px 0; }
+    .flow .box { font: 600 12.5px var(--mono); padding: 7px 10px; border-radius: 8px; border: 2px solid var(--c, var(--line));
+      background: color-mix(in srgb, var(--c, transparent) 12%, transparent); max-width: 100%; overflow-wrap: anywhere; }
+    .flow .arrow { color: var(--text-dim); font: 700 16px var(--mono); }
+    .flow .box small { display: block; font-weight: 400; color: var(--text-dim); }
+    .byte-strip { font: 12.5px var(--mono); overflow-wrap: anywhere; background: var(--bg-sunken);
+      border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
+    .byte-strip .hi { background: var(--c); color: #0d1117; border-radius: 3px; padding: 0 2px; }
+    .stepper-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .sim-result { margin-top: 12px; }
+    .sim-result .muted { margin-top: 6px; display: block; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    figure.fig { margin: 12px 0; }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L48 · Ch 12 · QUIC &amp; UDP · ~65 min (25 reading + 40 hands-on)</span>
+  <h1>QUIC and UDP, or why YouTube's QUIC still leaks the hostname</h1>
+  <p class="lede">When you open YouTube in Chrome, there's a good chance it doesn't use TCP at all. It uses
+    <b>QUIC</b>, a newer protocol over UDP. QUIC encrypts even its very first packet. Yet China's firewall reads the
+    hostname out of that packet every day, and many networks simply drop UDP to port 443 and let your browser quietly fall back to TCP.
+    In this lesson you'll take a real Initial packet apart exactly the way the censor does, run your own QUIC session and decrypt it,
+    and then block UDP/443 yourself and watch the fallback. The question we keep asking: <b>who holds the key to this packet, and what
+    happens when UDP is not allowed through?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> what UDP gives you (8 bytes, nothing more) and why QUIC rebuilt TCP and TLS on top of it</li>
+        <li><b>compare</b> TCP+TLS and QUIC: round trips, head-of-line blocking, connection IDs, 0-RTT</li>
+        <li><b>decrypt</b> a QUIC Initial by hand (DCID + public salt → keys) and read the SNI, like the GFW does</li>
+        <li><b>capture and decrypt your own</b> QUIC session with <code>tcpdump</code>, a key log file and <code>tshark</code>/Wireshark</li>
+        <li><b>block</b> UDP/443 with <code>nft</code> in a lab namespace, watch a client fall back to TCP, and recognise the same thing on a real network</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>curl</code> 8.15 (and why Fedora's build has no <code>--http3</code>) · <code>openssl s_client -quic</code> (OpenSSL 3.5.9)</li>
+        <li><code>tcpdump</code>, <code>tshark</code>/Wireshark 4.6 with <code>tls.keylog_file</code> · <code>pasta</code> and <code>unshare -rn</code> (no sudo)</li>
+        <li><code>nft</code> 1.1.3 (drop UDP/443, counters) · Google Chrome 156 (a real HTTP/3 client, its net log and <code>SSLKEYLOGFILE</code>)</li>
+        <li>new bench: <code>labs/bench/quic-lab.sh</code> with the OpenSSL guide's QUIC server (<code>labs/bench/quic-echo-server.c</code>) · lab 07 (<code>labs/07_quic_initial.py</code>)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L23-tls-certificates.html">L23 TLS &amp; certificates</a> (ClientHello, SNI, key logs) and <a href="L20-tcp-udp.html">L20 TCP &amp; UDP in depth</a></li>
+        <li>Helpful: <a href="L42-build-a-censor.html">L42 Build your own censor</a> (nft rules on a path) and <a href="07-crafting-packets.html">L47 Splitting packets</a> (the same splitting idea for TCP)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">postcards, one round trip, a locked box with the key taped on</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>UDP</b> (User Datagram Protocol): layer-4 protocol that sends single packets with no connection, no re-sending and no order.
+    <b>Datagram</b>: one UDP packet, delivered whole or not at all.
+    <b>QUIC</b>: a transport protocol that runs over UDP and does TCP's job (reliability, order, congestion control) and TLS 1.3's job (encryption) together.
+    <b>HTTP/3</b>: HTTP carried over QUIC (HTTP/2 rides on TCP+TLS).
+    <b>RTT</b> (round-trip time): the time for a packet to reach the server and for the answer to come back.
+    <b>Stream</b>: one independent, ordered flow of bytes inside a QUIC connection; a connection carries many.
+    <b>Head-of-line blocking</b>: one lost packet holding up data that already arrived behind it.
+    <b>Connection ID</b> (CID): a random name for a QUIC connection, so it can survive a change of IP address. The <b>DCID</b> is the destination's CID.
+    <b>Initial</b>: the client's first QUIC packet type; it carries the TLS ClientHello.
+    <b>Varint</b>: QUIC's variable-length number (1, 2, 4 or 8 bytes).
+    <b>Frame</b>: a typed piece of data inside a QUIC packet, such as <b>CRYPTO</b> (TLS handshake bytes), <b>STREAM</b> (application data), <b>PADDING</b> (filler), <b>PING</b>, <b>ACK</b>.
+    <b>HKDF</b>: a public recipe that turns input bytes into keys. <b>Salt</b>: an extra input to it; QUIC's is a constant printed in the RFC.
+    <b>AEAD</b> / <b>AES-128-GCM</b>: encryption that also adds a 16-byte <b>tag</b> proving nothing was changed.
+    <b>Header protection</b>: XOR-masking the packet number so casual observers can't read it.
+    <b>0-RTT</b>: a returning client sends its request in the very first flight.
+    <b>Alt-Svc</b> / <b>HTTPS DNS record</b>: the two ways a site tells your browser "I also speak HTTP/3".
+    <b>Fallback</b>: the browser giving up on QUIC and using TCP+TLS instead.
+    <b>Key log file</b> (<code>SSLKEYLOGFILE</code>): a text file where a client writes its session secrets so Wireshark can decrypt <i>your own</i> traffic.
+  </div>
+
+  <h3 id="udp">1 · UDP in 60 seconds</h3>
+  <p><b>UDP</b> is TCP's simple sibling at layer 4 <span class="chip l4">L4</span>. A UDP datagram has an 8-byte header and
+    then your data. There's no handshake, no "did you get it?", no re-sending and no ordering. If a datagram is lost, UDP doesn't notice.
+    Think of TCP as a phone call: you dial, the other side picks up, and you know when you've been cut off. UDP is like throwing
+    postcards over a wall. You met it in <a href="L22-dns.html">L22</a>: DNS questions travel by UDP to port 53.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 640 120" role="img" aria-label="The UDP header: 8 bytes in four 2-byte fields: source port, destination port, length and checksum, followed by the payload. For QUIC the destination port is usually 443 and the payload is a QUIC packet.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <rect x="10" y="20" width="110" height="44" rx="6" fill="#132a1a" stroke="#3fb950"/><text x="65" y="40" text-anchor="middle">source port</text><text x="65" y="56" text-anchor="middle" fill="#9aa7b4">2 bytes · 54321</text>
+        <rect x="125" y="20" width="110" height="44" rx="6" fill="#132a1a" stroke="#3fb950"/><text x="180" y="40" text-anchor="middle">dest. port</text><text x="180" y="56" text-anchor="middle" fill="#9aa7b4">2 bytes · 443</text>
+        <rect x="240" y="20" width="90" height="44" rx="6" fill="#132a1a" stroke="#3fb950"/><text x="285" y="40" text-anchor="middle">length</text><text x="285" y="56" text-anchor="middle" fill="#9aa7b4">2 bytes</text>
+        <rect x="335" y="20" width="90" height="44" rx="6" fill="#132a1a" stroke="#3fb950"/><text x="380" y="40" text-anchor="middle">checksum</text><text x="380" y="56" text-anchor="middle" fill="#9aa7b4">2 bytes</text>
+        <rect x="430" y="20" width="200" height="44" rx="6" fill="#2a1f10" stroke="#f0883e"/><text x="530" y="40" text-anchor="middle">payload</text><text x="530" y="56" text-anchor="middle" fill="#9aa7b4">for QUIC: a QUIC packet</text>
+        <text x="217" y="90" text-anchor="middle" fill="#9aa7b4">← the whole UDP header: 8 bytes →</text>
+        <text x="320" y="112" text-anchor="middle" fill="#9aa7b4">no sequence numbers, no ACKs, no handshake: anything more, the app must build itself</text>
+      </g>
+    </svg>
+  </figure>
+  <p>Why build anything on something so unreliable? Because it's a <b>blank page</b>. TCP lives in the operating
+    system's kernel and in millions of middleboxes that "understand" it, so it's very hard to change. A protocol on top of UDP can live
+    inside the app (Chrome, the YouTube app), add its own reliability, and be updated with the next app release.</p>
+  <div class="censor-view">
+    A plain UDP datagram shows the censor everything: both IPs, both ports, the length and the payload. With QUIC, the payload is a QUIC
+    packet whose first bytes (header form, version, connection IDs) are in plain text. And "UDP to port 443" alone is a cheap thing to
+    match: a censor can drop all of it without reading anything.
+  </div>
+
+  <h3 id="quic">2 · QUIC: TLS 1.3 built into a UDP transport</h3>
+  <p><b>QUIC</b> (RFC 9000, 2021) does the jobs of TCP <i>and</i> TLS in one protocol, on top of UDP, usually to
+    port 443. <b>HTTP/3</b> is HTTP running over QUIC. Google invented QUIC, and YouTube, Google Search, Instagram and
+    Cloudflare sites all prefer it when the network allows. The handshake inside QUIC is <i>the same TLS 1.3</i> you
+    know from <a href="L23-tls-certificates.html">L23</a>, with the same ClientHello and the same SNI. Only the envelope is different.</p>
+  <p>It was built to fix three TCP problems:</p>
+  <div class="grid">
+    <div class="card"><h3 style="margin-top:0">⚡ Faster setup</h3>TCP needs a round trip, then TLS needs another.
+      QUIC does both in <b>one</b> round trip. A returning visitor can even send data in the first packet (<b>0-RTT</b>).</div>
+    <div class="card"><h3 style="margin-top:0">🚦 No head-of-line blocking</h3>One lost TCP packet freezes
+      <i>everything</i> behind it. QUIC has independent streams, so a loss only stalls its own stream. Try it below.</div>
+    <div class="card"><h3 style="margin-top:0">📶 Connection migration</h3>A TCP connection is tied to your IP and
+      port. When your phone moves from Wi-Fi to 4G, the connection breaks. QUIC connections are named by a
+      <b>Connection ID</b>, so they can survive the switch.</div>
+  </div>
+  <p>From Tehran to a European server a round trip is often 80–150 ms. Watch how many round trips pass before your phone can ask
+    for the video. The scene starts with TCP + TLS 1.3; the two <b>cases</b> replay the same visit over QUIC and over QUIC 0-RTT,
+    and the strip on top counts round trips and milliseconds (at a round 100 ms per round trip).</p>
+  <div id="rtt-scene"></div>
+
+  <h3 id="hol">3 · Try it: head-of-line blocking</h3>
+  <p>Three things download at once: the page (A), a video chunk (B) and an image (C). Packet <b>B1</b> gets lost.
+    Over TCP everything is one stream of bytes, so the data <i>behind</i> the gap can't be handed to the app until B1 is
+    re-sent. Over QUIC each stream has its own order.</p>
+  <div class="card">
+    <div class="btn-row"><span class="muted">Transport:</span>
+      <div class="tabs" id="hol-tabs" style="margin:0">
+        <button aria-selected="true" data-transport="tcp">TCP (one byte stream)</button>
+        <button aria-selected="false" data-transport="quic">QUIC (independent streams)</button>
+      </div></div>
+    <div class="hol-grid" id="hol-grid"></div>
+    <p class="muted" id="hol-explain" style="margin-bottom:0"></p>
+  </div>
+
+  <h3 id="anatomy">4 · Anatomy of a QUIC Initial packet</h3>
+  <p>The client's first packet is called the <b>Initial</b>. It carries the TLS ClientHello. QUIC packets come in two
+    shapes: a <b>long header</b> for the handshake (Initial, Handshake, Retry), and a short header for everything after.</p>
+  <ul>
+    <li><b>DCID.</b> The client picks a random Destination Connection ID for its first packet. Remember it, it's the star of this lesson.</li>
+    <li><b>Varint.</b> The top 2 bits of the first byte give the size (1, 2, 4 or 8 bytes).
+      <code>44 96</code> starts with bits <code>01</code>, so it's 2 bytes long. Those 2 size bits are removed before
+      reading the number: 0x44 becomes 0x04, so <code>44 96</code> means 0x0496 = 1174.</li>
+    <li><b>Packet number.</b> A counter (0, 1, 2…) used for acknowledgements and as part of the encryption nonce.</li>
+    <li><b>Frames.</b> Inside the encrypted payload: a CRYPTO frame (type <code>0x06</code>) with TLS handshake bytes, then PADDING (type <code>0x00</code>).</li>
+  </ul>
+  <p>This is a <b>real</b> Initial, built by <code>labs/07_quic_initial.py</code> on this machine with the example DCID
+    from RFC 9001 (<code>8394c8f03e515708</code>). It's exactly <b>1200 bytes</b>: clients must pad their Initials to at
+    least 1200 bytes, so that a spoofed tiny packet can't make a server send back a huge reply (an <i>amplification
+    attack</i>). Hover the bytes. Everything after byte 25 looks like random noise: bytes 26–27 (the packet number) are masked too,
+    and so are the low bits of the first byte.</p>
+  <div class="hex-legend">
+    <span class="chip l4">plain header</span><span class="chip censor">DCID (the key!)</span>
+    <span class="chip l3">SCID</span><span class="chip l2">header-protected</span>
+    <span class="chip secret">encrypted payload + tag</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="initial-hex"></div>
+    <div class="hex-info" id="initial-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <p class="muted">The UDP header (8 bytes: ports 54321 → 443, length, checksum) and the IP header sit in front of these bytes,
+    exactly like TCP in <a href="01-packets-and-layers.html">L03</a>. We show only the UDP payload.</p>
+
+  <h3 id="keys">5 · Encrypted… with a key printed in a public document</h3>
+  <p>Here's the twist. In TCP+TLS, the ClientHello travels in plain text. In QUIC it's encrypted. So is the SNI hidden?
+    <b>No.</b> The Initial keys are computed from just two inputs:</p>
+  <div class="flow">
+    <div class="box censor">DCID<small>in the header, plain text</small></div><span class="arrow">+</span>
+    <div class="box l4">salt 38762cf7…<small>printed in RFC 9001 §5.2</small></div><span class="arrow">→</span>
+    <div class="box l7">HKDF<small>a public recipe</small></div><span class="arrow">→</span>
+    <div class="box secret">key · iv · hp<small>same for anyone who computes them</small></div>
+  </div>
+  <p>The one idea to keep: <b>same two public inputs → same keys for everyone</b>. The client, the server and the
+    censor all run the same recipe on the same DCID and salt, so they all get the same keys.
+    HKDF is a blender for keys: put bytes in, get well-mixed key material out. A salt is normally a random extra input.
+    Here it's a constant that every QUIC program in the world has built in.</p>
+  <details class="card"><summary>The exact HKDF steps and labels</summary>
+    <p><b>HKDF-Extract</b> mixes the DCID with the salt into one 32-byte <i>initial secret</i>. <b>HKDF-Expand-Label</b>
+      then stretches that secret into separate keys, each named by a label: <code>"client in"</code> gives the client's
+      secret, then <code>"quic key"</code>, <code>"quic iv"</code> and <code>"quic hp"</code> give the three keys.</p></details>
+  <p>Why would the designers do this on purpose? The Initial keys were never meant to hide anything from someone on
+    the path. They exist so that old middleboxes can't tamper with or "understand" the packet (and break
+    QUIC upgrades later), and to tie the packet to its DCID. RFC 9001 says it openly: because "it is trivial to determine the keys used for Initial packets", these packets
+    "are not considered to have confidentiality or integrity protection". Real secrecy starts with the next keys, from the Diffie-Hellman key exchange.</p>
+  <p>Two layers of protection then get applied, both easy to undo once you have the keys:</p>
+  <ul>
+    <li><b>Payload protection</b> (§5.3) with <b>AES-128-GCM</b>. The <b>nonce</b> (a never-repeat number) is the <code>iv</code> XOR
+      the packet number. The header is "associated data": not encrypted, but covered by the tag.</li>
+    <li><b>Header protection</b> (§5.4). The packet number and the low 4 bits of the first byte are XORed with a
+      <b>mask</b>. The mask is AES (with the <code>hp</code> key) applied to a 16-byte <b>sample</b> of the ciphertext.
+      This hides the packet counter from casual observers. It doesn't stop anyone who has the keys.</li>
+  </ul>
+
+  <h3 id="stepper">6 · Step by step: the censor decrypts a QUIC Initial</h3>
+  <p>Every byte below comes from the real packet above. Press <b>Next</b>.</p>
+  <div id="censor-stepper"></div>
+
+  <h4>The result: the decrypted payload</h4>
+  <p>After step 6, these are the first 192 bytes of plaintext. The <span class="chip censor">red</span> bytes are
+    <code>www.youtube.com</code>, in plain ASCII again: the same ClientHello as <a href="L23-tls-certificates.html">L23</a> and <a href="02-journey-to-youtube.html">L24</a>.</p>
+  <div class="hex-legend">
+    <span class="chip l4">CRYPTO frame header</span><span class="chip l3">TLS handshake header</span>
+    <span class="chip secret">hello fields</span><span class="chip censor">SNI</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="plain-hex"></div>
+    <div class="hex-info" id="plain-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="callout warn">
+    <strong>Honest note about our ClientHello</strong>
+    The lab takes OpenSSL's TLS-over-TCP ClientHello (<a href="02-journey-to-youtube.html">L24</a>), strips the 5-byte TLS record header (QUIC carries the
+    bare handshake message in CRYPTO frames, it has its own framing) and appends a minimal
+    <code>quic_transport_parameters</code> extension (<code>0x0039</code>), which every QUIC hello must have. It still has
+    TCP-only leftovers, like TLS 1.2 cipher suites and a legacy session ID, so a real QUIC server would reject it.
+    For the censor it makes no difference: the SNI sits in the same place. In ④ you'll see real ClientHellos from <code>openssl s_client -quic</code> and Chrome.
+  </div>
+  <div class="callout real">
+    <strong>Why there are two datagrams</strong>
+    Our ClientHello is 1591 bytes, mostly the post-quantum <code>key_share</code>. (<a href="02-journey-to-youtube.html">L24</a> and <a href="07-crafting-packets.html">L47</a> say
+    1579: QUIC drops the 5-byte record header, offers only <code>h3</code> in ALPN instead of <code>h2, http/1.1</code>
+    (9 bytes fewer), and adds the 26-byte transport-parameters extension: 1579 − 5 − 9 + 26 = 1591.) It doesn't fit
+    in one 1200-byte packet, so the lab sends two Initials: CRYPTO bytes 0–1151 in the first, the rest in the second.
+    Real browsers do the same since they turned on post-quantum keys (Chrome's in ④ is 1879 bytes). Our SNI is at byte 161 of the hello,
+    so it lands in the first datagram. Hold on to this fact, it matters in a minute.
+  </div>
+
+  <h3 id="censors">7 · What censors actually do with QUIC</h3>
+  <h4>China (reported, measured by researchers): decrypt every Initial, block by SNI</h4>
+  <p>Since <b>7 April 2024</b> the Great Firewall (GFW) decrypts QUIC Initials and blocks by SNI. This was measured
+    by Zohaib et al., <i>Exposing and Circumventing SNI-based QUIC Censorship of the Great Firewall of China</i>
+    (USENIX Security 2025). What they reported:</p>
+  <ul>
+    <li>It only looks at the <b>first datagram</b> of a UDP flow, and it doesn't reassemble a ClientHello split across
+      CRYPTO frames or across datagrams (measured as of January 2025).</li>
+    <li>It only inspects datagrams whose <b>source port is higher than the destination port</b>, a cheap filter that
+      still catches most real clients (random high port → 443).</li>
+    <li>It only decrypts <b>QUIC version 1</b>. QUIC v2 (RFC 9369) uses a different, equally public salt, but the GFW
+      didn't handle it.</li>
+    <li>After a match it drops client-to-server UDP packets with the same source IP, destination IP and destination
+      port for <b>180 seconds</b>.</li>
+    <li>Decrypting is expensive for it: blocking was weakest at busy daytime hours, and flooding it with Initials made it miss some.</li>
+  </ul>
+  <h4>Iran (reported): often no decryption at all, just block UDP</h4>
+  <p>Iran's approach is blunter. A 2021 study of HTTP/3 censorship (Elmenhorst et al., IMC 2021, with OONI)
+    found that in Iran HTTPS was filtered by SNI but HTTP/3 was hit by <b>UDP endpoint blocking</b>: dropping UDP to certain IPs. During the
+    September 2022 protests, <b>Cloudflare Radar</b> saw HTTP/3 (QUIC) traffic from Iran fall to <b>near zero</b> on
+    22 September 2022. A <a href="https://ooni.org/post/2022-iran-technical-multistakeholder-report/">multistakeholder
+    technical report hosted by OONI</a> cites that drop and <i>infers</i> that QUIC was blocked, perhaps by blocking UDP/443.
+    Since then, users and tool developers have <i>reported</i> UDP/443 being blocked or heavily throttled on many Iranian
+    networks, with the situation changing from day to day and network to network. Treat that as reported rather than measured.
+    (In ④, on the network this machine used on 2026-11-16, QUIC Initials to Google and Cloudflare got <b>no reply at all</b> while
+    TCP to the same servers worked. That's one measurement on one network on one day; it doesn't tell us <i>who</i> dropped them.)</p>
+  <p>Blocking all of UDP/443 costs a censor little, because of the <b>fallback dance</b>: every browser can fall back to
+    TCP. Browsers learn that a site supports HTTP/3 from an <code>Alt-Svc</code> header or an HTTPS DNS record, then race a
+    QUIC attempt against TCP. If QUIC gets no answer quickly, TCP+TLS wins, and Chrome remembers that QUIC is "broken"
+    for that site for a while (you'll see the exact <code>is_broken: true</code> line in ④). The user just sees a slightly slower page,
+    and the censor is back on ground it knows: TCP and SNI.</p>
+  <p>The scene below plays the dance with no censor first, then as <b>cases</b>: Iran-style and China-style (both
+    <i>reported</i>, drawn with illustrative timing), and finally the two runs <b>measured</b> on this machine in ④: our own nft
+    drop rule on the offline bench, and Chrome on the real network on 2026-11-16. The 👁 box in each step says what the censor sees.</p>
+  <div id="fallback-scene"></div>
+
+  <h3 id="evasion">8 · Evasion angles</h3>
+  <p>The ideas from the <a href="04-evasion-ideas.html">L46 evasion map</a> come back, one layer up. Try each trick against each censor:</p>
+  <div class="card">
+    <div class="sim-controls">
+      <div><label for="sim-censor">Censor</label>
+        <select id="sim-censor">
+          <option value="gfw">China-style: decrypts first datagram, first CRYPTO frame</option>
+          <option value="full">Smarter: decrypts everything, reassembles CRYPTO</option>
+          <option value="udp">Iran-style: drops (or throttles) all UDP/443</option>
+        </select></div>
+      <div><label for="sim-trick">Your trick</label>
+        <select id="sim-trick">
+          <option value="none">none: normal QUIC Initial</option>
+          <option value="slice">SNI slicing: cut the hello across CRYPTO frames</option>
+          <option value="junk">send a random UDP packet first</option>
+          <option value="v2">use QUIC version 2</option>
+          <option value="ech">ECH (Encrypted Client Hello)</option>
+          <option value="tunnel">QUIC tunnel (Hysteria2 / TUIC)</option>
+        </select></div>
+    </div>
+    <div class="sim-result" id="sim-result"></div>
+  </div>
+  <div class="grid">
+    <div class="card"><h3 style="margin-top:0">✂️ SNI slicing</h3>Cut the ClientHello into several CRYPTO frames, so
+      the hostname is split. It's the same idea as the TLS record split in <a href="07-crafting-packets.html">L47</a> (and frames can even be shuffled, since each carries its offset). The server reassembles by
+      offset; a lazy censor doesn't. After the paper, <b>Firefox 137</b> turned this on by default and <b>quic-go v0.52</b>
+      added it, which flowed into Xray, sing-box, V2Ray and Hysteria. Chrome already scatters its hello into many small frames (you'll see 14 in ④). Try <code>--slice-sni</code> in lab 07.</div>
+    <div class="card"><h3 style="margin-top:0">🧭 Confuse the flow tracker</h3>The GFW parses only the <i>first</i> datagram
+      of a flow. A random UDP packet sent first, or an Initial with an unknown version, makes it give up on the flow.
+      A server on a high port (so source ≤ destination port) also escaped its filter.</div>
+    <div class="card"><h3 style="margin-top:0">🙈 ECH</h3>Encrypted Client Hello works inside QUIC too: it's the same
+      TLS ClientHello. The real SNI is encrypted with the server's public key; the outer, visible SNI shows a harmless
+      name. The paper found the GFW didn't block QUIC+ECH unless the outer name was blocked. (In ④, Chrome's real Initial to
+      <code>cloudflare-quic.com</code> shows only the outer name <code>cloudflare-ech.com</code>.) <a href="L23-tls-certificates.html">L23</a> introduced ECH; L49 covers it in depth.</div>
+    <div class="card"><h3 style="margin-top:0">🚇 QUIC tunnels</h3><b>Hysteria2</b> and <b>TUIC</b> carry your traffic
+      inside QUIC. Hysteria2 can pretend to be an HTTP/3 website and has an optional "Salamander" obfuscation that makes
+      packets not look like QUIC at all. Remember: the Initial of a plain QUIC tunnel still shows whatever SNI you configured.</div>
+  </div>
+  <div class="callout censor">
+    <strong>The big risk: UDP gets throttled wholesale</strong>
+    Every QUIC trick needs UDP to get through. A censor that can't (or won't) read QUIC can simply drop or slow down
+    UDP/443, or all UDP except DNS, and let browsers fall back to TCP. Normal websites keep working; only UDP tunnels
+    suffer. That's why serious setups keep a TCP-based option (<a href="08-tiny-tunnel.html">L51</a>) ready next to any UDP one.
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: a postcard carrying a glass box with the key taped on</h3>
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Postcard · glass box · taped key · steel safe · separate tubes · name tag · detour sign</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 230" role="img" aria-label="A postcard (UDP) carries a glass box (the Initial). A key is taped to the lid of the glass box, labelled DCID plus the public salt, so anyone can open it and read the name inside. Inside the glass box sits a steel safe (the real 1-RTT keys from Diffie-Hellman) that nobody else can open. Three separate tubes lead out of the safe (streams). A name tag on the box says CID instead of an address. At the side, a detour sign says: road closed, take the TCP road.">
+        <rect x="0" y="0" width="420" height="230" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11" fill="#e6edf3">
+          <rect x="20" y="30" width="250" height="170" rx="8" fill="#1b2129" stroke="#3fb950" stroke-width="2"/>
+          <text x="30" y="48" fill="#3fb950" font-weight="700">✉ postcard = UDP (8-byte label)</text>
+          <rect x="45" y="62" width="200" height="120" rx="8" fill="#141b22" stroke="#9aa7b4" stroke-dasharray="4 3"/>
+          <text x="55" y="80">🔍 glass box = Initial</text>
+          <text x="55" y="96" fill="#9aa7b4">name inside: www.youtube.com</text>
+          <rect x="170" y="54" width="70" height="18" rx="4" fill="#2a1214" stroke="#f85149"/>
+          <text x="205" y="67" text-anchor="middle" font-size="10">🔑 DCID+salt</text>
+          <rect x="70" y="108" width="150" height="62" rx="6" fill="#30363d" stroke="#8b949e"/>
+          <text x="145" y="128" text-anchor="middle">🔒 steel safe = 1-RTT keys</text>
+          <text x="145" y="146" text-anchor="middle" fill="#9aa7b4">(Diffie-Hellman, only the two ends)</text>
+          <text x="145" y="162" text-anchor="middle" fill="#9aa7b4">A · B · C tubes = streams</text>
+          <text x="30" y="216" fill="#9aa7b4">🏷 tag on the box: CID, not your street address</text>
+          <rect x="290" y="70" width="115" height="70" rx="8" fill="#2a1f10" stroke="#d29922"/>
+          <text x="347" y="92" text-anchor="middle">🚧 UDP road closed</text>
+          <text x="347" y="110" text-anchor="middle">↪ detour:</text>
+          <text x="347" y="126" text-anchor="middle">TCP + TLS road</text>
+          <text x="347" y="160" text-anchor="middle" fill="#9aa7b4">(fallback; the old</text>
+          <text x="347" y="174" text-anchor="middle" fill="#9aa7b4">SNI check waits there)</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Postcard</b> = UDP: an 8-byte label, no tracking, may get lost</li>
+        <li><b>Glass box</b> = the Initial: it <i>looks</i> locked, but…</li>
+        <li><b>Key taped to the lid</b> = DCID (in the header) + salt (in the RFC): anyone can open it and read the SNI</li>
+        <li><b>Steel safe inside</b> = the real 1-RTT keys from Diffie-Hellman: only client and server (or you, with a key log file)</li>
+        <li><b>Separate tubes</b> = streams: a jam in one doesn't block the others</li>
+        <li><b>Name tag</b> = Connection ID: the box keeps its name when you move house (Wi-Fi → 4G)</li>
+        <li><b>Detour sign</b> = fallback: if the postcard road is closed, the browser takes the TCP road</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from postcards to a whole new transport</span></h2>
+  <p>UDP was designed in 1980 as the thinnest possible layer over IP. Thirty years later, the web needed a faster, encrypted transport
+    but couldn't change TCP: it lives in kernels and in middleboxes that break anything unfamiliar. So Google built QUIC on UDP, and the
+    IETF turned it into a standard. Each step below was built for speed or security, and none of it was built to hide <i>which</i> site you visit.</p>
+  <ul class="timeline">
+    <li class="l4">1980 UDP (RFC 768)</li>
+    <li class="l4">2012 gQUIC design at Google</li>
+    <li class="l4">2013 QUIC experiment in Chrome</li>
+    <li class="l7">2016 Alt-Svc (RFC 7838)</li>
+    <li class="l4">2021 IETF QUIC (RFC 9000/9001/9002)</li>
+    <li class="l7">2022 HTTP/3 (RFC 9114)</li>
+    <li class="l4">2023 QUIC v2 (RFC 9369) · HTTPS records (RFC 9460)</li>
+    <li class="censor">2024 GFW decrypts Initials (reported)</li>
+  </ul>
+
+  <div class="card origin l4" id="why-udp">
+    <h3>📖 UDP <span class="year">1980</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>TCP gives a reliable, ordered byte stream, and that costs a handshake, buffers and re-sending. Some programs (a quick
+        question-and-answer like DNS, voice, games) would rather lose a packet than wait for it.</dd>
+      <dt>🔧 Fix</dt><dd>Jon Postel's RFC 768 (August 1980): ports, a length and a checksum on top of IP, and nothing else. The RFC itself says
+        "delivery and duplicate protection are not guaranteed".</dd>
+      <dt>🌍 Used today</dt><dd>DNS, DHCP, NTP, voice and video calls (RTP), online games, WireGuard, and QUIC/HTTP/3.</dd>
+      <dt>🚫 NOT for</dt><dd>Reliability, order, congestion control or secrecy: anything on top must add those. Because UDP has no handshake,
+        the source address is easy to fake, which enables amplification attacks; that's why QUIC pads Initials to 1200 bytes and can send a
+        Retry. And because "UDP to port 443" is such a simple pattern, censors can drop it all without understanding a single byte.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc768">RFC 768</a> · <a href="https://www.rfc-editor.org/rfc/rfc8085">RFC 8085 (UDP usage guidelines)</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-gquic">
+    <h3>📖 Google QUIC ("gQUIC") <span class="year">2012 → 2013</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Web pages were slowed by TCP+TLS round trips and by head-of-line blocking under HTTP/2. Improving TCP meant waiting
+        years for every operating system and middlebox to update.</dd>
+      <dt>🔧 Fix</dt><dd>Jim Roskind designed QUIC at Google in 2012; Google announced the Chrome experiment on 27 June 2013
+        ("Experimenting with QUIC"). It ran in user space over UDP, with Google's own crypto handshake, and Google could change it with each Chrome release.</dd>
+      <dt>🌍 Used today</dt><dd>Mostly replaced by IETF QUIC. Its lessons (deployed by Google to a large share of its traffic, per the SIGCOMM 2017
+        paper) shaped the standard.</dd>
+      <dt>🚫 NOT for</dt><dd>It was built for speed, not for hiding the destination. Even gQUIC sent the server name in the clear in its first
+        packet, and its custom crypto was replaced by TLS 1.3 in the IETF version.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://blog.chromium.org/2013/06/experimenting-with-quic.html">Chromium blog, 27 June 2013</a> ·
+      Langley et al., <a href="https://dl.acm.org/doi/10.1145/3098822.3098842">The QUIC Transport Protocol: Design and Internet-Scale Deployment</a> (SIGCOMM 2017)</p>
+  </div>
+
+  <div class="card origin l4" id="why-ietf-quic">
+    <h3>📖 IETF QUIC: RFC 9000, 9001, 9002 <span class="year">2016 → 2021</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>One company's protocol isn't a standard; others needed a documented, interoperable QUIC with standard TLS.</dd>
+      <dt>🔧 Fix</dt><dd>The IETF QUIC working group (formed 2016) published them in May 2021: <b>RFC 9000</b> (transport: packets, streams,
+        connection IDs, migration), <b>RFC 9001</b> (using TLS 1.3, including the public Initial salt and header protection), <b>RFC 9002</b>
+        (loss detection and congestion control) and RFC 8999 (the parts that never change between versions). RFC 9001 is frank that Initial
+        packets "are not considered to have confidentiality or integrity protection".</dd>
+      <dt>🌍 Used today</dt><dd>Chrome, Firefox and Safari, Google, YouTube, Meta, Cloudflare and Akamai; OpenSSL 3.5's client and server (used in ④);
+        and tunnels like Hysteria2, TUIC and MASQUE.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding the SNI from the path: Initial encryption only keeps middleboxes from <i>tampering</i> or ossifying the
+        protocol (anyone can decrypt it). It doesn't hide traffic volume or timing either. The fix for the name is ECH; the fix for "UDP/443 is
+        blocked" is outside QUIC entirely (TCP fallback or a different transport).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9000">RFC 9000</a> · <a href="https://www.rfc-editor.org/rfc/rfc9001">RFC 9001</a> §5 ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9002">RFC 9002</a> · <a href="https://www.rfc-editor.org/rfc/rfc8999">RFC 8999</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-http3">
+    <h3>📖 HTTP/3, Alt-Svc and HTTPS records <span class="year">2016 → 2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>HTTP/2 multiplexes many requests over one TCP connection, so one lost packet stalls all of them. And a browser needs a way
+        to learn that a site speaks HTTP/3 at all, since <code>https://</code> URLs say nothing about UDP.</dd>
+      <dt>🔧 Fix</dt><dd><b>HTTP/3</b> (RFC 9114, June 2022) maps HTTP onto QUIC streams, with QPACK header compression (RFC 9204). Discovery: the
+        <b>Alt-Svc</b> header (RFC 7838, 2016, e.g. <code>alt-svc: h3=":443"; ma=86400</code>) after a first TCP visit, or an <b>HTTPS DNS record</b>
+        (RFC 9460, November 2023) with <code>alpn=h3</code> before the first visit.</dd>
+      <dt>🌍 Used today</dt><dd>Most big sites and CDNs; in ④ Chrome raced a QUIC job (from the HTTPS record) against TCP on its very first visit.</dd>
+      <dt>🚫 NOT for</dt><dd>Working where UDP is blocked. HTTP/3 is always an <i>optional upgrade</i>: browsers keep HTTP/2 over TCP as the fallback,
+        which is exactly what lets a censor block UDP/443 cheaply. Alt-Svc and HTTPS records also travel in the clear unless DNS is encrypted (L49).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9114">RFC 9114</a> · <a href="https://www.rfc-editor.org/rfc/rfc9204">RFC 9204</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7838">RFC 7838</a> · <a href="https://www.rfc-editor.org/rfc/rfc9460">RFC 9460</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-v2">
+    <h3>📖 QUIC version 2 <span class="year">2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>If the whole internet only ever sees version 1, middleboxes start assuming "QUIC = version 1" and break anything else
+        (ossification). Versions need exercise to stay usable.</dd>
+      <dt>🔧 Fix</dt><dd><b>RFC 9369</b> (May 2023): the same protocol with version number <code>0x6b3343cf</code>, a different public salt
+        (<code>0dede3de…</code>), different HKDF labels and reshuffled packet-type bits.</dd>
+      <dt>🌍 Used today</dt><dd>Supported by some stacks (for example quic-go and Chrome's QUIC code) mainly to keep version negotiation working.</dd>
+      <dt>🚫 NOT for</dt><dd>Secrecy. Its salt is printed in the RFC just like v1's. The USENIX 2025 paper reported that the GFW didn't decrypt v2,
+        but that's a gap in one censor's parser, not protection: a censor adds the new salt and the gap closes.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9369">RFC 9369</a> · <a href="https://gfw.report/publications/usenixsecurity25/en/">Zohaib et al., USENIX Security 2025</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-censor-quic">
+    <h3>📖 Censors meet QUIC <span class="year">2021 → 2024</span></h3>
+    <dl>
+      <dt>📜 Problem (for the censor)</dt><dd>SNI filters were written for TCP, where the ClientHello is plain text. QUIC hides it behind one decryption step.</dd>
+      <dt>🔧 What they did (reported)</dt><dd>Iran: UDP endpoint blocking in 2021 (Elmenhorst et al., IMC 2021), QUIC traffic near zero in September 2022
+        (Cloudflare Radar, cited by OONI), and since then many user reports of UDP/443 blocked or throttled. China: from 7 April 2024, decrypting Initials
+        and blocking by SNI (USENIX Security 2025).</dd>
+      <dt>🌍 Seen today</dt><dd>On this machine's network on 2026-11-16, no QUIC reply from any of the 8 servers tried, while TCP worked (④). Cause unknown.</dd>
+      <dt>🚫 NOT for</dt><dd>None of the censor's tools were designed for QUIC: blocking all of UDP/443 is a blunt shortcut that also breaks legitimate HTTP/3
+        and every UDP-only tunnel. The researchers' answers are ECH, SNI slicing and keeping a TCP route ready.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ooni.org/post/2022-http3-measurements-paper/">OONI: Measuring HTTP/3 censorship (IMC 2021)</a> ·
+      <a href="https://ooni.org/post/2022-iran-technical-multistakeholder-report/">OONI: Iran, autumn 2022</a> ·
+      <a href="https://gfw.report/publications/usenixsecurity25/en/">Zohaib et al., USENIX Security 2025</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions; every option explains itself</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">curl, openssl, your own QUIC server, a key log, Chrome, and an nft block</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Capture and decrypt only <b>your own</b> traffic: a key log file holds the secrets of your sessions and nobody else's. The QUIC server, the
+    nft block and the fallback test all run inside a private, offline network namespace on your laptop (<code>unshare -rn</code>): nothing leaves
+    your machine. Only two tool tours touch the real internet, and they visit normal big sites (Google, Cloudflare's public QUIC test page),
+    a handful of connections, no scanning. Don't point QUIC tools at blocked sites from inside Iran: repeated attempts stand out.
+    All output below was captured on this machine on 2026-11-16 (Fedora 43, kernel 7.3, OpenSSL 3.5.9, curl 8.15.0, Wireshark 4.6.9, nftables 1.1.3, Chrome 156).
+  </div>
+
+  <h3 id="perms">🔑 Permissions: no sudo</h3>
+  <p>Everything here works without sudo. <code>unshare -rn</code> makes you "root" in a private user + network namespace, which is enough for
+    <code>nft</code>, <code>tcpdump</code> and binding port 443 there. <code>pasta --config-net</code> does the same <i>with</i> internet access and records a
+    pcap. Two catches, both seen on this machine: inside a namespace, <code>tcpdump -w</code> needs <code>-Z root</code> (otherwise
+    <code>Couldn't change ownership of savefile</code>), and Chrome refuses to run as namespace-root without <code>--no-sandbox</code>
+    (<code>Running as root without --no-sandbox is not supported</code>). Use <code>--no-sandbox</code> only for these short test runs to known sites.</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn true &amp;&amp; echo "unshare ok"; sha256sum /etc/resolv.conf /etc/hosts</pre>
+    <pre class="out">unshare ok
+5fe122d5b1e1b0de5bc630d813ad06897d0bc9930ee10828162c3fb7788ea9ab  /etc/resolv.conf
+84c21aea14c621764aa1eb5a83936171a378be1a5d967cf648fcff62a5f82a12  /etc/hosts</pre>
+  </div>
+  <p class="muted">The two sums were the same before and after every run below: no host file was touched.</p>
+
+  <h3 id="tool-curl">🛠 Tool tour 1 · <code>curl --http3</code>: does your curl speak HTTP/3?</h3>
+  <p>curl can do HTTP/3 only if it was <i>built</i> with a QUIC library (ngtcp2 + nghttp3, or quiche). The feature list tells you:</p>
+  <div class="term">
+    <pre class="cmd">curl -V | grep -i http3; echo "grep exit=$?"
+curl --http3 -sI https://www.google.com/</pre>
+    <pre class="out">grep exit=1
+curl: option --http3: the installed libcurl version does not support this
+curl: try 'curl --help' for more information</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>curl -V</code></td><td>print the version, the libraries and the <code>Features:</code> line; a build with QUIC lists <code>HTTP3</code> there</td></tr>
+    <tr><td><code>grep -i http3</code></td><td>look for it, ignoring case; exit 1 = not found</td></tr>
+    <tr><td><code>--http3</code></td><td>try HTTP/3 first, fall back to older versions (<code>--http3-only</code>: no fallback)</td></tr>
+    <tr><td><code>-sI</code></td><td>silent, headers only (a HEAD request)</td></tr>
+  </table>
+  <p>Fedora 43's curl 8.15.0 (<code>curl-8.15.0-12.fc43</code>) has <code>HTTP2</code> in its features but <b>no <code>HTTP3</code></b>, so curl refuses
+    the option before it sends anything. That's a build choice, not a bug. Options:</p>
+  <ul>
+    <li>a curl built with ngtcp2/nghttp3 (see curl's <a href="https://curl.se/docs/http3.html">HTTP/3 docs</a>); with it, <code>curl --http3 -sI URL</code> prints <code>HTTP/3 200</code>.</li>
+    <li>Python <code>aioquic</code> (<code>python3 -m pip install --user aioquic</code>) includes an HTTP/3 example client in its source repository. It is <b>not installed</b> here, so this lesson doesn't use it.</li>
+    <li>what <i>is</i> installed: <code>openssl s_client -quic</code> (a QUIC client, Tool tour 2) and Chrome (a full HTTP/3 browser, Tool tour 4).</li>
+  </ul>
+
+  <h3 id="tool-openssl">🛠 Tool tour 2 · <code>openssl s_client -quic</code> on the real internet, read by <code>tshark</code></h3>
+  <p>OpenSSL 3.5 can speak QUIC. One handshake attempt to Google, recorded with pasta (a private namespace with internet; no sudo):</p>
+  <div class="term">
+    <pre class="cmd">pasta --config-net --pcap quic-openssl.pcap -- sh -c \
+  'echo | timeout 15 openssl s_client -quic -alpn h3 -connect www.google.com:443 -servername www.google.com -keylogfile keys.log'
+echo "exit=$?"</pre>
+    <pre class="out">Connecting to 216.239.38.120
+exit=124</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>pasta --config-net --pcap FILE -- CMD</code></td><td>run CMD in a new namespace that copies your network setup, and record every packet it sends to FILE</td></tr>
+    <tr><td><code>echo |</code></td><td>give s_client an empty input, so it closes right after the handshake</td></tr>
+    <tr><td><code>timeout 15</code></td><td>give up after 15 s (exit code 124 = timed out)</td></tr>
+    <tr><td><code>-quic</code></td><td>use QUIC over UDP instead of TLS over TCP</td></tr>
+    <tr><td><code>-alpn h3</code></td><td>QUIC requires ALPN; <code>h3</code> = "I want HTTP/3"</td></tr>
+    <tr><td><code>-servername</code></td><td>the SNI to put in the ClientHello</td></tr>
+    <tr><td><code>-keylogfile keys.log</code></td><td>write the session secrets (stays empty here: no handshake happened)</td></tr>
+  </table>
+  <p>It timed out: <b>no answer at all</b>. (The address is what this network's DNS returned for <code>www.google.com</code>.) What did we send? Ask tshark.
+    Notice that tshark needs <b>no keys</b> to show the SNI: it decrypts the Initial exactly like the censor in step ① 6.</p>
+  <div class="term">
+    <pre class="cmd">tshark -r quic-openssl.pcap -Y quic -T fields -e frame.time_relative -e udp.srcport -e udp.dstport \
+  -e quic.version -e quic.dcid -e tls.handshake.extensions_server_name -e tls.handshake.extensions_alpn_str -e tls.handshake.length</pre>
+    <pre class="out">0.072971000	59550	443	0x00000001	25573edc10cd61d8
+0.072976000	59550	443	0x00000001	25573edc10cd61d8	<mark class="leak">www.google.com</mark>	h3	1506
+1.072051000	59550	443	0x00000001	25573edc10cd61d8
+3.070565000	59550	443	0x00000001	25573edc10cd61d8
+7.069543000	59550	443	0x00000001	25573edc10cd61d8			</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-Y quic</code></td><td>display filter: only QUIC packets</td></tr>
+    <tr><td><code>-T fields -e …</code></td><td>print just these fields, tab-separated: time, ports, QUIC version, DCID, SNI, ALPN, ClientHello length</td></tr>
+  </table>
+  <p>Read it like a censor: source port 59550 &gt; 443 (the GFW's filter would look), version 1, DCID in plain text, and the 1506-byte ClientHello
+    spread over two Initials, so the SNI appears once both are reassembled. Then the client waits and retries at about +1, +3 and +7 s (each wait
+    doubles: QUIC's "probe timeout"). Not one packet came back.</p>
+
+  <h3 id="tool-own">🛠 Tool tour 3 · your own QUIC session, decrypted with a key log file</h3>
+  <p>To decrypt <i>everything</i>, not just the Initial, you need the session secrets, which only the two ends have. A client can write them to a
+    key log file. Since the real internet gave us no QUIC answer, run a QUIC server yourself, offline. Fedora ships no QUIC server, but OpenSSL 3.5 has a
+    QUIC server API, and its guide (<code>man ossl-guide-quic-server-block</code>) contains a small echo server. <code>labs/bench/quic-echo-server.c</code> is that
+    guide's code in one file; <code>labs/bench/quic-lab.sh</code> compiles it and runs it in a fresh offline namespace.</p>
+  <div class="term">
+    <pre class="cmd">cd ~/Desktop/learning/learning/packet-lab
+labs/bench/quic-lab.sh build
+labs/bench/quic-lab.sh session</pre>
+    <pre class="out">[quic-lab] compiling quic-echo-server (OpenSSL 3.5.9)
+[quic-lab] making a self-signed certificate for quic.lab.test
+[quic-lab] ready in ~/.cache/packet-lab/quic
+CONNECTED(00000004)
+Verification: OK
+Protocol: QUICv1
+ALPN protocol: hq-interop
+hello over quic
+[quic-lab] capture: …/session.pcap   secrets: …/session-keys.log</pre>
+  </div>
+  <p class="muted">Run here with <code>BENCH_STATE_DIR</code> set to the agent's scratch folder; paths shortened with "…". The client and output lines are filtered by the script (<code>grep</code>).</p>
+  <table class="parts">
+    <tr><td><code>build</code></td><td><code>gcc … -lssl -lcrypto</code> compiles the server; <code>openssl req -x509</code> makes a self-signed certificate for <code>quic.lab.test</code></td></tr>
+    <tr><td><code>session</code></td><td>inside <code>unshare -rn</code>: start the server on udp 127.0.0.1:443, <code>tcpdump -i lo -U -Z root -w session.pcap udp port 443</code>,
+      then <code>openssl s_client -quic -alpn hq-interop -CAfile cert.pem -keylogfile session-keys.log</code> sends "hello over quic", and the server echoes it</td></tr>
+    <tr><td><code>hq-interop</code></td><td>"HTTP/0.9 over QUIC", the ALPN QUIC developers use for testing. Our server doesn't speak real HTTP/3</td></tr>
+    <tr><td><code>Protocol: QUICv1</code></td><td>the handshake really ran over QUIC version 1, with TLS 1.3 inside</td></tr>
+  </table>
+  <p>The key log is plain text, one secret per line, in the <code>NSS key log</code> format that Firefox, Chrome, curl and OpenSSL all write:</p>
+  <div class="term">
+    <pre class="cmd">cut -d' ' -f1 session-keys.log | sort | uniq -c</pre>
+    <pre class="out">      1 #
+      1 CLIENT_HANDSHAKE_TRAFFIC_SECRET
+      1 CLIENT_TRAFFIC_SECRET_0
+      1 EXPORTER_SECRET
+      1 SERVER_HANDSHAKE_TRAFFIC_SECRET
+      1 SERVER_TRAFFIC_SECRET_0</pre>
+  </div>
+  <p>Now read the capture twice: first like the censor (no keys), then like the owner (with the key log).</p>
+  <div class="term">
+    <pre class="cmd">tshark -r session.pcap</pre>
+    <pre class="out">    1   0.000000    127.0.0.1 → 127.0.0.1    QUIC 1242 Initial, DCID=92d2a6c35e162f96, PKN: 0, CRYPTO
+    2   0.000010    127.0.0.1 → 127.0.0.1    QUIC 1242 Initial, DCID=92d2a6c35e162f96, PKN: 1, CRYPTO, PADDING
+    3   0.000123    127.0.0.1 → 127.0.0.1    QUIC 133 <mark>Retry</mark>, SCID=8fe99be1aabb1ec0
+    4   0.000144    127.0.0.1 → 127.0.0.1    QUIC 133 <mark>Retry</mark>, SCID=49157f831e496094
+    5   0.000159    127.0.0.1 → 127.0.0.1    QUIC 1242 Initial, DCID=8fe99be1aabb1ec0, PKN: 2, CRYPTO
+    6   0.000162    127.0.0.1 → 127.0.0.1    QUIC 1242 Initial, DCID=8fe99be1aabb1ec0, PKN: 3, CRYPTO, PADDING
+    7   0.000289    127.0.0.1 → 127.0.0.1    QUIC 1242 Initial, SCID=8fe99be1aabb1ec0, PKN: 0, ACK, PADDING
+    …
+   12   0.001721    127.0.0.1 → 127.0.0.1    QUIC 1242 Handshake, SCID=8fe99be1aabb1ec0
+   13   0.002184    127.0.0.1 → 127.0.0.1    QUIC 1242 Handshake, DCID=8fe99be1aabb1ec0
+   14   0.002238    127.0.0.1 → 127.0.0.1    QUIC 89 <mark class="leak">Protected Payload (KP0)</mark>, DCID=8fe99be1aabb1ec0
+   15   0.002303    127.0.0.1 → 127.0.0.1    QUIC 626 Protected Payload (KP0)
+   …
+   20   0.991614    127.0.0.1 → 127.0.0.1    QUIC 74 Protected Payload (KP0), DCID=8fe99be1aabb1ec0</pre>
+  </div>
+  <p class="muted">20 packets; lines 8–11 and 16–19 cut, marked "…". Lines cut at 110 characters.</p>
+  <div class="term">
+    <pre class="cmd">tshark -r session.pcap -Y tls.handshake.extensions_server_name -T fields -e frame.number -e quic.dcid \
+  -e tls.handshake.extensions_server_name -e tls.handshake.extensions_alpn_str
+tshark -r session.pcap -o tls.keylog_file:session-keys.log -Y quic.stream_data \
+  -T fields -e frame.number -e quic.stream.stream_id -e quic.stream_data
+echo 68656c6c6f206f76657220717569630a | xxd -r -p</pre>
+    <pre class="out">2	92d2a6c35e162f96	<mark class="leak">quic.lab.test</mark>	hq-interop
+14	0	68656c6c6f206f76657220717569630a
+17	0	68656c6c6f206f76657220717569630a
+hello over quic</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-o tls.keylog_file:FILE</code></td><td>set a Wireshark preference for this run: "use the secrets in FILE". QUIC uses the TLS dissector's key log setting</td></tr>
+    <tr><td><code>-Y quic.stream_data</code></td><td>only packets with a decrypted STREAM frame (application data)</td></tr>
+    <tr><td><code>-e quic.stream.stream_id -e quic.stream_data</code></td><td>which stream (0 = the first client-opened, two-way stream) and its bytes in hex</td></tr>
+    <tr><td><code>xxd -r -p</code></td><td>turn the hex back into text</td></tr>
+  </table>
+  <p>Without keys, the SNI and ALPN come out of the Initial anyway (the censor's view), but packets 12 onward are opaque. tshark even says why, if you
+    look at one with <code>-O quic</code>:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r session.pcap -Y frame.number==14 -O quic                                   # no keys
+tshark -r session.pcap -Y frame.number==14 -O quic -o tls.keylog_file:session-keys.log # with keys</pre>
+    <pre class="out">    QUIC Short Header DCID=fb89dc87b08f4ec0
+        Destination Connection ID: fb89dc87b08f4ec0
+    [Expert Info (Warning/Decryption): <mark class="leak">Failed to create decryption context: Secrets are not available</mark>]
+    Remaining Payload: 09c2393c1fd0edc48de06041c747448d3dbba904b1bc57da3dd046bf530be6e4fc05552582b2
+── with keys ──
+    QUIC Short Header DCID=fb89dc87b08f4ec0 PKN=0
+        [.... ..11 = Packet Number Length: 4 bytes (3)]
+        [Packet Number: 0]
+    <mark>STREAM id=0 fin=0 off=0 len=16 dir=Bidirectional origin=Client-initiated</mark>
+        Stream Data: 68656c6c6f206f76657220717569630a</pre>
+  </div>
+  <p class="muted">Both outputs trimmed to the key lines; these two came from the first run of the same commands (DCID <code>fb89dc87…</code>), so the
+    IDs differ from the listing above. The "── with keys ──" line was added.</p>
+  <p><b>The Retry (packets 3–4).</b> OpenSSL's server didn't answer the first Initial with a ServerHello. It sent a <b>Retry</b> with a token, and the
+    client started again with a new DCID (<code>8fe99be1…</code>). That's QUIC's address check (RFC 9000 §8.1): "prove you really are at this address
+    before I do expensive work" — protection against the spoofed-source attacks UDP allows. It costs one extra round trip. A new DCID also means new
+    Initial keys; a censor just repeats the derivation.</p>
+  <p><b>In Wireshark</b> (the GUI): open <code>session.pcap</code>, then <i>Edit → Preferences → Protocols → TLS → (Pre)-Master-Secret log filename</i>
+    → choose <code>session-keys.log</code>. The "Protected Payload" lines turn into STREAM, ACK and CRYPTO frames. Right-click a packet → <i>Follow → QUIC Stream</i>
+    shows the text. For a browser: start it with the variable set, for example <code>SSLKEYLOGFILE=$HOME/keys.log google-chrome</code> (or <code>firefox</code>),
+    browse, and point Wireshark at that file. Chrome 156 honoured it here (tested against a local TCP server: 2 sessions, 10 secret lines). Delete the file afterwards: it unlocks every session in it.</p>
+
+  <h3 id="tool-chrome">🛠 Tool tour 4 · Chrome: a real HTTP/3 browser falling back on a real network</h3>
+  <p>Chrome speaks HTTP/3 and logs every decision it makes to a <b>net log</b>. We ran it headless inside pasta, with an nft rule that only
+    <i>counts</i> outgoing UDP/443 and TCP SYNs to 443 (no blocking), and opened Cloudflare's QUIC test page twice, 8 s apart. The second visit
+    is the interesting one: by then Chrome knows from <code>Alt-Svc</code> that the site speaks HTTP/3.</p>
+  <div class="term">
+    <pre class="cmd">pasta --config-net --pcap chrome.pcap -- sh chrome-run.sh    # inside the namespace:
+#   nft add table inet watch
+#   nft add chain inet watch out '{ type filter hook output priority 0; }'
+#   nft add rule inet watch out udp dport 443 counter
+#   nft add rule inet watch out tcp dport 443 tcp flags syn counter
+#   google-chrome --headless=new --no-sandbox --remote-debugging-port=9560 --user-data-dir=./chrome-profile \
+#     --log-net-log=netlog.json --no-first-run --disable-background-networking --disable-component-update about:blank &amp;
+#   (a small DevTools-protocol script opens https://cloudflare-quic.com/ twice and prints each page's protocol)</pre>
+    <pre class="out">visit 1
+21:29:30.046  200 https://cloudflare-quic.com/  protocol=<mark>h2</mark>  alt-svc=h3=":443"; ma=86400
+visit 2
+table inet watch {
+	chain out {
+		type filter hook output priority filter; policy accept;
+		udp dport 443 counter packets <mark>42</mark> bytes 53676
+		tcp dport 443 tcp flags syn counter packets 45 bytes 2700
+	}
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--headless=new</code></td><td>real Chrome, no window</td></tr>
+    <tr><td><code>--no-sandbox</code></td><td>needed because we're "root" inside the namespace (see Permissions)</td></tr>
+    <tr><td><code>--log-net-log=netlog.json</code></td><td>write Chrome's network event log; open it at <a href="https://netlog-viewer.appspot.com/">netlog-viewer</a> or read it as JSON</td></tr>
+    <tr><td><code>--remote-debugging-port=9560</code></td><td>let a script drive Chrome through the DevTools protocol (the helper script lived in the agent's scratch folder, it isn't part of the course)</td></tr>
+    <tr><td><code>counter</code> (no <code>drop</code>)</td><td>the rule only counts: this run measures the real network, it doesn't block anything itself</td></tr>
+  </table>
+  <p class="muted">The second visit printed no line: the DevTools event for it didn't arrive in the 8 s window. The net log below shows what happened on it.</p>
+  <p>Chrome sent <b>42 UDP/443 packets</b> (QUIC Initials to 8 different servers) and got <b>none back</b>; the page came over HTTP/2. The capture shows one of
+    those Initials, and it's a treat: <b>ECH</b> is on, and Chrome scatters its ClientHello:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r chrome.pcap -Y 'quic and ip.dst == 104.18.26.14' -T fields -e frame.number -e udp.srcport \
+  -e quic.version -e quic.dcid -e tls.handshake.extensions_server_name -e tls.handshake.extensions_alpn_str -e tls.handshake.length | head -2
+tshark -r chrome.pcap -Y frame.number==12 -V | grep -E 'Reassembled|encrypted_client_hello \(|server_name \(|X25519MLKEM768, Key'</pre>
+    <pre class="out">11	57226	0x00000001	6e8ae854c4db6e56
+12	57226	0x00000001	6e8ae854c4db6e56	<mark class="leak">cloudflare-ech.com</mark>	h3	1879
+        [<mark>14 Reassembled QUIC CRYPTO Data Fragments (1883 bytes)</mark>: #11(12), #11(30), #11(11), #11(7), #11(16), #11(10), #12(299), #12(243), #12(402), #11(797), #11(7), #11(1), #11(3), #11(45)]
+                Extension: <mark>encrypted_client_hello (len=186)</mark>
+                Extension: server_name (len=23) name=cloudflare-ech.com
+                        Key Share Entry: Group: X25519MLKEM768, Key Exchange length: 1216</pre>
+  </div>
+  <ul>
+    <li>Chrome was visiting <code>cloudflare-quic.com</code>, but the visible SNI is the <b>outer</b> ECH name <code>cloudflare-ech.com</code>: the real name is encrypted
+      inside the 186-byte ECH extension. (Chrome got the ECH key from the site's HTTPS DNS record.) A censor decrypting this Initial learns only "some Cloudflare site".</li>
+    <li>The 1879-byte hello is cut into <b>14 CRYPTO frames</b>, sent out of order and mixed with PING and PADDING frames across two datagrams. Google's QUIC library
+      calls this "chaos protection". In this capture the SNI bytes (offset 257–274 of the hello) were in the frame <code>#12(299)</code>, i.e. the <b>second</b> datagram:
+      a "first datagram, first frame" parser like the GFW's would have found no name at all.</li>
+    <li><code>X25519MLKEM768</code>: the post-quantum key share (1216 bytes) that makes hellos too big for one packet.</li>
+  </ul>
+  <p>And Chrome's own explanation, from the net log (times in ms since visit 1; trimmed to the relevant events):</p>
+  <div class="term">
+    <pre class="cmd">python3 -c '…print the QUIC and alt-svc events for cloudflare-quic.com from netlog.json…'</pre>
+    <pre class="out">+0      HTTP_STREAM_JOB  type=dns_alpn_h3  using_quic=true     ← the HTTPS DNS record said "h3": race QUIC…
++0      HTTP_STREAM_JOB  type=main         using_quic=false    ← …against plain TCP
++121    QUIC_SESSION  connection_id=6e8ae854c4db6e56  host=cloudflare-quic.com  ech_config_list=AEX+DQBB…
++122    QUIC_SESSION_PACKET_SENT  ENCRYPTION_INITIAL  packet_number=1  NOT_RETRANSMISSION
++422    QUIC_SESSION_PACKET_SENT  ENCRYPTION_INITIAL  packet_number=4  PTO_RETRANSMISSION
++1031   QUIC_SESSION_PACKET_SENT  ENCRYPTION_INITIAL  packet_number=6  PTO_RETRANSMISSION
++2231   QUIC_SESSION_PACKET_SENT  ENCRYPTION_INITIAL  packet_number=8  PTO_RETRANSMISSION
++4121   QUIC_SESSION_CLOSED  "<mark class="leak">No recent network activity after 3999629us. Timeout:4s</mark>"  quic_error=25
++8002   HTTP_STREAM_JOB_CONTROLLER_ALT_SVC_FOUND  "quic cloudflare-quic.com:443, expires 2026-11-17 16:29:30"  <mark>is_broken: true</mark>
++8008   HTTP_STREAM_JOB  type=main  using_quic=<mark>false</mark>                  ← visit 2: TCP only, no QUIC attempt</pre>
+  </div>
+  <p class="muted">Field values are copied from the JSON; the layout, "+ms" times and "←" notes were added.</p>
+  <p>That's the fallback dance from ① 7, recorded: QUIC and TCP raced, TCP won in the meantime, QUIC gave up after a 4 s silence, and on the next visit
+    Chrome didn't even try QUIC, because it had marked HTTP/3 for this site as <b>broken</b>. The user saw a normal page. In normal Chrome, the same
+    information is in DevTools → Network (add the "Protocol" column: <code>h2</code> or <code>h3</code>) and at <code>chrome://net-export</code>.</p>
+
+  <h3 id="build">🏗 Build scenario · block UDP/443 with nft and watch the fallback</h3>
+  <p>Now be the censor yourself, in the offline lab. A real HTTP/3 server isn't available here (no QUIC server package, no HTTP/3 in curl), so the "browser"
+    is the same logic Chrome used, built from two real tools: try a QUIC handshake with <code>openssl s_client -quic</code>; if it hasn't finished within
+    2 s, fetch the page over TCP+TLS with <code>curl</code>. It's the principle, not Chrome's exact algorithm (Chrome races both at once; ours tries QUIC first).</p>
+  <ol>
+    <li><code>labs/bench/quic-lab.sh build</code> (once).</li>
+    <li><code>labs/bench/quic-lab.sh fallback</code>. Inside a fresh <code>unshare -rn</code> namespace it starts the QUIC echo server (udp 443) and
+      <code>openssl s_server -www</code> (tcp 443), then runs the fetch three times: with no rule, with an nft drop rule, and after deleting it.</li>
+    <li>The rule (on the <i>input</i> hook, so the sender gets no error, exactly like a drop somewhere on the path):
+      <code>nft add table inet lab</code> · <code>nft add chain inet lab in '{ type filter hook input priority 0; }'</code> ·
+      <code>nft add rule inet lab in udp dport 443 counter drop</code></li>
+    <li>Read the capture of the blocked run: <code>tshark -r fallback.pcap -Y 'udp.dstport == 443 or tcp.port == 443'</code>.</li>
+  </ol>
+  <div class="term">
+    <pre class="cmd">labs/bench/quic-lab.sh fallback</pre>
+    <pre class="out">== 1. no rule
+QUIC handshake done after 106 ms
+== 2. nft drops UDP/443 on the way in (silent, like a censor on the path)
+<mark class="leak">QUIC: no handshake after 2008 ms -&gt; fall back to TCP</mark>
+TCP+TLS: HTTP/1 200 in 0.007232 s
+total: 2033 ms
+table inet lab {
+	chain in {
+		type filter hook input priority filter; policy accept;
+		udp dport 443 counter packets <mark>3</mark> bytes 3684 drop
+	}
+}
+== 3. rule removed
+QUIC handshake done after 107 ms
+[quic-lab] capture of case 2: …/fallback.pcap</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">tshark -r fallback.pcap -Y 'udp.dstport == 443 or tcp.port == 443'</pre>
+    <pre class="out">  3   0.435  QUIC    Initial, DCID=434e11034b18fb97, PKN: 0, CRYPTO
+  4   0.435  QUIC    Initial, DCID=434e11034b18fb97, PKN: 1, CRYPTO, PADDING
+  6   1.434  QUIC    Initial, DCID=434e11034b18fb97, PKN: 2, PING, PADDING
+  8   2.441  TCP     35184 → 443 [SYN] Seq=0 Win=65495 Len=0 MSS=65495 SACK_PERM
+  9   2.441  TCP     443 → 35184 [SYN, ACK] Seq=0 Ack=1 Win=65483 Len=0 MSS=65495 SACK_PERM
+ 10   2.441  TCP     35184 → 443 [ACK] Seq=1 Ack=1 Win=65536 Len=0
+ 11   2.445  TLSv1.2 <mark class="leak">Client Hello (SNI=quic.lab.test)</mark>
+ 12   2.445  TCP     443 → 35184 [ACK] Seq=1 Ack=1578 Win=79872 Len=0
+ 13   2.446  TLSv1.3 Server Hello, Change Cipher Spec, Application Data, Application Data, …</pre>
+  </div>
+  <p class="muted">Printed with <code>-T fields -e frame.number -e frame.time_relative -e _ws.col.Protocol -e _ws.col.Info</code> and shortened; 12 more TLS/TCP lines cut. Packets 1, 2, 5 and 7 (hidden by the filter) were the server's last packets to the closed client of run 1.</p>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Run 1 and 3 (no rule): QUIC handshake in about <b>106 ms</b> (most of it is openssl starting, plus the Retry round trip)</span></label></li>
+    <li><label><input type="checkbox"> <span>Run 2: the nft counter says <b>3 packets, 3684 bytes</b> = two Initials + one PING probe, each 1228 bytes on the wire (1200 + 8 UDP + 20 IP)</span></label></li>
+    <li><label><input type="checkbox"> <span>Run 2: the Initials at <b>0.435 s</b>, a probe at <b>1.434 s</b>, then the TCP <b>SYN at 2.441 s</b>: exactly the 2 s fallback timer</span></label></li>
+    <li><label><input type="checkbox"> <span>Run 2: the TCP ClientHello shows <b>SNI=quic.lab.test</b> in plain text: the fallback put the name back where every SNI filter can read it</span></label></li>
+    <li><label><input type="checkbox"> <span>Run 2: <code>HTTP/1 200</code> over TCP in a few ms: the user gets the page, just ~2 s late</span></label></li>
+    <li><label><input type="checkbox"> <span>Real network (Tool tour 4): Chrome's net log shows <b><code>is_broken: true</code></b> and <code>using_quic=false</code> on visit 2</span></label></li>
+    <li><label><input type="checkbox"> <span>Afterwards: <code>sha256sum /etc/resolv.conf /etc/hosts</code> unchanged</span></label></li>
+  </ul>
+
+  <div class="if-then">
+    <div class="card"><strong>QUIC never answers, even with no rule, on the real internet</strong>
+      UDP/443 is being dropped somewhere on your path (your network, ISP or a national filter), as on this machine's network on 2026-11-16. Check that TCP to the same
+      server works (<code>curl -sI https://cloudflare-quic.com/</code> printed <code>alt-svc: h3=":443"</code> here). One test can't say who drops it.</div>
+    <div class="card"><strong>A QUIC handshake works in the lab but takes 2× longer than you'd expect</strong>
+      Look for <b>Retry</b> packets: the server is checking your address first (one extra round trip). Normal for OpenSSL's server; many big servers only do it when under load.</div>
+    <div class="card"><strong><code>Couldn't change ownership of savefile</code></strong>
+      tcpdump inside a user namespace tries to switch to the <code>tcpdump</code> user, which doesn't exist there. Add <code>-Z root</code>.</div>
+    <div class="card"><strong>"Protected Payload (KP0)" everywhere, even with the key log</strong>
+      The key log belongs to a different session (or is empty because the handshake never finished), or the path in <code>tls.keylog_file</code> is wrong. Check the file has
+      <code>CLIENT_TRAFFIC_SECRET_0</code> lines and that its client random matches the capture.</div>
+    <div class="card"><strong>tshark shows the SNI with no keys at all</strong>
+      That's not a mistake, it's the lesson: Initial packets decrypt with public keys. Only Handshake and 1-RTT packets need the key log.</div>
+    <div class="card"><strong>The SNI is a name you didn't type (like <code>cloudflare-ech.com</code>)</strong>
+      ECH: you're seeing the outer ClientHello. Look for an <code>encrypted_client_hello</code> extension. The real name is inside it, encrypted to the server.</div>
+    <div class="card"><strong>The nft drop rule makes the client fail instantly instead of waiting</strong>
+      You put it on the <i>output</i> hook: a local drop there returns an error (EPERM) to the sending program, so it knows at once. A censor on the path is silent; use the
+      <i>input</i> hook (or a forward hook on a middle namespace, as in L42) to imitate it.</div>
+    <div class="card"><strong>Chrome keeps using h2 even after you remove the block</strong>
+      It remembered that QUIC was broken (the <code>is_broken</code> mark expires after a while, and Chrome retries after network changes). Use a fresh <code>--user-data-dir</code> or wait.</div>
+    <div class="card"><strong><code>curl: option --http3: the installed libcurl version does not support this</code></strong>
+      Your curl was built without a QUIC library. Use <code>openssl s_client -quic</code>, a browser, or a curl build that lists <code>HTTP3</code> in <code>curl -V</code>.</div>
+  </div>
+
+  <h3 id="lab07">🧪 Optional: the exact bytes (lab 07)</h3>
+  <p>From <code>packet-lab/</code>. This lab builds and decrypts the Initial you saw in ①. It needs the <code>cryptography</code> package for AES (HKDF is plain
+    standard library). If it's missing, the lab tells you <code>python3 -m pip install --user cryptography</code>. No network is used.</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/07_quic_initial.py www.youtube.com
+python3 labs/07_quic_initial.py www.youtube.com --slice-sni
+python3 labs/07_quic_initial.py www.youtube.com --dcid 8394c8f03e515708 --json &gt; quic.json
+python3 labs/07_quic_initial.py www.youtube.com --dcid zz     # a typo: you get a friendly error, not a traceback
+python3 -m unittest discover -s labs/tests</pre>
+  </div>
+  <p>Real output on this machine (shortened; the DCID is random on every run):</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/07_quic_initial.py www.youtube.com</pre>
+    <pre class="out">━━ STEP 1 · The client builds its TLS ClientHello ━━━━━━━━━━━━━━━━━━━━━━━
+  OpenSSL&#x27;s ClientHello for &#x27;www.youtube.com&#x27;, ALPN &#x27;h3&#x27;: 1591 bytes as a bare handshake message.
+  QUIC drops the 5-byte TLS record header (QUIC has its own framing) and adds the
+  quic_transport_parameters extension (0x0039). It is still an OpenSSL TCP-style hello
+  in other ways (e.g. TLS 1.2 cipher suites), so a real QUIC server would refuse it.
+  The censor doesn&#x27;t care: it only wants the SNI.
+
+━━ STEP 2 · The client picks a random Destination Connection ID ━━━━━━━━━
+  DCID = aa421e877b0d7546  (8 bytes, sent in PLAIN TEXT)
+  initial_secret = HKDF-Extract(salt=38762cf7f55934b34d179ae6a4c80cadccbb7f0a, DCID)
+  client key = 0138d539a720e6c36387cc67c0515916   iv = b617a870896f03080700e0a5   hp = e6ff35b1823857f442ce577acc4affd4
+
+━━ STEP 3 · CRYPTO frames + PADDING, AES-128-GCM, header protection ━━━━━
+  datagram 0: 1200 bytes = header + [CRYPTO(offset=0, 1152 B) + PADDING] + tag
+  datagram 1: 1200 bytes = header + [CRYPTO(offset=1152, 439 B) + PADDING] + tag
+  Header protection: first byte 0xc1 -&gt; 0xcc, packet number 0000 -&gt; 2460
+
+━━ STEP 4 · What goes on the wire (datagram 0). Looks random, right? ━━━━
+0000  cc 00 00 00 01 08 aa 42 1e 87 7b 0d 75 46 08 9e  |.......B..{.uF..|
+0010  1d 14 70 10 be cb 9c 00 44 96 24 60 f8 0c 7f cf  |..p.....D.$`....|
+  ... (more rows and fields cut here) ...
+
+━━ STEP 5 · CENSOR: read the DCID from the visible header ━━━━━━━━━━━━━━━
+  version = 0x00000001 (QUIC v1)   DCID = aa421e877b0d7546
+
+━━ STEP 6 · CENSOR: derive the same keys with the PUBLIC salt from RFC 9001
+  key = 0138d539a720e6c36387cc67c0515916   iv = b617a870896f03080700e0a5   hp = e6ff35b1823857f442ce577acc4affd4
+  No secret was needed. The salt is printed in the RFC; the DCID was in the packet.
+
+━━ STEP 7 · CENSOR: remove header protection ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  sample (16 B of ciphertext at pn_offset+4) = 7fcf9d344383a717942054bb7e57e873
+  mask = AES-ECB(hp, sample)[:5]           = 7d24606100
+  first byte 0xcc -&gt; 0xc1 (packet-number length = 2), packet number = 0
+
+━━ STEP 8 · CENSOR: AES-128-GCM decrypt -&gt; frames ━━━━━━━━━━━━━━━━━━━━━━━
+  nonce = iv XOR packet_number; tag verified. First plaintext bytes: 06004480010006330303cd33
+  06 = CRYPTO frame, then its offset and length (varints), then the ClientHello (starts 01 = ClientHello).
+  datagram 0: CRYPTO(offset=0, 1152 B)
+  datagram 1: CRYPTO(offset=1152, 439 B)
+
+━━ STEP 9 · CENSOR: read the SNI and decide ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  first-frame   censor found SNI = &#x27;www.youtube.com&#x27;    -&gt; BLOCK
+  reassembling  censor found SNI = &#x27;www.youtube.com&#x27;    -&gt; BLOCK
+
+  The &#x27;encrypted&#x27; Initial leaked &#x27;www.youtube.com&#x27; to every censor. Only ECH would hide it.</pre>
+  </div>
+  <p>And with <code>--slice-sni</code>, the end of the story changes:</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/07_quic_initial.py www.youtube.com --slice-sni</pre>
+    <pre class="out">━━ STEP 3 · CRYPTO frames + PADDING, AES-128-GCM, header protection ━━━━━
+  datagram 0: 1200 bytes = header + [CRYPTO(offset=0, 152 B), CRYPTO(offset=152, 16 B), CRYPTO(offset=168, 975 B) + PADDING] + tag
+  datagram 1: 1200 bytes = header + [CRYPTO(offset=1143, 448 B) + PADDING] + tag
+  --slice-sni: CRYPTO stream cut at offsets [152, 168], just before the SNI extension and through the middle of the hostname.
+  Header protection: first byte 0xc1 -&gt; 0xc3, packet number 0000 -&gt; 9494
+
+  ...
+━━ STEP 9 · CENSOR: read the SNI and decide ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  first-frame   censor found SNI = None                 -&gt; PASS
+  reassembling  censor found SNI = &#x27;www.youtube.com&#x27;    -&gt; BLOCK
+
+  Slicing beat the first-frame censor; the reassembling censor still read &#x27;www.youtube.com&#x27;. Only ECH hides it from both.</pre>
+  </div>
+  <p class="muted">The tests (<code>labs/tests/test_quic.py</code>, 19 tests, OK on this machine) check the key derivation against the RFC 9001 Appendix A vectors byte for
+    byte, a build → decrypt round trip, the 1200-byte minimum, the header-protection mask from the RFC example, and that a v2 or tampered packet can't be decrypted.</p>
+
+  <div class="callout why">
+    <strong>Why it matters for censorship</strong>
+    "Encrypted" doesn't mean "hidden from the censor". Ask <i>who has the key</i>. QUIC Initial keys are derivable by
+    everyone, so for SNI filtering, QUIC is just TLS with an extra decryption step, which the GFW pays for in CPU.
+    The real choices are: hide the name (ECH), break the censor's lazy parser (slicing, flow confusion), or avoid UDP and
+    QUIC when the network punishes them.
+  </div>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: QUIC &amp; UDP</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The idea</h3>
+        <ul>
+          <li>UDP = 8-byte header (ports, length, checksum), nothing else</li>
+          <li>QUIC = TCP's reliability + TLS 1.3, over UDP/443, in the app; HTTP/3 = HTTP over QUIC</li>
+          <li>1 RTT to the first request (0-RTT for returning visitors); independent streams; Connection IDs survive IP changes</li>
+          <li>Initial keys = HKDF(public salt, DCID): <b>anyone</b> can decrypt the Initial and read the SNI</li>
+          <li>Only 1-RTT keys (Diffie-Hellman) are secret; a key log file gives them to you for your own sessions</li>
+          <li>Block UDP/443 → browsers fall back to TCP+TLS, SNI in clear; Chrome marks QUIC <code>is_broken</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Key facts</h3>
+        <ul>
+          <li>Client Initials ≥ <b>1200 bytes</b> (anti-amplification); Retry = address check</li>
+          <li>v1 salt <code>38762cf7…</code> (RFC 9001); v2 = <code>0x6b3343cf</code>, salt <code>0dede3de…</code> (RFC 9369)</li>
+          <li>RFC 768 UDP (1980) · RFC 9000/9001/9002 QUIC (2021) · RFC 9114 HTTP/3 (2022) · RFC 7838 Alt-Svc · RFC 9460 HTTPS RR</li>
+          <li>GFW (reported): first datagram only, sport &gt; dport, v1 only, 180 s block</li>
+          <li>Iran (reported): UDP/443 dropped or throttled, changing day to day</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>curl -V | grep -i http3</code> → does curl have HTTP/3?</li>
+          <li><code>openssl s_client -quic -alpn h3 -connect HOST:443 -keylogfile k.log</code></li>
+          <li><code>pasta --config-net --pcap f.pcap -- CMD</code> (capture, no sudo)</li>
+          <li><code>tshark -r f.pcap -Y quic -T fields -e quic.dcid -e tls.handshake.extensions_server_name</code></li>
+          <li><code>tshark -r f.pcap -o tls.keylog_file:k.log -Y quic.stream_data</code></li>
+          <li><code>SSLKEYLOGFILE=~/k.log google-chrome</code> · <code>--log-net-log=netlog.json</code></li>
+          <li><code>nft add rule inet lab in udp dport 443 counter drop</code></li>
+          <li><code>labs/bench/quic-lab.sh build | session | fallback</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://quic.xargs.org/">The Illustrated QUIC Connection</a> (every byte explained) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9001">RFC 9001</a> §5 (Initial keys, header protection) and Appendix A (test vectors) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9000">RFC 9000</a> §8.1 (Retry) and §17 (packet formats) ·
+    <a href="https://gfw.report/publications/usenixsecurity25/en/">Exposing and Circumventing SNI-based QUIC Censorship of the GFW</a> (USENIX Security 2025) ·
+    <a href="https://ooni.org/post/2022-http3-measurements-paper/">OONI: Measuring HTTP/3 censorship</a> ·
+    <a href="https://ooni.org/post/2022-iran-technical-multistakeholder-report/">OONI: Iran, autumn 2022</a> ·
+    <a href="https://curl.se/docs/http3.html">curl HTTP/3 docs</a> ·
+    <code>man ossl-guide-quic-server-block</code>, <code>man openssl-s_client</code> ·
+    <a href="https://v2.hysteria.network/">Hysteria2 docs</a>.
+    Next: L49 encrypts the other two leaks (DNS and the SNI itself, with ECH).
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="07-crafting-packets.html"><small>← previous</small>L47 · Splitting packets</a>
+    <a class="next" href="08-tiny-tunnel.html"><small>next →</small>L51 · Tiny tunnel</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+  const QUIC = {"hostname": "www.youtube.com", "client_hello_length": 1591, "datagram_lengths": [1200, 1200], "datagram_hex": "cf00000001088394c8f03e51570808d290d6c9811472da0044962c3c46b4555a9b7ca514c0a5de0144f642c84a803b192e78290f2c57066fd08cef6c3681e21b03f6667799820720e98a1897f9c6c7c8eb392a2ab55f870511ae5278720d415d0bce8129b525667c9c2fbc52afa733fd993ca49055db76888960a9c2a9220a3ac0d872e21b5cf7d04ae35d3086ecb8015b9fd703174afa08ba5e401ed8187531d954e017c293ab2939a4a3ad7015ffd37ff6e68c13f0422a0c869b1954cb6b2e411f2db2e1b41b7d6a774d1c55feaf66ac9d579a740b3c456ed0128509f860a84c3413ef5ebd0c3a0247f601bf4b914afb446ccefce35e3898a6aab414519ab4830be9a202323e235cf141a8f1aa9269762e8e7c1ea19bead00aedac593886e278ce6bbc875b0eb77772658641b76f027b5c13b71d87f89fcd66a08e46c81a8c73be832527995120a109d93c0d6c20ad390a9946d0ecf224833aaabaf3fd57d2301c2cdc35e0f31cdcf64bdf831f1409d372ad72b5de75fde6d4f39cb25c433961fb3ac4692c1613c9b19f9b5c9cd5017eebff3a8d69aa0daeb36d14b1b2f8580ebd4618a1777ce92095afd1d8e4c466b7254b2c694584631be2e67dd107ac7fac7dcd6b9319a618d6a77894e5e9e859cde7cd33812420ab1a89a2d940e401619faeda0ea3e6258a15188f5da41741cad212c3624075aa6abf80cf1cbdd5c12c7b95b25f9b260b3c01d29b764a876e5d6a8c6fa47cab4ace97570274987aabfbf2ede3208615e80f0694104e8ac7935f98ef66197122c2c4dbaa2ab2370c772b40dbc51a420d1703643896d7221511ed8cbca97abfb330dee14bf4273b00651423c3896ee7b5547348757ddff6ddbcd73391b7e69f7b4ac7cd5c7bb36d44dd576cde249ac3315c182946ec444bf6fb4a2f7f4f72732bc10f99fbd0359bb63abd5a28a7a777c1d7e0c31fdc996639b6f19b809b535d0a790c724eabf1098b698505e4172830e35a4a02c0cee772756e460eb7ec029df91dc7f7a19c66a1f59e1495882dfcbd2ea6528db1a296f93283f89ff2a8e9fc958220721b4c98adc17f08aa68385ce8f784aa109bdb9705227a689218985996aca66d64bec57e8c5f7bb87e376c5293668a18d77778e0087ac46741fe00e794925ec416ef01759084bc62792f942b0d9d21fbec990000fb104b6ba163c1a5563ae24cd171d9eb125af59b588d7972319449f71d4674e8a382ab655f8f1244947b3f4e506bebfc68a5fbe9c899638d37a72b8bf75ee103e87adc25ba56ba174bc8324e49f22e473abf215f04c1d6875d688dcd50806c76bb0b9e3e6d080e2debcfb2e15a434ee7aa35bc884e9709dda28cd48f7029b4f039ab589a34ddaf2ee01fe0a6f1533e62aba7a3604d47ade98e8eaafc2595e9c1ffc7cf9d5b9865007b61c1e8afd4c490915780c0f0eb93a75a7b89391bbc28b6c818b258ab43f46ffef0245f1e4cd697e926779146ebce65ee2eb7ac31f925bb60b9142b819d2de0471b7fe97c9fcc15df2e6cea23d6bf83dad23def81d99e85b298728099844b32ccb397fcace7c216a2bc8fcfceaf819ff77833ace2628e5e48d6af3ba5825e446c0fea2927293a0ef1c2359444126bd71e57162b2fb2eb558ca645f213b1c356036b654bfe7bb8237cd567210f61f25181d66b4c551b024dbd30183c", "fields": [{"name": "first byte", "start": 0, "end": 1, "meaning": "Bit 0x80 = long header, 0x40 = fixed bit, 0x30 = type (00 = Initial). The low 4 bits (packet-number length) are HIDDEN by header protection.", "group": "protected"}, {"name": "version", "start": 1, "end": 5, "meaning": "00000001 = QUIC v1. Plain text: a censor can match on it.", "group": "header"}, {"name": "DCID length", "start": 5, "end": 6, "meaning": "Destination Connection ID is 8 bytes.", "group": "header"}, {"name": "DCID", "start": 6, "end": 14, "meaning": "Destination Connection ID, random, chosen by the client, PLAIN TEXT. It is the only input to the Initial keys besides a public salt.", "group": "cid"}, {"name": "SCID length", "start": 14, "end": 15, "meaning": "Source Connection ID is 8 bytes.", "group": "header"}, {"name": "SCID", "start": 15, "end": 23, "meaning": "Source Connection ID (the client's own ID).", "group": "cid"}, {"name": "token length", "start": 23, "end": 24, "meaning": "0 = no retry token.", "group": "header"}, {"name": "length", "start": 24, "end": 26, "meaning": "Varint: bytes left in this packet (packet number + encrypted payload + 16-byte tag).", "group": "header"}, {"name": "packet number", "start": 26, "end": 28, "meaning": "Packet number, XOR-masked by header protection.", "group": "protected"}, {"name": "encrypted payload", "start": 28, "end": 1184, "meaning": "AES-128-GCM ciphertext: CRYPTO frame (the ClientHello) + PADDING. Looks random.", "group": "ciphertext"}, {"name": "AEAD tag", "start": 1184, "end": 1200, "meaning": "16-byte GCM authentication tag.", "group": "tag"}], "dcid": "8394c8f03e515708", "salt": "38762cf7f55934b34d179ae6a4c80cadccbb7f0a", "initial_secret": "7db5df06e7a69e432496adedb00851923595221596ae2ae9fb8115c1e9ed0a44", "client_initial_secret": "c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea", "key": "1f369613dd76d5467730efcbe3b1a22d", "iv": "fa044b2f42a3fd3b46fb255c", "hp": "9f50449e04a0e810283a1e9933adedd2", "sample": "555a9b7ca514c0a5de0144f642c84a80", "mask": "de2c3cd141", "protected_first_byte": 207, "unprotected_first_byte": 193, "packet_number": 0, "protected_packet_number": "2c3c", "plaintext_head": "060044800100063303039194827e350b68902be785283e149d21b9014aaaefd83af4067547fd112ee59520dbf87cfce210c4af1fdada905c1182578e20c7464bd85d1aa5f2cd0f94db64eb00461302130313011304c02cc030cca9cca8c0adc02bc02fc0acc023c027c00ac014c009c013009dc09d009cc09c003d003c0035002f009fccaac09f009ec09e006b006700390033010005a4ff0100010000000014001200000f7777772e796f75747562652e636f6d000b000403000102000a001c", "frames": [[[0, 1152]], [[1152, 439]]], "sni": "www.youtube.com", "sni_offset_in_hello": 161};
+  const IP = ["IP", "l3"];
+  const UDP = ["UDP 443", "l4"];
+  const TCP = ["TCP 443", "l4"];
+
+  /* ── 1. Round trips: TCP+TLS vs QUIC, one scene with two "what if" cases ── */
+  const RTT_BADGE = { kind: "illustrative", text: "100 ms per round trip, a round number" };
+  const QUIC_PATH_NODES = [
+    { id: "you", kind: "laptop", label: "Your phone", sub: "Tehran", x: 60, y: 300, compact: { x: 40, y: 360 } },
+    { id: "fw", kind: "censor", label: "Firewall", sub: "inline", x: 300, y: 200, compact: { x: 200, y: 230 } },
+    { id: "srv", kind: "server", label: "YouTube server", sub: "Europe", x: 540, y: 300, compact: { x: 360, y: 360 } },
+  ];
+  PacketLab.createScene(document.getElementById("rtt-scene"), {
+    title: "Your phone in Tehran, an inline firewall and a YouTube server in Europe: round trips before the first request, over TCP + TLS 1.3, QUIC and QUIC 0-RTT",
+    nodes: QUIC_PATH_NODES,
+    links: [["you", "fw"], ["fw", "srv"]],
+    metrics: [
+      { id: "rtt", label: "Round trips so far" },
+      { id: "wait", label: "Waiting (100 ms/RTT)", unit: "ms" },
+      { id: "seen", label: "Firewall can read" },
+    ],
+    steps: [
+      { title: "RTT 1 · the TCP handshake", short: "TCP", badge: RTT_BADGE, highlight: ["srv"],
+        text: "<p>Before any TLS can start, TCP opens the connection: <b>SYN</b> out, <b>SYN-ACK</b> back. That is one full round trip to Europe, and the phone still hasn't said which site it wants.</p>",
+        censor: "the IP addresses and port 443. Nothing else yet.",
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, ["TCP SYN", "l4"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, ["TCP SYN-ACK", "l4"]] },
+        ],
+        metrics: { rtt: "1", wait: 100, seen: "IP + port" },
+        keyIdea: "TCP's handshake carries no data: it only proves both sides are there.",
+        changed: [["+", "a TCP connection"], ["~", "round trips: 0 → 1"]] },
+      { title: "RTT 2 · TLS 1.3: ClientHello and ServerHello", short: "TLS", badge: RTT_BADGE, highlight: ["fw"],
+        text: "<p>The ClientHello (with the <b>SNI</b> in plain text) goes out with the ACK. The server answers with its ServerHello, then its certificate and Finished, already encrypted.</p>",
+        censor: "<b>SNI = www.youtube.com</b> in the ClientHello, in plain text.",
+        notes: { fw: "reads SNI: www.youtube.com" },
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, ["TCP", "l4"], ["ClientHello · SNI www.youtube.com", "l7"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, ["TCP", "l4"], ["ServerHello", "l7"], ["🔒 cert, Finished", "secret"]] },
+        ],
+        metrics: { rtt: "2", wait: 200, seen: "SNI" },
+        changed: [["+", "TLS keys on both sides"], ["~", "round trips: 1 → 2"], ["~", "waiting: 100 → 200 ms"]] },
+      { title: "Only now can the phone ask for the video", short: "GET", badge: RTT_BADGE,
+        text: "<p>After <b>2 round trips</b> the phone finally sends its own Finished and the request, encrypted. On a 150 ms line that is already 300 ms of pure waiting.</p>",
+        censor: "only sizes and timing: the request itself is encrypted.",
+        packets: [
+          { from: "you", to: "srv", type: "encrypted", layers: [IP, ["TCP", "l4"], ["🔒 Finished + GET /watch", "secret"]] },
+        ],
+        metrics: { rtt: { value: "2", note: "then the request" }, wait: 200 },
+        keyIdea: "TCP + TLS 1.3 = <b>2 round trips</b> before the first request: one for TCP, one for TLS.",
+        changed: [["+", "the request (encrypted)"]] },
+      { kind: "case", reset: true, title: "Case 1 · same visit over QUIC: one round trip", short: "Case: QUIC", badge: RTT_BADGE, highlight: ["fw"],
+        text: "<p>One QUIC <b>Initial</b> does the transport <i>and</i> the TLS handshake: it carries the same ClientHello, over UDP. The server's reply carries the ServerHello plus the encrypted Handshake. After just 1 round trip the request goes out, encrypted with real keys this time.</p>",
+        censor: "UDP 443 and a version-1 Initial. A censor that <i>decrypts</i> the Initial (§5–6) reads the SNI.",
+        notes: { fw: "UDP 443 · QUIC v1 Initial" },
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, UDP, ["Initial: 🔓 ClientHello · SNI", "l7"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, UDP, ["Initial: ServerHello", "l7"], ["🔒 Handshake", "secret"]] },
+          { from: "you", to: "srv", type: "encrypted", layers: [IP, UDP, ["🔒 Finished + GET /watch", "secret"]] },
+        ],
+        metrics: { rtt: "1", wait: 100, seen: "UDP 443 (+ SNI)" },
+        keyIdea: "QUIC folds the transport handshake into the TLS one: <b>1 round trip</b> instead of 2.",
+        changed: [["~", "transport: TCP → UDP 443"], ["-", "the separate TCP handshake"], ["~", "round trips: 2 → <b>1</b>"], ["~", "waiting: 200 → 100 ms"]] },
+      { kind: "case", reset: true, title: "Case 2 · a returning visitor: QUIC 0-RTT", short: "Case: 0-RTT", badge: RTT_BADGE, highlight: ["srv"],
+        text: "<p>A returning visitor reuses a secret from last time and sends the request <b>immediately</b>, in the same flight as the Initial. The video starts in the server's first answer.</p><p>The Initial still shows the SNI, and 0-RTT data can be replayed by an attacker, so servers only accept it for safe requests like a GET.</p>",
+        censor: "the same Initial as case 1 (and its SNI, if it decrypts it).",
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, UDP, ["Initial: 🔓 ClientHello · SNI", "l7"], ["🔒 0-RTT GET", "secret"]] },
+          { from: "srv", to: "you", type: "encrypted", layers: [IP, UDP, ["ServerHello", "l7"], ["🔒 video starts", "secret"]] },
+        ],
+        metrics: { rtt: { value: "0", note: "request in the first flight" }, wait: 0, seen: "UDP 443 (+ SNI)" },
+        changed: [["~", "the request rides next to the Initial"], ["~", "round trips before the request: 1 → <b>0</b>"]] },
+      { kind: "recap", reset: true, title: "Recap: 2 → 1 → 0 round trips", short: "Recap", badge: RTT_BADGE,
+        text: "<p>Same phone, same server, same name. TCP + TLS 1.3 waits <b>2</b> round trips before the request, QUIC <b>1</b>, QUIC 0-RTT <b>0</b>. The SNI is readable in all three, either in plain text (TCP) or behind a public key (the QUIC Initial).</p>",
+        metrics: { rtt: "2 → 1 → 0", wait: { value: "200 → 100 → 0 ms", note: "at 100 ms per round trip" }, seen: "SNI in all three" },
+        keyIdea: "Every round trip saved is one full trip to Europe and back. Speed, not secrecy, is what QUIC changed." },
+    ],
+  });
+
+  /* ── 2. Head-of-line blocking toggle ── */
+  const holPackets = [["A1", "l7"], ["B1", "l4"], ["C1", "l3"], ["A2", "l7"], ["B2", "l4"], ["C2", "l3"]];
+  function renderHeadOfLine(transport) {
+    const grid = document.getElementById("hol-grid");
+    const wire = holPackets.map(([name, cls]) =>
+      `<span class="hol-pkt ${cls}${name === "B1" ? " lost" : ""}">${name}</span>`).join("");
+    const delivered = (name) => {
+      if (name === "B1") return "waiting";
+      if (transport === "tcp") return name === "A1" ? "done" : "waiting";   // everything after the gap waits
+      return name.startsWith("B") ? "waiting" : "done";                      // only stream B waits
+    };
+    const app = ["A", "B", "C"].map((stream) => `<div class="hol-row"><span class="who">app ${stream}</span>` +
+      holPackets.filter(([name]) => name[0] === stream)
+        .map(([name, cls]) => `<span class="hol-pkt ${cls} ${delivered(name)}">${name}</span>`).join("") + "</div>").join("");
+    grid.innerHTML = `<div class="hol-row"><span class="who">on the wire</span>${wire}</div>${app}`;
+    document.getElementById("hol-explain").innerHTML = transport === "tcp"
+      ? "TCP: B1 is missing, so the kernel holds back <b>every byte after it</b>, including A2, C1 and C2, which arrived fine. Your page and image freeze because of a lost video packet."
+      : "QUIC: only stream B waits for the re-sent B1. A and C are delivered at once. This matters most on lossy mobile networks.";
+  }
+  document.getElementById("hol-tabs").addEventListener("click", (event) => {
+    const transport = event.target.dataset && event.target.dataset.transport;
+    if (!transport) return;
+    document.querySelectorAll("#hol-tabs button").forEach((button) =>
+      button.setAttribute("aria-selected", String(button.dataset.transport === transport)));
+    renderHeadOfLine(transport);
+  });
+  renderHeadOfLine("tcp");
+
+  /* ── 3. Hex view of the real Initial ── */
+  const headerClass = (field) => ({ DCID: "censor", SCID: "l3" }[field.name] ||
+    { header: "l4", cid: "l3", protected: "l2", ciphertext: "secret", tag: "secret" }[field.group]);
+  const initialFields = QUIC.fields.map((field) => ({ ...field, cls: headerClass(field), big: field.name === "DCID" }));
+  const initialView = PacketLab.createHexView(document.getElementById("initial-hex"),
+    document.getElementById("initial-info"), initialFields, QUIC.datagram_hex);
+  initialView.select(initialFields.findIndex((field) => field.name === "DCID"));
+
+  /* ── 4. Hex view of the decrypted payload ── */
+  const sniStart = 4 + QUIC.sni_offset_in_hello;              // 4 = CRYPTO frame header (06 00 44 80)
+  const sniEnd = sniStart + QUIC.sni.length;
+  const plainFields = [
+    { name: "frame type", start: 0, end: 1, cls: "l4", meaning: "0x06 = CRYPTO frame: TLS handshake bytes follow." },
+    { name: "CRYPTO offset", start: 1, end: 2, cls: "l4", meaning: "Varint 0: these bytes start at position 0 of the handshake stream." },
+    { name: "CRYPTO length", start: 2, end: 4, cls: "l4", meaning: `Varint 0x4480 → ${QUIC.frames[0][0][1]} bytes of ClientHello in this packet.` },
+    { name: "handshake type + length", start: 4, end: 8, cls: "l3", meaning: "0x01 = ClientHello, then a 3-byte length. No 5-byte TLS record header in QUIC!" },
+    { name: "hello fields", start: 8, end: sniStart - 9, cls: "secret", meaning: "Version, random, session id, cipher suites, compression, extensions length, first extension." },
+    { name: "server_name extension header", start: sniStart - 9, end: sniStart, cls: "censor", meaning: "Type 0x0000 = server_name, lengths, name type 0." },
+    { name: "SNI hostname", start: sniStart, end: sniEnd, cls: "censor", big: true, meaning: `'${QUIC.sni}' in plain text, after a decryption anyone can do.` },
+    { name: "more extensions", start: sniEnd, end: 192, cls: "secret", meaning: "supported_groups, alpn (h3), key_share… continue into the second datagram." },
+  ];
+  const plainView = PacketLab.createHexView(document.getElementById("plain-hex"),
+    document.getElementById("plain-info"), plainFields, QUIC.plaintext_head);
+  plainView.select(plainFields.findIndex((field) => field.name === "SNI hostname"));
+
+  /* ── 5. Stepper: the censor decrypts ── */
+  const hexStrip = (hex, start, end, cls) => {
+    const bytes = hex.match(/../g);
+    return `<div class="byte-strip">${bytes.map((b, i) => (i >= start && i < end)
+      ? `<span class="hi ${cls}">${b}</span>` : b).join(" ")}</div>`;
+  };
+  const head = QUIC.datagram_hex.slice(0, 48 * 2);
+  const firstProtected = QUIC.protected_first_byte.toString(16);
+  const firstClear = QUIC.unprotected_first_byte.toString(16);
+  const censorSteps = [
+    { title: "1 · Catch a UDP datagram to port 443",
+      html: `<p>A 1200-byte UDP datagram flies past. The first byte has bit 0x80 set (long header), and bytes 1–4 are
+        <code>00000001</code>: QUIC version 1. Bits 0x30 of the first byte are <code>00</code> = Initial.</p>${hexStrip(head, 0, 5, "l4")}`,
+      censor: "UDP to port 443, from a high source port, starting with a QUIC v1 long header. Worth decrypting." },
+    { title: "2 · Read the DCID, in plain text",
+      html: `<p>Byte 5 says the DCID is 8 bytes long. The next 8 bytes are the DCID: <code>${QUIC.dcid}</code>.</p>${hexStrip(head, 5, 14, "censor")}`,
+      censor: `DCID = <code>${QUIC.dcid}</code>. That's the only per-connection input to the keys.` },
+    { title: "3 · Derive the keys with the public salt",
+      html: `<pre>initial_secret = HKDF-Extract(salt ${QUIC.salt}, DCID)
+             = ${QUIC.initial_secret}
+client_secret  = HKDF-Expand-Label(initial_secret, "client in")
+key = ${QUIC.key}
+iv  = ${QUIC.iv}
+hp  = ${QUIC.hp}</pre><p>These exact values appear in RFC 9001 Appendix A, because we used the RFC's example DCID.
+        Our test suite checks them byte for byte.</p>`,
+      censor: "the same keys the client used. It needed no secret, only the RFC and the packet." },
+    { title: "4 · Take the header-protection sample",
+      html: `<p>The packet number starts at byte 26. The sample is the 16 bytes starting 4 bytes later, at byte 30, no matter how long the packet number really is.</p>
+        ${hexStrip(head, 30, 46, "secret")}<p>mask = AES-ECB(hp, sample) → first 5 bytes <code>${QUIC.mask}</code></p>`,
+      censor: `sample <code>${QUIC.sample}</code> → mask <code>${QUIC.mask}</code>.` },
+    { title: "5 · Remove header protection (XOR)",
+      html: `<p>First byte: <code>0x${firstProtected}</code> XOR (<code>0x${QUIC.mask.slice(0, 2)}</code> &amp; 0x0f) = <code>0x${firstClear}</code>. The low 2 bits now say the packet number is
+        ${(QUIC.unprotected_first_byte & 3) + 1} bytes. Packet number: <code>${QUIC.protected_packet_number}</code> XOR <code>${QUIC.mask.slice(2, 6)}</code> = <code>${QUIC.packet_number.toString(16).padStart(4, "0")}</code> = packet ${QUIC.packet_number}.</p>
+        ${hexStrip(head, 26, 28, "l2")}`,
+      censor: `packet number ${QUIC.packet_number}, and the exact header the client authenticated.` },
+    { title: "6 · AES-128-GCM decrypt",
+      html: `<p>nonce = iv XOR packet number. The header (with the real first byte and packet number) is the associated data.
+        Decrypt the 1156 bytes after the header; the 16-byte tag checks out, so the keys are right.</p>
+        ${hexStrip(QUIC.plaintext_head.slice(0, 32 * 2), 0, 4, "l4")}`,
+      censor: "plaintext starting <code>06 00 44 80 01</code>: a CRYPTO frame at offset 0 with 1152 bytes, and a ClientHello inside." },
+    { title: "7 · Parse the CRYPTO frame → SNI",
+      html: `<p>Inside the CRYPTO frame is a normal TLS ClientHello, minus the 5-byte record header. Walk it exactly like L23.
+        The server_name extension is at byte ${QUIC.sni_offset_in_hello - 9} of the hello.</p>
+        ${hexStrip(QUIC.plaintext_head, sniStart, sniEnd, "censor")}`,
+      censor: `<b>SNI = ${QUIC.sni}</b>. Blocklist match → drop this flow's packets for 180 s (GFW behaviour).` },
+  ];
+  PacketLab.createStepper(document.getElementById("censor-stepper"), censorSteps, () => {});
+
+  /* ── 6. Fallback dance: no censor, two reported censors, two measured runs ── */
+  const MEASURED_BENCH = { kind: "measured", text: "quic-lab.sh fallback + tshark, 2026-11-16" };
+  const MEASURED_CHROME = { kind: "measured", text: "Chrome 156 net log + nft counters, 2026-11-16" };
+  PacketLab.createScene(document.getElementById("fallback-scene"), {
+    title: "The fallback dance: a browser, a firewall on the path and a server. QUIC first, then TCP when UDP/443 gets no answer",
+    nodes: [
+      { id: "you", kind: "laptop", label: "Browser", x: 60, y: 300, compact: { x: 40, y: 360 } },
+      { id: "fw", kind: "censor", label: "Firewall", sub: "on the path", x: 300, y: 200, compact: { x: 200, y: 230 } },
+      { id: "srv", kind: "server", label: "Server", x: 540, y: 300, compact: { x: 360, y: 360 } },
+    ],
+    links: [["you", "fw"], ["fw", "srv"]],
+    metrics: [
+      { id: "quic", label: "QUIC" },
+      { id: "tcp", label: "TCP starts at", unit: "ms" },
+      { id: "page", label: "Page", unit: "ms" },
+    ],
+    steps: [
+      { title: "No censor: QUIC just works", short: "No censor", badge: { kind: "illustrative", text: "the normal case" },
+        text: "<p>The browser knows (from an <code>Alt-Svc</code> header or an HTTPS DNS record) that the site speaks HTTP/3, so it tries QUIC. One round trip later the request flows over UDP.</p>",
+        censor: "UDP 443 and a version-1 Initial. Nothing to act on.",
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, UDP, ["QUIC Initial · SNI", "l7"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, UDP, ["Initial + Handshake", "l7"]] },
+          { from: "you", to: "srv", type: "encrypted", layers: [IP, UDP, ["🔒 HTTP/3 GET", "secret"]] },
+        ],
+        metrics: { quic: "1 RTT ✓", tcp: "not needed", page: "over HTTP/3" },
+        keyIdea: "Browsers only try QUIC for sites that have <i>announced</i> HTTP/3, and they always keep TCP as a plan B." },
+      { kind: "case", reset: true, title: "Case 1 · Iran-style: all UDP/443 dropped", short: "Case: Iran", highlight: ["fw"],
+        badge: { kind: "reported", text: "Elmenhorst et al. IMC 2021; OONI report 2022" },
+        text: "<p>Same start: the browser tries QUIC. The firewall drops it <b>without even reading it</b>. The browser retries… and in parallel has started TCP. TCP wins the race; QUIC is marked broken for a while.</p><p>Back on TCP, the censor uses its usual SNI filter (<a href=\"03-censor-toolbox.html\">L41</a>). Falling back changed nothing for a blocked site, and it cost the censor almost nothing.</p>",
+        censor: "\"UDP to port 443\": drop, no reading needed. Then the TCP ClientHello shows the SNI in plain text as usual.",
+        notes: { fw: "UDP 443? drop" },
+        packets: [
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, UDP, ["QUIC Initial", "l7"]] },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, UDP, ["QUIC Initial (retry)", "l7"]] },
+          { from: "you", to: "srv", type: "handshake", layers: [IP, TCP, ["SYN", "l4"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, TCP, ["SYN-ACK", "l4"]] },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, TCP, ["ClientHello · SNI www.youtube.com", "l7"]] },
+        ],
+        metrics: { quic: { value: "dropped", tone: "censor" }, tcp: "races in parallel", page: { value: "blocked by SNI", tone: "censor" } },
+        changed: [["-", "every UDP/443 packet"], ["~", "transport: QUIC → TCP"], ["~", "the SNI is back in plain text"]] },
+      { kind: "case", reset: true, title: "Case 2 · China-style: decrypt the Initial, block by SNI", short: "Case: China", highlight: ["fw"],
+        badge: { kind: "reported", text: "Zohaib et al., USENIX Security 2025" },
+        text: "<p>The browser tries QUIC. The GFW decrypts the <b>first datagram</b> of the flow and reads the SNI. That first packet may get through, but within about a second the GFW starts dropping this client's packets to that server's IP and port, for <b>180 s</b>.</p><p>QUIC stalls, the browser falls back to TCP, and the GFW's TCP SNI filter is waiting there too.</p>",
+        censor: "the SNI, read from the decrypted Initial. Then it drops that flow for 180 s, and the TCP fallback meets the TCP SNI filter.",
+        notes: { fw: "decrypts: SNI www.youtube.com" },
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, UDP, ["Initial: 🔓 SNI www.youtube.com", "l7"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, UDP, ["Initial + Handshake", "l7"]] },
+          { from: "you", to: "srv", fate: "drop", type: "encrypted", layers: [IP, UDP, ["🔒 Handshake Finished", "secret"]] },
+          { from: "you", to: "srv", type: "handshake", layers: [IP, TCP, ["ClientHello · SNI www.youtube.com", "l7"]] },
+          { from: "fw", to: "you", fate: "forged", layers: [IP, ["TCP RST (forged)", "censor"]] },
+        ],
+        metrics: { quic: { value: "blocked 180 s", tone: "censor" }, tcp: "after QUIC stalls", page: { value: "forged RST", tone: "censor" } },
+        changed: [["~", "the censor reads the Initial instead of dropping all UDP"], ["+", "a 180 s block on this client → server:port"], ["+", "a forged RST on the TCP retry"]] },
+      { kind: "case", reset: true, title: "Case 3 · measured: our own nft drop on the offline bench", short: "Case: bench", highlight: ["fw"],
+        camera: { fit: ["you", "fw", "srv"] }, badge: MEASURED_BENCH,
+        text: "<p>Here the \"firewall\" is the nft rule from the <a href=\"#build\">build scenario</a>: <code>udp dport 443 counter drop</code>, silent, like a censor on the path. Our \"browser\" tries QUIC first and gives TCP its turn after 2 s.</p><p>The capture: two Initials at <b>0.435 s</b>, a PING probe at <b>1.434 s</b>, then the TCP <b>SYN at 2.441 s</b>. The page came back as <code>HTTP/1 200</code> a few ms later: <b>2033 ms</b> in all, about 2 s late.</p>",
+        censor: "on TCP, the ClientHello at 2.445 s shows <b>SNI=quic.lab.test</b> in plain text: the fallback put the name back where every SNI filter can read it.",
+        notes: { fw: "nft: 3 packets, 3684 bytes dropped" },
+        packets: [
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, UDP, ["Initial PKN 0 · 0.435 s", "l7"]] },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, UDP, ["Initial PKN 1 · 0.435 s", "l7"]] },
+          { wait: 500 },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, UDP, ["PING probe · 1.434 s", "l7"]] },
+          { wait: 500 },
+          { from: "you", to: "srv", type: "handshake", layers: [IP, TCP, ["SYN · 2.441 s", "l4"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, TCP, ["SYN-ACK", "l4"]] },
+          { from: "you", to: "srv", type: "handshake", layers: [IP, TCP, ["ClientHello · SNI quic.lab.test", "l7"]] },
+          { from: "srv", to: "you", type: "response", layers: [IP, TCP, ["🔒 HTTP/1 200", "secret"]] },
+        ],
+        metrics: { quic: { value: "no reply", tone: "censor", note: "3 packets dropped (nft counter)" },
+                   tcp: { value: 2008, note: "\"no handshake after 2008 ms\"" },
+                   page: { value: 2033, note: "total, HTTP/1 200 over TCP" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "A gap of about 2 s between the last QUIC packet and the first TCP SYN, with <b>no</b> UDP coming back: UDP/443 is being dropped, not refused.",
+        changed: [["-", "3 UDP/443 packets (2 Initials + 1 probe)"], ["+", "TCP SYN at 2.441 s, 2.006 s after the first Initial"], ["~", "page: ~0.1 s over QUIC → <b>2033 ms</b> over TCP"]] },
+      { kind: "case", reset: true, title: "Case 4 · measured: Chrome on a real home line in Iran, visit 1", short: "Case: Chrome", highlight: ["fw"],
+        badge: MEASURED_CHROME,
+        text: "<p>Real Chrome, real network, <code>cloudflare-quic.com</code>. The site's HTTPS DNS record said \"h3\", so Chrome <b>raced</b> a QUIC job against plain TCP from +0 ms. QUIC sent its Initial at +122 ms, then re-sent it at +422, +1031 and +2231 ms (PTO retransmissions). <b>No reply ever came</b>.</p><p>TCP did not wait for QUIC: the page arrived over <code>h2</code>. At +4121 ms Chrome closed the QUIC session: <code>No recent network activity … Timeout:4s</code>.</p>",
+        censor: "on this machine's network, 42 UDP/443 packets to 8 servers, <b>none</b> answered, while TCP worked. One measurement on one network on one day: it doesn't tell us <i>who</i> dropped them. (The Initial's visible SNI was the ECH outer name <code>cloudflare-ech.com</code>.)",
+        notes: { fw: "dropped by someone: who? unknown" },
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, TCP, ["SYN (main job)", "l4"]] },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", parallel: true, layers: [IP, UDP, ["Initial pn 1 · +122 ms", "l7"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, TCP, ["SYN-ACK", "l4"]] },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", parallel: true, layers: [IP, UDP, ["Initial pn 4 · +422 ms", "l7"]] },
+          { from: "srv", to: "you", type: "response", layers: [IP, TCP, ["🔒 page over h2", "secret"]] },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, UDP, ["Initial pn 6 · +1031 ms", "l7"]] },
+          { from: "you", to: "srv", fate: "drop", type: "handshake", layers: [IP, UDP, ["Initial pn 8 · +2231 ms", "l7"]] },
+        ],
+        metrics: { quic: { value: "no reply", tone: "censor", note: "closed at +4121 ms (Timeout:4s)" },
+                   tcp: { value: 0, note: "raced from the start" },
+                   page: { value: "over h2", note: "visit 1: protocol=h2" } },
+        keyIdea: "Chrome doesn't wait 2 s like our bench: it races both, so a dead UDP/443 costs the user almost nothing. That is exactly why blocking it is cheap for a censor.",
+        changed: [["-", "4 QUIC Initials, none answered"], ["+", "the page, over TCP (h2)"], ["~", "QUIC session closed after a 4 s silence"]] },
+      { kind: "case", title: "Visit 2, 8 s later: QUIC is marked broken", short: "Visit 2", badge: MEASURED_CHROME,
+        text: "<p>At +8002 ms Chrome finds the <code>Alt-Svc</code> entry for the site with <b><code>is_broken: true</code></b>, and at +8008 ms it opens the page with <code>using_quic=false</code>: TCP only, no QUIC attempt at all.</p>",
+        censor: "only TCP now: IP, port 443 and the TLS ClientHello, the ground every SNI filter knows.",
+        packets: [
+          { from: "you", to: "srv", type: "handshake", layers: [IP, TCP, ["SYN (using_quic=false)", "l4"]] },
+          { from: "srv", to: "you", type: "handshake", layers: [IP, TCP, ["SYN-ACK", "l4"]] },
+          { from: "you", to: "srv", type: "handshake", layers: [IP, TCP, ["TLS ClientHello", "l7"]] },
+        ],
+        metrics: { quic: { value: "broken", tone: "censor", note: "is_broken: true at +8002 ms" },
+                   tcp: { value: 8008, note: "visit 2, right away" }, page: { value: "TCP only", note: "no QUIC attempt" } },
+        changed: [["-", "the QUIC attempt"], ["~", "HTTP/3 for this site: remembered as broken until the mark expires"]] },
+      { kind: "recap", reset: true, title: "Recap: a dead UDP/443 only costs a little time", short: "Recap",
+        badge: { kind: "measured", text: "bench + Chrome runs, 2026-11-16" },
+        text: "<p>Drop every UDP/443 packet and the page still loads: <b>~2 s late</b> on our try-QUIC-first bench, <b>on time</b> in Chrome, which races both and then stops trying QUIC. Either way the traffic ends up on TCP with the SNI in the ClientHello, where the censor's old tools work.</p>",
+        metrics: { quic: { value: "dropped", tone: "censor" }, tcp: { value: "2008 / 0", note: "bench / Chrome" }, page: { value: "loads", note: "over TCP" } },
+        keyIdea: "Blocking QUIC doesn't break the web; it pushes it back onto TCP. What really breaks is any tunnel that only speaks UDP." },
+    ],
+  });
+
+  /* ── 7. Evasion simulator ── */
+  const outcomes = {
+    gfw: {
+      none: ["block", "It decrypts the first datagram and finds the SNI in the first CRYPTO frame."],
+      slice: ["pass", "The first CRYPTO frame ends before (or inside) the hostname. This parser doesn't reassemble, so it finds no name. Measured against the GFW as of January 2025."],
+      junk: ["pass", "It only parses the first datagram of a UDP flow. That was your random packet, so the real Initial is never examined."],
+      v2: ["pass", "It only decrypts version 1. The v2 salt is public too, so this works only until the censor adds it."],
+      ech: ["pass", "It decrypts the Initial and finds only the outer, harmless SNI. The real name is encrypted with the server's public key. Blocked only if the outer name is blocked."],
+      tunnel: ["block?", "It depends on what the tunnel's Initial shows. A plain QUIC tunnel exposes the SNI you configured. Pick an unblocked name, or use obfuscation (Hysteria2 Salamander) so it doesn't look like QUIC at all."],
+    },
+    full: {
+      none: ["block", "It decrypts and reads the SNI."],
+      slice: ["block", "It sorts CRYPTO frames by offset and glues them back, like the server does. Splitting no longer helps, same as splitting against a fully reassembling censor (the reassembly ladder, <a href='07-crafting-packets.html'>L47</a>)."],
+      junk: ["block", "It tracks every Initial, not just the first datagram."],
+      v2: ["block", "It knows the v2 salt too. Public salts only slow a censor down."],
+      ech: ["pass", "Nothing to read: the real SNI is encrypted with real keys. A censor's remaining options are blocking ECH itself or the outer name."],
+      tunnel: ["pass?", "With an innocent SNI or obfuscation it passes the SNI check, but now traffic shape and active probing matter (active probing in <a href='03-censor-toolbox.html'>L41</a>, TLS-in-TLS fingerprinting in <a href='06-fingerprints.html'>L44</a>, fallback servers in <a href='08-tiny-tunnel.html'>L51</a>)."],
+    },
+    udp: Object.fromEntries(["none", "slice", "junk", "v2", "ech", "tunnel"].map((trick) =>
+      [trick, ["block", trick === "tunnel"
+        ? "A UDP tunnel dies with all other UDP. Keep a TCP-based fallback (TLS/REALITY in L53, a CDN in L50, the tunnel in L51) ready."
+        : "No trick inside QUIC helps when no UDP gets through. The browser falls back to TCP, and the fight moves back to TCP and SNI."]])),
+  };
+  function updateSimulator() {
+    const censor = document.getElementById("sim-censor").value;
+    const trick = document.getElementById("sim-trick").value;
+    const [verdict, reason] = outcomes[censor][trick];
+    const cls = verdict.startsWith("pass") ? "pass" : "block";
+    document.getElementById("sim-result").innerHTML =
+      `<span class="verdict ${cls}">${verdict.toUpperCase()}</span><span class="muted">${reason}</span>`;
+  }
+  document.getElementById("sim-censor").addEventListener("change", updateSimulator);
+  document.getElementById("sim-trick").addEventListener("change", updateSimulator);
+  updateSimulator();
+
+  /* ── ③ Questions ── */
+  PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+    { tag: "what",
+      prompt: "What does a UDP header actually contain?",
+      options: [
+        { text: "Source port, destination port, sequence number, acknowledgement number",
+          explain: "Sequence and acknowledgement numbers are TCP's. UDP has no idea of order or delivery, so it has neither." },
+        { text: "Source port, destination port, length and checksum: 8 bytes in total", correct: true,
+          explain: "Right. Four 2-byte fields (RFC 768). Everything else (reliability, order, encryption) is up to the protocol on top, such as QUIC." },
+        { text: "Ports, a connection ID and an encryption key",
+          explain: "Connection IDs live in the QUIC header, inside the UDP payload. And no protocol puts an encryption key in its header… except that QUIC's Initial key can be <i>derived</i> from the header." },
+        { text: "Nothing: UDP packets have no header, just data",
+          explain: "Without ports the receiving machine couldn't tell which program a datagram is for. UDP's header is tiny, not absent." },
+      ] },
+    { tag: "why",
+      prompt: "Why did Google build QUIC on top of UDP instead of improving TCP?",
+      options: [
+        { text: "UDP is encrypted and TCP isn't",
+          explain: "UDP is not encrypted at all. QUIC adds TLS 1.3 itself." },
+        { text: "TCP lives in operating-system kernels and is “understood” by countless middleboxes, so changing it takes years; a UDP-based protocol can live in the app and ship with the next release", correct: true,
+          explain: "Right. That's the ossification problem. QUIC even encrypts its own headers partly so middleboxes can't grow to depend on them." },
+        { text: "UDP is faster on the wire because its packets are smaller",
+          explain: "UDP's header is 12 bytes smaller than TCP's minimum, but QUIC adds its own header and padding. The speed win is fewer round trips and no head-of-line blocking, not header size." },
+        { text: "To get around firewalls that block TCP",
+          explain: "The opposite is more common: many networks block or throttle UDP/443 while TCP/443 works. Every browser keeps TCP as the fallback." },
+      ] },
+    { tag: "where",
+      prompt: "Your browser opens an <code>https://</code> site for the first time. How can it know the site speaks HTTP/3 before trying?",
+      options: [
+        { text: "The URL would start with <code>quic://</code>",
+          explain: "There's no such scheme. HTTP/3 sites use ordinary <code>https://</code> URLs." },
+        { text: "From an HTTPS DNS record with <code>alpn=h3</code> (RFC 9460); without one, from the <code>Alt-Svc: h3=…</code> header of a first TCP response", correct: true,
+          explain: "Right. In ④ Chrome started a <code>dns_alpn_h3</code> job on its very first visit (from the HTTPS record), and the response carried <code>alt-svc: h3=\":443\"; ma=86400</code> as well." },
+        { text: "It always tries UDP/443 first for every site",
+          explain: "Browsers only try QUIC when they have a reason (Alt-Svc, an HTTPS record, or a forced flag); otherwise they use TCP." },
+        { text: "The server's certificate has an HTTP/3 flag",
+          explain: "Certificates prove identity (L23); they say nothing about which protocols the server speaks." },
+      ] },
+    { tag: "how",
+      prompt: "QUIC Initial packets are encrypted with AES-128-GCM. Why can the censor still read the SNI?",
+      options: [
+        { text: "AES-128 is weak and the censor breaks it",
+          explain: "Nobody breaks AES-128. The censor doesn't need to: it simply computes the key." },
+        { text: "The key comes from the DCID (plain text in the header) and a salt printed in RFC 9001, so anyone can run the same HKDF and get the same key", correct: true,
+          explain: "Right. Same public inputs, same keys. tshark does it too: in ④ it showed the SNI from an Initial with no key log at all." },
+        { text: "The SNI is sent in a separate unencrypted packet before the Initial",
+          explain: "No: the SNI is inside the ClientHello, inside the encrypted CRYPTO frame of the Initial." },
+        { text: "The censor gets the key from the server",
+          explain: "No cooperation needed (that would be a different threat). Initial keys are derivable by anyone on the path." },
+      ] },
+    { tag: "how",
+      prompt: "Three streams share one connection; a packet of stream B is lost. What happens?",
+      options: [
+        { text: "Over TCP and QUIC alike, everything waits until it's re-sent",
+          explain: "True for TCP (one byte stream), not for QUIC: each QUIC stream has its own order." },
+        { text: "Over TCP everything behind the gap waits (head-of-line blocking); over QUIC only stream B waits, A and C are delivered at once", correct: true,
+          explain: "Right. That's why QUIC helps most on lossy mobile networks. The re-sent data goes in a new packet with a new packet number." },
+        { text: "Over QUIC the lost data is never re-sent, because it runs on UDP",
+          explain: "QUIC adds its own reliability on top of UDP: lost STREAM data is re-sent." },
+        { text: "Over TCP only stream B waits, because TCP knows about HTTP/2 streams",
+          explain: "TCP knows nothing about the streams of the application above it; it delivers one ordered byte stream." },
+      ] },
+    { tag: "how",
+      prompt: "In the lab capture, the server answered the client's first Initial with a <b>Retry</b> packet. What was it doing?",
+      options: [
+        { text: "Rejecting the connection",
+          explain: "A rejection would be a CONNECTION_CLOSE. After the Retry the handshake carried on and succeeded." },
+        { text: "Asking the client to prove its address: resend the Initial with this token (and a new DCID) before I do expensive work", correct: true,
+          explain: "Right (RFC 9000 §8.1). UDP source addresses are easy to fake; the token proves the client really receives packets at that address. It costs one round trip. New DCID = new Initial keys, which a censor simply derives again." },
+        { text: "Retransmitting a lost packet",
+          explain: "Lost packets are re-sent as new packets with new packet numbers; Retry is a special long-header packet type." },
+        { text: "Switching to QUIC version 2",
+          explain: "That's version negotiation, a different mechanism. Retry keeps the same version." },
+      ] },
+    { tag: "notfor",
+      prompt: "What is the encryption of QUIC Initial packets <b>not</b> for?",
+      options: [
+        { text: "Stopping middleboxes from tampering with or growing to depend on the handshake",
+          explain: "That <i>is</i> what it's for: it makes the packets opaque to boxes that don't implement QUIC, which keeps the protocol changeable." },
+        { text: "Tying the packet to its connection ID",
+          explain: "That's one of its jobs too: the keys depend on the DCID." },
+        { text: "Hiding the server name from someone on the path", correct: true,
+          explain: "Right. RFC 9001 says Initial packets \"are not considered to have confidentiality\". The name is only hidden with ECH, where the inner ClientHello is encrypted to the server's public key." },
+        { text: "Making the packet look random to casual observers",
+          explain: "It does look random (header protection even masks the packet number), but anyone who runs HKDF can undo it. Looking random isn't the same as being secret." },
+      ] },
+    { tag: "notfor",
+      prompt: "Someone says “QUIC v2 is a censorship-resistant version of QUIC.” What's wrong with that?",
+      options: [
+        { text: "Nothing: v2 encrypts the Initial with a secret key",
+          explain: "v2's salt (<code>0dede3de…</code>) is printed in RFC 9369 just like v1's. Anyone can derive its keys." },
+        { text: "v2 exists to keep version negotiation exercised (against ossification); its salt is public, so a censor only has to add it", correct: true,
+          explain: "Right. The GFW reportedly didn't handle v2 in 2024–2025, but that was a gap in its parser, not protection built into v2." },
+        { text: "v2 doesn't exist; there is only one QUIC version",
+          explain: "It does: RFC 9369, May 2023, version number <code>0x6b3343cf</code>." },
+        { text: "v2 runs over TCP",
+          explain: "All QUIC versions run over UDP." },
+      ] },
+    { tag: "why",
+      prompt: "Why must a QUIC client pad its Initial datagrams to at least 1200 bytes?",
+      options: [
+        { text: "To make room for the post-quantum key share",
+          explain: "Big key shares are why hellos <i>exceed</i> 1200 bytes and need two datagrams. The 1200-byte <i>minimum</i> is about something else." },
+        { text: "So a spoofed tiny packet can't make the server send back a much bigger reply (amplification): the server may answer with at most three times what it received until the address is validated", correct: true,
+          explain: "Right (RFC 9000 §8.1 and §14.1). It also checks that the path can carry 1200-byte packets at all." },
+        { text: "Because UDP datagrams are always 1200 bytes",
+          explain: "UDP datagrams can be anything from 8 bytes (an empty one) up to about 64 KB." },
+        { text: "To hide the SNI among padding bytes",
+          explain: "PADDING frames hide nothing from someone who decrypts the Initial; they're just zeros after the CRYPTO frame." },
+      ] },
+    { tag: "scenario",
+      prompt: "A censor drops every UDP packet to port 443. Your friend opens YouTube in Chrome. What happens?",
+      options: [
+        { text: "YouTube stops working entirely",
+          explain: "Usually not. Chrome races TCP+TLS against QUIC and keeps HTTP/2 over TCP as the fallback." },
+        { text: "Chrome's QUIC attempt gets no answer, TCP+TLS wins, Chrome marks QUIC as broken for the site, and the censor can filter by SNI on TCP as usual", correct: true,
+          explain: "Right. Exactly what Chrome's net log showed in ④: a 4 s silence, then <code>is_broken: true</code> and <code>using_quic=false</code> on the next visit. What really breaks is any tunnel that only speaks UDP." },
+        { text: "Chrome switches to QUIC version 2 on another port",
+          explain: "Browsers don't do that: the fallback is TCP, not another QUIC version." },
+        { text: "The page loads over QUIC anyway, because QUIC is encrypted",
+          explain: "Encryption doesn't help a packet that's dropped. The censor didn't read it at all: it dropped by port." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran: “My Hysteria2 (QUIC) tunnel worked yesterday. Today it times out, but normal websites are fine.” Most likely cause, and best advice?",
+      options: [
+        { text: "Their server's certificate expired; renew it",
+          explain: "Possible, but then the client would get a TLS error, not a silent timeout. And it doesn't explain why the timing changed overnight." },
+        { text: "UDP/443 (or UDP in general) is being dropped or throttled on their network today, which browsers survive by falling back to TCP; keep a TCP-based option ready next to the UDP one", correct: true,
+          explain: "Right. Reported as common in Iran and changing day to day. Websites fall back silently; UDP-only tunnels can't. Test on another network (mobile vs home) to compare, and keep a TCP route (L51) configured." },
+        { text: "The censor decrypted the tunnel's 1-RTT packets",
+          explain: "1-RTT keys come from Diffie-Hellman; no on-path censor can derive them. It could read the Initial's SNI, though." },
+        { text: "QUIC tunnels only work at night",
+          explain: "Load-dependent blocking has been reported for the GFW's decryption, but “only at night” isn't a property of QUIC. Measure instead of guessing." },
+      ] },
+    { tag: "how",
+      prompt: "Why did SNI slicing beat the GFW in 2024–2025 but not a fully reassembling censor?",
+      options: [
+        { text: "Sliced hellos are encrypted with stronger keys",
+          explain: "Slicing changes nothing about the keys: the same public Initial keys protect every frame." },
+        { text: "Each CRYPTO frame carries its offset, so the server glues them back together; the GFW parsed only the first frame of the first datagram, while a reassembling censor does what the server does", correct: true,
+          explain: "Right. The same arms race as TCP and TLS-record splitting in L47. Chrome's own hello in ④ was in 14 shuffled frames, with the SNI in the second datagram." },
+        { text: "Slicing moves the SNI into a TCP packet",
+          explain: "No: everything stays inside QUIC Initials over UDP; only the CRYPTO frame boundaries change." },
+        { text: "The GFW can't decrypt more than one frame per second",
+          explain: "The paper reported load effects, but the reason slicing worked was the parser's design (first frame only), not a speed limit." },
+      ] },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+
+</script>
+</body>
+</html>

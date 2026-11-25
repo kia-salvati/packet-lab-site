@@ -1,0 +1,2107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dynamic routing: RIP, OSPF &amp; friends</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .fig .scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .fig .scroll svg.wide { min-width: 640px; } }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .not-captured { display: inline-block; font: 700 12px var(--mono); color: var(--warn); border: 1px solid var(--warn); border-radius: 99px; padding: 0 8px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .widget .controls label { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; max-width: 100%; min-width: 0; }
+    .widget select { width: auto; max-width: 100%; min-width: 0; }
+    .seg-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+    .seg-btns button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+    /* the ring stage used by the rumour/map animation and the SPF stepper */
+    .ring-stage { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    @media (max-width: 760px) { .ring-stage { grid-template-columns: 1fr; } }
+    .ring-stage svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .ring-stage svg .edge { stroke: #58a6ff; stroke-width: 3; transition: stroke .3s, opacity .3s; }
+    .ring-stage svg .edge.dead { stroke: var(--censor); stroke-dasharray: 6 6; opacity: .8; }
+    .ring-stage svg .edge.tree { stroke: var(--ok); stroke-width: 6; }
+    .ring-stage svg .edge.cand { stroke: var(--warn); stroke-width: 5; }
+    .ring-stage svg .node rect { fill: #1c2128; stroke: #58a6ff; stroke-width: 2; transition: stroke .3s, fill .3s; }
+    .ring-stage svg .node.src rect { stroke: var(--accent); stroke-width: 3; }
+    .ring-stage svg .node.done rect { fill: color-mix(in srgb, var(--ok) 25%, #1c2128); stroke: var(--ok); }
+    .ring-stage svg .node.next rect { stroke: var(--warn); stroke-width: 3; }
+    .ring-stage svg text { fill: #e6edf3; font-family: sans-serif; }
+    .panels { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .panel { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font: 12.5px/1.45 var(--mono); min-width: 0; overflow-wrap: anywhere; transition: border-color .3s; }
+    .panel h4 { margin: 0 0 3px; font: 700 13px var(--sans); color: var(--text-dim); }
+    .panel.hot { border-color: var(--warn); }
+    .panel .lsa { display: inline-block; min-width: 2.2em; text-align: center; border: 1px solid var(--line); border-radius: 4px; margin: 1px; padding: 0 3px; color: var(--text-dim); }
+    .panel .lsa.have { color: #0d1117; font-weight: 700; border-color: transparent; }
+    .panel .bad { color: var(--censor); font-weight: 700; } .panel .good { color: var(--ok); font-weight: 700; }
+    .spf-table { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin: 8px 0; }
+    .spf-table th, .spf-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+    .spf-table th { font-family: var(--sans); font-size: 12.5px; }
+    .spf-table tr.done td { color: var(--ok); }
+    .spf-table tr.next td { background: color-mix(in srgb, var(--warn) 16%, transparent); font-weight: 700; }
+    .spf-note { font-size: 14px; min-height: 3.2em; }
+    .cti-table { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin: 8px 0; }
+    .cti-table th, .cti-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+    .cti-table th { font-family: var(--sans); font-size: 12.5px; }
+    .cti-table td.inf { color: var(--censor); font-weight: 700; }
+    .cti-scroll { max-height: 260px; overflow-y: auto; }
+    .flow { counter-reset: flow; list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; }
+    .flow li { counter-increment: flow; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 8px; align-items: start;
+      background: var(--bg-raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+    .flow li::before { content: counter(flow); font: 700 15px var(--mono); color: var(--accent); text-align: center;
+      border: 1px solid var(--line); border-radius: 50%; width: 28px; height: 28px; line-height: 26px; }
+    .flow li .t { font: 12px var(--mono); color: var(--warn); }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    /* measured outages (one series, direct labels) */
+    .bars { display: grid; gap: 6px; margin: 10px 0; }
+    .bar-row { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13.5px; }
+    @media (max-width: 600px) { .bar-row { grid-template-columns: 1fr; gap: 2px; } }
+    .bar-track { position: relative; height: 22px; background: var(--bg-sunken); border-radius: 4px; }
+    .bar-fill { position: absolute; left: 0; top: 3px; bottom: 3px; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
+    .bar-val { position: absolute; top: 2px; font: 700 12.5px var(--mono); color: var(--text); white-space: nowrap; }
+    .proto-table td, .proto-table th { font-size: 13px; vertical-align: top; }
+    .lsa-table td:first-child { font-family: var(--mono); white-space: nowrap; }
+    @media (prefers-reduced-motion: reduce) { .ring-stage svg .edge, .ring-stage svg .node rect, .panel { transition: none; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L17 · Ch 4 · Dynamic routing: RIP, OSPF &amp; friends · ~120 min (45 reading + 75 hands-on)</span>
+  <h1>Dynamic routing: RIP, OSPF &amp; friends</h1>
+  <p class="lede">In L15 every route was typed by hand, and a static route never notices that the cable behind it was cut. Real
+    networks let routers <b>talk to each other</b> and rebuild their tables by themselves. There are two big ideas for that:
+    pass <b>rumours</b> to your neighbours ("I can reach LAN3 in 2 hops"), which is <b>distance vector</b> (RIP), or tell everyone
+    <b>exactly what your own links look like</b> so every router draws the same map and computes its own shortest paths, which is
+    <b>link state</b> (OSPF, IS-IS). We watch both, break them, step through Dijkstra by hand, and then run four <b>real FRRouting
+    routers</b> in a ring on this machine with no sudo: cut a link and time the outage with <code>ping -D</code>, capture OSPF
+    hellos and LSAs, and do the same with RIP. The question we keep asking: <b>how did this router learn the route, and how fast
+    will it notice when the route breaks?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> why dynamic routing exists, what administrative distance and metrics decide, and interior vs exterior protocols</li>
+        <li><b>compare</b> distance-vector (RIP), link-state (OSPF, IS-IS) and "hybrid" (EIGRP) protocols, including count-to-infinity, split horizon and poison reverse</li>
+        <li><b>walk</b> an OSPF adjacency from Down to Full, say what DR/BDR, LSAs, the LSDB, areas and cost are, and run SPF (Dijkstra) by hand</li>
+        <li><b>run</b> OSPF and RIP on real FRR routers, read <code>vtysh</code> output, capture the protocol in Wireshark and <b>measure convergence</b></li>
+        <li><b>name</b> the IPv6 versions (RIPng, OSPFv3, EIGRPv6, IS-IS for IPv6) and why they route via <code>fe80::</code> addresses</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><b>FRRouting</b> (<code>zebra</code>, <code>ospfd</code>, <code>ospf6d</code>, <code>ripd</code>, <code>ripngd</code>, <code>vtysh</code>): 10.4.5 from Fedora's <code>frr</code> package, or 10.2.1 from the official image unpacked by <code>podman</code> (both tested here)</li>
+        <li>a new rootless bench, <code>labs/bench/frr-ring.sh</code>: 4 routers in a ring + 2 hosts, no sudo</li>
+        <li><code>ping -D</code>, <code>traceroute</code>, <code>ip route</code>, <code>nft</code> (to fake a silent failure), <code>tcpdump</code> + <code>tshark</code>/Wireshark</li>
+        <li>optional: 🔷 Cisco Packet Tracer (the same ring in IOS) and containerlab</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L15-routing.html">L15 How a router decides</a>: routing tables, longest prefix, AD and metric</li>
+        <li><a href="L13-ipv6.html">L13 IPv6</a>: link-local <code>fe80::</code> addresses (for OSPFv3/RIPng) · <a href="L00-lab-bench.html">L00 Lab bench</a>: the holder pattern</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">rumours vs maps</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Dynamic routing</b>: routers learn routes from each other with a <b>routing protocol</b>, instead of a person typing them (static, L15).
+    <b>Routing protocol</b>: the rules and messages routers use to tell each other which networks they can reach.
+    <b>Neighbour</b>: another router on a directly connected link that speaks the same protocol.
+    <b>Metric</b>: the protocol's own "how far" number: RIP counts <b>hops</b> (routers on the way), OSPF adds up <b>costs</b> (one per link, usually from bandwidth).
+    <b>Administrative distance (AD)</b>: how much a router trusts the <i>source</i> of a route (connected 0, static 1, OSPF 110, RIP 120…); used when two protocols offer the same prefix.
+    <b>Convergence</b>: the moment every router agrees on the new best paths after a change. <b>Convergence time</b>: how long the network is broken (or looping) until then.
+    <b>Autonomous system (AS)</b>: one organisation's network, run under one routing policy (L18).
+    <b>IGP</b> (interior gateway protocol): routes <i>inside</i> one AS (RIP, OSPF, IS-IS, EIGRP). <b>EGP</b> (exterior): routes <i>between</i> ASes (BGP).
+    <b>Distance vector</b>: each router tells its neighbours "destination X is distance D from me". Nobody sees the map.
+    <b>Link state</b>: each router describes its own links in an <b>LSA</b> (link-state advertisement); every router collects all LSAs into the same <b>LSDB</b> (link-state database: the map) and computes paths with <b>SPF</b> (shortest path first, Dijkstra's algorithm).
+    <b>Hello</b>: a small "I'm here" packet sent every few seconds; if it stops, the neighbour is declared dead after the <b>dead interval</b>.
+    <b>Adjacency</b>: two OSPF neighbours that have fully synchronised their maps (state <b>Full</b>).
+    <b>DR / BDR</b>: designated router / backup designated router, the one router on a shared link that everybody syncs with.
+    <b>Area</b>: a group of OSPF routers that share one detailed map; area 0 is the <b>backbone</b>.
+    <b>Router ID</b>: a 32-bit name for a router, written like an IPv4 address (<code>1.1.1.1</code>); it doesn't have to be a real address.
+    <b>Count to infinity</b>: a distance-vector failure where two routers keep raising each other's distance to a dead network, one step at a time.
+    <b>Split horizon</b>: never advertise a route back out of the interface you learned it from. <b>Poison reverse</b>: do advertise it back, but with distance "infinity" (unreachable).
+    <b>FRRouting (FRR)</b>: the open-source routing suite for Linux (a fork of Quagga, which forked GNU Zebra); <code>vtysh</code> is its Cisco-like shell.
+  </div>
+
+  <h3 id="topology">1 · The ring we'll use all lesson</h3>
+  <p>Four routers in a ring, a host on each side. This is exactly what <code>labs/bench/frr-ring.sh</code> builds in ④, with real FRR in
+    every router. A ring is the smallest network with <b>two different paths</b> between the hosts, so when a link breaks there's
+    somewhere else to go: that's the whole point of dynamic routing. The numbers on the links are OSPF <b>costs</b>.</p>
+  <figure class="fig">
+    <div class="scroll"><svg class="wide" viewBox="0 0 900 360" role="img" aria-label="Four routers in a ring: r1 top left (router ID 1.1.1.1), r2 top right (2.2.2.2), r3 bottom right (3.3.3.3), r4 bottom left (4.4.4.4). Links r1-r2 10.0.12.0/24 cost 10, r2-r3 10.0.23.0/24 cost 10, r3-r4 10.0.34.0/24 cost 10, r1-r4 10.0.14.0/24 cost 15. Host h1 10.1.0.10 hangs off r1 on LAN1 10.1.0.0/24; host h3 10.3.0.10 hangs off r3 on LAN3 10.3.0.0/24.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <line x1="330" y1="90" x2="570" y2="90" stroke="#58a6ff" stroke-width="3"/>
+        <line x1="630" y1="120" x2="630" y2="240" stroke="#58a6ff" stroke-width="3"/>
+        <line x1="330" y1="270" x2="570" y2="270" stroke="#58a6ff" stroke-width="3"/>
+        <line x1="270" y1="120" x2="270" y2="240" stroke="#d29922" stroke-width="3"/>
+        <text x="450" y="80" text-anchor="middle" font-family="monospace" font-size="12" fill="#9aa7b4">10.0.12.0/24</text>
+        <text x="450" y="108" text-anchor="middle" font-weight="700" fill="#58a6ff">cost 10</text>
+        <text x="645" y="175" font-family="monospace" font-size="12" fill="#9aa7b4">10.0.23.0/24</text>
+        <text x="645" y="195" font-weight="700" fill="#58a6ff">cost 10</text>
+        <text x="450" y="260" text-anchor="middle" font-family="monospace" font-size="12" fill="#9aa7b4">10.0.34.0/24</text>
+        <text x="450" y="290" text-anchor="middle" font-weight="700" fill="#58a6ff">cost 10</text>
+        <text x="255" y="175" text-anchor="end" font-family="monospace" font-size="12" fill="#9aa7b4">10.0.14.0/24</text>
+        <text x="255" y="195" text-anchor="end" font-weight="700" fill="#d29922">cost 15</text>
+        <rect x="210" y="60" width="120" height="60" rx="30" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+        <text x="270" y="88" text-anchor="middle" font-weight="700">🔀 r1</text>
+        <text x="270" y="106" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">RID 1.1.1.1</text>
+        <rect x="570" y="60" width="120" height="60" rx="30" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+        <text x="630" y="88" text-anchor="middle" font-weight="700">🔀 r2</text>
+        <text x="630" y="106" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">RID 2.2.2.2</text>
+        <rect x="570" y="240" width="120" height="60" rx="30" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+        <text x="630" y="268" text-anchor="middle" font-weight="700">🔀 r3</text>
+        <text x="630" y="286" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">RID 3.3.3.3</text>
+        <rect x="210" y="240" width="120" height="60" rx="30" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/>
+        <text x="270" y="268" text-anchor="middle" font-weight="700">🔀 r4</text>
+        <text x="270" y="286" text-anchor="middle" font-family="monospace" font-size="11" fill="#9aa7b4">RID 4.4.4.4</text>
+        <line x1="210" y1="90" x2="140" y2="90" stroke="#3fb950" stroke-width="3"/>
+        <rect x="20" y="58" width="120" height="64" rx="10" fill="#1c2128" stroke="#3fb950"/>
+        <text x="80" y="84" text-anchor="middle" font-weight="700">💻 h1</text>
+        <text x="80" y="104" text-anchor="middle" font-family="monospace" font-size="12">10.1.0.10</text>
+        <text x="80" y="142" text-anchor="middle" fill="#3fb950" font-size="12">LAN1 10.1.0.0/24</text>
+        <line x1="690" y1="270" x2="760" y2="270" stroke="#3fb950" stroke-width="3"/>
+        <rect x="760" y="238" width="120" height="64" rx="10" fill="#1c2128" stroke="#3fb950"/>
+        <text x="820" y="264" text-anchor="middle" font-weight="700">💻 h3</text>
+        <text x="820" y="284" text-anchor="middle" font-family="monospace" font-size="12">10.3.0.10</text>
+        <text x="820" y="322" text-anchor="middle" fill="#3fb950" font-size="12">LAN3 10.3.0.0/24</text>
+        <text x="450" y="30" text-anchor="middle" fill="#9aa7b4" font-size="12.5">h1 → h3: via r2 = 10 + 10 = 20 · via r4 = 15 + 10 = 25 → OSPF picks r1 → r2 → r3</text>
+        <text x="450" y="340" text-anchor="middle" fill="#9aa7b4" font-size="12.5">RIP only counts hops: both ways are 2 routers away, a tie</text>
+      </g>
+    </svg></div>
+    <figcaption>Loopbacks <code>10.255.0.N/32</code> on each router (a stable address that doesn't depend on any cable). Cables are named after
+      their ends: r1's end of the r1–r2 cable is <code>r1-r2</code>. IPv6: <code>fd00:1::/64</code> and <code>fd00:3::/64</code> on the LANs,
+      only link-local addresses on the ring.</figcaption>
+  </figure>
+
+  <h3 id="static-vs-dynamic">2 · Why static routes aren't enough</h3>
+  <div class="side">
+    <div class="card"><strong>✍ Static (L15)</strong><br>You type <code>ip route add 10.3.0.0/24 via 10.0.12.2</code> on r1. When the r1–r2 cable
+      dies, Linux deletes the route (its next hop is gone) and <b>nothing replaces it</b>: LAN3 is unreachable even though the path via r4 is fine.
+      When a cable fails <i>silently</i> (a switch in the middle dies, the carrier stays up) the static route stays and packets fall into a hole.
+      In ④ step 5 we watch exactly that.</div>
+    <div class="card"><strong>📡 Dynamic</strong><br>Routers keep talking. When r2 stops hearing r3, it tells the others, and every router
+      picks the next-best path by itself. The price: protocol traffic every few seconds, CPU for the calculation, and something new that can
+      break (wrong timers, a typo in an area number, an attacker sending fake routes). It's the only option once you have more than a
+      handful of routers or more than one path.</div>
+  </div>
+
+  <h3 id="rumours-vs-maps">3 · Watch it: rumours (distance vector) vs maps (link state)</h3>
+  <p>Pick a family, then press <b>Next ▶</b>. We follow one destination, <b>LAN3</b>, behind r3. The boxes under the ring are what each
+    router <i>knows</i>. Watch for the moment in step 5 when the r2–r3 link dies: the rumour routers have to wait for someone to repeat
+    a rumour; the map routers fix their map and recompute at once.</p>
+  <div class="widget" id="dvls">
+    <div class="controls">
+      <div class="seg-btns" role="group" aria-label="Protocol family">
+        <button type="button" data-mode="dv" aria-pressed="true">🗣 Distance vector (RIP)</button>
+        <button type="button" data-mode="ls" aria-pressed="false">🗺 Link state (OSPF)</button>
+      </div>
+    </div>
+    <div class="ring-stage" style="margin-top:10px">
+      <svg id="dvls-svg" viewBox="0 0 420 300" role="img" aria-label="The ring r1 r2 r3 r4 with LAN3 behind r3; messages fly along the links"></svg>
+      <div class="panels" id="dvls-panels" aria-live="polite"></div>
+    </div>
+    <div id="dvls-stepper" style="margin-top:10px"></div>
+  </div>
+
+  <h3 id="dv">4 · Distance vector: tables made of rumours</h3>
+  <p>A distance-vector router sends its <b>whole routing table</b> (destination + distance) to its neighbours, regularly (RIP: every 30 s)
+    and also right after a change (a <b>triggered update</b>). For each destination it keeps the neighbour that offered the smallest
+    distance + 1. This is the Bellman-Ford idea: <i>my best distance to X = the smallest of (cost to neighbour + neighbour's distance to X)</i>.
+    It's simple and needs little memory, but every router only knows what its neighbours <i>say</i>, and a neighbour may be repeating old news.</p>
+  <div class="grid">
+    <div class="card"><strong>📏 RIP's metric: hops</strong><br>Connected = 1, each router on the way +1, and <b>16 means unreachable</b> ("infinity").
+      So a RIP network can't be wider than 15 hops. Bandwidth is ignored: a 1 Gbit/s path of 3 hops loses to a slow 2-hop path.</div>
+    <div class="card"><strong>⏱ RIP's timers</strong><br>Update every <b>30 s</b>; a route not refreshed for <b>180 s</b> (timeout) is marked
+      unreachable; it is deleted after <b>120 s</b> more (garbage collection). RFC 2453 §3.8. Slow on purpose: 1980s links.</div>
+    <div class="card"><strong>🆚 RIPv1 vs RIPv2</strong><br>v1 (1988): broadcasts to 255.255.255.255, <b>no subnet mask</b> in updates (classful:
+      can't do VLSM, L11), no authentication. v2 (1993–1998): <b>mask + next hop</b> in each entry (classless), multicast to
+      <code>224.0.0.9</code>, optional authentication (MD5). Both use UDP port 520.</div>
+    <div class="card"><strong>🛡 Loop protections</strong><br>split horizon · poison reverse · triggered updates · hold-down timers
+      (ignore "good news" about a route that just went bad, for a while) · the 16-hop limit, which turns an endless count into a short one.</div>
+  </div>
+
+  <h3 id="cti">5 · Try it: count to infinity</h3>
+  <p>Three routers in a line, LAN3 behind r3. The LAN3 link dies. r3 now has no route, but before it can say so, r2's next
+    <b>regular update</b> arrives: "LAN3, 2 hops". r3 doesn't know that r2's route goes <i>through r3 itself</i>, so it believes it: 3 hops via r2.
+    Step through the failure with no protection, then the two <b>cases</b> switch one protection on. The table under the picture
+    logs every update.</p>
+  <div class="widget" id="cti-widget">
+    <div id="cti-scene"></div>
+    <div class="cti-scroll"><table class="cti-table" id="cti-table">
+      <thead><tr><th>message</th><th>r3 → LAN3</th><th>r2 → LAN3</th><th>r1 → LAN3</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="muted" id="cti-result" aria-live="polite" style="font-size:14px;margin:4px 0 0"></p>
+  </div>
+  <div class="callout real">
+    <strong>Split horizon is not enough in a ring</strong>
+    Split horizon only stops a lie between <b>two</b> routers. In a loop of three or more (like our ring) the bad rumour can travel the
+    long way round: r2 tells r1, r1 tells r4, r4 tells r3. That's why RIP still needs the 16-hop ceiling, hold-down timers and triggered
+    updates, and why big networks moved to link state. We didn't manage to trigger a real count-to-infinity in the FRR ring (triggered
+    updates with poison healed it every time); the widget above is a model, the RIP outages we <i>did</i> measure are in ④.
+  </div>
+
+  <h3 id="ls">6 · Link state: everyone draws the same map</h3>
+  <p>A link-state router never forwards its routing table. It sends a description of <b>its own links</b> (an LSA: "I am 3.3.3.3, I'm on
+    the 10.0.23.0/24 link with cost 10, on 10.0.34.0/24 with cost 10, and LAN3 10.3.0.0/24 hangs off me"), and every router
+    <b>floods</b> every LSA it receives to all its other neighbours, unchanged. After a few milliseconds all routers in the area hold the
+    <b>same LSDB</b>. Each one then runs Dijkstra with <i>itself</i> as the root and installs the first hop of every shortest path.</p>
+  <ul class="flow">
+    <li><div><b>Meet</b>: send hellos to <code>224.0.0.5</code> (AllSPFRouters) every 10 s; a neighbour that lists <i>my</i> router ID in its hello can hear me (2-Way).</div></li>
+    <li><div><b>Sync</b>: with each adjacent neighbour, compare database summaries (DBD), ask for what's missing (LSR), receive it (LSU), confirm (LSAck): state <b>Full</b>.</div></li>
+    <li><div><b>Flood</b>: on any change, the router that saw it issues a new LSA with a higher sequence number; everyone floods it on.</div></li>
+    <li><div><b>Compute</b>: SPF on the LSDB (FRR waits a few ms and throttles bursts), then the routes go to <code>zebra</code> and into the kernel's table (<code>proto ospf</code>).</div></li>
+    <li><div><b>Refresh</b>: each LSA is re-flooded every 30 minutes (LSRefreshTime) and dropped at MaxAge, 1 hour, so a dead router's LSAs can't live forever.</div></li>
+  </ul>
+
+  <h3 id="hello">7 · A real OSPF hello, byte by byte</h3>
+  <p>Captured on the r2–r1 cable in our bench (④ step 8). Hover or tap a byte. Note three things: it's <b>IP protocol 89</b> (not TCP or
+    UDP), it goes to the multicast address <code>224.0.0.5</code> with <b>TTL 1</b> (it never leaves the link), and it carries the timers
+    both sides must agree on (hello 10, dead 40) plus the list of neighbours already heard (<code>1.1.1.1</code>).</p>
+  <div class="hex-wrap">
+    <div class="hex" id="hello-hex"></div>
+    <div class="hex-info" id="hello-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view"><b>everything</b>, and so does anyone on that cable. OSPF is plaintext: router IDs, every
+    prefix and every cost in the LSAs. With "Auth Type: Null (0)" anyone who can plug into that link can also <i>send</i> hellos and LSAs and
+    inject routes. Real networks make user-facing interfaces <b>passive</b> (no hellos sent or accepted there) and add authentication
+    (MD5, or HMAC-SHA from RFC 5709). OSPF never sees your traffic's content; it only decides the path.</div>
+
+  <h3 id="states">8 · Neighbour states: from strangers to Full</h3>
+  <p>The states are defined in RFC 2328 §10.1. The times on the right are from our own capture when the r1–r2 cable was plugged back in (④ step 8).</p>
+  <ol class="flow">
+    <li><div><b>Down</b>: nothing heard yet (or the dead interval expired). <span class="t">t = 0 s, cable plugged in</span></div></li>
+    <li><div><b>Init</b>: I heard your hello, but my router ID isn't in its neighbour list yet (you can't hear me yet). <i>Attempt</i> is a variant for manually configured neighbours on networks without multicast.</div></li>
+    <li><div><b>2-Way</b>: we each see ourselves in the other's hello. On a shared link, <b>two DROthers stay in 2-Way for ever, and that's normal</b>. Here, on a broadcast-type link, both wait for the <b>Wait timer</b> (= dead interval, 40 s) before electing a DR. <span class="t">t ≈ 0–40 s: hellos only, every 10 s</span></div></li>
+    <li><div><b>ExStart</b>: DR/BDR chosen; the two routers decide who is master (higher router ID) for the database exchange, and check the MTU. <span class="t">t = 40.0 s: first DB Description</span></div></li>
+    <li><div><b>Exchange</b>: DBD packets list every LSA header each one has. <span class="t">t = 45.0 s (one DBD was retransmitted after 5 s)</span></div></li>
+    <li><div><b>Loading</b>: Link State Requests for anything missing or newer; the answers arrive in Link State Updates. <span class="t">t = 45.007 s</span></div></li>
+    <li><div><b>Full</b>: the two LSDBs are identical. Only now are routes through this neighbour used. <span class="t">t ≈ 45–46 s, then LS Acknowledges</span></div></li>
+  </ol>
+  <div class="grid">
+    <div class="card"><strong>🗳 DR / BDR</strong><br>On a shared (multi-access) segment with <i>n</i> routers, full meshes of adjacencies
+      would be n(n−1)/2. Instead everyone becomes Full only with the <b>DR</b> and the <b>BDR</b> (backup), sends updates to them at
+      <code>224.0.0.6</code> (AllDRouters), and the DR re-floods to <code>224.0.0.5</code>. The DR also issues the <b>network LSA</b> (type 2) for the segment.</div>
+    <div class="card"><strong>🏆 Who wins the election</strong><br>Highest <b>priority</b> (0–255, default 1; 0 = never DR), then highest
+      <b>router ID</b>. It is <b>not pre-emptive</b>: a better router that boots later doesn't take over until the DR fails. On our ring each
+      link holds 2 routers, and the higher ID won every time: r2 (2.2.2.2) is DR on r1–r2, r1 is BDR.</div>
+    <div class="card"><strong>🔗 Point-to-point links</strong><br>A cable between exactly two routers doesn't need a DR. <code>ip ospf network
+      point-to-point</code> skips the election and the 40 s Wait timer; most real router-to-router links are configured like that. We kept
+      Ethernet's default ("broadcast") so you can see the DR/BDR states.</div>
+  </div>
+
+  <h3 id="lsas">9 · LSAs and the LSDB</h3>
+  <div class="table-scroll"><table class="lsa-table">
+    <thead><tr><th>Type</th><th>Name</th><th>Who sends it · how far it floods</th><th>What it says</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Router LSA</td><td>every router · its area</td><td>"my links, their costs, my stub networks" (our r3 LSA: 2 transit links + LAN3 + its loopback)</td></tr>
+      <tr><td>2</td><td>Network LSA</td><td>the DR of a shared link · its area</td><td>"these routers are on this segment" (the segment as a node in the map)</td></tr>
+      <tr><td>3</td><td>Summary LSA</td><td>an ABR · into the other areas</td><td>"prefix P, cost C, reachable through me": inter-area routes (<code>O IA</code>)</td></tr>
+      <tr><td>4</td><td>ASBR summary</td><td>an ABR</td><td>"the router that injects external routes is this far away"</td></tr>
+      <tr><td>5</td><td>AS external</td><td>an ASBR · the whole OSPF domain (except stub areas)</td><td>routes from outside OSPF: static, BGP, a default route (<code>O E1/E2</code>)</td></tr>
+      <tr><td>7</td><td>NSSA external</td><td>an ASBR inside an NSSA (RFC 3101)</td><td>like type 5, for a "not-so-stubby" area; the ABR translates it to type 5</td></tr>
+    </tbody>
+  </table></div>
+  <p>Every LSA header has an <b>age</b>, a <b>sequence number</b> (newer wins; starts at <code>0x80000001</code>) and a <b>checksum</b>. That's
+    how routers know which copy is the latest. Our real LSDB in ④ shows 4 router LSAs (one per router) and 4 network LSAs (one per link,
+    issued by its DR).</p>
+
+  <h3 id="spf">10 · Try it: SPF (Dijkstra) step by step</h3>
+  <p>This is what <code>ospfd</code> does on every router after the map changes. Pick the root router (each router computes its <i>own</i>
+    tree) and optionally cut a link, then step. Each step <b>settles</b> the closest router not yet settled (orange), then tries to improve
+    its neighbours through it. Green links are the finished shortest-path tree.</p>
+  <div class="widget" id="spf-widget">
+    <div class="controls">
+      <label>Root <select id="spf-root" aria-label="Root router"><option>r1</option><option>r2</option><option>r3</option><option>r4</option></select></label>
+      <label>Cut <select id="spf-cut" aria-label="Cut a link"><option value="">no link</option><option>r1-r2</option><option>r2-r3</option><option>r3-r4</option><option>r1-r4</option></select></label>
+      <label>Cost r1–r4 <select id="spf-cost" aria-label="Cost of the r1-r4 link"><option>15</option><option>10</option><option>5</option><option>30</option></select></label>
+    </div>
+    <div class="ring-stage" style="margin-top:10px">
+      <svg id="spf-svg" viewBox="0 0 420 300" role="img" aria-label="The ring with link costs; the shortest-path tree grows in green"></svg>
+      <div>
+        <table class="spf-table" id="spf-table"><thead><tr><th>router</th><th>distance</th><th>first hop</th><th>state</th></tr></thead><tbody></tbody></table>
+        <p class="spf-note" id="spf-note" aria-live="polite"></p>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button type="button" id="spf-back">◀ Back</button>
+      <button type="button" class="primary" id="spf-next">Next step</button>
+      <button type="button" id="spf-run">Run to the end</button>
+      <button type="button" id="spf-reset">↺ Reset</button>
+    </div>
+  </div>
+  <p>With cost 10 on r1–r4 there are <b>two equal paths</b> from r1 to r3 (20 and 20): OSPF installs both and spreads flows over them
+    (<b>ECMP</b>, equal-cost multipath, L19). RIP would see the same tie even with cost 15, because it only counts hops.</p>
+
+  <h3 id="cost">11 · Cost and areas</h3>
+  <div class="grid">
+    <div class="card"><strong>💲 Cost</strong><br>Each interface has a cost; a path's cost is the sum of the <b>outgoing</b> interface costs.
+      Default formula: <b>reference bandwidth ÷ interface bandwidth</b>, reference 100 Mbit/s on both Cisco and FRR (<code>auto-cost
+      reference-bandwidth</code>). So 10 Mbit/s = 10, 100 Mbit/s = 1, and 1, 10 and 100 Gbit/s are <i>all</i> 1: raise the reference on modern
+      networks. On our veth cables FRR showed cost 10 where we didn't set one (observed; we set the ring costs by hand with <code>ip ospf cost</code>).</div>
+    <div class="card"><strong>🗂 Areas</strong><br>Every router in an area holds the whole map of that area; SPF and flooding stay inside it.
+      Other areas are only seen as summaries (type 3: "prefix, cost"), like distance vector between areas. All areas must touch <b>area 0</b>,
+      the backbone. A router in two areas is an <b>ABR</b> (area border router); one that injects outside routes is an <b>ASBR</b>.</div>
+    <div class="card"><strong>🧱 Special areas</strong><br><b>Stub</b>: no type 5 externals, a default route instead. <b>Totally stubby</b> (Cisco):
+      not even type 3s. <b>NSSA</b>: a stub that still has its own ASBR (type 7). They exist to keep small routers' maps small. In ④ step 9 we
+      move LAN3 into area 1 and watch r1 see it as <code>IA</code>.</div>
+  </div>
+
+  <h3 id="others">12 · The other protocols</h3>
+  <div class="grid">
+    <div class="card"><strong>🧮 EIGRP (Cisco history)</strong><br>Cisco's 1993 successor to its IGRP. Distance vector at heart, but with
+      <b>DUAL</b> (Diffusing Update Algorithm, Garcia-Luna-Aceves 1993): each router keeps a <b>feasible successor</b>, a backup path proven
+      loop-free, and switches to it instantly. Neighbours and hellos like OSPF, updates only on change, a composite metric (bandwidth +
+      delay by default). Cisco marketed it as "advanced distance vector" or a <b>hybrid</b>. IP protocol 88, <code>224.0.0.10</code>, AD 90.
+      Published as informational RFC 7868 in 2016; FRR has an <code>eigrpd</code>, but outside Cisco shops it is rare.</div>
+    <div class="card"><strong>🛰 IS-IS</strong><br>Link state like OSPF (same Dijkstra), designed for OSI (ISO/IEC 10589; RFC 1142, 1990) and
+      extended to IP (RFC 1195, 1990). It runs <b>directly on Layer 2</b>, not inside IP, so it's harder to attack from outside and naturally
+      carries IPv4 and IPv6 together (RFC 5308). Two levels (L1 inside an area, L2 between areas). Big ISPs and data centres love it. AD 115.</div>
+    <div class="card"><strong>🐝 Babel (beyond the book)</strong><br>A modern distance-vector protocol (RFC 8966, 2021) that avoids loops with
+      sequence numbers and works well on wireless mesh networks (community Wi-Fi). FRR ships <code>babeld</code>. Shows that distance vector isn't dead,
+      just improved.</div>
+    <div class="card"><strong>🌐 BGP (next lesson)</strong><br>The exterior protocol: between ASes, the internet's ~75,000 networks. It's a
+      <b>path vector</b>: a rumour plus the list of ASes it went through, so loops are visible. It's about <b>policy</b> (who pays whom), not
+      shortest paths. RFC 4271. AD 20 (eBGP) / 200 (iBGP). → L18.</div>
+  </div>
+
+  <div class="table-scroll"><table class="proto-table">
+    <thead><tr><th>Protocol</th><th>Family</th><th>Metric</th><th>Carried in</th><th>Updates</th><th>AD</th><th>IPv6 version</th></tr></thead>
+    <tbody>
+      <tr><td>RIPv2</td><td>distance vector</td><td>hops (16 = ∞)</td><td>UDP 520 → 224.0.0.9</td><td>full table every 30 s + triggered</td><td>120</td><td>RIPng (UDP 521 → ff02::9)</td></tr>
+      <tr><td>EIGRP</td><td>advanced DV / "hybrid" (DUAL)</td><td>bandwidth + delay</td><td>IP 88 → 224.0.0.10</td><td>only on change</td><td>90 / 170 ext</td><td>EIGRP for IPv6</td></tr>
+      <tr><td>OSPFv2</td><td>link state</td><td>cost (sum)</td><td>IP 89 → 224.0.0.5 / .6</td><td>LSAs on change, refreshed every 30 min</td><td>110</td><td>OSPFv3 (IP 89 → ff02::5 / ::6)</td></tr>
+      <tr><td>IS-IS</td><td>link state</td><td>metric per link</td><td>directly on Layer 2</td><td>LSPs on change</td><td>115</td><td>same protocol, new TLVs (RFC 5308)</td></tr>
+      <tr><td>BGP</td><td>path vector, exterior</td><td>policy attributes</td><td>TCP 179</td><td>only on change</td><td>20 / 200</td><td>MP-BGP (same protocol)</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="ad">13 · Administrative distance and interior vs exterior</h3>
+  <p>A router can run several protocols at once (FRR: one daemon each) and they may all offer <code>10.3.0.0/24</code>. Longest prefix still
+    wins first (L15); for the <b>same</b> prefix, the source with the lowest AD is installed: connected 0 · static 1 · eBGP 20 · EIGRP 90 ·
+    OSPF 110 · IS-IS 115 · RIP 120 · iBGP 200 (full table in <a href="L15-routing.html#sources">L15 §5</a>). Inside one protocol the metric decides.
+    In FRR's output <code>[110/30]</code> means AD 110, metric 30. A static route with AD 250 (a <b>floating static</b>) is a backup that only
+    appears if OSPF loses the route.</p>
+  <div class="side">
+    <div class="card"><strong>🏢 Interior (IGP)</strong><br>Inside one organisation: a company's offices, a university, an ISP's own backbone,
+      your VPS provider's data centre. Goal: the fastest path, fast convergence. RIP, EIGRP, OSPF, IS-IS. The routers trust each other.</div>
+    <div class="card"><strong>🌍 Exterior (EGP)</strong><br>Between organisations that don't trust each other and have business rules. Today only BGP
+      (the old protocol literally called EGP, RFC 904 from 1984, is history). Goal: policy and scale, not speed.</div>
+  </div>
+
+  <h3 id="convergence">14 · Convergence: the four delays</h3>
+  <p>When a link breaks, the outage you feel is the sum of four delays. The first one is usually the biggest by far:</p>
+  <ol class="flow">
+    <li><div><b>Detect</b>. Carrier lost (the cable is unplugged, both ends see the link go down): milliseconds. A <b>silent</b> failure
+      (a switch or a provider's box in the middle dies, the link light stays on): only the dead interval notices: OSPF 40 s by default, RIP 180 s.
+      <b>BFD</b> (Bidirectional Forwarding Detection, RFC 5880) sends tiny probes every few tens of ms to detect it in under a second.</div></li>
+    <li><div><b>Tell</b>. Link state: flood a new LSA (milliseconds). Distance vector: a triggered update, but alternatives are only learned
+      when a neighbour next repeats them (RIP: up to 30 s).</div></li>
+    <li><div><b>Compute</b>. SPF on a small map takes microseconds; routers deliberately wait a little and throttle repeated runs
+      (FRR: <code>timers throttle spf</code>).</div></li>
+    <li><div><b>Install</b>. Push the new routes into the kernel / hardware FIB (thousands of routes take time on real routers).</div></li>
+  </ol>
+  <p>Measured on our FRR ring (④ steps 6, 7 and 10), the longest gap between two ping replies (one ping every 0.1 s, h1 → h3):</p>
+  <div class="bars" id="outage-bars" role="list" aria-label="Measured outage per experiment, in seconds"></div>
+  <p class="muted" style="font-size:13px">One measurement each, on 2026-11-16; your numbers will differ by a few seconds because the timers
+    run in phase with when the failure happens. Raw <code>ping -D</code> lines are in ④.</p>
+  <p>Now watch those runs on the ring. The first step is the healthy ring; each <b>case</b> changes one thing (how the link fails,
+    the timers, or the protocol), and the strip on top shows what that did. Orange = a ping, green = its reply, blue = routing-protocol
+    messages (hellos, LSAs, RIP updates).</p>
+  <div id="converge-scene"></div>
+
+  <h3 id="ipv6">15 · IPv6 routing protocols</h3>
+  <div class="grid">
+    <div class="card"><strong>RIPng</strong> (RFC 2080, 1997)<br>RIP for IPv6: same hop count and timers, UDP <b>521</b>, multicast <code>ff02::9</code>,
+      sent from link-local addresses. No built-in authentication (it relies on IPsec).</div>
+    <div class="card"><strong>OSPFv3</strong> (RFC 2740, 1999 → RFC 5340, 2008)<br>Runs per <b>link</b> instead of per subnet, talks only from
+      <code>fe80::</code> addresses to <code>ff02::5</code>/<code>ff02::6</code>, and moves prefixes out of the router LSA into new LSAs
+      (Link LSA, Intra-Area-Prefix LSA), so the map no longer depends on addressing. A separate process from OSPFv2 (FRR: <code>ospf6d</code>),
+      router ID still 32 bits.</div>
+    <div class="card"><strong>Next hop = link-local</strong><br>In our ring the routers have <b>no global IPv6 address</b> on the ring at all.
+      Routes look like <code>fd00:3::/64 via fe80::203a:… dev r1-r2 proto ospf</code>: a link-local next hop is only meaningful together with
+      the interface name. Same in RIPng, EIGRPv6 and IS-IS.</div>
+    <div class="card"><strong>Dual stack</strong><br>OSPFv2 and OSPFv3 are two independent protocols with two databases; IS-IS and BGP carry
+      both families in one session. Our bench runs v2 + v3 side by side, and the capture in ④ shows both sets of hellos on the same cable.</div>
+  </div>
+
+  <div class="callout censor">
+    <strong>👁 What the censor sees, and why routing matters for bypass</strong>
+    Routing protocols run between routers, not between you and a website, so a censor never sees "your OSPF". What matters for you:
+    (1) routing decides <b>which path</b> (and which filtering boxes) your packets cross; in Iran, traffic to the outside is reported to
+    leave through a few gateways (L18). (2) Inside an ISP, an IGP or BGP can carry <b>null routes</b> (<code>blackhole</code>) that make a set
+    of IPs unreachable for every customer at once; this is a common, cheap way to block addresses (reported widely, e.g. the 2008
+    Pakistan/YouTube incident used BGP). (3) When your VPS provider's network re-converges after a failure, your tunnel sees a short
+    outage: seconds with OSPF/IS-IS and BFD, longer without. (4) OSPF and RIP are <b>plaintext and unauthenticated by default</b>:
+    never let them run on an interface where untrusted people are connected.
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: gossip vs the city map</h3>
+  <div class="memory-hook">
+    <strong>Rumours travel one street at a time · maps are shared, then everyone uses GPS</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 210" role="img" aria-label="Left: four people in a line whispering 'the bakery is 3 streets away', each adding one. Right: four people each holding the same city map with a GPS route drawn from their own position.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <text x="100" y="20" text-anchor="middle" font-weight="700" fill="#d29922">🗣 Distance vector</text>
+          <text x="20" y="55">🧍 "bakery: 1 street"</text>
+          <text x="40" y="85">🧍 "I heard 2 streets"</text>
+          <text x="60" y="115">🧍 "I heard 3 streets"</text>
+          <text x="20" y="150" fill="#9aa7b4" font-size="11">Bakery closes? The old rumour</text>
+          <text x="20" y="166" fill="#9aa7b4" font-size="11">keeps going round: 4, 5, 6 … 16</text>
+          <line x1="220" y1="10" x2="220" y2="200" stroke="#30363d"/>
+          <text x="330" y="20" text-anchor="middle" font-weight="700" fill="#3fb950">🗺 Link state</text>
+          <rect x="250" y="35" width="160" height="100" rx="6" fill="#161b22" stroke="#3fb950"/>
+          <line x1="270" y1="60" x2="390" y2="60" stroke="#58a6ff" stroke-width="2"/><line x1="390" y1="60" x2="390" y2="115" stroke="#58a6ff" stroke-width="2"/>
+          <line x1="270" y1="115" x2="390" y2="115" stroke="#58a6ff" stroke-width="2"/><line x1="270" y1="60" x2="270" y2="115" stroke="#58a6ff" stroke-width="2"/>
+          <path d="M270 60 L390 60 L390 115" fill="none" stroke="#3fb950" stroke-width="4"/>
+          <text x="330" y="150" text-anchor="middle" font-size="11">same map in every pocket</text>
+          <text x="330" y="166" text-anchor="middle" font-size="11" fill="#9aa7b4">street closed → one new note → re-plan</text>
+          <text x="220" y="198" text-anchor="middle" fill="#d29922" font-size="12" font-weight="700">Who told you? · Is it a rumour or a map? · When does it notice?</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Rumour (RIP)</b>: "the bakery is 2 streets away, I heard". Cheap, but you only know what your neighbour says, and old rumours keep circulating (count to infinity).</li>
+        <li><b>Map (OSPF, IS-IS)</b>: everyone hands out a note describing <i>their own street</i>; everybody glues the notes into the same map and runs GPS (Dijkstra) from where they stand.</li>
+        <li><b>A closed street</b>: the map people get one new note and re-plan in milliseconds. The rumour people wait for the next round of gossip.</li>
+        <li><b>Noticing</b> is the slow part for both: a pulled cable is noticed at once, a silent failure only when the hellos stop for the dead interval.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">networks got too big, and cables keep breaking</span></h2>
+  <ul class="timeline">
+    <li class="l3">1958 Bellman's equation</li>
+    <li class="l3">1959 Dijkstra's shortest path</li>
+    <li class="l3">1969 ARPANET: distance vector</li>
+    <li class="l3">1980 ARPANET: link state (SPF)</li>
+    <li class="l3">1984 EGP (RFC 904)</li>
+    <li class="l3">1988 RIP (RFC 1058)</li>
+    <li class="l3">1989 OSPF v1 (RFC 1131)</li>
+    <li class="l3">1990 IS-IS (RFC 1142, 1195)</li>
+    <li class="l3">1991 OSPFv2 (RFC 1247)</li>
+    <li class="l3">1993 RIPv2 (RFC 1388) · EIGRP</li>
+    <li class="l3">1997 RIPng (RFC 2080)</li>
+    <li class="l3">1998 OSPFv2 RFC 2328 · RIPv2 RFC 2453</li>
+    <li class="l3">2008 OSPFv3 (RFC 5340)</li>
+    <li class="l3">2010 BFD (RFC 5880)</li>
+    <li class="l3">2016 EIGRP published (RFC 7868)</li>
+  </ul>
+
+  <div class="card origin l3" id="why-dynamic">
+    <h3>📡 Dynamic routing itself <span class="year">1969 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Static routes don't scale (n routers × m prefixes typed by hand, and every change touches many boxes) and,
+        worse, they <b>don't react</b>: a dead link stays a black hole until a person notices. The ARPANET (1969) already had links and
+        nodes failing all the time.</dd>
+      <dt>🔧 Fix</dt><dd>Let routers exchange reachability and compute routes themselves. RFC 1058 notes the basic algorithms "were used
+        in computer routing as early as 1969 in the ARPANET". Two families grew: distance vector (Bellman-Ford) and link state (Dijkstra).</dd>
+      <dt>🌍 Used today</dt><dd>Every ISP backbone, data centre and company with more than one path; inside the cloud provider that hosts your VPS;
+        Kubernetes clusters (Calico, MetalLB, Cilium speak BGP); home routers almost never (one default route is enough).</dd>
+      <dt>🚫 NOT for</dt><dd>Making routing decisions by content or application (that's policy routing, L15, or SD-WAN). It moves <b>prefixes</b>,
+        not your packets, and it trusts its neighbours: a wrong or malicious advertisement is believed (route leaks, hijacks, L18).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1058">RFC 1058</a> §1 (history of the algorithm) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1812">RFC 1812</a> §7 (routing protocols for IPv4 routers)</p>
+  </div>
+
+  <div class="card origin l3" id="why-rip">
+    <h3>🗣 RIP and distance vector <span class="year">1958 → 1988 → 1998</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Early networks needed <i>some</i> automatic routing that small, slow gateways with little memory could run.</dd>
+      <dt>🔧 Fix</dt><dd>Bellman's dynamic-programming equation (1958) and the Ford–Fulkerson work give "distance vector": share distances,
+        keep the best. RIP came from Xerox (PUP's Gateway Information Protocol, then XNS RIP) and from Berkeley Unix's <code>routed</code>; Charles Hedrick
+        wrote it down as RFC 1058 in June 1988. Gary Malkin added masks, next hops and authentication: RIPv2, RFC 1388 (January 1993) →
+        RFC 1723 (November 1994) → RFC 2453 (November 1998, STD 56). RFC 2453 itself says: "In general, split horizon with poisoned reverse
+        is safer than simple split horizon."</dd>
+      <dt>🌍 Used today</dt><dd>Small labs and old installations, some embedded/industrial gear, CCNA-style exams; and the idea lives on in
+        EIGRP, Babel and (as path vector) BGP. FRR still ships <code>ripd</code>/<code>ripngd</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Networks wider than 15 hops, paths with different link speeds (hops ignore bandwidth), or anything that must
+        converge quickly: we measured <b>194 s</b> of outage after a silent failure with default timers. RIPv1 can't carry masks (no VLSM).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1058">RFC 1058</a> (§1, §2.2 counting to infinity) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1388">RFC 1388</a> · <a href="https://www.rfc-editor.org/rfc/rfc1723">RFC 1723</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2453">RFC 2453</a> (§3.4.3 split horizon, §3.8 timers) · R. Bellman, "On a Routing Problem", <i>Quarterly of Applied Mathematics</i> 16 (1958)</p>
+  </div>
+
+  <div class="card origin l3" id="why-ospf">
+    <h3>🗺 OSPF and link state <span class="year">1959 → 1980 → 1989 → 1998</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>On the ARPANET, the distance-vector routing reacted slowly to failures and could form loops; it was replaced around 1979–1980
+        by a link-state "new routing algorithm" (McQuillan, Richer and Rosen, <i>IEEE Transactions on Communications</i>, May 1980). The IETF
+        then wanted an <b>open</b> (non-proprietary) link-state IGP for IP.</dd>
+      <dt>🔧 Fix</dt><dd>John Moy's OSPF: version 1 in RFC 1131 (October 1989), version 2 in RFC 1247 (July 1991), today RFC 2328 (April 1998,
+        STD 54). Shortest paths with Dijkstra's 1959 algorithm, areas for scale, DR/BDR for shared LANs, IP protocol 89. "Open" = open standard; "shortest path first" = Dijkstra.</dd>
+      <dt>🌍 Used today</dt><dd>The default IGP in enterprises, campuses and many ISPs and hosting providers; inside firewalls and Linux routers
+        (FRR, BIRD); in Packet Tracer/CCNA. Often paired with BGP: OSPF carries the loopbacks and links, BGP carries the customer routes.</dd>
+      <dt>🚫 NOT for</dt><dd>Routing <i>between</i> organisations (no policy, everyone sees everyone's map: that's BGP's job). It isn't secure by default:
+        plaintext and unauthenticated unless you add MD5/HMAC-SHA (RFC 5709). Huge single areas get slow (every change = SPF everywhere): use areas.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1131">RFC 1131</a> · <a href="https://www.rfc-editor.org/rfc/rfc1247">RFC 1247</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2328">RFC 2328</a> (§9 Wait timer, §10.1 neighbour states, App. A.1 "OSPF is IP protocol number 89", C.3 "Sample value for a local area network: 10 seconds") ·
+      E. W. Dijkstra, "A note on two problems in connexion with graphs", <i>Numerische Mathematik</i> 1 (1959) · McQuillan et al. 1980 (reported history; we didn't read the paper)</p>
+  </div>
+
+  <div class="card origin l3" id="why-isis">
+    <h3>🛰 IS-IS <span class="year">1990</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The OSI protocol suite (the "other" network stack of the 1980s) needed an intra-domain routing protocol; when IP won,
+        operators wanted to keep using the one they had.</dd>
+      <dt>🔧 Fix</dt><dd>IS-IS (Intermediate System to Intermediate System) from ISO, published for the internet as RFC 1142 (February 1990, ed. D. Oran),
+        and "Integrated IS-IS" for TCP/IP and dual environments, RFC 1195 (December 1990, R. Callon). IPv6 support: RFC 5308 (October 2008).</dd>
+      <dt>🌍 Used today</dt><dd>Many of the largest ISP backbones and data-centre fabrics (it's simple, extensible with TLVs, and runs on Layer 2 so it
+        can't be reached from outside the network). FRR ships <code>isisd</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Inter-AS routing (that's BGP), or small networks where OSPF knowledge is more common. Its OSI addressing (NETs like
+        <code>49.0001.0000.0000.0001.00</code>) confuses newcomers.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1142">RFC 1142</a> · <a href="https://www.rfc-editor.org/rfc/rfc1195">RFC 1195</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5308">RFC 5308</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-eigrp">
+    <h3>🧮 EIGRP (Cisco history) <span class="year">1993 → 2016</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Cisco's own IGRP (1980s) was distance vector with a better metric than hop count, but it still converged slowly and could loop.</dd>
+      <dt>🔧 Fix</dt><dd>Enhanced IGRP (1993) adds DUAL, the Diffusing Update Algorithm from J. J. Garcia-Luna-Aceves' 1993 paper "Loop-Free Routing Using
+        Diffusing Computations" (research at SRI International): loop-free backup paths (feasible successors) and partial updates only on change.
+        Cisco-only for two decades, then published as <b>informational</b> RFC 7868 (May 2016): not an IETF standard.</dd>
+      <dt>🌍 Used today</dt><dd>Cisco-only enterprise networks and CCNA history. FRR has an <code>eigrpd</code>; most non-Cisco shops use OSPF instead.</dd>
+      <dt>🚫 NOT for</dt><dd>Multi-vendor networks (interoperability is limited), or between organisations. The "hybrid" label is marketing:
+        it's an advanced distance-vector protocol; it never floods a map.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc7868">RFC 7868</a> (Abstract: "a routing protocol based on Distance Vector technology… called 'DUAL'"; §5.3.1 hold time = 3 × hello) ·
+      the 1993 date for EIGRP is from Cisco's history, reported, not in the RFC</p>
+  </div>
+
+  <div class="card origin l3" id="why-v6">
+    <h3>6️⃣ RIPng and OSPFv3 <span class="year">1997 → 1999 → 2008</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IPv6 addresses are 128 bits and every interface has a link-local address; IPv4 protocols carry 32-bit prefixes in fixed fields.</dd>
+      <dt>🔧 Fix</dt><dd>RIPng, RFC 2080 (January 1997, Malkin &amp; Minnear): RIP over UDP 521 to <code>ff02::9</code>. OSPF for IPv6: RFC 2740 (December 1999),
+        replaced by RFC 5340 (July 2008, Coltun, Ferguson, Moy, Lindem): per-link operation, link-local sources, prefixes moved into new LSA types.
+        IS-IS and BGP only needed new fields.</dd>
+      <dt>🌍 Used today</dt><dd>Every dual-stack ISP and data centre; our bench runs OSPFv3 next to OSPFv2 and you can see both in one capture.</dd>
+      <dt>🚫 NOT for</dt><dd>Carrying IPv4: OSPFv3 can (RFC 5838 address families), but most networks still run two protocols. Neither encrypts or
+        authenticates by default (OSPFv3 relied on IPsec; RFC 7166 added an authentication trailer later).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2080">RFC 2080</a> · <a href="https://www.rfc-editor.org/rfc/rfc2740">RFC 2740</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5340">RFC 5340</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-bfd">
+    <h3>⚡ Fast failure detection (BFD) <span class="year">2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Hellos are slow and per-protocol: OSPF notices a silent failure after 40 s, RIP after 180 s (our ring: 32.9 s and 194 s).
+        Lowering hello timers costs CPU in every protocol separately.</dd>
+      <dt>🔧 Fix</dt><dd>Bidirectional Forwarding Detection, RFC 5880 (June 2010, Katz &amp; Ward): one tiny UDP probe stream per link, often every 50–300 ms,
+        that tells OSPF, IS-IS and BGP "the path is dead" in well under a second.</dd>
+      <dt>🌍 Used today</dt><dd>ISP and data-centre links, links that go through provider switches (where the carrier stays up). FRR ships <code>bfdd</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Computing routes: BFD only says up/down. Too aggressive timers flap links on busy CPUs or lossy paths (like a congested
+        international link).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5880">RFC 5880</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">twelve questions, every answer explained</span></h2>
+  <p>Click an answer: every option then shows why it's right or wrong. Nothing is scored or saved.</p>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">four real FRR routers, two protocols, a stopwatch</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs in rootless namespaces with no internet: the routers only talk to each other, never to your real network.
+    Never enable OSPF or RIP on an interface that faces a real network you don't run: you would be advertising routes to strangers (and
+    listening to theirs). Nothing below needs <code>sudo</code> except installing FRR. All output was captured on this machine (Fedora 43,
+    kernel 7.3) on 2026-11-16: most of it with FRR <b>10.2.1</b> from the official container image, the "first run" block with the
+    system's FRR <b>10.4.5</b> (Fedora RPM) after it was installed. Long outputs are trimmed where marked.
+  </div>
+
+  <h3 id="tool-frr">🛠 Tool tour 1 · getting FRR without breaking anything</h3>
+  <p>FRRouting is a set of daemons: <code>zebra</code> (talks to the kernel's routing table), <code>mgmtd</code> (configuration, FRR 9+),
+    and one daemon per protocol (<code>ospfd</code>, <code>ospf6d</code>, <code>ripd</code>, <code>ripngd</code>, <code>bgpd</code>, <code>isisd</code>…).
+    <code>vtysh</code> is the shell that talks to all of them. The bench finds FRR in one of three ways, all without running anything as real root:</p>
+  <div class="term">
+    <pre class="cmd">sudo dnf install frr                       # option 1: the normal way (you run this; we never run sudo)</pre>
+    <pre class="cmd">rpm -q frr</pre>
+    <pre class="out">frr-10.4.5-1.fc43.x86_64</pre>
+    <pre class="cmd">labs/bench/frr-ring.sh where</pre>
+    <pre class="out">native /usr/libexec/frr /</pre>
+  </div>
+  <p>No sudo at all? Two more ways, both tested here:</p>
+  <div class="term">
+    <pre class="cmd">mkdir -p ~/frr-root &amp;&amp; cd ~/frr-root &amp;&amp; dnf download frr libyang.x86_64 &amp;&amp; for r in *.rpm; do rpm2cpio "$r" | cpio -idm; done
+FRR_ROOT=~/frr-root labs/bench/frr-ring.sh where      # option 2: unpacked RPMs (same recipe as L18's bench)</pre>
+    <pre class="out">frr-root ~/frr-root/usr/libexec/frr /</pre>
+    <pre class="cmd">labs/bench/frr-ring.sh fetch                          # option 3: the official image, via podman</pre>
+    <pre class="out">[frr-ring] podman pull quay.io/frrouting/frr:10.2.1   (one download, about 190 MB unpacked)
+…   (podman's progress lines: trimmed)
+[frr-ring] podman export b3c8f9c54fd5 | tar -x -C ~/.cache/packet-lab/frr-rootfs-10.2.1
+[frr-ring] FRR unpacked into ~/.cache/packet-lab/frr-rootfs-10.2.1 (153M); the image stays in podman (podman rmi quay.io/frrouting/frr:10.2.1 frees it)</pre>
+  </div>
+  <p class="muted" style="font-size:13px">Option 2's output was captured with the RPM tree in a scratch folder (path shortened to <code>~/frr-root</code>
+    here). Option 3's pull worked here (about 2 minutes); other agents on this machine saw quay.io and Docker Hub time out on the same day,
+    and from Iran container registries are often slow or blocked, so options 1–2 are the reliable ones.</p>
+  <table class="parts">
+    <tr><td><code>where</code></td><td>prints which FRR the bench will use: <code>native</code>, <code>frr-root</code> or <code>rootfs</code> (order of preference), and its daemon folder</td></tr>
+    <tr><td><code>FRR_ROOT=DIR</code></td><td>use the RPMs unpacked in DIR; the daemons run with <code>LD_LIBRARY_PATH=DIR/usr/lib64</code></td></tr>
+    <tr><td><code>fetch</code></td><td><code>podman pull</code> + <code>podman export | tar -x</code>: a plain folder; each router then runs its binaries with <code>chroot</code></td></tr>
+    <tr><td><code>FRR_MODE=rootfs</code></td><td>force one source even if another is installed (we used this for most outputs below)</td></tr>
+  </table>
+  <p><b>How it runs without root:</b> each router is a namespace inside the bench's holder (L00). Inside it we are "root" of our own
+    user namespace, which is enough for FRR to change that namespace's routes. FRR is started as <code>-u root -g root</code> with
+    <code>-N r1</code> (its "pathspace": sockets in <code>/run/frr/r1/</code>), and gets a private copy of <code>/etc/group</code>
+    that maps its <code>frr</code>/<code>frrvty</code> groups to us. All of that is mounted only inside the holder.</p>
+
+  <h3 id="tool-vtysh">🛠 Tool tour 2 · <code>vtysh</code>: FRR's Cisco-like shell</h3>
+  <div class="term">
+    <pre class="cmd">frr-ring.sh vtysh r1 show ip ospf interface r1-r2</pre>
+    <pre class="out">r1-r2 is up
+  ifindex 7, MTU 1500 bytes, BW 10000 Mbit &lt;UP,LOWER_UP,BROADCAST,RUNNING,MULTICAST&gt;
+  Internet Address 10.0.12.1/24, Broadcast 10.0.12.255, Area 0.0.0.0
+  MTU mismatch detection: enabled
+  Router ID 1.1.1.1, Network Type <mark>BROADCAST</mark>, Cost: 10
+  Transmit Delay is 1 sec, State <mark>Backup</mark>, Priority 1
+  Designated Router (ID) 2.2.2.2 Interface Address 10.0.12.2/24
+  Backup Designated Router (ID) 1.1.1.1, Interface Address 10.0.12.1
+  Multicast group memberships: OSPFAllRouters OSPFDesignatedRouters
+  Timer intervals configured, <mark>Hello 10s, Dead 40s, Wait 40s</mark>, Retransmit 5
+    Hello due in 7.877s
+  Neighbor Count is 1, Adjacent neighbor count is 1
+  Graceful Restart hello delay: 10s
+  LSA retransmissions: 3</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>frr-ring.sh vtysh r1 …</code></td><td>runs <code>vtysh -N r1 -c "…"</code> inside r1's namespace. With no command you get the interactive prompt <code>r1#</code> (Tab completes, <code>?</code> lists choices)</td></tr>
+    <tr><td><code>show ip ospf interface DEV</code></td><td>OSPF's view of one interface: area, cost, network type, DR/BDR, timers</td></tr>
+    <tr><td><code>Network Type BROADCAST</code></td><td>Ethernet's default: elect a DR (point-to-point would skip it)</td></tr>
+    <tr><td><code>State Backup</code></td><td>r1 is the BDR on this link; 2.2.2.2 (r2) won as DR with the higher router ID</td></tr>
+    <tr><td><code>Hello 10s, Dead 40s, Wait 40s</code></td><td>the defaults; Wait = how long a fresh interface listens before electing a DR</td></tr>
+    <tr><td><code>BW 10000 Mbit</code></td><td>the bandwidth FRR assumes for a veth (it has no real speed)</td></tr>
+  </table>
+  <p>The other commands you'll use (all run below): <code>show ip ospf neighbor</code>, <code>show ip ospf database</code>,
+    <code>show ip ospf route</code>, <code>show ip route</code>, <code>show ip route ospf</code>, <code>show ipv6 ospf6 neighbor</code>,
+    <code>show ip rip</code>, <code>show ip rip status</code>, <code>show running-config</code>, and <code>configure terminal</code> to change things.</p>
+
+  <h3 id="tool-capture">🛠 Tool tour 3 · <code>tcpdump</code> + <code>tshark</code>: see the protocol</h3>
+  <div class="term">
+    <pre class="cmd">frr-ring.sh capture r2 r2-r1 60 ospf-adjacency.pcap</pre>
+    <pre class="out">[frr-ring] r2: timeout 60 tcpdump -i r2-r1 -w ospf-adjacency.pcap
+[frr-ring] wrote ospf-adjacency.pcap: open it with wireshark, or: tshark -r ospf-adjacency.pcap</pre>
+    <pre class="cmd">tshark -r ospf-adjacency.pcap -q -z io,stat,0,"ospf.msg==1","ospf.msg==2","ospf.msg==3","ospf.msg==4","ospf.msg==5"</pre>
+    <pre class="out">|              |1               |2               |3               |4               |5               |
+| Interval     | Frames | Bytes | Frames | Bytes | Frames | Bytes | Frames | Bytes | Frames | Bytes |
+|---------------------------------------------------------------------------------------------------|
+|  0.0 &lt;&gt; 50.0 |     24 |  2096 |     12 |  1468 |      2 |   164 |      7 |   950 |      5 |   514 |</pre>
+  </div>
+  <p class="muted" style="font-size:13px">Header lines of the <code>io,stat</code> table trimmed.</p>
+  <table class="parts">
+    <tr><td><code>capture ROUTER DEV SECONDS FILE</code></td><td>runs <code>timeout SECONDS tcpdump -i DEV -Z root -U -w FILE</code> in that router (<code>-Z root</code>: don't switch to the <code>tcpdump</code> user, which doesn't exist in our namespace; <code>-U</code>: write each packet at once)</td></tr>
+    <tr><td><code>-z io,stat,0,FILTER…</code></td><td>one column per filter: count packets of each OSPF type over the whole file (<code>0</code> = one interval)</td></tr>
+    <tr><td><code>ospf.msg==1 … 5</code></td><td>Wireshark's OSPF message type: 1 Hello, 2 DB Description, 3 LS Request, 4 LS Update, 5 LS Acknowledge</td></tr>
+    <tr><td>Wireshark filters</td><td><code>ospf</code> · <code>ospf.msg.hello</code> · <code>ospf.msg == 4 &amp;&amp; ip</code> (LSUs, IPv4 only) · <code>rip</code> · <code>ripng</code> · <code>ip.proto == 89</code></td></tr>
+  </table>
+
+  <h3 id="build">🏗 Build scenario · a 4-router OSPF ring: cut a link, time it, capture it, compare with RIP</h3>
+  <ol>
+    <li><b>Build the ring with OSPF.</b> From the <code>packet-lab</code> folder (we write <code>frr-ring.sh</code> for <code>labs/bench/frr-ring.sh</code>):
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh up</pre>
+        <pre class="out">[frr-ring] starting holder: unshare -rnm (user + network + mount namespaces)
+[frr-ring] holder ready (pid 540448)
+[frr-ring] holder: mount --bind …/state4/group /etc/group (frr, frrvty -&gt; gid 0), private /run/frr
+…   (6 namespaces, 6 cables, addresses, loopbacks: trimmed)
+[frr-ring] h1: 10.1.0.10/24 fd00:1::10/64, default via r1 (10.1.0.1, fd00:1::1)
+[frr-ring] h3: 10.3.0.10/24 fd00:3::10/64, default via r3 (10.3.0.1, fd00:3::1)
+[frr-ring] r1: started mgmtd zebra ospfd ospf6d (FRR native)
+…
+[frr-ring] r1: vtysh -N r1 -b   (load r1/frr.conf)
+…
+[frr-ring] ring is up with ospf; OSPF needs ~45 s (the 40 s DR wait timer on each link), RIP a few seconds</pre>
+        <pre class="cmd">labs/bench/frr-ring.sh wait-routes</pre>
+        <pre class="out">[frr-ring] all routers know both LANs (v4 + v6) after <mark>45.6 s</mark> of waiting
+[frr-ring] routing tables unchanged for 6 s: stable</pre>
+      </div>
+      <p>This run used the system FRR 10.4.5. The config the script gave r1 (<code>frr.conf</code>, loaded with <code>vtysh -b</code>) is the
+        same thing you'd type by hand:</p>
+      <div class="term">
+        <pre class="out">frr defaults traditional
+hostname r1
+service integrated-vtysh-config
+!
+interface r1-r2
+ ip ospf cost 10
+ ipv6 ospf6 area 0
+ ipv6 ospf6 cost 10
+!
+interface r1-r4
+ ip ospf cost 15
+ ipv6 ospf6 area 0
+ ipv6 ospf6 cost 15
+!
+interface to-h1
+ ipv6 ospf6 area 0
+ ipv6 ospf6 passive
+!
+router ospf
+ ospf router-id 1.1.1.1
+ log-adjacency-changes detail
+ passive-interface to-h1
+ network 10.0.12.0/24 area 0
+ network 10.0.14.0/24 area 0
+ network 10.1.0.0/24 area 0
+ network 10.255.0.1/32 area 0
+!
+router ospf6
+ ospf6 router-id 1.1.1.1
+!</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>ip ospf cost 10</code></td><td>this interface's cost (outgoing); without it FRR uses reference bandwidth ÷ bandwidth</td></tr>
+        <tr><td><code>router ospf</code> · <code>ospf router-id 1.1.1.1</code></td><td>start the OSPFv2 process; give it a fixed name</td></tr>
+        <tr><td><code>network 10.0.12.0/24 area 0</code></td><td>"every interface with an address inside this prefix runs OSPF in area 0, and its subnet is advertised" (FRR also accepts <code>ip ospf area 0</code> on the interface)</td></tr>
+        <tr><td><code>passive-interface to-h1</code></td><td>advertise LAN1 but send/accept no hellos there: hosts can't become neighbours</td></tr>
+        <tr><td><code>log-adjacency-changes detail</code></td><td>log every neighbour state change (we read the log in step 2)</td></tr>
+        <tr><td><code>ipv6 ospf6 area 0</code> · <code>router ospf6</code></td><td>OSPFv3, a separate process (<code>ospf6d</code>), enabled per interface</td></tr>
+        <tr><td><code>frr defaults traditional</code></td><td>classic timers (hello 10 / dead 40); <code>datacenter</code> would pick faster ones</td></tr>
+      </table>
+    </li>
+    <li><b>Neighbours: from Down to Full.</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh neighbors</pre>
+        <pre class="out">== r1: show ip ospf neighbor
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+2.2.2.2           1 <mark>Full/DR</mark>         11.984s           38.015s 10.0.12.2       r1-r2:10.0.12.1                      0     0     0
+4.4.4.4           1 <mark>Full/DR</mark>         11.954s           38.045s 10.0.14.4       r1-r4:10.0.14.1                      0     0     0
+== r2: show ip ospf neighbor
+Neighbor ID     Pri State           Up Time         Dead Time Address         Interface                        RXmtL RqstL DBsmL
+1.1.1.1           1 Full/Backup     12.007s           37.981s 10.0.12.1       r2-r1:10.0.12.2                      0     0     0
+3.3.3.3           1 Full/DR         11.993s           38.006s 10.0.23.3       r2-r3:10.0.23.2                      0     0     0
+…   (r3 and r4: the same pattern, trimmed)</pre>
+        <pre class="cmd">frr-ring.sh exec r1 grep AdjChg …/r1/ospfd.log      # FRR 10.2.1 run; path shortened</pre>
+        <pre class="out">… AdjChg: Nbr 2.2.2.2, NbrIP 10.0.12.2 (default) on r1-r2:10.0.12.1: Down -&gt; Init (HelloReceived)
+… AdjChg: Nbr 2.2.2.2, NbrIP 10.0.12.2 (default) on r1-r2:10.0.12.1: Init -&gt; 2-Way (2-WayReceived)
+… AdjChg: Nbr 2.2.2.2, NbrIP 10.0.12.2 (default) on r1-r2:10.0.12.1: 2-Way -&gt; ExStart (AdjOK?)
+… AdjChg: Nbr 2.2.2.2, NbrIP 10.0.12.2 (default) on r1-r2:10.0.12.1: ExStart -&gt; Exchange (NegotiationDone)
+… AdjChg: Nbr 2.2.2.2, NbrIP 10.0.12.2 (default) on r1-r2:10.0.12.1: Exchange -&gt; Loading (ExchangeDone)
+… AdjChg: Nbr 2.2.2.2, NbrIP 10.0.12.2 (default) on r1-r2:10.0.12.1: Loading -&gt; Full (LoadingDone)</pre>
+      </div>
+      <p class="muted" style="font-size:13px">Timestamps cut; in that log Init was at 19:18:33, 2-Way at 19:18:43 and ExStart → Full all at 19:19:13 (30 s later: the Wait timer).</p>
+      <p>Every router is <b>Full</b> with its two neighbours. On each link the higher router ID is DR (2.2.2.2 beats 1.1.1.1, 4.4.4.4 beats 1.1.1.1 and 3.3.3.3).
+        <b>Dead Time</b> counts down from 40 and jumps back to 40 at every hello. <code>RXmtL RqstL DBsmL</code> are the retransmit, request and
+        database-summary lists: zero means fully in sync.</p>
+    </li>
+    <li><b>Routes: who taught what.</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh routes r1</pre>
+        <pre class="out">== r1: ip route (the kernel's table, what packets really use)
+10.0.12.0/24 dev r1-r2 proto kernel scope link src 10.0.12.1
+10.0.14.0/24 dev r1-r4 proto kernel scope link src 10.0.14.1
+10.0.23.0/24 nhid 23 via 10.0.12.2 dev r1-r2 proto ospf metric 20
+10.0.34.0/24 nhid 24 via 10.0.14.4 dev r1-r4 proto ospf metric 20
+10.1.0.0/24 dev to-h1 proto kernel scope link src 10.1.0.1
+<mark>10.3.0.0/24 nhid 23 via 10.0.12.2 dev r1-r2 proto ospf metric 20</mark>
+10.255.0.2 nhid 23 via 10.0.12.2 dev r1-r2 proto ospf metric 20
+10.255.0.3 nhid 23 via 10.0.12.2 dev r1-r2 proto ospf metric 20
+10.255.0.4 nhid 24 via 10.0.14.4 dev r1-r4 proto ospf metric 20
+== r1: vtysh show ip route (ospf + connected, as FRR sees them)
+IPv4 unicast VRF default:
+O   10.0.12.0/24 [110/10] is directly connected, r1-r2, weight 1, 00:00:53
+C&gt;* 10.0.12.0/24 is directly connected, r1-r2, weight 1, 00:00:54
+L&gt;* 10.0.12.1/32 is directly connected, r1-r2, weight 1, 00:00:54
+O   10.0.14.0/24 [110/15] is directly connected, r1-r4, weight 1, 00:00:53
+C&gt;* 10.0.14.0/24 is directly connected, r1-r4, weight 1, 00:00:54
+L&gt;* 10.0.14.1/32 is directly connected, r1-r4, weight 1, 00:00:54
+O&gt;* 10.0.23.0/24 [110/20] via 10.0.12.2, r1-r2, weight 1, 00:00:08
+O&gt;* 10.0.34.0/24 [110/25] via 10.0.14.4, r1-r4, weight 1, 00:00:08
+O   10.1.0.0/24 [110/10] is directly connected, to-h1, weight 1, 00:00:53
+C&gt;* 10.1.0.0/24 is directly connected, to-h1, weight 1, 00:00:54
+L&gt;* 10.1.0.1/32 is directly connected, to-h1, weight 1, 00:00:54
+<mark>O&gt;* 10.3.0.0/24 [110/30] via 10.0.12.2, r1-r2, weight 1, 00:00:08</mark>
+…   (loopback /32 lines trimmed)</pre>
+        <pre class="cmd">frr-ring.sh exec h1 traceroute -n -q1 10.3.0.10</pre>
+        <pre class="out">traceroute to 10.3.0.10 (10.3.0.10), 30 hops max, 60 byte packets
+ 1  10.1.0.1  0.047 ms
+ 2  10.0.12.2  0.013 ms
+ 3  10.0.23.3  0.011 ms
+ 4  10.3.0.10  0.020 ms</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>proto ospf</code></td><td>the kernel's note that <code>zebra</code> installed it for OSPF (compare <code>proto kernel</code> = connected, <code>proto static</code>)</td></tr>
+        <tr><td><code>metric 20</code> (kernel)</td><td><b>not</b> the OSPF cost: FRR installs every route with kernel metric 20 (its own fixed priority). The real cost is in vtysh</td></tr>
+        <tr><td><code>nhid 23</code></td><td>a kernel <b>nexthop object</b>: routes sharing a next hop point to one object, so a failover rewrites one entry, not thousands</td></tr>
+        <tr><td><code>O&gt;*</code></td><td>O = OSPF, <code>&gt;</code> = best (selected), <code>*</code> = installed in the kernel (FIB)</td></tr>
+        <tr><td><code>[110/30]</code></td><td>[AD / metric]: OSPF's distance 110, cost 30 = 10 + 10 + 10 (r1–r2, r2–r3, r3's LAN interface)</td></tr>
+        <tr><td><code>O 10.0.12.0/24 … directly connected</code> (no <code>&gt;</code>)</td><td>OSPF knows its own links too, but the connected route (AD 0) wins</td></tr>
+        <tr><td><code>[110/25]</code> for 10.0.34.0/24</td><td>via r4 (15 + 10) beats via r2 (10 + 10 + 10 = 30): each prefix gets its own best path</td></tr>
+      </table>
+      <p>The LSDB, the map everyone shares (FRR 10.4.5, trimmed to the summary):</p>
+      <div class="term">
+        <pre class="cmd">frr-ring.sh vtysh r1 show ip ospf database</pre>
+        <pre class="out">       OSPF Router with ID (1.1.1.1)
+
+                Router Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum  Link count
+1.1.1.1        1.1.1.1           12 0x8000000b 0xcca8 4
+2.2.2.2        2.2.2.2           14 0x80000008 0x8afb 3
+3.3.3.3        3.3.3.3           13 0x8000000a 0x25fe 4
+4.4.4.4        4.4.4.4            8 0x80000007 0x8fbf 3
+
+                Net Link States (Area 0.0.0.0)
+
+Link ID         ADV Router      Age  Seq#       CkSum
+10.0.12.2      2.2.2.2           13 0x80000001 0xb07d
+10.0.14.4      4.4.4.4           13 0x80000001 0xae6b
+10.0.23.3      3.3.3.3           14 0x80000001 0x63b2
+10.0.34.4      4.4.4.4            8 0x80000001 0x16e7</pre>
+        <pre class="cmd">frr-ring.sh vtysh r1 show ip ospf database router 3.3.3.3      # FRR 10.2.1, headers trimmed</pre>
+        <pre class="out">  LS Type: router-LSA
+  Link State ID: 3.3.3.3
+  Advertising Router: 3.3.3.3
+  LS Seq Number: 8000000a
+   Number of Links: 4
+
+    Link connected to: a Transit Network
+     (Link ID) Designated Router address: 10.0.23.3
+     (Link Data) Router Interface address: 10.0.23.3
+       TOS 0 Metric: 10
+
+    Link connected to: a Transit Network
+     (Link ID) Designated Router address: 10.0.34.4
+     (Link Data) Router Interface address: 10.0.34.3
+       TOS 0 Metric: 10
+
+    Link connected to: Stub Network
+     (Link ID) Net: 10.3.0.0
+     (Link Data) Network Mask: 255.255.255.0
+       TOS 0 Metric: 10
+
+    Link connected to: Stub Network
+     (Link ID) Net: 10.255.0.3
+     (Link Data) Network Mask: 255.255.255.255
+       TOS 0 Metric: 0</pre>
+      </div>
+      <p>Four router LSAs (one per router, ID = router ID) and four network LSAs (one per link, issued by its DR, ID = the DR's address).
+        r3's router LSA is exactly the "note about my own street" from the memory hook: two transit links with cost 10, LAN3 as a stub
+        network, and its loopback. The checksums are identical on every router: that's what "same LSDB" means.</p>
+    </li>
+    <li><b>Look at the IPv6 side (OSPFv3).</b>
+      <div class="term">
+        <pre class="cmd">frr-ring.sh vtysh r1 show ipv6 ospf6 neighbor</pre>
+        <pre class="out">Neighbor ID     Pri    DeadTime    State/IfState         Duration I/F[State]
+2.2.2.2           1    00:00:33     Full/DR              00:00:46 r1-r2[BDR]
+4.4.4.4           1    00:00:33     Full/DR              00:04:06 r1-r4[BDR]</pre>
+        <pre class="cmd">frr-ring.sh exec r1 ip -6 route show fd00:3::/64</pre>
+        <pre class="out">fd00:3::/64 nhid 40 via <mark>fe80::f410:73ff:fe3e:6b35 dev r1-r2</mark> proto ospf metric 20 pref medium</pre>
+        <pre class="cmd">frr-ring.sh exec h1 traceroute -6 -n -q1 fd00:3::10</pre>
+        <pre class="out">traceroute to fd00:3::10 (fd00:3::10), 30 hops max, 80 byte packets
+ 1  fd00:1::1  0.028 ms
+ 2  <mark>*</mark>
+ 3  fd00:3::1  0.011 ms
+ 4  fd00:3::10  0.009 ms</pre>
+      </div>
+      <p>The IPv6 route's next hop is r2's <b>link-local</b> address plus the interface. Hop 2 is <code>*</code>: r2 has no global IPv6
+        address at all (only <code>fe80::</code> on the ring), so it can't send a usable "time exceeded" back to h1. Normal in
+        link-local-only designs; give routers a global loopback if you want them visible.</p>
+    </li>
+    <li><b>Compare: a static route doesn't survive a cut.</b> We add one static route on r1 and pull the r1–r2 cable:
+      <div class="term">
+        <pre class="cmd">frr-ring.sh exec r1 ip route add 10.99.0.0/24 via 10.0.12.2 proto static
+frr-ring.sh exec r1 ip route show 10.99.0.0/24</pre>
+        <pre class="out">10.99.0.0/24 via 10.0.12.2 dev r1-r2 proto static</pre>
+        <pre class="cmd">frr-ring.sh cut r1 r2
+frr-ring.sh exec r1 ip route show 10.99.0.0/24</pre>
+        <pre class="out">[frr-ring] ✂ unplug: ip -n r1 link set r1-r2 down
+</pre>
+        <pre class="cmd">frr-ring.sh exec r1 ip route get 10.99.0.5</pre>
+        <pre class="out">RTNETLINK answers: Network is unreachable</pre>
+        <pre class="cmd">frr-ring.sh exec r1 ip route show 10.3.0.0/24</pre>
+        <pre class="out">10.3.0.0/24 nhid 27 via <mark>10.0.14.4 dev r1-r4</mark> proto ospf metric 20</pre>
+        <pre class="cmd">frr-ring.sh mend r1 r2
+frr-ring.sh exec r1 ip route show 10.99.0.0/24</pre>
+        <pre class="out">[frr-ring] 🔌 r1/r1-r2: ip link set up
+</pre>
+      </div>
+      <p>The kernel deleted the static route when its next hop's link went down, and it <b>doesn't come back</b> after the mend (empty output). In the
+        same second, OSPF had moved LAN3 to r4. That's the whole case for dynamic routing in two commands.</p>
+    </li>
+    <li><b>Cut a link and time it with <code>ping -D</code>.</b> The <code>converge</code> command pings h1 → h3 every 0.1 s with
+      timestamps, pulls the cable after 2 s, shows the path, mends, and measures the longest gap between replies:
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh converge cut r2 r3</pre>
+        <pre class="out">[frr-ring] ping -D -i 0.1 h1 -&gt; 10.3.0.10 for 8 s; cut r2-r3 after 2 s; log: …/state4/converge-cut-r2-r3.txt
+[frr-ring] ✂ unplug: ip -n r2 link set r2-r3 down
+[frr-ring] 1 s after the break, the path is:
+    traceroute to 10.3.0.10 (10.3.0.10), 6 hops max, 60 byte packets
+     1  10.1.0.1  0.023 ms
+     2  <mark>10.0.14.4</mark>  0.011 ms
+     3  10.0.34.3  0.011 ms
+     4  10.3.0.10  0.010 ms
+[frr-ring] 🔌 r2/r2-r3: ip link set up
+<mark>sent 77 probes, 77 replies, 0 lost</mark>
+longest silence: 0.11 s: no outage visible at 0.1 s resolution</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>ping -D</code></td><td>print a Unix timestamp <code>[1794855740.970739]</code> before every reply: gaps in the timestamps are the outage</td></tr>
+        <tr><td><code>-i 0.1</code></td><td>one ping every 0.1 s (below 0.2 s needs root; we're root in the namespace)</td></tr>
+        <tr><td><code>-W 1</code> · <code>-n</code></td><td>wait at most 1 s per reply · no DNS lookups</td></tr>
+        <tr><td><code>timeout -s INT 8</code></td><td>stop ping after 8 s with Ctrl-C's signal, so it still prints its statistics</td></tr>
+        <tr><td><code>cut r2 r3</code></td><td><code>ip -n r2 link set r2-r3 down</code>: r3's end loses carrier too, so both routers know instantly</td></tr>
+      </table>
+      <p><b>Zero pings lost.</b> Both routers saw the carrier drop, flooded new LSAs, everybody ran SPF, and h1 → h3 went via r4 before the
+        next ping left. (It's the same with FRR 10.2.1 and 10.4.5.)</p>
+    </li>
+    <li><b>Now a silent failure.</b> Real failures often keep the link light on: a provider's switch in the middle dies, a VLAN is
+      misconfigured, a cheap media converter hangs. We fake it with <code>nft</code>: drop every frame in and out of the cable, carrier stays up.
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh converge silent r2 r3 60</pre>
+        <pre class="out">[frr-ring] 🤫 r2/r2-r3: nft netdev drop in + out (carrier stays UP, nobody is told)
+[frr-ring] 🤫 r3/r3-r2: nft netdev drop in + out (carrier stays UP, nobody is told)
+[frr-ring] 1 s after the break, the path is:
+    traceroute to 10.3.0.10 (10.3.0.10), 6 hops max, 60 byte packets
+     1  10.1.0.1  0.069 ms
+     2  10.0.12.2  0.033 ms
+     3  *
+…
+sent 577 probes, 262 replies, 315 lost
+longest silence: <mark>32.86 s</mark> (no reply between icmp_seq=20 and icmp_seq=336); break was at +0.02 s into it</pre>
+        <pre class="cmd">labs/bench/frr-ring.sh timers fast          # hello 1 s, dead 4 s on every ring link
+labs/bench/frr-ring.sh converge silent r2 r3 15</pre>
+        <pre class="out">[frr-ring] r1: ip ospf hello-interval 1 / dead-interval 4 on every ring link
+…
+sent 145 probes, 114 replies, 31 lost
+longest silence: <mark>3.33 s</mark> (no reply between icmp_seq=20 and icmp_seq=52); break was at +0.02 s into it</pre>
+        <pre class="cmd">grep -E "icmp_seq=(19|20|52|53) " converge-silent-r2-r3.txt</pre>
+        <pre class="out">[1794855740.970739] 64 bytes from 10.3.0.10: icmp_seq=19 ttl=61 time=0.101 ms
+[1794855741.075722] 64 bytes from 10.3.0.10: icmp_seq=20 ttl=61 time=0.090 ms
+[1794855744.403645] 64 bytes from 10.3.0.10: icmp_seq=52 ttl=61 time=0.042 ms
+[1794855744.506730] 64 bytes from 10.3.0.10: icmp_seq=53 ttl=61 time=0.095 ms</pre>
+      </div>
+      <p class="muted" style="font-size:13px">FRR 10.2.1 runs. Middle lines trimmed. 744.403645 − 741.075722 = 3.33 s.</p>
+      <table class="parts">
+        <tr><td><code>nft … table netdev … hook ingress / egress device "r2-r3" … policy drop</code></td><td>the <code>netdev</code> family filters frames on one device before IP sees them; dropping both directions = a dead cable with the light still on</td></tr>
+        <tr><td><code>timers fast</code></td><td>runs <code>interface r1-r2</code> / <code>ip ospf hello-interval 1</code> / <code>ip ospf dead-interval 4</code> in vtysh on every ring link</td></tr>
+        <tr><td><code>32.86 s</code></td><td>dead 40 s, counted from the <i>last hello heard</i> (here ~7 s before the break), then flood + SPF</td></tr>
+      </table>
+      <p>Same failure, same topology: <b>0 s</b> when the cable is pulled, <b>32.9 s</b> when it fails silently, <b>3.3 s</b> with fast hellos.
+        Detection is everything. Real networks use BFD (FRR: <code>bfdd</code>, then <code>ip ospf bfd</code> on the interface).
+        Timers must match on both ends: we set hello 5 on r1's side of r1–r2 only (FRR then sets dead to 4 × 5 = 20) and the neighbour
+        disappeared, with this in r2's log:</p>
+      <div class="term">
+        <pre class="cmd">frr-ring.sh vtysh r1 -c "configure terminal" -c "interface r1-r2" -c "ip ospf hello-interval 5"
+sleep 50; frr-ring.sh exec r2 grep mismatch …/r2/ospfd.log | tail -1</pre>
+        <pre class="out">… Packet 1.1.1.1 [Hello:RECV]: RouterDeadInterval mismatch on r2-r1:10.0.12.2 (expected 40, but received 20).</pre>
+      </div>
+    </li>
+    <li><b>Capture the adjacency in Wireshark.</b> Pull r1–r2, start a capture on r2's end, plug it back in, and watch two routers become
+      neighbours (FRR 10.2.1; this is the capture behind the hex view in ①):
+      <div class="term">
+        <pre class="cmd">frr-ring.sh cut r1 r2
+frr-ring.sh capture r2 r2-r1 60 ospf-adjacency.pcap &amp;      # in a second terminal, or with &amp;
+frr-ring.sh mend r1 r2
+tshark -r ospf-adjacency.pcap -Y ospf -t r</pre>
+        <pre class="out">    1   0.000000 fe80::203a:aeff:fe2e:6ee9 → ff02::5      OSPF 90 Hello Packet
+    2   0.000933    10.0.12.2 → 224.0.0.5    OSPF 78 Hello Packet
+    6   0.020383 fe80::f002:9eff:feb1:a241 → ff02::5      OSPF 90 Hello Packet
+    7   0.021350    10.0.12.1 → 224.0.0.5    OSPF 78 Hello Packet
+   17  10.003422 fe80::203a:aeff:fe2e:6ee9 → ff02::5      OSPF 94 Hello Packet
+   18  10.004377    10.0.12.2 → 224.0.0.5    OSPF 82 Hello Packet
+…   (hellos every 10 s, both families, until 30 s: trimmed)
+   33  <mark>40.003474    10.0.12.2 → 10.0.12.1    OSPF 66 DB Description</mark>
+   36  40.003881 fe80::203a:aeff:fe2e:6ee9 → fe80::f002:9eff:feb1:a241 OSPF 82 DB Description
+   41  40.020506    10.0.12.1 → 10.0.12.2    OSPF 66 DB Description
+   51  45.006414    10.0.12.2 → 10.0.12.1    OSPF 66 DB Description
+   52  45.006580    10.0.12.1 → 10.0.12.2    OSPF 206 DB Description
+   53  45.006788    10.0.12.2 → 10.0.12.1    OSPF 66 DB Description
+   54  45.006872    10.0.12.1 → 10.0.12.2    OSPF 66 DB Description
+   55  <mark>45.007019    10.0.12.1 → 224.0.0.5    OSPF 134 LS Update</mark>
+   56  45.007164    10.0.12.2 → 224.0.0.5    OSPF 154 LS Update
+   59  45.007983 fe80::203a:aeff:fe2e:6ee9 → fe80::f002:9eff:feb1:a241 OSPF 82 LS Request
+…   (OSPFv3's own DBD/LSR/LSU exchange, trimmed)
+   69  46.007274    10.0.12.2 → 224.0.0.5    OSPF 78 LS Acknowledge
+   70  46.007276    10.0.12.1 → 224.0.0.5    OSPF 98 LS Acknowledge</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>-Y ospf</code></td><td>display filter: OSPFv2 and OSPFv3 (ARP, IGMP, ICMPv6 hidden)</td></tr>
+        <tr><td><code>-t r</code></td><td>times relative to the first packet</td></tr>
+        <tr><td>78 → 82 bytes</td><td>the second round of hellos is 4 bytes longer: it now lists the neighbour's router ID (frame 18 is the hex view)</td></tr>
+        <tr><td>0 → 40 s</td><td>hellos only: the Wait timer before the DR election. Then DBD (ExStart/Exchange), LSU (Loading), LSAck</td></tr>
+        <tr><td>40 → 45 s</td><td>one DBD wasn't answered and was retransmitted after the 5 s <code>Retransmit</code> interval</td></tr>
+        <tr><td><code>fe80::… → ff02::5</code></td><td>OSPFv3 runs its own, separate adjacency on the same cable, from link-local addresses</td></tr>
+      </table>
+      <p>In Wireshark: open the file, filter <code>ospf.msg == 4</code>, expand an LS Update: you'll see "LSA-type 1 (Router-LSA)", its
+        Link State ID, sequence number <code>0x80000011</code> and every link with its metric, exactly as <code>show ip ospf database router</code> prints it.</p>
+    </li>
+    <li><b>Areas: make r3 an ABR.</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh areas</pre>
+        <pre class="out">[frr-ring] r3: router ospf / network 10.3.0.0/24 area 1   (r3 is now an ABR: area 0 + area 1)</pre>
+        <pre class="cmd">frr-ring.sh vtysh r1 show ip ospf route        # the LAN3 line</pre>
+        <pre class="out">N <mark>IA</mark> 10.3.0.0/24           [30] area: 0.0.0.0
+                           via 10.0.12.2, r1-r2</pre>
+        <pre class="cmd">frr-ring.sh vtysh r1 show ip ospf database summary      # trimmed</pre>
+        <pre class="out">                Summary Link States (Area 0.0.0.0)
+
+  LS Type: <mark>summary-LSA</mark>
+  Link State ID: 10.3.0.0 (summary Network Number)
+  Advertising Router: 3.3.3.3
+  Network Mask: /24
+        TOS: 0  Metric: 10</pre>
+        <pre class="cmd">frr-ring.sh vtysh r3 show ip ospf          # trimmed</pre>
+        <pre class="out"> This router is an ABR, ABR type is: Alternative Cisco
+ Number of areas attached to this router: 2
+ Area ID: 0.0.0.0 (Backbone)
+ Area ID: 0.0.0.1</pre>
+      </div>
+      <p>LAN3 vanished from r3's router LSA in area 0 and came back as a <b>type 3 summary LSA</b> ("10.3.0.0/24, metric 10, ask 3.3.3.3"),
+        so r1 now marks it <code>IA</code> (inter-area). r1 no longer knows anything about area 1's insides: that's how areas keep maps small.
+        (Right after the change r1 briefly had no route: FRR's SPF throttle waited a few seconds; <code>wait-routes</code> waits for it.)</p>
+    </li>
+    <li><b>RIP on the same ring.</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh down &amp;&amp; labs/bench/frr-ring.sh up rip &amp;&amp; labs/bench/frr-ring.sh wait-routes</pre>
+        <pre class="out">…
+[frr-ring] all routers know both LANs (v4 + v6) after 2.1 s of waiting</pre>
+        <pre class="cmd">frr-ring.sh vtysh r1 show ip rip      # codes trimmed</pre>
+        <pre class="out">     Network            Next Hop         Metric From            Tag Time
+C(i) 10.0.12.0/24       0.0.0.0               1 self              0
+C(i) 10.0.14.0/24       0.0.0.0               1 self              0
+R(n) 10.0.23.0/24       10.0.12.2             2 10.0.12.2         0 02:28
+R(n) 10.0.34.0/24       10.0.14.4             2 10.0.14.4         0 02:28
+C(i) 10.1.0.0/24        0.0.0.0               1 self              0
+<mark>R(n) 10.3.0.0/24        10.0.12.2             3 10.0.12.2         0 02:28</mark>
+…   (loopbacks trimmed)</pre>
+        <pre class="cmd">frr-ring.sh capture r2 r2-r1 35 rip-updates.pcap
+tshark -r rip-updates.pcap -Y 'rip.command == 2 &amp;&amp; ip.src == 10.0.12.1' -T fields -e rip.ip</pre>
+        <pre class="out">10.0.14.0,10.0.34.0,10.1.0.0,10.255.0.1,10.255.0.4
+10.0.14.0,10.0.34.0,10.1.0.0,10.255.0.1,10.255.0.4
+10.0.14.0,10.0.34.0,10.1.0.0,10.255.0.1,10.255.0.4</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>up rip</code></td><td>the same ring with <code>router rip</code> / <code>version 2</code> / <code>network 10.0.0.0/8</code> and <code>router ripng</code>; RIP needs only seconds (it asks neighbours for their tables at startup)</td></tr>
+        <tr><td><code>R(n) … 3</code></td><td>learned from RIP (normal), 3 hops; <code>Time 02:28</code> = the 180 s timeout counting down (refreshed by each update)</td></tr>
+        <tr><td><code>rip.command == 2</code></td><td>Responses (the updates); 1 = Request</td></tr>
+        <tr><td><code>-T fields -e rip.ip</code></td><td>print only the advertised networks of each packet</td></tr>
+      </table>
+      <p>That last listing is <b>split horizon, live</b>: r1's updates to r2 list only what r1 did <i>not</i> learn from r2: its own links, LAN1,
+        and r4's side. 10.3.0.0, 10.0.23.0 and r2's loopback are missing on purpose. And r1 chose r2 for LAN3 although r4 offered the
+        same 3 hops: RIP can't see that the r1–r4 link is "worse".</p>
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh converge cut r2 r3 45</pre>
+        <pre class="out">[frr-ring] ✂ unplug: ip -n r2 link set r2-r3 down
+[frr-ring] 1 s after the break, the path is:
+    traceroute to 10.3.0.10 (10.3.0.10), 6 hops max, 60 byte packets
+     1  10.1.0.1  0.085 ms
+     2  10.0.14.4  0.063 ms
+     3  *
+…
+sent 433 probes, 218 replies, 215 lost
+longest silence: <mark>22.46 s</mark> (no reply between icmp_seq=20 and icmp_seq=236); break was at +0.02 s into it</pre>
+        <pre class="cmd">labs/bench/frr-ring.sh timers fast &amp;&amp; labs/bench/frr-ring.sh converge silent r1 r4 40</pre>
+        <pre class="out">[frr-ring] r1: router rip / timers basic 5 15 10   (update, timeout, garbage-collect)
+…
+longest silence: <mark>17.57 s</mark> (no reply between icmp_seq=20 and icmp_seq=189); break was at +0.02 s into it</pre>
+        <pre class="cmd">labs/bench/frr-ring.sh converge silent r1 r2 260      # fresh "up rip", default timers 30/180/120</pre>
+        <pre class="out">sent 2500 probes, 634 replies, 1866 lost
+longest silence: <mark>194.22 s</mark> (no reply between icmp_seq=20 and icmp_seq=1887); break was at +0.02 s into it</pre>
+      </div>
+      <p class="muted" style="font-size:13px">FRR 10.2.1 runs; traceroute lines trimmed. Before each run we checked with <code>ip route get</code> which link the path used, and cut that one.</p>
+      <p>Why 22 s for a <i>pulled cable</i>? The forward path moved to r4 within a second (hop 2 = 10.0.14.4), but the <b>reply</b> path broke:
+        r3's route back to LAN1 went via r2, and r3 had thrown away r4's equal offer. It had to wait for r4's next regular update (every 30 s
+        ± 50 % jitter in FRR). In another run, where r3 already used r4, the same cut lost nothing: with RIP, the outage depends on luck and timer phase.
+        The silent failure with default timers: <b>194 s</b> = the 180 s timeout plus waiting for the next update.</p>
+    </li>
+    <li><b>Tear it down.</b>
+      <div class="term">
+        <pre class="cmd">labs/bench/frr-ring.sh down</pre>
+        <pre class="out">[frr-ring] stopped FRR daemons: 16 processes (by their PID files)
+[frr-ring] stopping holder pid 469684; the kernel frees every namespace, bridge and cable
+[frr-ring] bench is down</pre>
+      </div>
+    </li>
+  </ol>
+
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>FRR found: <code>frr-ring.sh where</code> → <code>native /usr/libexec/frr</code> (or <code>frr-root</code> / <code>rootfs</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>All 8 adjacencies <code>Full</code> after ~45 s; DR on each link = the higher router ID (2.2.2.2 on r1–r2)</span></label></li>
+    <li><label><input type="checkbox"> <span>r1: <code>O&gt;* 10.3.0.0/24 [110/30] via 10.0.12.2</code>; kernel <code>proto ospf metric 20</code>; traceroute <code>10.1.0.1 · 10.0.12.2 · 10.0.23.3 · 10.3.0.10</code></span></label></li>
+    <li><label><input type="checkbox"> <span>LSDB: 4 router LSAs + 4 network LSAs, same checksums on every router</span></label></li>
+    <li><label><input type="checkbox"> <span>IPv6: <code>fd00:3::/64 via fe80::… dev r1-r2 proto ospf</code>; traceroute -6 shows <code>*</code> at hop 2</span></label></li>
+    <li><label><input type="checkbox"> <span>Static route via r1–r2 disappears on <code>cut r1 r2</code> and doesn't come back; OSPF's moves to r4</span></label></li>
+    <li><label><input type="checkbox"> <span>OSPF <code>converge cut r2 r3</code>: <b>0 lost</b>; <code>converge silent</code>: <b>~33 s</b>; with <code>timers fast</code>: <b>~3.3 s</b></span></label></li>
+    <li><label><input type="checkbox"> <span>Capture: hellos every 10 s to <code>224.0.0.5</code> (IP proto 89, TTL 1), first DBD at <b>40 s</b>, then LSU / LSAck</span></label></li>
+    <li><label><input type="checkbox"> <span><code>areas</code>: r1 shows <code>N IA 10.3.0.0/24</code>; a summary LSA from 3.3.3.3; r3 "is an ABR"</span></label></li>
+    <li><label><input type="checkbox"> <span>RIP: LAN3 at 3 hops; split horizon visible in <code>rip.ip</code>; outages 22 s (cut), 17.6 s (fast, silent), 194 s (default, silent)</span></label></li>
+  </ul>
+
+  <div class="if-then">
+    <div class="card"><strong>Neighbours stuck in <code>2-Way</code> for ~40 s after <code>up</code></strong>Normal on broadcast-type links: the Wait timer (= dead
+      interval) before the DR election. <code>wait-routes</code> waits for it. <code>ip ospf network point-to-point</code> on both ends skips it.</div>
+    <div class="card"><strong><code>2-Way/DROther</code> that never becomes Full</strong>Normal between two DROthers on a shared segment. Only a problem on a link
+      with just two routers (then one has priority 0, or the network types differ).</div>
+    <div class="card"><strong>Stuck in <code>ExStart</code> / <code>Exchange</code></strong>Usually an MTU mismatch (FRR: "MTU mismatch detection: enabled"). Fix the MTU
+      or, as a last resort, <code>ip ospf mtu-ignore</code>.</div>
+    <div class="card"><strong>No neighbour at all, log says <code>… mismatch</code></strong>Hello/dead timers, area ID, subnet mask or authentication differ. Read the
+      log (<code>log-adjacency-changes detail</code>); fix both ends the same.</div>
+    <div class="card"><strong><code>% Network not in table</code> right after a change</strong>FRR's SPF throttle hasn't run yet (it backs off up to 5 s after
+      many changes). Wait a few seconds or run <code>wait-routes</code>.</div>
+    <div class="card"><strong>Kernel says <code>metric 20</code> for every route</strong>That's FRR's install priority, not the OSPF cost. Read the cost in
+      <code>vtysh show ip route</code> (<code>[110/30]</code>).</div>
+    <div class="card"><strong><code>privs_init: could not lookup vty group frrvty</code> / <code>user(root) is not part of vty group</code></strong>FRR started outside the
+      holder or without the private <code>/etc/group</code> copy. Always start it through the bench script.</div>
+    <div class="card"><strong><code>vty_serv_un: could chown socket</code>, <code>Disabling MPLS support</code>, <code>failed to mkdir "/var/lib/frr/r1"</code></strong>Harmless warnings in
+      a rootless namespace (no real groups, no MPLS module, no write access to the system folder). The daemons run fine.</div>
+    <div class="card"><strong>A RIP failover takes 0 s once and 25 s the next time</strong>Normal: it depends on which neighbour's route each router happened to keep,
+      and where the 30 s (± jitter) update timer was. Link state doesn't have this lottery.</div>
+    <div class="card"><strong><code>podman pull</code> times out</strong>The registry is slow or blocked (common from Iran). Use <code>sudo dnf install frr</code> or the
+      RPM recipe (<code>FRR_ROOT</code>), which only needs Fedora's mirrors.</div>
+    <div class="card"><strong>After <code>timers normal</code>, RIP still heals in ~18 s</strong>We hit this: routes learned under the fast timers keep their 15 s
+      timeout until their next refresh. Measure defaults on a fresh <code>up rip</code>.</div>
+    <div class="card"><strong>traceroute shows <code>*</code> but ping works</strong>A router with no address the sender can route back to (IPv6 link-local only), or an
+      ICMP rate limit. Not a routing failure.</div>
+  </div>
+
+  <h3 id="after-dnf">🧩 If you installed FRR yourself: the same lab by hand</h3>
+  <p>The bench is just commands. Once <code>sudo dnf install frr</code> is done (it is, on this machine), you can build one router yourself to see
+    there's no magic (this is what <code>up</code> does for r1, simplified; run it after <code>frr-ring.sh up</code> created the namespaces,
+    or follow the script's functions <code>start_daemons</code> and <code>write_config</code>):</p>
+  <div class="term">
+    <pre class="cmd">frr-ring.sh exec r1 /usr/libexec/frr/zebra -d -N r1 -u root -g root -P 0     # one per daemon: mgmtd first, then zebra, ospfd
+frr-ring.sh vtysh r1 -c "configure terminal" -c "router ospf" -c "network 10.0.12.0/24 area 0"
+frr-ring.sh vtysh r1 show ip ospf neighbor</pre>
+  </div>
+  <p class="muted" style="font-size:13px">Shown for understanding, <b>not run in this form</b> (it would clash with the daemons <code>up</code> already started
+    and needs the private <code>/etc/group</code> the script mounts). The real, tested sequence is in <code>labs/bench/frr-ring.sh</code>. On a real
+    Linux router (not a lab) you would instead edit <code>/etc/frr/daemons</code> (<code>ospfd=yes</code>), <code>sudo systemctl enable --now frr</code>,
+    and use <code>sudo vtysh</code>.</p>
+
+  <!-- ═════════════════════════════ CISCO VIEW ═════════════════════════════ -->
+  <h3 id="cisco">🔷 Cisco view (optional) · the same ring in Packet Tracer</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer is Cisco's free simulator. It needs a
+      <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is <b>unconfirmed</b> (Cisco lists Iran as an
+      embargoed destination), so it may not work for you and that's fine: nothing in this course depends on it. On Fedora it runs via
+      Distrobox (the official script is tested only up to Fedora 37); see <a href="L00-lab-bench.html#install-emulators">L00's install
+      notes</a>. The outputs below are <b>typical output in the format of Cisco's documentation</b>, not captured on this machine.</p>
+    <p><b>Topology:</b> four 2911 routers in a ring (R1 G0/1 ↔ R2 G0/0, R2 G0/1 ↔ R3 G0/0, R3 G0/1 ↔ R4 G0/0, R4 G0/1 ↔ R1 G0/2), PC1 on
+      R1 G0/0, PC3 on R3 G0/2. Same addresses and costs as the bench.</p>
+  </div>
+  <div class="term">
+    <pre class="out">R1(config)# interface loopback 0
+R1(config-if)# ip address 10.255.0.1 255.255.255.255
+R1(config-if)# interface g0/1
+R1(config-if)# ip ospf cost 10
+R1(config-if)# interface g0/2
+R1(config-if)# ip ospf cost 15
+R1(config-if)# exit
+R1(config)# router ospf 1
+R1(config-router)# router-id 1.1.1.1
+R1(config-router)# network 10.0.12.0 0.0.0.255 area 0
+R1(config-router)# network 10.0.14.0 0.0.0.255 area 0
+R1(config-router)# network 10.1.0.0 0.0.0.255 area 0
+R1(config-router)# network 10.255.0.1 0.0.0.0 area 0
+R1(config-router)# passive-interface g0/0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>router ospf 1</code></td><td>start OSPF process <b>1</b>: a local number only (it doesn't have to match between routers; FRR has one default process)</td></tr>
+    <tr><td><code>network 10.0.12.0 0.0.0.255 area 0</code></td><td>same idea as FRR's <code>network 10.0.12.0/24 area 0</code>, but with a <b>wildcard mask</b> (the inverse of the netmask: 0 bits must match)</td></tr>
+    <tr><td><code>network 10.255.0.1 0.0.0.0 area 0</code></td><td>exactly this one address (the loopback)</td></tr>
+    <tr><td><code>router-id 1.1.1.1</code></td><td>= FRR's <code>ospf router-id</code>; without it IOS takes the highest loopback, then the highest interface address</td></tr>
+    <tr><td><code>ip ospf cost 15</code> (interface)</td><td>same as FRR</td></tr>
+    <tr><td><code>passive-interface g0/0</code></td><td>same as FRR: advertise the LAN, no hellos to the PCs</td></tr>
+    <tr><td><code>auto-cost reference-bandwidth 100000</code> (not used here)</td><td>reference in Mbit/s (100 Gbit/s), so 1/10/100 Gbit/s links get different costs; set it the same on every router</td></tr>
+  </table>
+  <p>Checking it (typical output, not captured here):</p>
+  <div class="side">
+    <div class="term">
+      <pre class="out">R1# show ip ospf neighbor
+
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+2.2.2.2           1   FULL/DR         00:00:35    10.0.12.2       GigabitEthernet0/1
+4.4.4.4           1   FULL/DR         00:00:33    10.0.14.4       GigabitEthernet0/2</pre>
+    </div>
+    <div class="term">
+      <pre class="out">R1# show ip route ospf
+…   (codes and header trimmed)
+O        10.0.23.0/24 [110/20] via 10.0.12.2, 00:01:12, GigabitEthernet0/1
+O        10.0.34.0/24 [110/25] via 10.0.14.4, 00:01:12, GigabitEthernet0/2
+O        10.3.0.0/24 [110/21] via 10.0.12.2, 00:01:12, GigabitEthernet0/1
+O        10.255.0.2/32 [110/11] via 10.0.12.2, 00:01:12, GigabitEthernet0/1</pre>
+    </div>
+  </div>
+  <p class="muted" style="font-size:13px">Worked out by hand for this config, assuming ring interfaces set to cost 10 (15 on the R1–R4 link) on every router
+    and IOS's default cost <b>1</b> on the 1 Gbit/s LAN and loopback interfaces: so LAN3 is 10 + 10 + 1 = <b>21</b> on Cisco, where FRR on veth said 30.</p>
+  <div class="table-scroll"><table>
+    <thead><tr><th>Job</th><th>FRR / Linux (this lesson)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td>start OSPF</td><td><code>router ospf</code></td><td><code>router ospf 1</code></td></tr>
+      <tr><td>enable on links</td><td><code>network 10.0.12.0/24 area 0</code></td><td><code>network 10.0.12.0 0.0.0.255 area 0</code></td></tr>
+      <tr><td>router ID</td><td><code>ospf router-id 1.1.1.1</code></td><td><code>router-id 1.1.1.1</code></td></tr>
+      <tr><td>neighbours</td><td><code>show ip ospf neighbor</code></td><td><code>show ip ospf neighbor</code></td></tr>
+      <tr><td>OSPF routes</td><td><code>show ip route ospf</code> · kernel <code>ip route</code> (<code>proto ospf</code>)</td><td><code>show ip route ospf</code></td></tr>
+      <tr><td>LSDB</td><td><code>show ip ospf database</code></td><td><code>show ip ospf database</code></td></tr>
+      <tr><td>timers</td><td><code>ip ospf hello-interval 1</code> / <code>dead-interval 4</code></td><td>the same interface commands</td></tr>
+      <tr><td>RIP</td><td><code>router rip</code> / <code>version 2</code> / <code>network 10.0.0.0/8</code></td><td><code>router rip</code> / <code>version 2</code> / <code>network 10.0.0.0</code> (classful) / <code>no auto-summary</code></td></tr>
+      <tr><td>debug</td><td><code>log-adjacency-changes detail</code>, the log file</td><td><code>debug ip ospf adj</code></td></tr>
+      <tr><td>capture</td><td><code>tcpdump -i r2-r1 -w FILE</code> + Wireshark</td><td>Simulation Mode (filter: OSPF)</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>What to watch in Simulation Mode:</b> filter the event list to OSPF, then shut and re-enable one interface
+    (<code>shutdown</code> / <code>no shutdown</code>). Step through: hello envelopes to 224.0.0.5, then DBD, LSR, LSU and LSAck
+    between the two routers, then the LSU flooding round the ring. Click an LSU: the "OSI Model" and "Outbound PDU Details" tabs show the
+    LSA type and its links, like our Wireshark view.</p>
+
+  <!-- ═════════════════════════════ CONTAINERLAB ═════════════════════════════ -->
+  <h3 id="containerlab">🐳 containerlab (optional) · the same ring as a topology file</h3>
+  <p>containerlab starts each router as a container and wires them with veth pairs from a short YAML file: the same thing our script does
+    by hand, plus multi-vendor images (FRR, Nokia SR Linux, VyOS…). It needs the Docker daemon (installed but inactive on this machine) or
+    rootless Podman, where its support is reported as experimental, and usually <code>sudo</code> or the <code>clab_admins</code> group; it
+    isn't installed here. See <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. <b>Not run on this machine</b>: the file
+    below follows containerlab's documented format (<code>kind: linux</code> with the FRR image) and is untested.</p>
+  <div class="term">
+    <pre class="out"># ospf-ring.clab.yml   (start: sudo containerlab deploy -t ospf-ring.clab.yml)
+name: l17-ospf-ring
+topology:
+  defaults:
+    kind: linux
+    image: quay.io/frrouting/frr:10.2.1
+  nodes:
+    r1: { binds: [r1/daemons:/etc/frr/daemons, r1/frr.conf:/etc/frr/frr.conf] }
+    r2: { binds: [r2/daemons:/etc/frr/daemons, r2/frr.conf:/etc/frr/frr.conf] }
+    r3: { binds: [r3/daemons:/etc/frr/daemons, r3/frr.conf:/etc/frr/frr.conf] }
+    r4: { binds: [r4/daemons:/etc/frr/daemons, r4/frr.conf:/etc/frr/frr.conf] }
+    h1:
+      image: alpine:3.20
+      exec: ["ip addr add 10.1.0.10/24 dev eth1", "ip route replace default via 10.1.0.1"]
+    h3:
+      image: alpine:3.20
+      exec: ["ip addr add 10.3.0.10/24 dev eth1", "ip route replace default via 10.3.0.1"]
+  links:
+    - endpoints: ["r1:eth1", "r2:eth1"]     # 10.0.12.0/24, cost 10
+    - endpoints: ["r2:eth2", "r3:eth1"]     # 10.0.23.0/24, cost 10
+    - endpoints: ["r3:eth2", "r4:eth1"]     # 10.0.34.0/24, cost 10
+    - endpoints: ["r4:eth2", "r1:eth2"]     # 10.0.14.0/24, cost 15
+    - endpoints: ["h1:eth1", "r1:eth3"]     # LAN1
+    - endpoints: ["h3:eth1", "r3:eth3"]     # LAN3</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>kind: linux</code> + <code>image</code></td><td>a plain Linux container (FRR has no special kind); each node gets <code>eth0</code> for management and <code>eth1…</code> for the links</td></tr>
+    <tr><td><code>binds: r1/daemons:/etc/frr/daemons</code></td><td>your files mounted into the container: <code>daemons</code> with <code>ospfd=yes</code> and <code>ospf6d=yes</code>, and <code>frr.conf</code> like the one in step 1 (with <code>interface eth1</code>… names and <code>ip address</code> lines added)</td></tr>
+    <tr><td><code>links: endpoints</code></td><td>one veth pair per line: exactly our <code>ensure_cable</code></td></tr>
+    <tr><td><code>exec</code></td><td>commands run inside the node after it starts</td></tr>
+  </table>
+  <p>After <code>deploy</code> you'd run <code>docker exec -it clab-l17-ospf-ring-r1 vtysh</code> and the same <code>show ip ospf neighbor</code>.
+    The advantage over our bench: swap <code>r2</code>'s image for Nokia SR Linux or VyOS and test OSPF between vendors.</p>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: dynamic routing</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Families</h3>
+        <ul>
+          <li><b>Distance vector</b> (RIP): tables to neighbours, Bellman-Ford, no map; count to infinity → split horizon, poison reverse, hold-down, 16 = ∞</li>
+          <li><b>Link state</b> (OSPF, IS-IS): LSAs flooded unchanged → same LSDB → Dijkstra from yourself</li>
+          <li><b>EIGRP</b>: advanced DV + DUAL feasible successors ("hybrid", Cisco) · <b>BGP</b>: path vector, exterior (L18)</li>
+          <li>AD: C 0 · S 1 · eBGP 20 · EIGRP 90 · OSPF 110 · IS-IS 115 · RIP 120 · iBGP 200 · <code>[AD/metric]</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>OSPF</h3>
+        <ul>
+          <li>IP proto 89 · <code>224.0.0.5</code> all / <code>.6</code> DRs · TTL 1 · v3: <code>ff02::5/6</code> from <code>fe80::</code></li>
+          <li>hello 10 · dead 40 · wait 40 (must match) · Down → Init → 2-Way → ExStart → Exchange → Loading → Full</li>
+          <li>DR: highest priority, then router ID; not pre-emptive; 0 = never; DROthers stay 2-Way</li>
+          <li>LSA 1 router · 2 network · 3 summary · 4 ASBR · 5 external · 7 NSSA · area 0 backbone, ABR, ASBR</li>
+          <li>cost = ref bw (100 Mbit/s) ÷ bw · path = sum of outgoing costs · equal → ECMP</li>
+        </ul>
+      </div>
+      <div>
+        <h3>RIP · IPv6 · convergence</h3>
+        <ul>
+          <li>RIPv2: UDP 520 · <code>224.0.0.9</code> · masks · 30 / 180 / 120 s · RIPng UDP 521 · <code>ff02::9</code></li>
+          <li>OSPFv3 RFC 5340 · RIPng RFC 2080 · IS-IS for IPv6 RFC 5308 · next hop = <code>fe80::… dev X</code></li>
+          <li>outage = detect + tell + compute + install · carrier loss: ms · silent: dead interval · BFD: &lt; 1 s</li>
+          <li>measured: OSPF cut 0 s · silent 32.9 s · fast 3.3 s · RIP cut 22.5 s · silent 194 s</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>frr-ring.sh up [ospf|rip]</code> · <code>wait-routes</code> · <code>neighbors</code> · <code>routes r1</code> · <code>down</code></li>
+          <li><code>cut A B</code> · <code>silent-cut A B</code> · <code>mend A B</code> · <code>converge cut|silent A B [S]</code> · <code>timers fast|normal</code> · <code>areas</code></li>
+          <li>vtysh: <code>show ip ospf neighbor|interface|database|route</code> · <code>show ip route [ospf]</code> · <code>show ipv6 ospf6 neighbor</code> · <code>show ip rip</code></li>
+          <li><code>ping -D -i 0.1</code> · <code>tcpdump -i DEV -Z root -w F</code> · Wireshark <code>ospf</code>, <code>ospf.msg == 4</code>, <code>rip</code>, <code>ripng</code></li>
+          <li>IOS: <code>router ospf 1</code> · <code>network A W area 0</code> · <code>show ip ospf neighbor</code> · <code>show ip route ospf</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc2328">RFC 2328</a> (OSPFv2) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5340">RFC 5340</a> (OSPFv3) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2453">RFC 2453</a> (RIPv2) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2080">RFC 2080</a> (RIPng) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc1195">RFC 1195</a> (IS-IS for IP) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc7868">RFC 7868</a> (EIGRP) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5880">RFC 5880</a> (BFD) ·
+    <a href="https://docs.frrouting.org/en/latest/ospfd.html">FRR ospfd docs</a> ·
+    <a href="https://docs.frrouting.org/en/latest/ripd.html">FRR ripd docs</a> ·
+    <a href="https://containerlab.dev/">containerlab.dev</a> ·
+    <code>labs/bench/frr-ring.sh help</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L15-routing.html"><small>← previous</small>L15 · How a router decides</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+const SVG_NS = "http://www.w3.org/2000/svg";
+const REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function esc(text) { return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function svgEl(tag, attributes, parent) {
+  const node = document.createElementNS(SVG_NS, tag);
+  Object.entries(attributes || {}).forEach(([key, value]) => node.setAttribute(key, value));
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+/* ══════════ The ring (shared by the rumour/map animation and the SPF stepper) ══════════ */
+const RING_POS = { r1: [80, 55], r2: [300, 55], r3: [300, 210], r4: [80, 210] };
+const RING_LINKS = [["r1", "r2", 10], ["r2", "r3", 10], ["r3", "r4", 10], ["r1", "r4", 15]];
+const ORIGIN_COLOR = { r1: "#58a6ff", r2: "#3fb950", r3: "#d29922", r4: "#b083f0" };
+const linkId = (a, b) => [a, b].sort().join("-");
+
+/* drawRing(svg, { costs, lan3 }) → { edge(a, b), node(id), fly(from, to, label, color) } */
+function drawRing(svg, options = {}) {
+  svg.innerHTML = "";
+  const costs = options.costs || {};
+  const edges = {};
+  const nodes = {};
+  const edgeLayer = svgEl("g", {}, svg);
+  RING_LINKS.forEach(([a, b, cost]) => {
+    const [x1, y1] = RING_POS[a]; const [x2, y2] = RING_POS[b];
+    edges[linkId(a, b)] = svgEl("line", { x1, y1, x2, y2, class: "edge" }, edgeLayer);
+    const label = svgEl("text", { x: (x1 + x2) / 2 + (x1 === x2 ? 10 : 0), y: (y1 + y2) / 2 + (y1 === y2 ? -8 : 4),
+      "text-anchor": x1 === x2 ? "start" : "middle", "font-size": 13, "font-weight": 700 }, edgeLayer);
+    label.textContent = `${costs[linkId(a, b)] ?? cost}`;
+    label.setAttribute("fill", "#9aa7b4");
+  });
+  if (options.lan3 !== false) {
+    svgEl("line", { x1: 300, y1: 210, x2: 300, y2: 270, stroke: "#3fb950", "stroke-width": 3 }, edgeLayer);
+    const lan = svgEl("rect", { x: 255, y: 262, width: 90, height: 30, rx: 6, fill: "#1c2128", stroke: "#3fb950" }, edgeLayer);
+    lan.setAttribute("data-lan", "3");
+    const text = svgEl("text", { x: 300, y: 282, "text-anchor": "middle", "font-size": 12.5 }, edgeLayer);
+    text.textContent = "🖧 LAN3";
+    svgEl("line", { x1: 80, y1: 55, x2: 80, y2: 0, stroke: "#3fb950", "stroke-width": 3 }, edgeLayer);
+    const text1 = svgEl("text", { x: 92, y: 14, "font-size": 12, fill: "#3fb950" }, edgeLayer);
+    text1.textContent = "LAN1 ↑";
+  }
+  Object.entries(RING_POS).forEach(([id, [x, y]]) => {
+    const group = svgEl("g", { class: "node" }, svg);
+    svgEl("rect", { x: x - 34, y: y - 18, width: 68, height: 36, rx: 18 }, group);
+    const label = svgEl("text", { x, y: y + 5, "text-anchor": "middle", "font-size": 14, "font-weight": 700 }, group);
+    label.textContent = id;
+    nodes[id] = group;
+  });
+  const dotLayer = svgEl("g", {}, svg);
+  async function fly(from, to, label, color) {
+    const [x1, y1] = RING_POS[from]; const [x2, y2] = RING_POS[to];
+    const group = svgEl("g", {}, dotLayer);
+    svgEl("circle", { cx: 0, cy: 0, r: 9, fill: color || "#e6edf3", stroke: "#0d1117", "stroke-width": 2 }, group);
+    const text = svgEl("text", { x: 0, y: -13, "text-anchor": "middle", "font-size": 11.5, "font-weight": 700, fill: "#e6edf3",
+      "paint-order": "stroke", stroke: "#0d1117", "stroke-width": 3 }, group);
+    text.textContent = label;
+    const duration = REDUCED_MOTION ? 1 : 1100 / (PacketLab.settings.speed || 1);
+    const animation = group.animate([{ transform: `translate(${x1}px, ${y1}px)` }, { transform: `translate(${x2}px, ${y2}px)` }],
+      { duration, easing: "ease-in-out", fill: "forwards" });
+    try { await animation.finished; } catch (error) { /* cancelled */ }
+    await PacketLab.pause(REDUCED_MOTION ? 1 : 250);
+    group.remove();
+  }
+  return { edge: (a, b) => edges[linkId(a, b)], node: (id) => nodes[id], fly, clearDots: () => { dotLayer.innerHTML = ""; } };
+}
+
+/* ══════════ ① Rumours vs maps ══════════ */
+const chips = (have) => ["r1", "r2", "r3", "r4"].map((origin) => have.includes(origin)
+  ? `<span class="lsa have" style="background:${ORIGIN_COLOR[origin]}">${origin}</span>`
+  : `<span class="lsa">${origin}</span>`).join("");
+const DV_STEPS = [
+  { title: "1 · Only r3 knows LAN3", dead: [], hot: ["r3"], flights: [],
+    panels: { r1: "LAN3: <i>?</i>", r2: "LAN3: <i>?</i>", r3: "LAN3: <b>1</b> hop (connected)", r4: "LAN3: <i>?</i>" },
+    html: "<p>r3 is plugged into LAN3, so it has a <b>connected</b> route, distance 1. Nobody else has heard of LAN3 yet.</p>" },
+  { title: "2 · r3 tells its neighbours", dead: [], hot: ["r2", "r4"], flights: [["r3", "r2", "LAN3 1"], ["r3", "r4", "LAN3 1"]],
+    panels: { r1: "LAN3: <i>?</i>", r2: "LAN3: <b>2</b> via r3", r3: "LAN3: 1 (connected)", r4: "LAN3: <b>2</b> via r3" },
+    html: "<p>r3 sends its table to r2 and r4 (RIPv2: to <code>224.0.0.9</code>, UDP 520). Each adds 1 for the hop to r3: <b>2, via r3</b>.</p>",
+    censor: "Anyone on these cables reads every prefix and distance in plain text: RIP updates are a free map of what the network can reach." },
+  { title: "3 · The rumour reaches r1", dead: [], hot: ["r1"], flights: [["r2", "r1", "LAN3 2"], ["r4", "r1", "LAN3 2"]],
+    panels: { r1: "LAN3: <b>3</b> via r2<br><span class='muted'>r4 also offered 2+1: a tie, the first one stays</span>", r2: "LAN3: 2 via r3", r3: "LAN3: 1 (connected)", r4: "LAN3: 2 via r3" },
+    html: "<p>r2 and r4 pass it on. r1 hears the same distance from both and keeps the first (FRR's <code>ripd</code> keeps one route unless ECMP is enabled). r2 does <b>not</b> send LAN3 back to r3: <b>split horizon</b>.</p>" },
+  { title: "4 · Converged: but nobody has a map", dead: [], hot: [], flights: [],
+    panels: { r1: "LAN3: 3 via r2", r2: "LAN3: 2 via r3", r3: "LAN3: 1 (connected)", r4: "LAN3: 2 via r3" },
+    html: "<p>Every 30 s each router repeats its whole table. r1 knows only \"LAN3 is 3 hops, via r2\": a distance and a direction, a <b>vector</b>. It doesn't know r2–r3 exists, so it can't plan around it when it breaks.</p>" },
+  { title: "5 · The r2–r3 link dies", dead: ["r2-r3"], hot: ["r2", "r1"], flights: [["r2", "r1", "LAN3 16"]],
+    panels: { r1: "LAN3: <span class='bad'>16 = unreachable</span><br><span class='muted'>r4's offer was never stored</span>", r2: "LAN3: <span class='bad'>16</span> (lost r3)", r3: "LAN3: 1 (connected)", r4: "LAN3: 2 via r3" },
+    html: "<p>r2 loses its route and sends a <b>triggered update</b> with distance 16 (\"infinity\"). r1 removes its route. The alternative via r4 exists, but r1 threw r4's offer away in step 3: now it has to <b>wait for r4's next regular update</b>, up to 30 s.</p>",
+    censor: "In our real RIP ring this exact situation cost 22.5 s of lost pings (④ step 10)." },
+  { title: "6 · Up to 30 s later, r4 repeats itself", dead: ["r2-r3"], hot: ["r1", "r2"], flights: [["r4", "r1", "LAN3 2"], ["r1", "r2", "LAN3 3"]],
+    panels: { r1: "LAN3: <span class='good'>3 via r4</span>", r2: "LAN3: <span class='good'>4 via r1</span>", r3: "LAN3: 1 (connected)", r4: "LAN3: 2 via r3" },
+    html: "<p>r4's periodic update arrives: r1 now uses r4 (3 hops), and tells r2, which goes the long way round (4 hops). Converged again. Every step only moved one hop: rumours travel one neighbour at a time.</p>" },
+];
+const LS_STEPS = [
+  { title: "1 · Each router knows only its own links", dead: [], hot: [], flights: [],
+    panels: { r1: `map: ${chips(["r1"])}`, r2: `map: ${chips(["r2"])}`, r3: `map: ${chips(["r3"])}<br>my links: r2 10, r4 10, LAN3`, r4: `map: ${chips(["r4"])}` },
+    html: "<p>Each router writes one <b>router LSA</b> about itself: its links, their costs, the networks attached to it. That's all it knows at the start.</p>" },
+  { title: "2 · Hellos: meet the neighbours", dead: [], hot: ["r1", "r2", "r3", "r4"],
+    flights: [["r1", "r2", "hello"], ["r2", "r1", "hello"], ["r2", "r3", "hello"], ["r3", "r2", "hello"], ["r3", "r4", "hello"], ["r4", "r3", "hello"], ["r1", "r4", "hello"], ["r4", "r1", "hello"]],
+    panels: { r1: `neighbours: r2, r4<br>map: ${chips(["r1"])}`, r2: `neighbours: r1, r3<br>map: ${chips(["r2"])}`, r3: `neighbours: r2, r4<br>map: ${chips(["r3"])}`, r4: `neighbours: r1, r3<br>map: ${chips(["r4"])}` },
+    html: "<p>Hellos every 10 s to <code>224.0.0.5</code>, TTL 1. When a router sees its own ID in the neighbour's hello, the two are <b>2-Way</b>; after the DR election they sync to <b>Full</b>.</p>",
+    censor: "Hellos carry router IDs, timers and the subnet mask in plain text (the hex view below is a real one)." },
+  { title: "3 · Flood: everyone passes every LSA on", dead: [], hot: ["r1", "r2", "r3", "r4"],
+    flights: [["r1", "r2", "r1"], ["r1", "r4", "r1"], ["r2", "r1", "r2"], ["r2", "r3", "r2"], ["r3", "r2", "r3"], ["r3", "r4", "r3"], ["r4", "r1", "r4"], ["r4", "r3", "r4"]],
+    panels: { r1: `map: ${chips(["r1", "r2", "r4"])}`, r2: `map: ${chips(["r1", "r2", "r3"])}`, r3: `map: ${chips(["r2", "r3", "r4"])}`, r4: `map: ${chips(["r1", "r3", "r4"])}` },
+    html: "<p>Each LSA is copied <b>unchanged</b> to every other neighbour (it's a fact about the original router, not a rumour about distances). One round later, each router has 3 of the 4.</p>" },
+  { title: "4 · Second wave: identical maps everywhere", dead: [], hot: ["r1", "r2", "r3", "r4"],
+    flights: [["r2", "r3", "r1"], ["r4", "r3", "r1"], ["r1", "r4", "r2"], ["r3", "r4", "r2"], ["r2", "r1", "r3"], ["r4", "r1", "r3"], ["r1", "r2", "r4"], ["r3", "r2", "r4"]],
+    panels: { r1: `map: ${chips(["r1", "r2", "r3", "r4"])}`, r2: `map: ${chips(["r1", "r2", "r3", "r4"])}`, r3: `map: ${chips(["r1", "r2", "r3", "r4"])}`, r4: `map: ${chips(["r1", "r2", "r3", "r4"])}` },
+    html: "<p>Now all four LSDBs hold the same 4 router LSAs (plus one network LSA per link, from its DR). Duplicates are recognised by sequence number and dropped, so flooding stops by itself.</p>" },
+  { title: "5 · Everyone runs SPF on the same map", dead: [], hot: ["r1", "r2", "r3", "r4"], flights: [],
+    panels: { r1: "SPF → LAN3 cost <b>30</b> via r2", r2: "SPF → LAN3 cost <b>20</b> via r3", r3: "LAN3 cost <b>10</b> (connected)", r4: "SPF → LAN3 cost <b>20</b> via r3" },
+    html: "<p>Same map, different root: each router runs Dijkstra from itself (try it in section 10). r1: 10 (r1–r2) + 10 (r2–r3) + 10 (r3's LAN interface) = <b>30 via r2</b>; via r4 would be 35. This is the real <code>[110/30]</code> in ④.</p>" },
+  { title: "6 · r2–r3 dies: two new LSAs, instant re-plan", dead: ["r2-r3"], hot: ["r1", "r2", "r3", "r4"],
+    flights: [["r2", "r1", "r2 v2"], ["r3", "r4", "r3 v2"], ["r1", "r4", "r2 v2"], ["r4", "r1", "r3 v2"]],
+    panels: { r1: "SPF → LAN3 <span class='good'>35 via r4</span>", r2: "SPF → LAN3 <span class='good'>45 via r1</span>", r3: "LAN3 10 (connected)", r4: "SPF → LAN3 20 via r3" },
+    html: "<p>Only r2 and r3 saw the change. Each floods a new router LSA (higher sequence number, without the dead link). Every router updates its map and re-runs SPF: milliseconds. In our real ring, cutting this cable lost <b>0 of 77 pings</b>.</p>",
+    censor: "A failure is visible on the wire as a burst of LS Update packets: an observer learns that the topology changed and how." },
+];
+
+const dvlsSvg = document.getElementById("dvls-svg");
+const dvlsPanels = document.getElementById("dvls-panels");
+const dvlsStepper = document.getElementById("dvls-stepper");
+let dvlsRing = drawRing(dvlsSvg);
+function renderDvlsPanels(step) {
+  dvlsPanels.innerHTML = ["r1", "r2", "r3", "r4"].map((id) =>
+    `<div class="panel${step.hot.includes(id) ? " hot" : ""}"><h4>${id}</h4>${step.panels[id]}</div>`).join("");
+}
+function startDvls(mode) {
+  document.querySelectorAll("#dvls [data-mode]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.mode === mode)));
+  dvlsRing = drawRing(dvlsSvg);
+  const steps = mode === "dv" ? DV_STEPS : LS_STEPS;
+  PacketLab.createStepper(dvlsStepper, steps, async (step) => {
+    dvlsRing.clearDots();
+    RING_LINKS.forEach(([a, b]) => dvlsRing.edge(a, b).classList.toggle("dead", step.dead.includes(linkId(a, b))));
+    renderDvlsPanels(mode === "ls" && step.flights.length ? { ...step, panels: steps[Math.max(0, steps.indexOf(step) - 1)].panels } : step);
+    await Promise.all(step.flights.map(([from, to, label]) => dvlsRing.fly(from, to, label,
+      mode === "ls" && ORIGIN_COLOR[label.split(" ")[0]] ? ORIGIN_COLOR[label.split(" ")[0]] : (label.includes("16") ? "#f85149" : "#e6edf3"))));
+    renderDvlsPanels(step);
+  });
+}
+document.querySelectorAll("#dvls [data-mode]").forEach((button) => button.addEventListener("click", () => startDvls(button.dataset.mode)));
+startDvls("dv");
+
+/* ══════════ ① Count to infinity: one scene, the three protections as steps and cases ══════════ */
+const INFINITY = 16;
+/* Each message: { from, to, say, note, apply(state) }; an { event } entry is the cable cut. */
+function ctiMessages(mode) {
+  const messages = [];
+  messages.push({ event: "✂ LAN3 cable dies: r3 has no route", apply: (s) => { s.r3 = INFINITY; } });
+  if (mode === "none") {
+    messages.push({ from: "r2", to: "r3", say: "LAN3: 2", apply: (s) => { s.r3 = 3; }, note: "r2's regular update arrives first; r3 believes it: 3 via r2 (a loop!)" });
+    let r3 = 3; let r2 = 2;
+    while (r3 < INFINITY || r2 < INFINITY) {
+      const nextR2 = Math.min(INFINITY, r3 + 1);
+      messages.push({ from: "r3", to: "r2", say: `LAN3: ${r3}`, apply: (s) => { s.r2 = nextR2; } });
+      r2 = nextR2;
+      const r1 = Math.min(INFINITY, r2 + 1);
+      messages.push({ from: "r2", to: "r1", say: `LAN3: ${r2}`, apply: (s) => { s.r1 = r1; } });
+      if (r3 >= INFINITY && r2 >= INFINITY) break;
+      const nextR3 = Math.min(INFINITY, r2 + 1);
+      messages.push({ from: "r2", to: "r3", say: `LAN3: ${r2}`, apply: (s) => { s.r3 = nextR3; } });
+      r3 = nextR3;
+    }
+  } else {
+    messages.push(mode === "split"
+      ? { from: "r2", to: "r3", say: "(no LAN3)", apply: () => {} }
+      : { from: "r2", to: "r3", say: "LAN3: 16", apply: () => {} });
+    messages.push({ from: "r3", to: "r2", say: "LAN3: 16", apply: (s) => { s.r2 = INFINITY; } });
+    messages.push({ from: "r2", to: "r1", say: "LAN3: 16", apply: (s) => { s.r1 = INFINITY; } });
+  }
+  return messages;
+}
+const distanceText = (value) => value >= INFINITY ? "∞ (16)" : String(value);
+const distanceMetric = (value) => value >= INFINITY ? { value: "∞ (16)", tone: "censor" } : String(value);
+
+/* Play a list of messages from a starting state: returns the packets, the table rows and the end state. */
+function ctiReplay(messages, startState, startCount, duration) {
+  const state = { ...startState };
+  const rows = [];
+  const packets = [];
+  let sent = startCount;
+  for (const message of messages) {
+    message.apply(state);
+    if (message.event) {
+      rows.push({ label: message.event, ...state });
+      packets.push({ from: "r3", to: "lan3", type: "request", layers: [["✂ link down", "censor"]], fate: "drop", until: "lan3" });
+      continue;
+    }
+    sent += 1;
+    rows.push({ label: `${message.from} → ${message.to}: "${esc(message.say)}"`, ...state });
+    packets.push({ from: message.from, to: message.to, type: "handshake", duration,
+      layers: [[message.say, message.say.includes("16") ? "censor" : "l3"]] });
+  }
+  return { packets, rows, state, sent };
+}
+const ctiDistanceLabels = (s) => ({ r3: `LAN3: ${distanceText(s.r3)}`, r2: `LAN3: ${distanceText(s.r2)}`, r1: `LAN3: ${distanceText(s.r1)}` });
+const ctiMetrics = (s, sent) => ({ r3: distanceMetric(s.r3), r2: distanceMetric(s.r2), r1: distanceMetric(s.r1), updates: String(sent) });
+
+const CTI_BEFORE = { r3: 1, r2: 2, r1: 3 };
+const ctiPlain = ctiMessages("none");
+const ctiCut = ctiReplay(ctiPlain.slice(0, 1), CTI_BEFORE, 0);
+const ctiLie = ctiReplay(ctiPlain.slice(1, 2), ctiCut.state, ctiCut.sent);
+const ctiRound = ctiReplay(ctiPlain.slice(2, 8), ctiLie.state, ctiLie.sent, 650);
+const ctiRest = ctiReplay(ctiPlain.slice(8), ctiRound.state, ctiRound.sent, 380);
+const ctiSplit = ctiReplay(ctiMessages("split"), CTI_BEFORE, 0, 800);
+const ctiPoison = ctiReplay(ctiMessages("poison"), CTI_BEFORE, 0, 800);
+const BEFORE_ROW = { label: "before the failure", ...CTI_BEFORE };
+const ILLUSTRATIVE_CTI = { kind: "illustrative", text: "a 3-router model of RIP's rules, not a capture" };
+
+const ctiSteps = [
+  { title: "Before: LAN3 is 1, 2 and 3 hops away", short: "Before", badge: ILLUSTRATIVE_CTI,
+    labels: ctiDistanceLabels(CTI_BEFORE), rows: [BEFORE_ROW],
+    text: "<p>Three routers in a line, LAN3 behind r3. Every router repeats its table to its neighbours: r3 says \"LAN3: 1\", r2 adds one and says \"LAN3: 2\" to r1. Each router only knows a <b>distance</b> and a <b>neighbour</b>, never the whole path.</p>",
+    packets: [
+      { from: "r3", to: "r2", type: "handshake", layers: [["LAN3: 1", "l3"]] },
+      { from: "r2", to: "r1", type: "handshake", layers: [["LAN3: 2", "l3"]] },
+    ],
+    metrics: ctiMetrics(CTI_BEFORE, 0),
+    keyIdea: "Distance vector = rumours: \"I can reach X in N hops\". You add one and pass it on.",
+    changed: [["+", "r3 1 hop, r2 2 hops, r1 3 hops to LAN3"]] },
+  { title: "LAN3's cable dies: r3 has no route", short: "✂ Cut", highlight: ["r3", "lan3"], badge: ILLUSTRATIVE_CTI,
+    labels: ctiDistanceLabels(ctiCut.state), rows: [BEFORE_ROW, ...ctiCut.rows],
+    text: "<p>The LAN3 link dies. r3 now has no route (distance 16 = unreachable). But it hasn't told anyone yet.</p>",
+    packets: ctiCut.packets, metrics: ctiMetrics(ctiCut.state, ctiCut.sent),
+    keyIdea: "The bad news is only at r3. Whoever speaks first decides what happens next.",
+    changed: [["~", "r3 → LAN3: 1 → <b>∞</b>"]] },
+  { title: "The lie: r2's regular update arrives first", short: "The lie", highlight: ["r3", "r2"], badge: ILLUSTRATIVE_CTI,
+    labels: ctiDistanceLabels(ctiLie.state), rows: [BEFORE_ROW, ...ctiCut.rows, ...ctiLie.rows],
+    text: "<p>Before r3 can say so, r2's next <b>regular update</b> arrives: \"LAN3, 2 hops\". r3 doesn't know that r2's route goes <i>through r3 itself</i>, so it believes it: 3 hops via r2. Now r3 sends LAN3 traffic to r2, and r2 sends it back: a <b>loop</b>.</p>",
+    notes: { r3: "3 via r2? a loop!" },
+    packets: ctiLie.packets, metrics: ctiMetrics(ctiLie.state, ctiLie.sent),
+    keyIdea: "A rumour can't say <i>where</i> a route goes. r3 just heard its own old news coming back.",
+    changed: [["~", "r3 → LAN3: ∞ → <b>3 via r2</b>"]] },
+  { title: "Counting up: each lie is one hop worse", short: "4 … 7", highlight: ["r3", "r2"], badge: ILLUSTRATIVE_CTI,
+    labels: ctiDistanceLabels(ctiRound.state), rows: [BEFORE_ROW, ...ctiCut.rows, ...ctiLie.rows, ...ctiRound.rows],
+    text: "<p>r3 tells r2 \"LAN3: 3\". r2's route goes via r3, so it <b>must</b> accept the new value: 4. It tells r1 (5) and r3 (r3 now 5). Round and round, each time one hop worse.</p>",
+    packets: ctiRound.packets, metrics: ctiMetrics(ctiRound.state, ctiRound.sent),
+    keyIdea: "Nobody is lying on purpose: each router follows the rules with old information.",
+    changed: [["~", `r3 3 → ${ctiRound.state.r3}, r2 2 → ${ctiRound.state.r2}, r1 3 → ${ctiRound.state.r1}`], ["~", `updates sent: ${ctiLie.sent} → ${ctiRound.sent}`]] },
+  { title: "…all the way to 16 (\"infinity\")", short: "… 16", highlight: ["r3", "r2", "r1"], badge: ILLUSTRATIVE_CTI,
+    labels: ctiDistanceLabels(ctiRest.state), rows: [BEFORE_ROW, ...ctiCut.rows, ...ctiLie.rows, ...ctiRound.rows, ...ctiRest.rows],
+    result: `${ctiRest.sent} updates before everyone agreed LAN3 is gone. With RIP's 30 s updates that's minutes of packets looping between r2 and r3 until TTL kills them.`,
+    text: `<p>The count only stops because RIP calls <b>16</b> \"unreachable\". It took <b>${ctiRest.sent} updates</b>. With RIP's 30 s timer, that is minutes in which LAN3 traffic loops between r2 and r3 until its TTL runs out.</p>`,
+    packets: ctiRest.packets, metrics: ctiMetrics(ctiRest.state, ctiRest.sent),
+    keyIdea: "The 16-hop limit doesn't prevent the loop; it only turns an endless count into a short one.",
+    changed: [["~", "r3, r2, r1 → LAN3: <b>∞</b>"], ["~", `updates sent: ${ctiRound.sent} → <b>${ctiRest.sent}</b>`]] },
+  { kind: "case", title: "Case · split horizon", short: "Case: split", reset: true, highlight: ["r2"], badge: ILLUSTRATIVE_CTI,
+    labels: ctiDistanceLabels(ctiSplit.state), rows: [BEFORE_ROW, ...ctiSplit.rows],
+    result: `${ctiSplit.sent} updates: everyone agrees at once. That's why every RIP router enables split horizon (FRR's default is split horizon; <code>ip rip split-horizon poisoned-reverse</code> adds poisoning).`,
+    text: "<p>Change one rule: <b>split horizon</b>. r2 learned LAN3 from r3, so it never mentions LAN3 to r3. Its regular update to r3 simply has no LAN3 line. r3's triggered update (\"LAN3: 16\") then spreads with nothing to contradict it.</p>",
+    notes: { r2: "split horizon: not to r3" },
+    packets: ctiSplit.packets, metrics: ctiMetrics(ctiSplit.state, ctiSplit.sent),
+    keyIdea: "Never advertise a route back out of the interface you learned it from.",
+    changed: [["+", "rule: split horizon"], ["-", "r2's update to r3 has no LAN3 line"], ["~", `updates to agree: ${ctiRest.sent} → <b>${ctiSplit.sent}</b>`]] },
+  { kind: "case", title: "Case · split horizon with poison reverse", short: "Case: poison", reset: true, highlight: ["r2"], badge: ILLUSTRATIVE_CTI,
+    labels: ctiDistanceLabels(ctiPoison.state), rows: [BEFORE_ROW, ...ctiPoison.rows],
+    result: `${ctiPoison.sent} updates: everyone agrees at once. That's why every RIP router enables split horizon (FRR's default is split horizon; <code>ip rip split-horizon poisoned-reverse</code> adds poisoning).`,
+    text: "<p>Change one rule again: <b>poison reverse</b>. r2 <i>does</i> mention LAN3 to r3, but with distance 16: \"not via me\". Even if r3's own update were lost, r3 now has an explicit \"no\" from r2 instead of a silence.</p>",
+    notes: { r2: "to r3: 16, not via me" },
+    packets: ctiPoison.packets, metrics: ctiMetrics(ctiPoison.state, ctiPoison.sent),
+    keyIdea: "Poison reverse turns silence into an explicit \"unreachable through me\", at the cost of bigger updates.",
+    changed: [["+", "rule: poison reverse"], ["~", "r2 → r3: no LAN3 line → \"LAN3: 16\""], ["~", `updates to agree: <b>${ctiPoison.sent}</b>`]] },
+];
+
+const ctiBody = document.querySelector("#cti-table tbody");
+const ctiResult = document.getElementById("cti-result");
+const cell = (value) => value >= INFINITY ? '<td class="inf">∞ (16)</td>' : `<td>${value}</td>`;
+function ctiRender(step) {
+  ctiBody.innerHTML = step.rows.map((row) => `<tr><td>${row.label}</td>${cell(row.r3)}${cell(row.r2)}${cell(row.r1)}</tr>`).join("");
+  const scroller = ctiBody.closest(".cti-scroll");
+  scroller.scrollTop = scroller.scrollHeight;
+  ctiResult.innerHTML = step.result || "";
+}
+PacketLab.createScene(document.getElementById("cti-scene"), {
+  title: "Three RIP routers in a line, r1 – r2 – r3, with LAN3 behind r3",
+  nodes: [
+    { id: "lan3", kind: "box", label: "LAN3", sub: "10.3.0.0/24", x: 60, y: 300, compact: { x: 40, y: 330 } },
+    { id: "r3", kind: "router", label: "r3", sub: "LAN3: 1", x: 220, y: 200, compact: { x: 130, y: 190 } },
+    { id: "r2", kind: "router", label: "r2", sub: "LAN3: 2", x: 380, y: 300, compact: { x: 230, y: 330 } },
+    { id: "r1", kind: "router", label: "r1", sub: "LAN3: 3", x: 540, y: 200, compact: { x: 330, y: 190 } },
+  ],
+  links: [["lan3", "r3"], ["r3", "r2"], ["r2", "r1"]],
+  metrics: [
+    { id: "r3", label: "r3 → LAN3" },
+    { id: "r2", label: "r2 → LAN3" },
+    { id: "r1", label: "r1 → LAN3" },
+    { id: "updates", label: "updates sent" },
+  ],
+  steps: ctiSteps,
+  onStep: (step) => ctiRender(step),
+});
+
+/* ══════════ ① §14 Convergence on the real ring: the measured outages as cases ══════════ */
+(function setUpConvergenceScene() {
+  const MEASURED_RING = (what) => ({ kind: "measured", text: `frr-ring.sh converge ${what}, FRR 10.2.1, 16 Nov 2026 (④)` });
+  const VIA_R2 = ["r1", "r2", "r3"];
+  const VIA_R4 = ["r1", "r4", "r3"];
+  const back = (via) => [...via].reverse();
+  const PING = [["ping 10.3.0.10", "l3"]];
+  const PONG = [["reply → 10.1.0.10", "l4"]];
+  const ping = (via, extra = {}) => ({ from: "h1", to: "h3", via, type: "request", layers: PING, ...extra });
+  const pong = (via, extra = {}) => ({ from: "h3", to: "h1", via, type: "response", layers: PONG, ...extra });
+  const proto = (from, to, text, extra = {}) => ({ from, to, type: "handshake", layers: [[text, "l7"]], ...extra });
+  PacketLab.createScene(document.getElementById("converge-scene"), {
+    title: "The FRR ring: h1 on r1, h3 on r3, two paths (via r2, cost 20; via r4, cost 25), and what happens when the r1–r2–r3 path breaks",
+    nodes: [
+      { id: "h1", kind: "laptop", label: "h1", sub: "10.1.0.10", x: 40, y: 260, compact: { x: 40, y: 300 } },
+      { id: "r1", kind: "router", label: "r1", sub: "1.1.1.1", x: 200, y: 150, compact: { x: 130, y: 170 } },
+      { id: "r2", kind: "router", label: "r2", sub: "2.2.2.2", x: 450, y: 110, compact: { x: 330, y: 110 } },
+      { id: "r4", kind: "router", label: "r4", sub: "4.4.4.4", x: 220, y: 400, compact: { x: 140, y: 440 } },
+      { id: "r3", kind: "router", label: "r3", sub: "3.3.3.3", x: 470, y: 340, compact: { x: 340, y: 330 } },
+      { id: "h3", kind: "laptop", label: "h3", sub: "10.3.0.10", x: 640, y: 250, compact: { x: 330, y: 520 } },
+    ],
+    links: [["h1", "r1"], ["r1", "r2"], ["r2", "r3"], ["r3", "r4"], ["r4", "r1"], ["r3", "h3"]],
+    metrics: [
+      { id: "protocol", label: "routing protocol" },
+      { id: "detect", label: "detection" },
+      { id: "lost", label: "pings lost" },
+      { id: "converged", label: "converged after" },
+    ],
+    steps: [
+      { title: "Healthy ring: OSPF sends h1 → h3 via r2", short: "Healthy", highlight: ["r2"], badge: MEASURED_RING("(before each break)"),
+        text: "<p>h1 pings h3 every 0.1 s. Via r2 costs 10 + 10 = <b>20</b>, via r4 15 + 10 = 25, so OSPF uses r1 → r2 → r3. Every 10 s each pair of neighbours swaps a <b>hello</b> (blue): \"I'm still here\". Now we break the r2–r3 link four different ways and time the gap between two ping replies.</p>",
+        packets: [
+          proto("r2", "r3", "Hello"), proto("r3", "r2", "Hello", { parallel: true }),
+          ping(VIA_R2), pong(back(VIA_R2)),
+        ],
+        metrics: { protocol: "OSPF", detect: "–", lost: "0", converged: "–" },
+        keyIdea: "A routing protocol is only as fast as its <b>detection</b>: nothing moves until some router notices the link is gone.",
+        changed: [["+", "h1 → h3: r1 → r2 → r3 (cost 20)"]] },
+      { kind: "case", title: "Case · OSPF, the cable is pulled", short: "OSPF: cut", reset: true, highlight: ["r2", "r3"], badge: MEASURED_RING("cut r2 r3"),
+        text: "<p><code>ip link set r2-r3 down</code>: both ends lose <b>carrier</b> at once, so both routers know instantly. They flood new LSAs (\"my link to the other is gone\"), every router reruns SPF, and the path moves to r4 before the next ping leaves. One second after the break, <code>traceroute</code> already shows hop 2 = <code>10.0.14.4</code> (r4).</p>",
+        notes: { r2: "✂ carrier down" },
+        packets: [
+          proto("r2", "r1", "LSA: r2–r3 gone"), proto("r3", "r4", "LSA: r3–r2 gone", { parallel: true }),
+          ping(VIA_R4), pong(back(VIA_R4)),
+        ],
+        metrics: { protocol: "OSPF", detect: "carrier: instant", lost: "0 of 77", converged: "< 0.11 s" },
+        keyIdea: "When the hardware tells you, link state converges faster than the eye can see: <b>zero</b> pings lost.",
+        changed: [["~", "path: via r2 → <b>via r4</b>"], ["+", "77 probes, 77 replies"]] },
+      { kind: "case", title: "Case · OSPF, silent failure, default timers (hello 10 s, dead 40 s)", short: "OSPF: silent", reset: true,
+        highlight: ["r2", "r3"], badge: MEASURED_RING("silent r2 r3 60"),
+        text: "<p>Change one thing: the link fails <b>silently</b>. <code>nft</code> drops every frame on the cable, but the carrier stays up, like a dead switch in the middle. Nobody is told. Pings vanish at r2, hellos stop arriving, and r2 and r3 only give up on each other when the <b>dead interval</b> (40 s, counted from the last hello heard, here about 7 s before the break) runs out. Then the same LSA flood as before.</p>",
+        notes: { r2: "🤫 frames dropped, light on" },
+        packets: [
+          ping(["r1"], { to: "r2", fate: "drop", until: "r2" }),
+          proto("r3", "r2", "Hello", { fate: "drop", until: "r2" }),
+          { wait: 300 },
+          proto("r2", "r1", "dead 40 s → LSA"),
+          ping(VIA_R4), pong(back(VIA_R4)),
+        ],
+        metrics: { protocol: "OSPF", detect: { value: "dead interval 40 s", tone: "censor" }, lost: { value: "315 of 577", tone: "censor" },
+                   converged: { value: "32.86 s", tone: "censor" } },
+        keyIdea: "Same link, same protocol: 0 s when the cable is pulled, <b>32.86 s</b> when it fails silently. Only detection changed.",
+        changed: [["~", "failure: carrier down → <b>silent</b> (carrier up)"], ["~", "lost: 0 → <b>315</b> pings"], ["~", "converged: &lt; 0.11 s → <b>32.86 s</b>"]] },
+      { kind: "case", title: "Case · OSPF, same silent failure, fast hellos (1 s, dead 4 s)", short: "OSPF: fast", reset: true,
+        highlight: ["r2", "r3"], badge: MEASURED_RING("silent r2 r3 15, timers fast"),
+        text: "<p>Change one thing: <code>frr-ring.sh timers fast</code> sets <code>ip ospf hello-interval 1</code> / <code>dead-interval 4</code> on every ring link (both ends must match). The same silent failure is now noticed after at most 4 s. <code>ping -D</code>: last reply before the gap at <code>…741.075722</code>, first after it at <code>…744.403645</code>.</p>",
+        notes: { r2: "🤫 frames dropped, light on" },
+        packets: [
+          ping(["r1"], { to: "r2", fate: "drop", until: "r2" }),
+          proto("r3", "r2", "Hello", { fate: "drop", until: "r2" }),
+          { wait: 150 },
+          proto("r2", "r1", "dead 4 s → LSA"),
+          ping(VIA_R4), pong(back(VIA_R4)),
+        ],
+        metrics: { protocol: "OSPF", detect: "dead interval 4 s", lost: "31 of 145", converged: "3.33 s" },
+        keyIdea: "Ten times faster hellos, ten times shorter outage. Real networks go further with <b>BFD</b> (sub-second probes).",
+        changed: [["~", "hello / dead: 10 / 40 s → <b>1 / 4 s</b>"], ["~", "lost: 315 → <b>31</b>"], ["~", "converged: 32.86 s → <b>3.33 s</b>"]] },
+      { kind: "case", title: "Case · RIP, the cable is pulled", short: "RIP: cut", reset: true, highlight: ["r3", "r4"], badge: MEASURED_RING("cut r2 r3 45 (RIP)"),
+        text: "<p>Change the protocol: the same ring running <b>RIP</b>, same pulled cable. The forward path moves to r4 within a second (hop 2 = <code>10.0.14.4</code>). But the <b>reply</b> path broke: r3's route back to LAN1 went via r2, and r3 had thrown away r4's equal offer. Replies die at r3 until r4's next <b>regular update</b> (every 30 s ± jitter) tells r3 \"LAN1: 2\" again.</p>",
+        notes: { r3: "LAN1? only via r2: gone" },
+        packets: [
+          proto("r2", "r1", "LAN3: 16"),
+          ping(VIA_R4),
+          pong([], { to: "r3", fate: "drop", until: "r3" }),
+          { wait: 300 },
+          proto("r4", "r3", "update: LAN1 2"),
+          pong(back(VIA_R4)),
+        ],
+        metrics: { protocol: "RIP", detect: "carrier: instant, then wait for r4", lost: { value: "215 of 433", tone: "censor" },
+                   converged: { value: "22.46 s", tone: "censor" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "Pings went out via r4 but no replies came back: a <b>one-way</b> break. A rumour router can't use a path nobody has repeated to it lately. In another run, where r3 already used r4, the same cut lost nothing: luck and timer phase.",
+        changed: [["~", "protocol: OSPF → <b>RIP</b>"], ["~", "lost: 0 → <b>215</b>"], ["~", "converged: &lt; 0.11 s → <b>22.46 s</b>"]] },
+      { kind: "case", title: "Case · RIP, silent failure, fast timers (5 / 15 / 10)", short: "RIP: fast", reset: true, highlight: ["r1", "r4"],
+        badge: MEASURED_RING("silent r1 r4 40, timers fast (lost = the icmp_seq gap)"),
+        text: "<p>RIP has no hellos: a silent failure is only noticed when a route is <b>not refreshed</b> before its timeout. With <code>timers basic 5 15 10</code> (update every 5 s, timeout 15 s). In this run the path used r4, so we silenced r1–r4. r1 keeps sending into the dead link until the 15 s timeout, then uses r2's offer.</p>",
+        notes: { r1: "🤫 r1–r4 silent: wait 15 s" },
+        packets: [
+          ping([], { to: "r1", fate: "drop", until: "r1" }),
+          { wait: 300 },
+          proto("r2", "r1", "update: LAN3 2"),
+          ping(VIA_R2), pong(back(VIA_R2)),
+        ],
+        metrics: { protocol: "RIP", detect: "timeout 15 s", lost: "168 (seq 21–188)", converged: "17.57 s" },
+        keyIdea: "Without hellos, detection = the route timeout. Shorter timers help, but every router must use the same ones.",
+        changed: [["~", "failure: pulled → <b>silent</b>; timers 30/180/120 → <b>5/15/10</b>"], ["~", "converged: <b>17.57 s</b>"]] },
+      { kind: "case", title: "Case · RIP, silent failure, default timers (30 / 180 / 120)", short: "RIP: silent", reset: true, highlight: ["r1", "r2"],
+        badge: MEASURED_RING("silent r1 r2 260 (RIP, default timers)"),
+        text: "<p>A fresh RIP ring with the default timers, path via r2, and r1–r2 fails silently. r1 believes its route to LAN3 for the whole <b>180 s</b> timeout, then waits for the next update from r4. More than three minutes of black hole.</p>",
+        notes: { r1: "🤫 r1–r2 silent: wait 180 s" },
+        packets: [
+          ping([], { to: "r1", fate: "drop", until: "r1" }),
+          { wait: 500 },
+          proto("r4", "r1", "update: LAN3 2"),
+          ping(VIA_R4), pong(back(VIA_R4)),
+        ],
+        metrics: { protocol: "RIP", detect: { value: "timeout 180 s", tone: "censor" }, lost: { value: "1866 of 2500", tone: "censor" },
+                   converged: { value: "194.22 s", tone: "censor" } },
+        keyIdea: "<b>194 s</b> = the 180 s timeout plus waiting for the next update. That's why big networks left RIP.",
+        changed: [["~", "timers: 5/15/10 → <b>30/180/120</b>"], ["~", "lost: 168 → <b>1866</b>"], ["~", "converged: 17.57 → <b>194.22 s</b>"]] },
+      { kind: "recap", title: "Recap: detection is everything", short: "Recap", reset: true, badge: MEASURED_RING("runs"),
+        text: "<p>Six runs on the same four routers. When the carrier drops, OSPF converges in under 0.11 s (0 lost). When the link fails silently, the outage is the <b>detection time</b>: 32.86 s with OSPF's defaults, 3.33 s with fast hellos. RIP adds its own waiting: 22.46 s for a pulled cable (the reply path waited for an update), 17.57 s silent with fast timers, <b>194.22 s</b> with its defaults.</p><p>One run each; your numbers will shift by a few seconds with timer phase.</p>",
+        metrics: { protocol: "OSPF · RIP", detect: "carrier / hello / timeout", lost: "0 → 1866", converged: "< 0.11 → 194.22 s" },
+        keyIdea: "Fast networks don't recompute faster; they <b>notice</b> faster (carrier, short hellos, BFD).",
+        changed: [["+", "OSPF: 0 · 3.33 · 32.86 s"], ["+", "RIP: 17.57 · 22.46 · 194.22 s"]] },
+    ],
+  });
+})();
+
+/* ══════════ ① The real OSPF hello (frame 18 of our capture, 82 bytes) ══════════ */
+const HELLO_HEX = "01005e000005223aae2e6ee9080045c0004450670000015972330a000c02e0000005020100300202020200000000f69400000000000000000000ffffff00000a020100000028000000000000000001010101";
+const HELLO_FIELDS = [
+  { name: "Destination MAC", start: 0, end: 6, cls: "l2", meaning: "<code>01:00:5e:00:00:05</code>: the Ethernet multicast MAC that belongs to IP <code>224.0.0.5</code> (01:00:5e + the low 23 bits of the group)." },
+  { name: "Source MAC", start: 6, end: 12, cls: "l2", meaning: "r2's <code>r2-r1</code> interface (a random veth MAC)." },
+  { name: "EtherType", start: 12, end: 14, cls: "l2", meaning: "<code>0x0800</code> = IPv4 inside." },
+  { name: "IP version, header length, DSCP", start: 14, end: 16, cls: "l3", meaning: "<code>45</code> IPv4, 20-byte header · <code>c0</code> = DSCP CS6 \"network control\": routers give routing traffic priority." },
+  { name: "IP total length, ID, flags", start: 16, end: 22, cls: "l3", meaning: "68 bytes of IP packet (20 header + 48 OSPF)." },
+  { name: "TTL", start: 22, end: 23, cls: "censor", meaning: "<b>1</b>: no router forwards it. OSPF hellos only ever talk to the same cable." },
+  { name: "Protocol", start: 23, end: 24, cls: "censor", meaning: "<b>0x59 = 89 = OSPF</b>, directly on IP: no TCP, no UDP, no ports (RFC 2328 Appendix A.1)." },
+  { name: "IP header checksum", start: 24, end: 26, cls: "l3", meaning: "Covers the IP header only (L15)." },
+  { name: "Source IP", start: 26, end: 30, cls: "l3", meaning: "<code>10.0.12.2</code>: r2's address on this link." },
+  { name: "Destination IP", start: 30, end: 34, cls: "l3", meaning: "<code>224.0.0.5</code> = AllSPFRouters. The DR/BDR also listen on <code>224.0.0.6</code> (AllDRouters)." },
+  { name: "OSPF version · type · length", start: 34, end: 38, cls: "l4", meaning: "version <b>2</b> · type <b>1 = Hello</b> (2 DB Description, 3 LS Request, 4 LS Update, 5 LS Ack) · 48 bytes." },
+  { name: "Router ID", start: 38, end: 42, cls: "l7", meaning: "<code>2.2.2.2</code>: who sent it. Set by <code>ospf router-id</code>; otherwise the highest loopback / interface address." },
+  { name: "Area ID", start: 42, end: 46, cls: "l7", meaning: "<code>0.0.0.0</code> = area 0, the backbone. Must match on both ends of a link." },
+  { name: "OSPF checksum", start: 46, end: 48, cls: "l4", meaning: "Over the whole OSPF packet." },
+  { name: "Auth type + data", start: 48, end: 58, cls: "censor", meaning: "<b>0 = Null</b>: no authentication at all (1 = simple password, 2 = cryptographic MD5 / HMAC-SHA). Anyone on this cable could send a hello." },
+  { name: "Network mask", start: 58, end: 62, cls: "l7", meaning: "<code>255.255.255.0</code>: must match on broadcast links." },
+  { name: "Hello interval", start: 62, end: 64, cls: "l7", meaning: "<b>10</b> seconds. Must match, or no neighbourship (we caused a mismatch in ④ step 7)." },
+  { name: "Options · router priority", start: 64, end: 66, cls: "l7", meaning: "options <code>0x02</code> (E bit: this area accepts external routes) · priority <b>1</b> (0 = never become DR)." },
+  { name: "Router dead interval", start: 66, end: 70, cls: "l7", meaning: "<b>40</b> seconds without a hello → neighbour declared dead. Also the length of the Wait timer before a DR election." },
+  { name: "Designated router · backup", start: 70, end: 78, cls: "l7", meaning: "<code>0.0.0.0</code> · <code>0.0.0.0</code>: no DR elected yet. This hello was sent while both routers were still in the 40 s Wait." },
+  { name: "Active neighbour", start: 78, end: 82, cls: "l7", big: true, meaning: "<code>1.1.1.1</code>: \"I can hear r1\". When r1 sees its own ID here, the neighbourship is <b>2-Way</b>." },
+];
+const helloView = PacketLab.createHexView(document.getElementById("hello-hex"), document.getElementById("hello-info"), HELLO_FIELDS, HELLO_HEX);
+helloView.select(HELLO_FIELDS.length - 1);
+
+/* ══════════ ① SPF (Dijkstra) stepper ══════════ */
+const spfSvg = document.getElementById("spf-svg");
+const spfBody = document.querySelector("#spf-table tbody");
+const spfNote = document.getElementById("spf-note");
+let spfRing = null;
+let spfSnapshots = [];
+let spfIndex = 0;
+
+function spfGraph() {
+  const cut = document.getElementById("spf-cut").value;
+  const costR1R4 = Number(document.getElementById("spf-cost").value);
+  return RING_LINKS.filter(([a, b]) => linkId(a, b) !== cut).map(([a, b, cost]) => [a, b, linkId(a, b) === "r1-r4" ? costR1R4 : cost]);
+}
+function neighboursOf(graph, router) {
+  return graph.flatMap(([a, b, cost]) => (a === router ? [[b, cost]] : b === router ? [[a, cost]] : []));
+}
+/* dijkstraSnapshots(root, graph) → one snapshot per step: { dist, firstHops, preds, done, current, relaxed, note } */
+function dijkstraSnapshots(root, graph) {
+  const routers = ["r1", "r2", "r3", "r4"];
+  const dist = Object.fromEntries(routers.map((r) => [r, Infinity]));
+  const firstHops = Object.fromEntries(routers.map((r) => [r, []]));
+  const preds = Object.fromEntries(routers.map((r) => [r, []]));
+  dist[root] = 0;
+  const done = [];
+  const copy = () => ({ dist: { ...dist }, firstHops: JSON.parse(JSON.stringify(firstHops)), preds: JSON.parse(JSON.stringify(preds)), done: [...done] });
+  const snapshots = [{ ...copy(), current: null, relaxed: [],
+    note: `Start: ${root} is 0 away from itself; every other router is ∞ (unknown). The "candidate list" holds only ${root}.` }];
+  for (;;) {
+    const open = routers.filter((r) => !done.includes(r) && dist[r] < Infinity).sort((a, b) => dist[a] - dist[b] || a.localeCompare(b));
+    if (!open.length) break;
+    const current = open[0];
+    done.push(current);
+    const relaxed = [];
+    const changes = [];
+    neighboursOf(graph, current).forEach(([neighbour, cost]) => {
+      if (done.includes(neighbour)) return;
+      const candidate = dist[current] + cost;
+      const hops = current === root ? [neighbour] : firstHops[current];
+      if (candidate < dist[neighbour]) {
+        changes.push(`${neighbour}: ${dist[neighbour] === Infinity ? "∞" : dist[neighbour]} → <b>${candidate}</b> (${dist[current]} + ${cost})`);
+        dist[neighbour] = candidate; firstHops[neighbour] = [...hops]; preds[neighbour] = [current];
+        relaxed.push(linkId(current, neighbour));
+      } else if (candidate === dist[neighbour]) {
+        changes.push(`${neighbour}: ${candidate} again, an <b>equal-cost</b> second path (ECMP)`);
+        firstHops[neighbour] = [...new Set([...firstHops[neighbour], ...hops])]; preds[neighbour].push(current);
+        relaxed.push(linkId(current, neighbour));
+      } else {
+        changes.push(`${neighbour}: ${candidate} is worse than ${dist[neighbour]}, keep the old one`);
+      }
+    });
+    snapshots.push({ ...copy(), current, relaxed,
+      note: `Settle <b>${current}</b> (the closest unsettled router, ${dist[current]}). Its distance is now final. Try its neighbours: ${changes.length ? changes.join("; ") : "nothing new"}.` });
+  }
+  const last = snapshots[snapshots.length - 1];
+  const lan = (router, name) => `${name} hangs off ${router}: cost ${dist[router]} + 10 (its LAN interface) = <b>${dist[router] + 10}</b>${router === root ? " (connected)" : ` via first hop ${firstHops[router].join(" + ")}`}`;
+  snapshots.push({ ...last, current: null, relaxed: [], final: true,
+    note: `Done: every router settled, the green links are ${root}'s shortest-path tree. Then the prefixes: ${lan("r3", "LAN3")}; ${lan("r1", "LAN1")}. Only the <b>first hop</b> goes into the routing table.` });
+  return snapshots;
+}
+function renderSpf() {
+  const snapshot = spfSnapshots[spfIndex];
+  const root = document.getElementById("spf-root").value;
+  const graph = spfGraph();
+  const live = new Set(graph.map(([a, b]) => linkId(a, b)));
+  RING_LINKS.forEach(([a, b]) => {
+    const edge = spfRing.edge(a, b);
+    const id = linkId(a, b);
+    const inTree = ["r1", "r2", "r3", "r4"].some((r) => snapshot.done.includes(r) && snapshot.preds[r].some((p) => linkId(p, r) === id));
+    edge.classList.toggle("dead", !live.has(id));
+    edge.classList.toggle("tree", inTree);
+    edge.classList.toggle("cand", !inTree && snapshot.relaxed.includes(id));
+  });
+  ["r1", "r2", "r3", "r4"].forEach((r) => {
+    const node = spfRing.node(r);
+    node.classList.toggle("src", r === root);
+    node.classList.toggle("done", snapshot.done.includes(r));
+    node.classList.toggle("next", r === snapshot.current);
+  });
+  spfBody.innerHTML = ["r1", "r2", "r3", "r4"].map((r) => {
+    const state = r === snapshot.current ? "settled now" : snapshot.done.includes(r) ? "settled" : snapshot.dist[r] < Infinity ? "candidate" : "unknown";
+    const hop = r === root ? "(me)" : snapshot.firstHops[r].join(" + ") || "–";
+    return `<tr class="${r === snapshot.current ? "next" : snapshot.done.includes(r) ? "done" : ""}"><td>${r}</td><td>${snapshot.dist[r] === Infinity ? "∞" : snapshot.dist[r]}</td><td>${hop}</td><td>${state}</td></tr>`;
+  }).join("");
+  spfNote.innerHTML = `<b>Step ${spfIndex + 1} / ${spfSnapshots.length}.</b> ${snapshot.note}`;
+  document.getElementById("spf-back").disabled = spfIndex === 0;
+  document.getElementById("spf-next").disabled = spfIndex === spfSnapshots.length - 1;
+}
+function resetSpf() {
+  const costs = { "r1-r4": Number(document.getElementById("spf-cost").value) };
+  spfRing = drawRing(spfSvg, { costs });
+  spfSnapshots = dijkstraSnapshots(document.getElementById("spf-root").value, spfGraph());
+  spfIndex = 0;
+  renderSpf();
+}
+["spf-root", "spf-cut", "spf-cost"].forEach((id) => document.getElementById(id).addEventListener("change", resetSpf));
+document.getElementById("spf-next").addEventListener("click", () => { spfIndex = Math.min(spfSnapshots.length - 1, spfIndex + 1); renderSpf(); });
+document.getElementById("spf-back").addEventListener("click", () => { spfIndex = Math.max(0, spfIndex - 1); renderSpf(); });
+document.getElementById("spf-run").addEventListener("click", () => { spfIndex = spfSnapshots.length - 1; renderSpf(); });
+document.getElementById("spf-reset").addEventListener("click", () => { spfIndex = 0; renderSpf(); });
+resetSpf();
+
+/* ══════════ ① Measured outages (single series, direct labels; values from ④) ══════════ */
+const OUTAGES = [
+  { label: "OSPF · cable unplugged (carrier lost)", seconds: 0, text: "0 pings lost (77 of 77 answered)" },
+  { label: "OSPF · silent failure · hello 1 / dead 4", seconds: 3.33, text: "3.33 s" },
+  { label: "RIP · silent failure · timers 5 / 15 / 10", seconds: 17.57, text: "17.57 s" },
+  { label: "RIP · cable unplugged", seconds: 22.46, text: "22.46 s (waited for r4's next update)" },
+  { label: "OSPF · silent failure · hello 10 / dead 40 (default)", seconds: 32.86, text: "32.86 s" },
+  { label: "RIP · silent failure · 30 / 180 / 120 (default)", seconds: 194.22, text: "194.22 s" },
+];
+document.getElementById("outage-bars").innerHTML = OUTAGES.map(({ label, seconds, text }) => {
+  const percent = Math.max(0.5, (seconds / 200) * 100);
+  const inside = percent > 70;
+  const value = inside ? `<span class="bar-val" style="right:${100 - percent}%;padding-right:6px;color:#0d1117">${esc(text)}</span>`
+                       : `<span class="bar-val" style="left:calc(${percent}% + 6px)">${esc(text)}</span>`;
+  return `<div class="bar-row" role="listitem" title="${esc(label)}: ${esc(text)}"><span>${esc(label)}</span>
+    <div class="bar-track"><div class="bar-fill" style="width:${percent}%"></div>${value}</div></div>`;
+}).join("");
+
+/* ══════════ ③ Check it ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "Your router learns <code>10.3.0.0/24</code> from OSPF (metric 30) and from RIP (metric 3) at the same time. Which one goes into the table, and why?",
+    options: [
+      { text: "RIP's, because 3 is smaller than 30.",
+        explain: "No. Metrics are only compared <i>inside</i> one protocol: a hop count and an OSPF cost are different units. Between protocols the router compares administrative distance." },
+      { text: "OSPF's, because its administrative distance (110) is lower than RIP's (120).", correct: true,
+        explain: "Right. Same prefix, two sources: the lower AD (more trusted source) wins. FRR prints it as <code>[110/30]</code> = [AD/metric]." },
+      { text: "Both, and the router load-balances between them.",
+        explain: "No. Load balancing (ECMP) only happens between equal-metric paths from the <i>same</i> protocol. Different sources never share a prefix." },
+      { text: "Whichever arrived first.",
+        explain: "No. Arrival order doesn't matter for which protocol wins; AD decides. (Inside RIP, arrival order can break a tie between equal hop counts, as we saw.)" },
+    ] },
+  { tag: "why",
+    prompt: "Why did big networks (the ARPANET in 1980, later most ISPs) move from distance-vector to link-state routing?",
+    options: [
+      { text: "Link-state packets are encrypted.",
+        explain: "No. OSPF and IS-IS are plaintext; authentication is an optional add-on, and encryption isn't part of either." },
+      { text: "Distance vector converges slowly and can loop (count to infinity), because each router only knows its neighbours' claims, not the topology.", correct: true,
+        explain: "Right. With the whole map, a router can recompute around a failure at once and never believes a rumour about its own path. RFC 1058 itself lists counting to infinity as a limitation." },
+      { text: "Link-state routing uses less memory and CPU.",
+        explain: "The opposite: storing the whole LSDB and running Dijkstra costs more than keeping a table of distances. It became affordable as routers got faster." },
+      { text: "Distance vector can't work with IPv4 subnets.",
+        explain: "RIPv1 couldn't carry masks, but RIPv2 (1993) fixed that. Classless support isn't what made networks switch." },
+    ] },
+  { tag: "where",
+    prompt: "Where would you expect OSPF (or IS-IS), and where BGP?",
+    options: [
+      { text: "OSPF between ISPs, BGP inside a company.",
+        explain: "Backwards. OSPF trusts every router and shares the whole map, which is fine inside one organisation and unacceptable between competitors." },
+      { text: "OSPF/IS-IS inside one organisation's network (an ISP backbone, a campus, a cloud data centre); BGP between organisations (and to carry customers' routes).", correct: true,
+        explain: "Right. IGPs inside an autonomous system, the EGP (BGP) between them. Many ISPs run both: IS-IS or OSPF for their own loopbacks and links, BGP for everything else." },
+      { text: "Only on Cisco routers; Linux uses static routes.",
+        explain: "No: we ran real OSPF on Linux with FRR in this lesson. BIRD and FRR route large parts of the internet (route servers, data centres)." },
+      { text: "OSPF on home Wi-Fi routers, so phones find the best access point.",
+        explain: "No. A home network has one exit, so a single default route is enough. Wi-Fi roaming isn't IP routing." },
+    ] },
+  { tag: "how",
+    prompt: "An OSPF router receives a new router LSA from a neighbour, with a higher sequence number than the copy it has. What does it do?",
+    options: [
+      { text: "Adds its own cost to the LSA and sends it on, like RIP.",
+        explain: "No. LSAs are never modified in transit: they describe the <i>originating</i> router. Adding distances is what distance vector does." },
+      { text: "Stores it in the LSDB, floods it unchanged out of its other interfaces, acknowledges it, and schedules an SPF run.", correct: true,
+        explain: "Right. Store, flood, acknowledge, recompute. Our capture shows the LS Update and LS Acknowledge pairs; the routes changed seconds later after FRR's SPF throttle." },
+      { text: "Ignores it until the next 30-minute refresh.",
+        explain: "No. Newer LSAs are acted on immediately; the 30-minute refresh (LSRefreshTime) only re-sends unchanged LSAs so they don't age out." },
+      { text: "Asks the DR whether it's allowed to use it.",
+        explain: "No. The DR only reduces flooding on shared segments; every router decides for itself from its own copy of the LSDB." },
+    ] },
+  { tag: "how",
+    prompt: "On a LAN, three OSPF routers boot together: A (priority 1, router ID 9.9.9.9), B (priority 5, ID 1.1.1.1), C (priority 0, ID 5.5.5.5). Who becomes DR and BDR?",
+    options: [
+      { text: "DR A, BDR C (highest router IDs).",
+        explain: "No. Priority is compared first; router ID only breaks ties. And C has priority 0, which means \"never DR or BDR\"." },
+      { text: "DR B, BDR A.", correct: true,
+        explain: "Right. B has the highest priority (5). A is next (1). C (priority 0) stays DROther and only reaches 2-Way with the other DROthers, which is normal." },
+      { text: "DR B, BDR C.",
+        explain: "No: priority 0 can never be elected." },
+      { text: "Whoever was configured first, and later routers take over if better.",
+        explain: "No. Booting together, the rules decide. Later it's true that the election is <b>not</b> pre-emptive: a better router that joins later does not take over." },
+    ] },
+  { tag: "notfor",
+    prompt: "What is RIP <b>not</b> suitable for?",
+    options: [
+      { text: "A small lab with three routers.",
+        explain: "That's exactly where RIP still works fine: easy to configure, tiny." },
+      { text: "A network where paths have very different speeds, or that is more than 15 hops wide, or that must heal in seconds.", correct: true,
+        explain: "Right. Hop count ignores bandwidth, 16 means unreachable, and timers are slow: we measured 194 s after a silent failure with default timers." },
+      { text: "Carrying subnet masks.",
+        explain: "Only RIPv1 can't. RIPv2 carries a mask per route (we saw <code>Netmask: 255.255.255.0</code> in the capture)." },
+      { text: "IPv6.",
+        explain: "RIPng (RFC 2080) is RIP for IPv6; our bench runs it next to RIPv2." },
+    ] },
+  { tag: "notfor",
+    prompt: "A friend's office runs OSPF on every interface, including the guest Wi-Fi VLAN. What's the problem?",
+    options: [
+      { text: "None: OSPF only talks to other routers.",
+        explain: "It talks to anything that sends OSPF hellos. A guest laptop running FRR (as we did, no special hardware needed) can become a neighbour and inject routes." },
+      { text: "OSPF is unauthenticated by default: anyone on that VLAN can form an adjacency and advertise fake routes (redirect or black-hole traffic). Make user-facing interfaces passive and add authentication.", correct: true,
+        explain: "Right. Our real hello shows <code>Auth Type: Null (0)</code>. <code>passive-interface</code> keeps the LAN prefix in OSPF but sends and accepts no hellos there." },
+      { text: "OSPF will encrypt the guests' traffic and slow it down.",
+        explain: "No: OSPF never touches user traffic, and never encrypts anything." },
+      { text: "OSPF hellos use too much bandwidth for Wi-Fi.",
+        explain: "A hello is ~80 bytes every 10 s; that's nothing. The problem is trust, not bandwidth." },
+    ] },
+  { tag: "what",
+    prompt: "Cisco called EIGRP a \"hybrid\" protocol. What is it really?",
+    options: [
+      { text: "A link-state protocol that floods a full map, like OSPF.",
+        explain: "No. EIGRP never builds a topology map of the whole network; it only knows what neighbours advertise." },
+      { text: "An advanced distance-vector protocol: neighbours, hellos and partial updates like link state, but distances from neighbours, made loop-free by DUAL with feasible successors.", correct: true,
+        explain: "Right. RFC 7868's abstract: \"a routing protocol based on Distance Vector technology\" using DUAL." },
+      { text: "A mix of BGP and OSPF for routing between companies.",
+        explain: "No. EIGRP is an interior protocol (IGP), Cisco-only for most of its history." },
+      { text: "RIP with a bigger hop limit.",
+        explain: "Too simple: its metric is bandwidth and delay, not hops, and its loop-avoidance (DUAL) is very different from RIP's timers." },
+    ] },
+  { tag: "how",
+    prompt: "Why do OSPFv3 and RIPng routes point to a <code>fe80::</code> next hop, and why do you need the interface name with it?",
+    hint: "Look at the bench's IPv6 table: <code>fd00:3::/64 via fe80::f410:… dev r1-r2</code>. What is special about link-local addresses (L13)?",
+    reveal: "<p>The routing protocols talk from link-local addresses (every IPv6 interface has one, even without any global address: our ring links have none). So the neighbour's link-local address is the next hop. But every link has the same <code>fe80::/64</code> prefix, so the address alone doesn't say which cable: the route must also name the interface (<code>dev r1-r2</code>). A side effect we saw: routers with only link-local addresses show up as <code>*</code> in an IPv6 traceroute, because they have no global address to answer from.</p>" },
+  { tag: "scenario",
+    prompt: "Your VPN server's provider says: \"a switch between our two routers died at 14:00; OSPF rerouted\". Your tunnel was dead for about 35 seconds. Their engineer pulled a cable in a test last week and saw no outage at all. What explains the difference, and what would fix it?",
+    options: [
+      { text: "The switch failure was silent (the routers' links stayed up), so OSPF only noticed when 40 s of hellos were missing. BFD, or lower hello/dead timers, would detect it in well under a second.", correct: true,
+        explain: "Right. That's exactly our two measurements: cable unplugged = 0 pings lost; silent failure with default timers = 32.9 s; with hello 1 / dead 4 = 3.3 s. A pulled cable is noticed instantly through carrier loss." },
+      { text: "OSPF is always slow; they should switch to RIP.",
+        explain: "RIP is much slower: we measured 22 s for a pulled cable and 194 s for a silent failure." },
+      { text: "Your VPN protocol must have caused it.",
+        explain: "Unlikely: any traffic through that path would have died for the same time. The 35 s matches OSPF's dead interval, not anything in a VPN." },
+      { text: "Dijkstra took 35 seconds to compute the new path.",
+        explain: "No. SPF on even a few thousand routers takes milliseconds. Detection, not computation, is the slow part." },
+    ] },
+  { tag: "scenario",
+    prompt: "<code>show ip ospf neighbor</code> on a router with 4 neighbours on one LAN shows two as <code>Full/DR</code> and <code>Full/Backup</code>, and two as <code>2-Way/DROther</code>. Your colleague says the two DROthers are broken. Are they?",
+    options: [
+      { text: "Yes: every neighbour must be Full, so restart OSPF on them.",
+        explain: "No. On a shared segment only adjacencies with the DR and BDR go to Full; DROthers stop at 2-Way with each other by design (that's how the DR saves adjacencies)." },
+      { text: "No: this router is itself a DROther, so it stays 2-Way with the other DROthers and Full only with the DR and BDR. That's normal.", correct: true,
+        explain: "Right. Stuck in <b>ExStart/Exchange</b> would be a real problem (often an MTU mismatch); stuck in <b>Init</b> means one-way hellos; missing entirely means mismatched hello/dead timers, area, mask or authentication." },
+      { text: "Yes: 2-Way means the hello timers don't match.",
+        explain: "A timer mismatch prevents the neighbour from appearing at all (we saw the log: \"RouterDeadInterval mismatch\" and the neighbour vanished)." },
+      { text: "It depends on the cost of the link.",
+        explain: "No. Cost affects path choice, not neighbour states." },
+    ] },
+  { tag: "why",
+    prompt: "Count to infinity: in a line r1 – r2 – r3 – LAN3, the LAN3 cable dies. Why can it take many updates before everyone gives up on LAN3, and how does split horizon help?",
+    hint: "What did r2's update say just before r3 could announce the failure? Does r3 know where r2 learned it?",
+    reveal: "<p>r2 advertises \"LAN3: 2 hops\" to everyone, including r3. r3 doesn't know r2's route goes through r3 itself, so after its own route dies it believes r2: 3 via r2. r2's route is via r3, so it must accept r3's new value: 4. They raise each other one step per update until 16, RIP's infinity. Split horizon stops r2 from ever telling r3 about a route it learned from r3; poison reverse tells r3 \"16 via me\" explicitly. Neither helps in loops of three or more routers, which is why RIP also has hold-down timers and the 16-hop ceiling.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

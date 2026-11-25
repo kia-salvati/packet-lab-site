@@ -1,0 +1,1658 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ethernet frames &amp; MAC addresses</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* Frame-field colors (all inside the purple L2 family, plus the payload in blue and the seal in green) */
+    .f-pre { --c: #d29922; } .f-dst { --c: #b083f0; } .f-src { --c: #d2a8ff; } .f-type { --c: #f778ba; }
+    .f-tag { --c: #ff9bce; } .f-pay { --c: #58a6ff; } .f-pay2 { --c: #79c0ff; } .f-pad { --c: #8b949e; }
+    .f-fcs { --c: #3fb950; } .f-ifg { --c: #484f58; } .f-llc { --c: #e3b341; }
+    /* ── Frame strip: the wire, proportional to bytes ── */
+    .strip { display: flex; height: 34px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+      background: var(--bg-sunken); margin: 10px 0 6px; }
+    .strip > div { min-width: 0; background: var(--c); opacity: .12; transition: opacity .35s, outline-color .35s;
+      font: 700 11px/34px var(--mono); color: #0d1117; text-align: center; overflow: hidden; white-space: nowrap;
+      border-right: 1px solid #0d1117; }
+    .strip > div.on { opacity: 1; }
+    .strip > div.now { outline: 3px solid #fff; outline-offset: -3px; }
+    .strip-key { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; font-size: 13px; }
+    .strip-key li { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; border-radius: 99px;
+      border: 1px solid var(--line); opacity: .45; }
+    .strip-key li.on { opacity: 1; border-color: var(--c); }
+    .strip-key i { width: 10px; height: 10px; border-radius: 2px; background: var(--c); display: inline-block; flex: none; }
+    .frame-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .frame-pick button[aria-pressed="true"] { border-color: var(--accent); background: #1c2a3d; }
+    /* ── Collision stage ── */
+    .cd { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken); padding: 12px; margin: 12px 0;
+      overflow: hidden; }
+    .cd-stage { position: relative; height: 170px; margin: 6px 0; }
+    .cd-row { position: absolute; left: 6%; right: 6%; height: 14px; border-radius: 7px; background: #1f2630; }
+    .cd-bar { position: absolute; top: 0; height: 100%; border-radius: 7px; background: var(--c); opacity: .85; }
+    .cd-hit { position: absolute; top: -4px; height: calc(100% + 8px); border-radius: 4px; background: var(--censor);
+      box-shadow: 0 0 12px var(--censor); }
+    .cd-host { position: absolute; transform: translateX(-50%); text-align: center; font: 600 12px var(--sans); width: 56px; }
+    .cd-host .ic { font-size: 22px; display: block; line-height: 1.1; transition: transform .2s; }
+    .cd-host.on .ic { transform: scale(1.25); }
+    .cd-label { position: absolute; font: 11px var(--mono); color: var(--text-dim); white-space: nowrap; }
+    .cd-say { min-height: 4.6em; margin: 4px 0 0; }
+    .cd-count { display: flex; flex-wrap: wrap; gap: 6px 14px; font: 12.5px var(--mono); color: var(--text-dim); margin-top: 6px; }
+    .cd-count b { color: var(--text); }
+    .cd-count b.bad { color: var(--censor); }
+    /* ── Domains ── */
+    .dom svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .dom-result { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 8px 0; font-size: 14.5px; }
+    .dom-result b { font: 700 18px var(--mono); }
+    /* ── MAC decoder ── */
+    .macd { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .macd-in { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .macd-in input { flex: 1 1 220px; min-width: 0; font: 15px var(--mono); padding: 9px 10px; border-radius: 6px; min-height: 44px;
+      border: 2px solid #3a4350; background: #0d1117; color: var(--text); }
+    .macd-in input.bad { border-color: var(--censor); }
+    .macd-ex { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .macd-ex button { font: 12px var(--mono); padding: 6px 9px; min-height: 36px; }
+    .macd-bytes { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0 4px; }
+    .macd-bytes span { font: 700 15px var(--mono); padding: 4px 7px; border-radius: 6px; border: 1px solid var(--line); }
+    .macd-bytes .oui { border-color: var(--l2); background: color-mix(in srgb, var(--l2) 16%, transparent); }
+    .macd-bits { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; max-width: 420px; margin: 8px 0; }
+    .macd-bits div { text-align: center; font: 12px var(--mono); padding: 3px 0; border-radius: 4px; border: 1px solid var(--line); }
+    .macd-bits div b { display: block; font-size: 16px; }
+    .macd-bits .ig { border-color: var(--l7); background: color-mix(in srgb, var(--l7) 18%, transparent); }
+    .macd-bits .ul { border-color: var(--l4); background: color-mix(in srgb, var(--l4) 18%, transparent); }
+    .macd-out { margin: 6px 0 0; padding-left: 1.2em; }
+    .macd-out li { margin: 3px 0; }
+    /* Memory hook */
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .hook-list li { margin: 3px 0; }
+    .mtu-bars { display: grid; gap: 8px; margin: 10px 0; }
+    .mtu-bar { display: flex; height: 26px; border-radius: 6px; overflow: hidden; font: 600 11px/26px var(--mono); color: #0d1117; }
+    .mtu-bar > div { background: var(--c); text-align: center; white-space: nowrap; overflow: hidden; }
+    :not(pre) > code { overflow-wrap: anywhere; }
+    @media (prefers-reduced-motion: reduce) { .strip > div, .cd-host .ic { transition: none; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L06 · Ch 2 · Ethernet frames &amp; MAC addresses · ~75 min (30 reading + 45 hands-on)</span>
+  <h1>Ethernet frames &amp; MAC addresses</h1>
+  <p class="lede">Every packet you've captured so far started its life inside an <b>Ethernet frame</b>: the envelope that
+    carries data across <i>one</i> cable or Wi-Fi hop. Here we take that envelope apart field by field, using real frames
+    sent between two namespaces on this machine, rebuild the parts Wireshark never shows you (preamble, padding, the CRC
+    seal), decode MAC addresses bit by bit, watch why a shared cable needed collision rules, and break a link on purpose
+    with a wrong MTU. The question we keep asking: <b>who on the network can see this frame, and how far does it travel?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> every field of an Ethernet frame, from preamble to FCS and the gap after it, and find them in a hex dump</li>
+        <li><b>decode</b> a MAC address: OUI, the I/G and U/L bits, unicast / multicast / broadcast, random or burned-in</li>
+        <li><b>explain</b> CSMA/CD, collision vs broadcast domains, half vs full duplex, and spot a duplex mismatch from counters</li>
+        <li><b>tell</b> Ethernet II from IEEE 802.3 + LLC (and see an 802.1Q tag) by one 2-byte field</li>
+        <li><b>change</b> a MAC and an MTU with <code>ip link</code>, and predict what breaks when the MTU differs on two ends</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip link</code>, <code>ip -s link</code>, <code>ip maddr</code>, <code>ip neigh</code> (iproute2 6.14)</li>
+        <li><code>ethtool</code> (speed, duplex, offloads), <code>ping -M do -s</code></li>
+        <li><code>tcpdump -e</code> 4.99 and <code>tshark</code> 4.6 (the <code>eth</code> fields, <code>-G manuf</code> OUI table)</li>
+        <li>the bench <code>labs/bench/two-hosts.sh</code> and the new lab <code>labs/09_ethernet_fcs.py</code></li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L04-wireshark-basics.html">L04 Wireshark basics</a>: captures, <code>tshark -r</code>, display filters</li>
+        <li><a href="L01-binary-hex.html">L01 Bits, bytes &amp; hex</a> (reading bits in a byte) and <a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">a real frame, a MAC decoder, collisions, domains</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Frame</b>: the unit of data at layer 2 (the data link layer): a header, a payload and a trailer, sent over one link.
+    <b>Link / hop</b>: one stretch between two devices, like laptop ↔ switch or router ↔ router.
+    <b>NIC</b> (network interface card): the hardware that turns frames into signals; on Linux it's an interface like <code>eno1</code>.
+    <b>MAC address</b> (Media Access Control): a 48-bit (6-byte) layer-2 address, written <code>00:1b:21:12:34:56</code>.
+    <b>OUI</b> (Organizationally Unique Identifier): the first 3 bytes of a vendor-assigned MAC; it says which company made the card.
+    <b>Unicast / multicast / broadcast</b>: a frame for one card / for a group of cards that joined / for every card on the LAN.
+    <b>EtherType</b>: a 2-byte number saying what's inside (<code>0x0800</code> = IPv4, <code>0x0806</code> = ARP, <code>0x86dd</code> = IPv6).
+    <b>Payload</b>: the data the frame carries (an IP packet, an ARP message…).
+    <b>FCS</b> (Frame Check Sequence): a 4-byte CRC-32 at the end; the receiver uses it to spot damaged frames.
+    <b>CRC</b> (Cyclic Redundancy Check): a checksum computed by polynomial division; great at catching noise.
+    <b>MTU</b> (Maximum Transmission Unit): the largest payload a link accepts (1500 bytes on standard Ethernet).
+    <b>Duplex</b>: half = one side talks at a time; full = both talk at once on separate lanes.
+    <b>Collision</b>: two devices sending on a shared wire at the same moment, so both signals are destroyed.
+    <b>Namespace / veth</b>: a private network world on your Linux box / a virtual cable between two of them (from L00).
+  </div>
+
+  <h3 id="frame-build">1 · A real frame, built from the inside out</h3>
+  <p>This is the very first frame of the build scenario in ④: <code>hostA</code> asking "who has 10.0.0.2?" (an ARP request,
+    lesson L07). <code>tcpdump</code> captured <b>42 bytes</b>. But the cable carried <b>84 bytes' worth of time</b>. The
+    missing parts are added by the NIC after the capture point, so no capture ever contains them; lab 09 rebuilds them and
+    Wireshark confirmed the rebuilt FCS is correct. Press <b>Next ▶</b> to wrap the payload, layer by layer, like the
+    sending card does. The strip below is the wire, drawn to scale (1 byte = 1 unit).</p>
+  <div class="strip" id="frame-strip" aria-hidden="true"></div>
+  <ul class="strip-key" id="frame-key"></ul>
+  <div id="frame-stepper"></div>
+  <div class="hex-wrap">
+    <div class="hex" id="frame-hex"></div>
+    <div class="hex-info" id="frame-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p class="muted" style="font-size:13.5px">Bytes 0–41: captured on <code>vethB</code> (<code>frames.pcap</code>, frame 1).
+    Bytes 42–63: the padding and FCS a real NIC adds, rebuilt by <code>labs/09_ethernet_fcs.py</code>; Wireshark 4.6.9
+    says <code>Frame check sequence: 0x785795b5 [correct]</code>. The preamble/SFD and the gap are never stored as bytes, so they
+    appear only in the strip.</p>
+
+  <h3 id="frame-kinds">2 · Four real frames, three kinds of header</h3>
+  <p>The 2 bytes after the source MAC decide how the rest is read. <b>≥ 1536 (0x0600)</b>: it's an <b>EtherType</b>, the
+    frame is <b>Ethernet II</b> (almost all traffic today). <b>≤ 1500</b>: it's a <b>length</b>, the frame is <b>IEEE 802.3</b>,
+    and an <b>LLC</b> header (IEEE 802.2) says what's inside. <b>0x8100</b>: an <b>802.1Q VLAN tag</b> is squeezed in, and the
+    real EtherType comes 4 bytes later (L09 is all about this). All four were captured between the namespaces in ④.</p>
+  <div class="frame-pick" id="frame-pick" role="group" aria-label="Choose a captured frame"></div>
+  <div class="hex-wrap">
+    <div class="hex" id="kind-hex"></div>
+    <div class="hex-info" id="kind-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p id="kind-say" class="muted" style="font-size:14px"></p>
+  <div class="censor-view">every byte of these headers, <i>if</i> it sits on the same link. A frame's MAC header lives only
+    for one hop: the ISP's DPI box sees the IP packet inside a <b>new</b> frame with <b>new</b> MACs (section 6). The
+    payload here is plain: ARP and ICMP have no encryption at all.</div>
+
+  <h3 id="mac">3 · Inside a MAC address: decode one yourself</h3>
+  <p>48 bits, written as 6 hex bytes. The <b>first byte</b> holds two flag bits. Ethernet sends each byte <b>lowest bit
+    first</b>, so bit 0 of byte 0 is the very first address bit on the wire: a switch knows "group or individual" before it
+    has read anything else.</p>
+  <ul>
+    <li><b>Bit 0 = I/G</b> (Individual/Group): 0 = unicast (one card), 1 = group (multicast; all 48 bits set = broadcast <code>ff:ff:ff:ff:ff:ff</code>).</li>
+    <li><b>Bit 1 = U/L</b> (Universal/Local): 0 = <b>universal</b>, burned in at the factory, the first 3 bytes are the vendor's
+      <b>OUI</b>; 1 = <b>locally administered</b>, set by software (random phone addresses, VMs, containers, Linux <code>veth</code>s, spoofing).</li>
+    <li>Quick rule: look at the 2nd hex digit. <code>x2 x6 xA xE</code> = local unicast. Odd digit (<code>x1 x3 … xF</code>) = group.</li>
+  </ul>
+  <div class="macd" id="mac-decoder">
+    <div class="macd-in">
+      <label for="mac-input" class="muted" style="font-size:13.5px">MAC address</label>
+      <input id="mac-input" value="12:17:41:70:bd:3b" spellcheck="false" autocomplete="off" aria-describedby="mac-out">
+      <button type="button" id="mac-go" class="primary">Decode</button>
+    </div>
+    <div class="macd-ex" id="mac-examples" aria-label="Examples"></div>
+    <div id="mac-out" aria-live="polite"></div>
+  </div>
+  <p class="muted" style="font-size:13.5px">The vendor names come from a small excerpt of Wireshark's OUI table (<code>tshark -G manuf</code>,
+    58,321 lines on this machine). For any other OUI run the lookup in ④.</p>
+
+  <h3 id="sharing">4 · Sharing one wire: CSMA/CD, half and full duplex</h3>
+  <p>Original Ethernet was <b>one coax cable</b> that every computer tapped into (a <b>bus</b>). Only one could talk at a time,
+    and there was no boss. The rule was <b>CSMA/CD</b>: <b>C</b>arrier <b>S</b>ense (listen first: is anyone sending?),
+    <b>M</b>ultiple <b>A</b>ccess (everyone shares the wire), <b>C</b>ollision <b>D</b>etection (keep listening while you talk;
+    if the signal on the wire isn't yours alone, stop, send a 32-bit <b>jam</b>, wait a random number of <b>slot times</b>, retry).
+    Try the three modes:</p>
+  <div class="cd" id="cd">
+    <div class="btn-row" id="cd-buttons">
+      <button type="button" data-mode="shared">▶ Shared wire (half duplex)</button>
+      <button type="button" data-mode="full">▶ Full duplex (switch)</button>
+      <button type="button" data-mode="mismatch">▶ Duplex mismatch</button>
+    </div>
+    <div class="cd-stage" id="cd-stage" aria-hidden="true"></div>
+    <p class="cd-say" id="cd-say" aria-live="polite">Pick a mode. Each one plays by itself; use the 🐢 Speed setting under the hop scene (§7) to slow it down.</p>
+    <div class="cd-count" id="cd-count"></div>
+  </div>
+  <ul>
+    <li><b>Why the 64-byte minimum?</b> At 10 Mb/s the <b>slot time</b> is 512 bit times = 51.2 µs, chosen to cover a signal's
+      round trip across the biggest allowed network. A sender must still be sending when news of a collision comes back,
+      so every frame lasts at least 512 bits = <b>64 bytes</b>. Shorter frames get <b>padding</b>. A collision after those
+      first 64 bytes is a <b>late collision</b>: a sign of a too-long cable or a duplex mismatch, never normal.</li>
+    <li><b>Backoff</b>: after the <i>n</i>-th collision a station waits a random number of slots between 0 and
+      2<sup>min(n,10)</sup> − 1 ("truncated binary exponential backoff"), and gives up after 16 tries.</li>
+    <li><b>Full duplex</b> (IEEE 802.3x, 1997): with one device per cable (a switch port) and separate wire pairs for each
+      direction, there's nothing to collide with. CSMA/CD is simply switched off. 10 Gb/s and faster Ethernet doesn't even
+      have a half-duplex mode.</li>
+    <li><b>Duplex mismatch</b>: one end full, the other half. Classic cause: someone <b>forces</b> speed/duplex on one end; the
+      other end, still auto-negotiating, hears no negotiation and falls back to <b>half</b>. The link comes up and pings work,
+      but under load the half side logs <b>late collisions</b> and the full side logs <b>FCS/CRC errors and runts</b>
+      (too-short broken frames). Fix: same setting on both ends, ideally auto/auto.</li>
+    <li><b>Wi-Fi</b> is still a shared medium and still half duplex, but radios can't hear while they transmit, so 802.11
+      uses <b>CSMA/CA</b> (collision <i>avoidance</i>: wait, then send, then expect an ACK). That's lesson L26.</li>
+  </ul>
+
+  <h3 id="domains">5 · Collision domains vs broadcast domains</h3>
+  <p>A <b>collision domain</b> is a set of devices whose frames can collide (they share one half-duplex medium). A
+    <b>broadcast domain</b> is a set of devices that all receive each other's broadcasts (<code>ff:ff:ff:ff:ff:ff</code>,
+    ARP "who has?"). Hubs repeat everything, switches split collision domains, <b>only routers (or VLANs, L09) split broadcast
+    domains</b>. Pick a device and press the broadcast button:</p>
+  <div class="dom" id="dom">
+    <div class="btn-row" id="dom-buttons" role="group" aria-label="Choose the device in the middle">
+      <button type="button" data-net="hub" aria-pressed="true">Hub</button>
+      <button type="button" data-net="switch" aria-pressed="false">Switch</button>
+      <button type="button" data-net="router" aria-pressed="false">2 switches + router</button>
+      <button type="button" id="dom-bcast" class="primary">📢 PC1 sends a broadcast</button>
+    </div>
+    <div id="dom-svg"></div>
+    <div class="dom-result" id="dom-result"></div>
+    <p id="dom-say" style="margin:0"></p>
+  </div>
+
+  <h3 id="mtu">6 · MTU and jumbo frames: how big can one frame be?</h3>
+  <p>The <b>MTU</b> counts only the payload. Standard Ethernet: <b>1500</b> bytes, so the biggest frame is 1518 bytes
+    (14 header + 1500 + 4 FCS), or 1522 with an 802.1Q tag. Every frame also pays 20 bytes of preamble/SFD and gap on the wire.
+    <b>Jumbo frames</b> (usually MTU 9000) pay that overhead less often. They're <b>not</b> part of the IEEE 802.3 standard, so
+    every device on the path must agree by configuration. Bars to scale, numbers computed from the field sizes:</p>
+  <div class="mtu-bars">
+    <div><b>1500 MTU</b>: 1500 useful of 1538 bytes on the wire = <b>97.5 %</b>
+      <div class="mtu-bar"><div class="f-pre" style="flex:8">P</div><div class="f-dst" style="flex:14">H</div><div class="f-pay" style="flex:1500">payload 1500</div><div class="f-fcs" style="flex:4"></div><div class="f-ifg" style="flex:12"></div></div></div>
+    <div><b>9000 MTU</b>: 9000 useful of 9038 bytes = <b>99.6 %</b>, and 6× fewer frames for the CPU to handle
+      <div class="mtu-bar"><div class="f-pre" style="flex:8"></div><div class="f-dst" style="flex:14"></div><div class="f-pay" style="flex:9000">payload 9000</div><div class="f-fcs" style="flex:4"></div><div class="f-ifg" style="flex:12"></div></div></div>
+    <div><b>Tiny frame</b> (our ARP): 28 useful of 84 bytes = <b>33 %</b>. At 1 Gb/s that's at most 1,488,095 frames per second (10⁹ ÷ (84 × 8)).
+      <div class="mtu-bar"><div class="f-pre" style="flex:8">P</div><div class="f-dst" style="flex:14">H</div><div class="f-pay" style="flex:28">28</div><div class="f-pad" style="flex:18">pad</div><div class="f-fcs" style="flex:4"></div><div class="f-ifg" style="flex:12">gap</div></div></div>
+  </div>
+  <p>The danger is a <b>mismatch</b>: one end at 9000, the other at 1500. Small packets work, big ones vanish silently. You'll
+    do exactly that in ④ and see that <b>TCP keeps working</b> (both ends announce an MSS) while big pings and UDP die. For VPN
+    work the same idea comes back as "MTU black holes": a tunnel adds headers, so the inner MTU must shrink (WireGuard's
+    default is 1420), or the connection "connects but hangs" (L16).</p>
+
+  <h3 id="hops">7 · Why your MAC address never leaves your LAN</h3>
+  <p>A frame lives for <b>one hop</b>. Each router opens the frame, takes the IP packet out, and puts it in a <b>brand-new
+    frame</b> for the next link, with its own MAC as source and the next hop's MAC as destination. The IP addresses travel
+    end to end; the MACs are replaced at every router. (The MACs, <code>00:00:5e:00:53:xx</code> shortened to <code>…53:xx</code>, and the IPs are documentation values from RFC 9542 and
+    RFC 5737, not real devices.)</p>
+  <p>Every receiving card also checks the frame's <b>FCS</b> before it keeps anything. Step through the three hops, then the
+    case: one flipped bit on the first cable, with lab 09's real numbers.</p>
+  <div id="hop-scene"></div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: a parcel on a conveyor belt</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 150" role="img" aria-label="A parcel on a conveyor belt, left to right: a bell, a To label, a From label, a contents sticker, the box, bubble wrap, a tamper seal, then an empty stretch of belt.">
+        <rect x="4" y="112" width="412" height="12" rx="6" fill="#1f2630"/>
+        <g fill="#2a3441"><circle cx="20" cy="132" r="7"/><circle cx="110" cy="132" r="7"/><circle cx="200" cy="132" r="7"/><circle cx="290" cy="132" r="7"/><circle cx="380" cy="132" r="7"/></g>
+        <g font-family="sans-serif" font-size="11" text-anchor="middle" fill="#0d1117" font-weight="700">
+          <rect x="6" y="64" width="40" height="44" rx="6" fill="#d29922"/><text x="26" y="82">🔔</text><text x="26" y="100">Bell</text>
+          <rect x="50" y="64" width="44" height="44" rx="6" fill="#b083f0"/><text x="72" y="82">To</text><text x="72" y="100">dst</text>
+          <rect x="98" y="64" width="44" height="44" rx="6" fill="#d2a8ff"/><text x="120" y="82">From</text><text x="120" y="100">src</text>
+          <rect x="146" y="64" width="44" height="44" rx="6" fill="#f778ba"/><text x="168" y="82">Label</text><text x="168" y="100">type</text>
+          <rect x="194" y="40" width="80" height="68" rx="6" fill="#58a6ff"/><text x="234" y="72">📦 Cargo</text><text x="234" y="90">payload</text>
+          <rect x="278" y="64" width="40" height="44" rx="6" fill="#8b949e"/><text x="298" y="82">🫧</text><text x="298" y="100">pad</text>
+          <rect x="322" y="64" width="40" height="44" rx="6" fill="#3fb950"/><text x="342" y="82">Seal</text><text x="342" y="100">FCS</text>
+        </g>
+        <text x="392" y="94" font-family="sans-serif" font-size="11" text-anchor="middle" fill="#9aa7b4">…gap</text>
+        <text x="210" y="24" font-family="sans-serif" font-size="12" text-anchor="middle" fill="#9aa7b4">re-labelled at every depot (router)</text>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Bell</b>: preamble + SFD, "wake up, a frame is coming"</li>
+        <li><b>To</b>: destination MAC (first! so switches decide fast)</li>
+        <li><b>From</b>: source MAC</li>
+        <li><b>Label</b>: EtherType (or length) = what's in the box</li>
+        <li><b>Cargo</b>: payload, 46–1500 bytes</li>
+        <li><b>Bubble wrap</b>: padding, so the parcel is never under 64 bytes</li>
+        <li><b>Seal</b>: FCS; a broken seal = the parcel is thrown away, not repaired</li>
+        <li><b>Gap</b>: 12 bytes of empty belt before the next parcel</li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Bell · To · From · Label · Cargo · Wrap · Seal · Gap</b>. And the To/From labels are torn
+      off and rewritten at every depot: that's why a website never sees your MAC.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from one coax cable at Xerox to the phone in your pocket</span></h2>
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l2">1973 Ethernet memo at Xerox PARC</li>
+    <li class="l2">1980 DIX "Blue Book", 10 Mb/s</li>
+    <li class="l2">1983 IEEE 802.3 approved</li>
+    <li class="l3">1984 RFC 894: IP over Ethernet II</li>
+    <li class="l2">1997 802.3x full duplex + EtherType rule</li>
+    <li class="l2">1998 802.3ac: 1522 bytes for VLAN tags</li>
+    <li class="secret">2002 10 GbE: full duplex only</li>
+    <li class="censor">2019–20 phones randomize MACs</li>
+    <li class="l3">2024 RFC 9542 · 2025 RFC 9797</li>
+  </ul>
+
+  <div class="card origin l2" id="why-ethernet">
+    <h3>🔌 Ethernet and CSMA/CD <span class="year">1973 → 1980 → 1983</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Xerox PARC had dozens of Alto personal computers and a laser printer, and needed a cheap way to let
+        them all share data in one building. Point-to-point wires between every pair don't scale, and the inspiration,
+        Hawaii's <b>ALOHAnet</b> radio network, simply sent and hoped, wasting much of its capacity on collisions.</dd>
+      <dt>🔧 Fix</dt><dd><b>Bob Metcalfe</b> described the idea in a memo dated <b>22 May 1973</b> (the Computer History Museum
+        gives 23 May), first called the "Alto Aloha Network". With <b>David Boggs</b> he built the Experimental Ethernet: one
+        shared coaxial cable, tapped by every station, with carrier sense, collision detection and binary exponential backoff,
+        signalling at 2.94 MHz. DEC, Intel and Xerox ("<b>DIX</b>") published the <b>10 Mb/s</b> Ethernet 1.0 "Blue Book" in
+        <b>September 1980</b>; the IEEE approved <b>802.3</b> (CSMA/CD) on <b>24 June 1983</b> (published as ANSI/IEEE 802.3-1985).</dd>
+      <dt>🌍 Used today</dt><dd>The frame format barely changed in 45 years: your 2.5 Gb/s card (<code>eno1</code>, measured in ④),
+        data-centre 400 Gb/s links, Wi-Fi (which carries Ethernet-style MAC addresses) and every Linux <code>veth</code> use the
+        same dst / src / type / payload / FCS layout.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Crossing the internet</b> (a frame dies at the first router) or <b>security</b>: no authentication
+        (anyone can claim any source MAC), no encryption (that came much later as MACsec, 802.1AE), and the FCS only detects
+        <i>accidental</i> damage. CSMA/CD itself is obsolete: switches and full duplex made collisions impossible.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ethw.org/Milestones:Ethernet_Local_Area_Network_(LAN),_1973-1985">IEEE Milestone: Ethernet LAN, 1973–1985</a> (ETHW) ·
+      <a href="https://spectrum.ieee.org/ethernet-ieee-milestone">IEEE Spectrum, "Ethernet is Still Going Strong After 50 Years"</a> ·
+      the memo date differs by source (22 vs 23 May 1973), as noted.</p>
+  </div>
+
+  <div class="card origin l2" id="why-framing">
+    <h3>🏷 Ethernet II vs IEEE 802.3 + LLC <span class="year">1982 → 1983 → 1997</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Two standards used the same 2 bytes differently. DIX Ethernet (version 2.0, "Ethernet II") put a
+        <b>type</b> there ("this is IP"). The IEEE committee put a <b>length</b> there and moved the "what's inside" into a
+        separate IEEE 802.2 <b>LLC</b> header (DSAP, SSAP, control), so the same format could serve token ring and other LANs.</dd>
+      <dt>🔧 Fix</dt><dd>Keep both and tell them apart by value: lengths are ≤ 1500 (0x05DC), types are ≥ 1536 (0x0600).
+        IEEE 802.3x-1997 made the <b>Type interpretation</b> official in 802.3 itself. IP chose Ethernet II from the start
+        (<b>RFC 894</b>, 1984); <b>RFC 1042</b> (1988) defined IP over 802.3 with a SNAP header, rarely used. The IEEE
+        Registration Authority assigns EtherTypes; IANA's registry lists 0000–05DC as "IEEE802.3 Length Field".</dd>
+      <dt>🌍 Used today</dt><dd>Ethernet II for IPv4, IPv6, ARP and nearly everything else. 802.3 + LLC survives in a few link-local
+        protocols: the <b>STP BPDU</b> you'll capture in ④ (length 38, DSAP/SSAP 0x42), and some old Cisco/NetBIOS traffic.</dd>
+      <dt>🚫 NOT for</dt><dd>The length field isn't a security check, and the type field isn't a promise: a sender can label a
+        frame anything. Values 1501–1535 mean neither; Wireshark calls them invalid.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc894">RFC 894</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1042">RFC 1042</a> ·
+      <a href="https://www.iana.org/assignments/ieee-802-numbers">IANA IEEE 802 Numbers</a> (EtherType registry) ·
+      IEEE 802.3 clause 3.2.6 (Length/Type field).</p>
+  </div>
+
+  <div class="card origin l2" id="why-mac">
+    <h3>🔖 MAC addresses and OUIs <span class="year">1980 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>On a shared cable every station hears every frame, so each needs a name that's unique worldwide
+        without anyone configuring it (cards were plugged into networks no one had planned).</dd>
+      <dt>🔧 Fix</dt><dd>48-bit addresses, split into a 24-bit <b>OUI</b> bought from the IEEE Registration Authority and 24 bits
+        the vendor numbers itself (smaller MA-M and MA-S blocks exist too). Two flag bits in the first byte:
+        <b>I/G</b> ("If it is zero, the MAC address is unicast", RFC 9542) and <b>U/L</b>, "the 'universal/local' bit
+        (formerly called the Local/Global bit)". Multicast mappings: IPv4 groups → <code>01:00:5e</code> + low 23 bits
+        (RFC 1112), IPv6 → <code>33:33</code> + low 32 bits (RFC 2464). IANA owns OUI <code>00:00:5e</code> (VRRP uses it).</dd>
+      <dt>🌍 Used today</dt><dd>Switch MAC tables (L08), ARP (L07), DHCP reservations (L12), IPv6 EUI-64 link-local addresses
+        (you'll see the MAC hidden inside <code>fe80::1017:41ff:fe70:bd3b</code> in ④), Wi-Fi captive portals, device inventories.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Identity or security.</b> Software can set any MAC (<code>ip link set address</code>, one command in ④),
+        so MAC filtering on Wi-Fi stops nobody who can sniff a valid address. RFC 9797 notes that tracking users by MAC "was
+        clearly not the intent of the IEEE 802 MAC address", and that MACs "are not encrypted even in networks that implement
+        encryption".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9542">RFC 9542</a> (BCP 141, April 2024, obsoletes RFC 7042) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1112">RFC 1112</a> §6.4 · <a href="https://www.rfc-editor.org/rfc/rfc2464">RFC 2464</a> §7 ·
+      <a href="https://standards.ieee.org/products-programs/regauth/">IEEE Registration Authority</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9797">RFC 9797</a> §1</p>
+  </div>
+
+  <div class="card origin l4" id="why-duplex">
+    <h3>↔ Switches and full duplex <span class="year">1990s → 802.3x (1997) → 10 GbE (2002)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>On a busy shared segment, collisions and backoff ate more and more of the capacity, and the
+        64-byte/slot-time rule capped how long cables could be at higher speeds.</dd>
+      <dt>🔧 Fix</dt><dd>Twisted pair and <b>switches</b> gave every device its own cable segment (its own collision domain).
+        With only two ends and separate pairs per direction, <b>IEEE 802.3x</b> (1997) defined <b>full-duplex</b> operation with
+        CSMA/CD turned off, plus <b>PAUSE</b> frames for flow control (to <code>01:80:c2:00:00:01</code>, EtherType 0x8808).
+        From 10 Gb/s (802.3ae, 2002) on, Ethernet is full duplex only. <b>Auto-negotiation</b> lets two ends agree on speed and duplex.</dd>
+      <dt>🌍 Used today</dt><dd>Every switched wired network. <code>ethtool eno1</code> on this machine: <code>Speed: 2500Mb/s ·
+        Duplex: Full · Auto-negotiation: on</code>; the <code>collsns</code> counter is 0, as it should be.</dd>
+      <dt>🚫 NOT for</dt><dd>A switch does <b>not</b> split broadcast domains (a broadcast still reaches every port), and forcing
+        duplex on one end only causes the mismatch above. Half duplex survives only on very old 10/100 gear, some
+        industrial links, and in spirit on Wi-Fi.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://standards.ieee.org/ieee/802.3/10422/">IEEE 802.3 standard page</a> (clause 31 MAC Control/PAUSE, Annex 31B) ·
+      IEEE 802.3x-1997 and 802.3ae-2002 amendment titles · <code>ethtool</code> output measured in ④.</p>
+  </div>
+
+  <div class="card origin l3" id="why-jumbo">
+    <h3>🐘 Jumbo frames <span class="year">late 1990s, never standardised</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>At gigabit speeds, 1500-byte frames mean very many frames per second, and in the late 1990s each one
+        cost a CPU interrupt. Storage and cluster traffic wanted bigger frames.</dd>
+      <dt>🔧 Fix</dt><dd>Vendors (Alteon Networks is usually credited, reported) let NICs and switches accept payloads up to
+        about 9000 bytes. The IEEE never added this to 802.3, so the exact maximum (9000, 9216…) differs by vendor and must
+        be set the same on every device in the path.</dd>
+      <dt>🌍 Used today</dt><dd>Data centres, storage networks (iSCSI, NFS), cloud inside-the-VPC links (some clouds use 9001),
+        VM and container overlays. Rarely on home networks, never across the public internet.</dd>
+      <dt>🚫 NOT for</dt><dd>Mixed networks. One device left at 1500 makes big frames disappear without any error message on the
+        sender (you'll measure it). Modern NICs also hide the problem behind offloads (TSO/GRO), so "it works for TCP" proves little.</dd>
+    </dl>
+    <p class="source">Sources: no IEEE standard exists (checked: IEEE 802.3 defines a 1500-byte maximum data field) ·
+      vendor history reported, not verified from a primary source · behaviour measured on this machine in ④.</p>
+  </div>
+
+  <div class="card origin censor" id="why-random">
+    <h3>🎭 MAC randomization <span class="year">2019 → 2020 → 2025</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A phone's Wi-Fi card shouts its burned-in MAC to every network it scans or joins, so shopping malls,
+        airports and hotspot operators could follow one device (and its owner) from place to place for years.</dd>
+      <dt>🔧 Fix</dt><dd>Use a <b>locally administered random</b> MAC instead (U/L bit = 1). Android 10 (2019): "the framework uses
+        a randomized MAC address by default", per network; Android 12 adds non-persistent (changing) addresses in some cases.
+        iOS 14 (2020): a "Private Wi-Fi Address" per network; since iOS 18 you choose Off / Fixed / Rotating (every 2 weeks).
+        Fedora's NetworkManager on this machine ships <code>wifi.cloned-mac-address=stable-ssid</code> (one stable random MAC per
+        network name). The IETF MADINAS group documented the effects in <b>RFC 9797</b> (June 2025).</dd>
+      <dt>🌍 Used today</dt><dd>Every modern phone and laptop on Wi-Fi. For someone in Iran: on café, university or hotel Wi-Fi,
+        the operator sees a different MAC from the one on your home network, so your visits are harder to link.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Anonymity.</b> It hides only the hardware address on the local link. Your logins, cookies, DHCP
+        hostname, IP address and traffic patterns still identify you, and some networks (captive portals, MAC-based DHCP
+        reservations) break or re-ask you to log in when the MAC changes.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://source.android.com/docs/core/connect/wifi-mac-randomization-behavior">Android: MAC randomization behavior</a> ·
+      <a href="https://support.apple.com/en-us/102509">Apple: Use private Wi-Fi addresses</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9797">RFC 9797</a> · <code>NetworkManager --print-config</code> (measured, ④).</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
+  <div id="eth-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">frames between two namespaces, on your own machine</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Everything here runs inside <b>private network namespaces</b> with no internet: two "virtual computers" joined by one
+    virtual cable. Changing a MAC or MTU there can't affect your real network card or anyone else. Don't change the MAC
+    of your real interface on a network you don't own (some networks treat it as an attack). Every output below is
+    <b>real</b>, made on this machine on <b>2026-11-15</b> (Fedora 43, kernel 7.3, iproute2 6.14, ethtool, tcpdump 4.99.6,
+    tshark 4.6.9). Nothing in this lesson touched the internet. Real hardware MACs are fully masked
+    (<code>xx:xx:xx:xx:xx:xx</code>) on purpose.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? No</h3>
+  <p>Inside the bench you're "root" of a <b>user namespace</b> that owns its network namespaces, so <code>ip link set</code>,
+    <code>tcpdump</code> and <code>ethtool -K</code> work there without sudo. They do <b>not</b> work on your real <code>eno1</code>:</p>
+  <div class="term">
+    <pre class="cmd">ip link set dev eno1 mtu 9000</pre>
+    <pre class="out">RTNETLINK answers: Operation not permitted</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(That's the expected answer for a normal user. On a machine you own, the real-card
+    versions are <code>sudo ip link set …</code>. We don't need them.) One trap: tcpdump normally drops its privileges to a user
+    called <code>tcpdump</code>, which doesn't exist inside the namespace, and fails with
+    <code>Couldn't change ownership of savefile</code>. Add <code>-Z root</code> ("stay as the namespace's root").</p>
+
+  <h3 id="tool-ip">🛠 Tool tour 1 · <code>ip link</code>: your interfaces and their MACs</h3>
+  <div class="term">
+    <pre class="cmd">two-hosts.sh exec hostA ip -d link show vethA</pre>
+    <pre class="out">3: vethA@if2: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; <mark>mtu 1500</mark> qdisc noqueue state UP mode DEFAULT group default qlen 1000
+    link/ether <mark>12:17:41:70:bd:3b</mark> brd <mark>ff:ff:ff:ff:ff:ff</mark> link-netns hostB promiscuity 0 allmulti 0 <mark>minmtu 68 maxmtu 65535</mark>
+    veth addrgenmode eui64 numtxqueues 16 numrxqueues 16 gso_max_size 65536 …</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(Last line trimmed after <code>gso_max_size</code>.)</p>
+  <table class="parts">
+    <tr><td><code>-d</code></td><td><b>d</b>etails: adds the driver type (<code>veth</code>), min/max MTU, offload sizes</td></tr>
+    <tr><td><code>link show vethA</code></td><td>show one layer-2 interface (without a name: all of them)</td></tr>
+    <tr><td><code>&lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;</code></td><td>can send broadcast and multicast; <code>UP</code> = switched on by you; <code>LOWER_UP</code> = the cable has a link</td></tr>
+    <tr><td><code>link/ether 12:17:41:70:bd:3b</code></td><td>its MAC. <code>0x12</code> = <code>00010010</code>: U/L bit set, so Linux made it up at random when it created the veth</td></tr>
+    <tr><td><code>brd ff:ff:ff:ff:ff:ff</code></td><td>the broadcast address on this link</td></tr>
+    <tr><td><code>minmtu 68 maxmtu 65535</code></td><td>the range this driver accepts for <code>ip link set mtu</code></td></tr>
+  </table>
+  <p>Your real card (MAC masked). <code>-s</code> adds <b>s</b>tatistics; note the <b>collsns</b> (collisions) column:</p>
+  <div class="term">
+    <pre class="cmd">ip -s link show eno1</pre>
+    <pre class="out">2: eno1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc fq_codel state UP mode DEFAULT group default qlen 1000
+    link/ether <mark>xx:xx:xx:xx:xx:xx</mark> brd ff:ff:ff:ff:ff:ff
+    RX:   bytes  packets errors dropped  missed   mcast
+    12748794879 10130324      0       0       0    2074
+    TX:   bytes  packets errors dropped carrier <mark>collsns</mark>
+      525519413  2551558      0       7       0       <mark>0</mark>
+    altname enp5s0
+    altname enx<mark class="leak">xxxxxxxxxxxx</mark></pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">Notice the second <code>altname</code>: systemd names the card after its MAC
+    (<code>enx</code> + 12 hex digits), so <b>the full MAC leaks in the interface name</b>. Mask both if you post output online.</p>
+
+  <h3 id="tool-ethtool">🛠 Tool tour 2 · <code>ethtool</code>: speed, duplex, negotiation, offloads</h3>
+  <div class="term">
+    <pre class="cmd">ethtool eno1</pre>
+    <pre class="out">netlink error: Operation not permitted
+Settings for eno1:
+	Supported link modes:   10baseT/Half 10baseT/Full
+	                        100baseT/Half 100baseT/Full
+	                        1000baseT/Full
+	                        2500baseT/Full
+	Advertised auto-negotiation: Yes
+	Link partner advertised link modes:  10baseT/Half 10baseT/Full
+	                                     100baseT/Half 100baseT/Full
+	                                     1000baseT/Full
+	                                     2500baseT/Full
+	<mark>Speed: 2500Mb/s</mark>
+	<mark>Duplex: Full</mark>
+	<mark>Auto-negotiation: on</mark>
+	Port: Twisted Pair
+	Link detected: yes</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(Trimmed: pause, FEC and PHY lines removed. The first line is just one part that
+    needs root (wake-on-LAN info); everything else works as a normal user.)</p>
+  <table class="parts">
+    <tr><td><code>Supported link modes</code></td><td>what this card can do. <code>/Half</code> exists only up to 100 Mb/s: gigabit-and-up in practice is full duplex</td></tr>
+    <tr><td><code>Link partner advertised</code></td><td>what the switch on the other end offered during auto-negotiation</td></tr>
+    <tr><td><code>Speed / Duplex</code></td><td>the agreed result: the fastest mode both support, full duplex</td></tr>
+    <tr><td><code>Auto-negotiation: on</code></td><td>the healthy default. "off" on one end only is how duplex mismatches are born</td></tr>
+  </table>
+  <p>The error counters that reveal a bad cable or a duplex mismatch (driver <code>r8169</code>; names vary by driver):</p>
+  <div class="term">
+    <pre class="cmd">ethtool -S eno1 | grep -iE 'crc|align|collision'; cat /sys/class/net/eno1/statistics/{rx_crc_errors,collisions}</pre>
+    <pre class="out">     align_errors: 0
+     tx_single_collisions: 0
+     tx_multi_collisions: 0
+0
+0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-S</code></td><td>driver-specific <b>S</b>tatistics (hundreds on some cards)</td></tr>
+    <tr><td><code>rx_crc_errors</code></td><td>frames whose FCS didn't match: noise, a bad cable, or the full-duplex side of a mismatch. They never reach Wireshark</td></tr>
+    <tr><td><code>collisions</code></td><td>must be 0 on a full-duplex link. Non-zero = half duplex somewhere</td></tr>
+  </table>
+  <p>And a veth, for comparison. It pretends to be a 10 Gb/s full-duplex cable, and it can't hand you the FCS:</p>
+  <div class="term">
+    <pre class="cmd">two-hosts.sh exec hostA ethtool vethA | grep -E 'Speed|Duplex|Auto-neg'; two-hosts.sh exec hostA ethtool -k vethA | grep -E 'fcs|rx-all'</pre>
+    <pre class="out">	Speed: 10000Mb/s
+	Duplex: Full
+	Auto-negotiation: off
+rx-fcs: <mark>off [fixed]</mark>
+rx-all: off [fixed]</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-k</code></td><td>(lower case) list the <b>offload features</b>; <code>-K</code> (upper case) changes them</td></tr>
+    <tr><td><code>rx-fcs</code></td><td>"keep the FCS on received frames": some real NICs can, which is how you'd capture a real FCS. <code>[fixed]</code> = this driver can't</td></tr>
+    <tr><td><code>rx-all</code></td><td>"also deliver frames with a bad FCS": the only way to see broken frames in a capture</td></tr>
+  </table>
+
+  <h3 id="tool-tshark">🛠 Tool tour 3 · <code>tcpdump -e</code> and tshark's <code>eth</code> fields</h3>
+  <p>Without <code>-e</code>, tcpdump hides layer 2. With it, every line starts with <b>source &gt; destination MAC</b> and the EtherType:</p>
+  <div class="term">
+    <pre class="cmd">tcpdump -r frames.pcap -e -nn</pre>
+    <pre class="out">17:21:02.928685 12:17:41:70:bd:3b &gt; <mark>ff:ff:ff:ff:ff:ff</mark>, ethertype ARP (<mark>0x0806</mark>), length <mark>42</mark>: Request who-has 10.0.0.2 tell 10.0.0.1, length 28
+17:21:02.928691 22:2e:6d:8e:40:1a &gt; 12:17:41:70:bd:3b, ethertype ARP (0x0806), length 42: Reply 10.0.0.2 is-at 22:2e:6d:8e:40:1a, length 28
+17:21:02.928698 12:17:41:70:bd:3b &gt; 22:2e:6d:8e:40:1a, ethertype IPv4 (<mark>0x0800</mark>), length 98: 10.0.0.1 &gt; 10.0.0.2: ICMP echo request, id 19356, seq 1, length 64
+17:21:02.928706 22:2e:6d:8e:40:1a &gt; 12:17:41:70:bd:3b, ethertype IPv4 (0x0800), length 98: 10.0.0.2 &gt; 10.0.0.1: ICMP echo reply, id 19356, seq 1, length 64
+17:21:03.939406 12:17:41:70:bd:3b &gt; 22:2e:6d:8e:40:1a, ethertype IPv4 (0x0800), length 98: 10.0.0.1 &gt; 10.0.0.2: ICMP echo request, id 19356, seq 2, length 64
+17:21:03.939449 22:2e:6d:8e:40:1a &gt; 12:17:41:70:bd:3b, ethertype IPv4 (0x0800), length 98: 10.0.0.2 &gt; 10.0.0.1: ICMP echo reply, id 19356, seq 2, length 64</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-r frames.pcap</code></td><td><b>r</b>ead a saved capture instead of a live interface</td></tr>
+    <tr><td><code>-e</code></td><td>print the <b>e</b>thernet (link-level) header on every line</td></tr>
+    <tr><td><code>-nn</code></td><td>don't turn addresses or ports into names</td></tr>
+    <tr><td><code>length 42</code></td><td>captured frame length: header + payload, <b>no</b> FCS, and here no padding either (see the if-then cards)</td></tr>
+  </table>
+  <p>Wireshark's details pane (here via <code>tshark -V</code>) explains the two flag bits of each address:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r frames.pcap -V -O eth -Y frame.number==1 | sed -n '/^Ethernet/,/^Address/p'</pre>
+    <pre class="out">Ethernet II, Src: 12:17:41:70:bd:3b (12:17:41:70:bd:3b), Dst: Broadcast (ff:ff:ff:ff:ff:ff)
+    Destination: Broadcast (ff:ff:ff:ff:ff:ff)
+        .... ..1. .... .... .... .... = <mark>LG bit</mark>: Locally administered address (this is NOT the factory default)
+        .... ...1 .... .... .... .... = <mark>IG bit</mark>: Group address (multicast/broadcast)
+    Source: 12:17:41:70:bd:3b (12:17:41:70:bd:3b)
+        .... ..1. .... .... .... .... = LG bit: Locally administered address (this is NOT the factory default)
+        .... ...0 .... .... .... .... = IG bit: Individual address (unicast)
+    Type: ARP (0x0806)
+    [Stream index: 0]
+Address Resolution Protocol (request)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-V</code></td><td>print the full details tree (pane E of the Wireshark window, L04)</td></tr>
+    <tr><td><code>-O eth</code></td><td>expand <b>O</b>nly the <code>eth</code> layer; other layers stay one line</td></tr>
+    <tr><td><code>-Y frame.number==1</code></td><td>display filter: just frame 1</td></tr>
+    <tr><td><code>LG bit</code> / <code>IG bit</code></td><td>Wireshark's names for U/L and I/G. (Broadcast has <i>all</i> bits set, so its "LG" bit is 1 too; it means nothing there)</td></tr>
+  </table>
+  <p>The same as columns, ready for a spreadsheet:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r frames.pcap -T fields -e eth.dst -e eth.dst.ig -e eth.dst.lg -e eth.src -e eth.src.lg -e eth.type -E header=y</pre>
+    <pre class="out">eth.dst	eth.dst.ig	eth.dst.lg	eth.src	eth.src.lg	eth.type
+ff:ff:ff:ff:ff:ff	True	True	12:17:41:70:bd:3b	True	0x0806
+12:17:41:70:bd:3b	False	True	22:2e:6d:8e:40:1a	True	0x0806
+22:2e:6d:8e:40:1a	False	True	12:17:41:70:bd:3b	True	0x0800
+12:17:41:70:bd:3b	False	True	22:2e:6d:8e:40:1a	True	0x0800
+22:2e:6d:8e:40:1a	False	True	12:17:41:70:bd:3b	True	0x0800
+12:17:41:70:bd:3b	False	True	22:2e:6d:8e:40:1a	True	0x0800</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(The <code>eth.padding</code> column was also asked for and stayed empty: veth adds no padding.)
+    Useful display filters: <code>eth.addr==12:17:41:70:bd:3b</code> · <code>eth.dst==ff:ff:ff:ff:ff:ff</code> ·
+    <code>eth.dst.ig==1</code> (all group frames) · <code>eth.src.lg==1</code> (random/virtual senders) ·
+    <code>eth.type==0x0806</code> · <code>eth.len</code> (802.3 frames only) · <code>vlan.id==10</code>.</p>
+
+  <h3 id="tool-oui">🛠 Tool tour 4 · Who made this card? OUI lookup, offline</h3>
+  <p>Wireshark carries the IEEE's OUI list inside it. <code>-G manuf</code> dumps it; no internet needed:</p>
+  <div class="term">
+    <pre class="cmd">tshark -G manuf | head -3; tshark -G manuf | wc -l; tshark -G manuf | grep -i '^00:1b:21'</pre>
+    <pre class="out">00:00:00         	00:00:00    	Officially Xerox, but 0:0:0:0:0:0 is more common
+00:00:01         	Xerox       	Xerox Corporation
+00:00:02         	Xerox       	Xerox Corporation
+58321
+<mark>00:1B:21</mark>         	Intel       	Intel Corporate</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-G manuf</code></td><td>"<b>G</b>lossary" mode: print one of tshark's internal tables, here the manufacturer (OUI) list</td></tr>
+    <tr><td><code>grep -i '^00:1b:21'</code></td><td>the first 3 bytes of an address (here an example Intel card), case-insensitive, at line start (<code>^</code>)</td></tr>
+    <tr><td>the first lines</td><td>Xerox owns the very first OUIs: Ethernet was born there (②)</td></tr>
+  </table>
+  <p>So a card whose MAC starts <code>00:1b:21</code> was made by Intel. On a motherboard's built-in port the OUI is often the board maker's, not the chip maker's. Online
+    you can also search the IEEE's public list, but a lookup sends the MAC to that website. Locally administered addresses
+    (like every veth here) have <b>no</b> vendor: the first 3 bytes aren't an OUI at all.</p>
+
+  <h3 id="tool-maddr">🛠 Tool tour 5 · <code>ip maddr</code>: which group MACs does this card listen to?</h3>
+  <div class="term">
+    <pre class="cmd">two-hosts.sh exec hostA ip maddr show dev vethA</pre>
+    <pre class="out">3:	vethA
+	link  <mark>33:33:00:00:00:01</mark>
+	link  <mark>01:00:5e:00:00:01</mark>
+	link  33:33:ff:70:bd:3b
+	inet  224.0.0.1
+	inet6 ff02::1:ff70:bd3b
+	inet6 ff02::1
+	inet6 ff01::1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>maddr</code></td><td><b>m</b>ulticast <b>addr</b>esses joined on this interface</td></tr>
+    <tr><td><code>link 33:33:00:00:00:01</code></td><td>IPv6 group <code>ff02::1</code> (all nodes) → <code>33:33</code> + its last 32 bits <code>00:00:00:01</code></td></tr>
+    <tr><td><code>link 01:00:5e:00:00:01</code></td><td>IPv4 group <code>224.0.0.1</code> → <code>01:00:5e</code> + its low 23 bits</td></tr>
+    <tr><td><code>33:33:ff:70:bd:3b</code></td><td>the IPv6 "solicited-node" group for our own address (ends in <code>70:bd:3b</code>, like the MAC); used by NDP, IPv6's ARP</td></tr>
+  </table>
+  <p>The NIC accepts frames to its own MAC, to broadcast, and to exactly these group MACs; everything else is dropped in
+    hardware unless you turn on <b>promiscuous</b> mode (what tcpdump does).</p>
+
+  <h3 id="build">🏗 Build scenario · Frames between two namespaces: capture, decode, spoof, break</h3>
+  <p>Goal: send real frames over a virtual cable, take one apart byte by byte, change a MAC and watch the neighbour notice,
+    then set MTU 9000 on one side only and find out exactly what breaks. Then two previews: an 802.1Q tag and an 802.3 frame.</p>
+  <ol>
+    <li><b>Build the bench</b> (the script from L00):
+      <div class="term"><pre class="cmd">labs/bench/two-hosts.sh up</pre>
+      <pre class="out">[bench] starting holder: unshare -rnm (user + network + mount namespaces)
+[bench] holder ready (pid 674413)
+[bench] namespace hostA: ip netns add hostA
+[bench] namespace hostB: ip netns add hostB
+[bench] cable: ip link add vethA type veth peer name vethB
+[bench] plug vethA into hostA, vethB into hostB
+[bench] hostA/vethA: ip addr add 10.0.0.1/24
+[bench] hostB/vethB: ip addr add 10.0.0.2/24
+[bench] bench is up: hostA 10.0.0.1/24 &lt;-&gt; hostB 10.0.0.2/24</pre></div>
+      <span class="muted">Below, <code>two-hosts.sh</code> is short for <code>labs/bench/two-hosts.sh</code>.</span></li>
+    <li><b>Capture on B while A pings.</b> Terminal 1 records; terminal 2 sends:
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostB tcpdump -i vethB -w frames.pcap -U -Z root</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ping -c 2 10.0.0.2</pre>
+      <pre class="out">PING 10.0.0.2 (10.0.0.2) 56(84) bytes of data.
+64 bytes from 10.0.0.2: icmp_seq=1 ttl=64 time=0.058 ms
+64 bytes from 10.0.0.2: icmp_seq=2 ttl=64 time=0.093 ms
+
+--- 10.0.0.2 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1011ms</pre></div>
+      <span class="muted"><code>-i vethB</code> = this interface · <code>-w</code> = write a pcap · <code>-U</code> = flush every packet at once ·
+        <code>-Z root</code> = don't drop privileges (Step 0). Stop tcpdump with Ctrl-C. The 6 frames are the
+        <code>tcpdump -e</code> listing in Tool tour 3: 1 broadcast ARP request, 1 unicast ARP reply, 4 unicast pings.</span></li>
+    <li><b>Decode frame 1 byte by byte</b>: <code>tshark -r frames.pcap -x -Y frame.number==1</code> (<code>-x</code> = hex dump):
+      <div class="term"><pre class="out">0000  <mark>ff ff ff ff ff ff</mark> 12 17 41 70 bd 3b <mark>08 06</mark> 00 01   ........Ap.;....
+0010  08 00 06 04 00 01 12 17 41 70 bd 3b 0a 00 00 01   ........Ap.;....
+0020  00 00 00 00 00 00 0a 00 00 02                     ..........</pre></div>
+      dst = broadcast (6 bytes) · src = <code>12:17:41:70:bd:3b</code> · type <code>08 06</code> = ARP · then 28 bytes of ARP. This
+      is the frame in section 1 of ①. Now rebuild what the NIC adds:
+      <div class="term"><pre class="cmd">python3 labs/09_ethernet_fcs.py --pcap frames.pcap --frame 1</pre>
+      <pre class="out">Header
+  destination  ff:ff:ff:ff:ff:ff  first byte 11111111: broadcast, all 48 bits are 1: every card on the LAN takes it
+  source       12:17:41:70:bd:3b  first byte 00010010: unicast, locally administered
+  type/length  0x0806 = 2054  -&gt; Ethernet II: ARP
+
+What the network card adds (never in a capture)
+  preamble+SFD 55 55 55 55 55 55 55 d5  (8 bytes, before the frame)
+  padding      <mark>18 zero bytes</mark>  (42 -&gt; 60, the 60-byte minimum without FCS)
+  FCS          <mark>78 57 95 b5</mark>  = CRC-32 0xb5955778, sent lowest byte first  (bit-by-bit version agrees: True)
+
+Sizes
+  captured        42 bytes  (what Wireshark calls the frame length)
+  IEEE frame      <mark>64 bytes</mark>  (dst MAC .. FCS, minimum 64)
+  wire time       <mark>84 bytes</mark>  (+ 8 preamble/SFD + 12 interframe gap)
+
+Receiver check: CRC-32 over frame+FCS = 0x2144df1c (good frames always give 0x2144df1c) -&gt; KEEP</pre></div>
+      <span class="muted">(The hex dump and a log line at the top are trimmed.)</span></li>
+    <li><b>Let Wireshark check our FCS</b> (an independent second opinion). The lab writes the frames with padding + FCS; we
+      tell tshark the frames carry an FCS and to verify it:
+      <div class="term"><pre class="cmd">python3 labs/09_ethernet_fcs.py --pcap frames.pcap --write-pcap with_fcs.pcap</pre>
+      <pre class="cmd">tshark -r with_fcs.pcap -o eth.fcs:Always -o eth.check_fcs:TRUE -V -O eth -Y frame.number==1 | grep -E 'Padding|check|Status'</pre>
+      <pre class="out">    Padding: 000000000000000000000000000000000000
+    Frame check sequence: 0x785795b5 <mark>[correct]</mark>
+    [FCS Status: <mark>Good</mark>]</pre></div>
+      <span class="muted"><code>-o name:value</code> = set a Wireshark preference for this run · <code>eth.fcs:Always</code> = "the last 4 bytes
+        are an FCS" · <code>eth.check_fcs:TRUE</code> = verify it. All 6 frames came back <code>Good</code>. Then one flipped bit
+        (byte 12, <code>0x08</code> → <code>0x18</code>), the way noise would do it:</span>
+      <div class="term"><pre class="cmd">python3 labs/09_ethernet_fcs.py --flip-bit 100</pre>
+      <pre class="out">== Flip bit 100 (byte 12: 0x08 -&gt; 0x18) as noise on the cable would
+  CRC-32 over frame+FCS = 0x0b3e0089 -&gt; <mark class="leak">DROP</mark> (Linux would count it in rx_crc_errors; you'd never see it in Wireshark)</pre></div>
+      <div class="term"><pre class="cmd">tshark -r bad.pcap -o eth.fcs:Always -o eth.check_fcs:TRUE -Y frame.number==1</pre>
+      <pre class="out">    1   0.000000 12:17:41:70:bd:3b → Broadcast    0x1806 64 Ethernet II <mark class="leak">[ETHERNET FRAME CHECK SEQUENCE INCORRECT]</mark></pre></div>
+      <span class="muted"><code>bad.pcap</code> = <code>with_fcs.pcap</code> with that one bit flipped by a 2-line Python snippet. Wireshark
+        now reads the type as <code>0x1806</code> (unknown) and says the FCS "should be 0x3a9669d8".</span></li>
+    <li><b>See multicast MACs</b>: ping the IPv6 all-nodes group and the IPv4 all-hosts group (captured on B again):
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostA ping -6 -c 1 ff02::1%vethA; two-hosts.sh exec hostA ping -c 1 -I vethA 224.0.0.1</pre>
+      <pre class="out">12:17:41:70:bd:3b &gt; <mark>33:33:00:00:00:01</mark>, ethertype IPv6 (0x86dd), length 118: fe80::1017:41ff:fe70:bd3b &gt; ff02::1: ICMP6, echo request
+22:2e:6d:8e:40:1a &gt; <mark>33:33:ff:70:bd:3b</mark>, ethertype IPv6 (0x86dd), length 86: … ICMP6, neighbor solicitation, who has fe80::1017:41ff:fe70:bd3b
+12:17:41:70:bd:3b &gt; <mark>01:00:5e:00:00:01</mark>, ethertype IPv4 (0x0800), length 98: 10.0.0.1 &gt; 224.0.0.1: ICMP echo request</pre></div>
+      <span class="muted">(<code>tcpdump -r mcast.pcap -e -nn</code>, 3 of 7 lines, timestamps and some fields trimmed.) <code>%vethA</code> = "on
+        this interface" (link-local IPv6 needs it) · <code>-I vethA</code> = send out this interface. B didn't answer the IPv4
+        multicast ping: Linux ignores broadcast/multicast pings by default (<code>net.ipv4.icmp_echo_ignore_broadcasts=1</code>).</span></li>
+    <li><b>Change A's MAC</b> (try an illegal one first):
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostB ip neigh show dev vethB</pre>
+      <pre class="out">10.0.0.1 lladdr <mark>12:17:41:70:bd:3b</mark> STALE
+fe80::1017:41ff:fe70:bd3b lladdr 12:17:41:70:bd:3b REACHABLE</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ip link set dev vethA address 01:00:5e:00:00:42</pre>
+      <pre class="out">RTNETLINK answers: <mark class="leak">Cannot assign requested address</mark></pre>
+      <pre class="cmd">two-hosts.sh exec hostA ip link set dev vethA address 02:00:00:00:00:0a</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ip -br link show vethA</pre>
+      <pre class="out">vethA@if2        UP             <mark>02:00:00:00:00:0a</mark> &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;</pre></div>
+      <table class="parts">
+        <tr><td><code>address 01:00:5e:00:00:42</code></td><td>refused: the I/G bit is 1, and a group address can never be a <i>source</i></td></tr>
+        <tr><td><code>address 02:00:00:00:00:0a</code></td><td>accepted: <code>02</code> = U/L bit set, I/G clear = a proper "locally administered unicast". This is all MAC spoofing is</td></tr>
+        <tr><td><code>-br</code></td><td><b>br</b>ief, one line per interface</td></tr>
+      </table>
+      Ping again, capturing on B. A sends a fresh ARP from its new address, and B's cache follows:
+      <div class="term"><pre class="out"><mark>02:00:00:00:00:0a</mark> &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.0.0.2 tell 10.0.0.1, length 28
+22:2e:6d:8e:40:1a &gt; 02:00:00:00:00:0a, ethertype ARP (0x0806), length 42: Reply 10.0.0.2 is-at 22:2e:6d:8e:40:1a, length 28
+02:00:00:00:00:0a &gt; 22:2e:6d:8e:40:1a, ethertype IPv4 (0x0800), length 98: 10.0.0.1 &gt; 10.0.0.2: ICMP echo request, id 20264, seq 1, length 64
+22:2e:6d:8e:40:1a &gt; 02:00:00:00:00:0a, ethertype IPv4 (0x0800), length 98: 10.0.0.2 &gt; 10.0.0.1: ICMP echo reply, id 20264, seq 1, length 64</pre>
+      <pre class="cmd">two-hosts.sh exec hostB ip neigh show dev vethB</pre>
+      <pre class="out">10.0.0.1 lladdr <mark>02:00:00:00:00:0a</mark> DELAY
+fe80::1017:41ff:fe70:bd3b lladdr <mark class="leak">12:17:41:70:bd:3b</mark> REACHABLE</pre></div>
+      <b>Look at line 2</b>: the IPv6 neighbour entry still has the <i>old</i> MAC, and its address
+      <code>fe80::<mark>10</mark>17:41<mark>ff:fe</mark>70:bd3b</code> <i>contains</i> the old MAC (EUI-64: flip the U/L bit
+      <code>12</code>→<code>10</code>, insert <code>ff:fe</code> in the middle). It stays until the interface goes down and up:
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostA ip -6 addr show dev vethA | grep inet6</pre>
+      <pre class="out">    inet6 <mark class="leak">fe80::1017:41ff:fe70:bd3b</mark>/64 scope link proto kernel_ll</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ip link set dev vethA down; two-hosts.sh exec hostA ip link set dev vethA up</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ip -6 addr show dev vethA | grep inet6</pre>
+      <pre class="out">    inet6 <mark>fe80::ff:fe00:a</mark>/64 scope link proto kernel_ll</pre></div>
+      <span class="muted">Lesson: to spoof cleanly, change the MAC <b>while the link is down</b>, or the old one leaks through IPv6
+        (privacy addresses, RFC 8981, and stable IDs, RFC 7217, are the long-term fix: L13).</span></li>
+    <li><b>MTU 9000 on one side only.</b> A gets jumbo frames, B stays at 1500:
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostA ip link set dev vethA mtu 9000</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ping -c 2 -M do -s 1472 10.0.0.2</pre>
+      <pre class="out">2 packets transmitted, <mark>2 received</mark>, 0% packet loss, time 1050ms</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ping -c 2 -W 1 -M do -s 8972 10.0.0.2</pre>
+      <pre class="out">PING 10.0.0.2 (10.0.0.2) 8972(9000) bytes of data.
+ping: sendmsg: No buffer space available
+ping: sendmsg: No buffer space available
+
+--- 10.0.0.2 ping statistics ---
+2 packets transmitted, <mark class="leak">0 received</mark>, 100% packet loss, time 2029ms</pre>
+      <pre class="cmd">two-hosts.sh exec hostB ping -c 1 -M do -s 8972 10.0.0.1</pre>
+      <pre class="out">PING 10.0.0.1 (10.0.0.1) 8972(9000) bytes of data.
+ping: sendmsg: <mark>Message too long</mark>
+
+--- 10.0.0.1 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms</pre></div>
+      <table class="parts">
+        <tr><td><code>mtu 9000</code></td><td>the biggest <b>payload</b> (IP packet) this interface will send or accept</td></tr>
+        <tr><td><code>-M do</code></td><td>set the IPv4 "Don't Fragment" bit and never fragment locally: the packet goes out whole or not at all</td></tr>
+        <tr><td><code>-s 8972</code></td><td>ICMP data size. 8972 + 8 (ICMP header) + 20 (IP header) = <b>9000</b>; likewise 1472 + 28 = 1500</td></tr>
+        <tr><td><code>-W 1</code></td><td>wait at most 1 second for each reply</td></tr>
+      </table>
+      Read the three results: <b>small frames work both ways</b>. <b>B refuses at once</b> ("Message too long": its own MTU is
+      1500, it knows). <b>A sends into the void</b>: the veth peer drops a frame larger than B's MTU, and A's drop counter climbs:
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostA cat /sys/class/net/vethA/statistics/tx_dropped   # before and after three 9000-byte pings</pre>
+      <pre class="out">10
+16</pre></div>
+      <span class="muted">On real hardware the sender would happily transmit the 9018-byte frame and the receiving NIC would drop it as
+        oversized (a "giant") with <b>no</b> error back to the sender. The veth's "No buffer space available" is a Linux
+        veth detail; the silence is the real-world part. The counter can rise by more than one per ping; what matters is that it climbs.</span>
+      <br><b>But TCP still works.</b> A 200 kB download from a web server on A, captured on B:
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostB curl -s -o /dev/null -w 'got %{size_download} bytes, HTTP %{http_code}\n' http://10.0.0.1:8000/big.bin</pre>
+      <pre class="out">got 200000 bytes, HTTP 200</pre>
+      <pre class="cmd">tcpdump -r tcp2.pcap -nn 'tcp[tcpflags] &amp; tcp-syn != 0'</pre>
+      <pre class="out">17:24:32.217980 IP 10.0.0.2.57168 &gt; 10.0.0.1.8000: Flags [S], seq 3760762340, win 64240, options [<mark>mss 1460</mark>,sackOK,TS val 2931371198 ecr 0,nop,wscale 10], length 0
+17:24:32.218015 IP 10.0.0.1.8000 &gt; 10.0.0.2.57168: Flags [S.], seq 3613614441, ack 3760762341, win 62636, options [<mark>mss 8960</mark>,sackOK,TS val 766275983 ecr 2931371198,nop,wscale 10], length 0</pre>
+      <pre class="cmd">tshark -r tcp2.pcap -T fields -e frame.len | sort -n | uniq -c | sort -rn | head -3</pre>
+      <pre class="out">    138 <mark>1514</mark>
+     46 66
+      2 74</pre></div>
+      <span class="muted">(Server started with <code>python3 -m http.server 8000 --bind 10.0.0.1</code> in hostA; offloads were switched off
+        first with <code>ethtool -K vethA tso off gso off gro off</code>, see the if-then cards.) B's SYN said "send me at most
+        <b>MSS</b> 1460 bytes per segment" (Maximum Segment Size = MTU − 40), so A never built a frame over 1514. That's why a
+        jumbo mismatch hides for weeks: web and SSH work, then something using big UDP packets (DNS with large answers,
+        some VPNs, storage traffic) mysteriously fails.</span>
+      <br><b>Fix it</b>: same MTU on both ends.
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostB ip link set dev vethB mtu 9000; two-hosts.sh exec hostA ping -c 1 -M do -s 8972 10.0.0.2</pre>
+      <pre class="out">8980 bytes from 10.0.0.2: icmp_seq=1 ttl=64 time=0.049 ms</pre>
+      <pre class="out">02:00:00:00:00:0a &gt; 22:2e:6d:8e:40:1a, ethertype IPv4 (0x0800), length <mark>9014</mark>: 10.0.0.1 &gt; 10.0.0.2: ICMP echo request, id 26226, seq 1, length 8980</pre></div>
+      <span class="muted">(Second block: the capture on B. 9014 = 9000 + 14-byte header. Then both were set back to 1500.)</span></li>
+    <li><b>Preview: an 802.1Q VLAN tag</b> (L09 goes deep). A VLAN sub-interface on each side tags every frame with VLAN 10:
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostA ip link add link vethA name vethA.10 type vlan id 10</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ip addr add 10.10.0.1/24 dev vethA.10; two-hosts.sh exec hostA ip link set vethA.10 up</pre>
+      <pre class="out"><span class="muted"># same on hostB with vethB.10 and 10.10.0.2/24, then ping 10.10.0.2 from A, capturing on vethB:</span>
+02:00:00:00:00:0a &gt; 22:2e:6d:8e:40:1a, ethertype <mark>802.1Q (0x8100)</mark>, length 102: <mark>vlan 10</mark>, p 0, ethertype IPv4 (0x0800), 10.10.0.1 &gt; 10.10.0.2: ICMP echo request, id 26553, seq 1, length 64</pre>
+      <pre class="cmd">tshark -r vlan.pcap -Y frame.number==7 -V -O vlan | sed -n '/^802.1Q/,/Type/p'</pre>
+      <pre class="out">802.1Q Virtual LAN, PRI: 0, DEI: 0, ID: 10
+    000. .... .... .... = Priority: Best Effort (default) (0)
+    ...0 .... .... .... = DEI: Ineligible
+    .... 0000 0000 1010 = ID: 10
+    Type: IPv4 (0x0800)</pre></div>
+      <span class="muted"><code>link vethA</code> = build on top of this interface · <code>type vlan id 10</code> = tag with VLAN 10. The tag is
+        4 bytes: <code>81 00</code> (TPID) + 3 bits priority, 1 bit DEI, 12 bits VLAN ID. The frame grew from 98 to 102 bytes
+        (pick "802.1Q tagged" in section 2 of ①).</span></li>
+    <li><b>Preview: a real IEEE 802.3 + LLC frame.</b> Turn A into a tiny switch with Spanning Tree on (L08); it sends BPDUs:
+      <div class="term"><pre class="cmd">two-hosts.sh exec hostA ip link add br0 type bridge stp_state 1</pre>
+      <pre class="cmd">two-hosts.sh exec hostA ip link set vethA master br0; two-hosts.sh exec hostA ip link set br0 up</pre>
+      <pre class="out">02:00:00:00:00:0a &gt; <mark>01:80:c2:00:00:00</mark>, <mark>802.3, length 38</mark>: LLC, dsap STP (0x42) Individual, ssap STP (0x42) Command, ctrl 0x03: STP 802.1d, Config, Flags [none], bridge-id 8000.02:00:00:00:00:0a.8001, length 35</pre>
+      <pre class="cmd">tshark -r stp.pcap -c 1 -x</pre>
+      <pre class="out">0000  01 80 c2 00 00 00 02 00 00 00 00 0a <mark>00 26</mark> <mark>42 42</mark>   .............&amp;BB
+0010  <mark>03</mark> 00 00 00 00 00 80 00 02 00 00 00 00 0a 00 00   ................
+0020  00 00 80 00 02 00 00 00 00 0a 80 01 00 00 14 00   ................
+0030  02 00 0f 00                                       ....</pre></div>
+      <span class="muted"><code>00 26</code> = 38 ≤ 1500, so it's a <b>length</b>; then LLC: DSAP <code>42</code>, SSAP <code>42</code> (STP),
+        control <code>03</code>. Destination <code>01:80:c2:00:00:00</code> is a reserved group address that bridges never forward
+        (Wireshark calls it "Nearest-Customer-Bridge"). Clean up: <code>ip link del br0</code>, then <code>two-hosts.sh down</code>.</span></li>
+  </ol>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Frame 1 of <code>frames.pcap</code>: dst <code>ff:ff:ff:ff:ff:ff</code>, type <code>0x0806</code>, 42 bytes captured (<code>tcpdump -e</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>Lab 09: 18 bytes padding, FCS <code>78 57 95 b5</code>, 64-byte frame, 84 bytes of wire time; Wireshark says <code>[correct]</code></span></label></li>
+    <li><label><input type="checkbox"> <span>One flipped bit → <code>DROP</code> / <code>[ETHERNET FRAME CHECK SEQUENCE INCORRECT]</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Multicast MACs seen: <code>33:33:00:00:00:01</code> (ff02::1), <code>01:00:5e:00:00:01</code> (224.0.0.1)</span></label></li>
+    <li><label><input type="checkbox"> <span>A group MAC as source is refused (<code>Cannot assign requested address</code>); <code>02:00:00:00:00:0a</code> works</span></label></li>
+    <li><label><input type="checkbox"> <span>After the MAC change, B's <code>ip neigh</code> shows the new MAC for IPv4 but the old one for IPv6 until a link bounce</span></label></li>
+    <li><label><input type="checkbox"> <span>MTU 9000 vs 1500: 1472-byte ping OK, 8972 fails both ways (silently from A), TCP download OK at 1514-byte frames</span></label></li>
+    <li><label><input type="checkbox"> <span>VLAN frame: <code>0x8100</code>, ID 10, 102 bytes · STP frame: 802.3 length 38, DSAP/SSAP <code>0x42</code></span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>tcpdump: "Couldn't change ownership of savefile"</strong>
+      Inside a user namespace the <code>tcpdump</code> user doesn't exist. Add <code>-Z root</code>. (This happened here on the first try.)</div>
+    <div class="card"><strong>Your ARP frames are 42 bytes, not 60</strong>
+      You captured on the <i>sending</i> side, or on a veth. Padding is added by real NICs after the capture point (and veth
+      never pads). A frame <i>received</i> from a real switch shows 60 bytes and Wireshark lists <code>Padding: 00 00…</code>.</div>
+    <div class="card"><strong>Frames of 7306 or 18890 bytes on a 1500/9000 MTU link</strong>
+      Offloads, not real frames. With TSO/GSO/GRO on, the kernel passes big "super-packets" and tcpdump sees them before
+      they're cut into frames. That's what this capture showed before <code>ethtool -K vethA tso off gso off gro off</code>.
+      Turn offloads off when you want to see true frame sizes.</div>
+    <div class="card"><strong>No FCS anywhere in your captures</strong>
+      Normal. The NIC checks and strips it. Only cards with <code>rx-fcs</code> support (<code>ethtool -k</code>) can keep it, and
+      bad-FCS frames appear only with <code>rx-all</code>. Read the drop counter <code>rx_crc_errors</code> instead.</div>
+    <div class="card"><strong><code>collsns</code> or <code>late collisions</code> above 0 on a modern link</strong>
+      Something is half duplex. Check <code>ethtool</code> on both ends; a forced "100/full" on one side is the usual suspect.
+      Rising <code>rx_crc_errors</code> on the other side confirms a duplex mismatch (or a bad cable, L05).</div>
+    <div class="card"><strong>Small pings work, big ones (or some apps) hang</strong>
+      MTU mismatch or a path with a smaller MTU. Test with <code>ping -M do -s SIZE</code> and halve the size until it works;
+      1472 is the 1500-MTU maximum. TCP often survives thanks to MSS, so "the web works" proves nothing.</div>
+    <div class="card"><strong><code>RTNETLINK answers: Operation not permitted</code></strong>
+      You ran <code>ip link set</code> on your real card as a normal user. Use the bench (<code>two-hosts.sh exec …</code>), or
+      sudo on a machine you own.</div>
+    <div class="card"><strong>A MAC starting <code>52:54:00</code>, <code>02:42</code>, <code>08:00:27</code> or <code>00:50:56</code></strong>
+      Virtual machines and containers: QEMU/KVM, Docker, VirtualBox, VMware. The first two are locally administered
+      (no vendor in the OUI table); the last two are real OUIs bought by the vendor.</div>
+  </div>
+
+  <h3 id="lab">🧪 Optional: the exact bits (lab 09)</h3>
+  <p><code>labs/09_ethernet_fcs.py</code> (stdlib only; logic in <code>labs/packet_tools/ethernet.py</code>) computes the CRC-32
+    twice: with <code>zlib.crc32</code> and with a 10-line bit-by-bit loop that does what the NIC's hardware does (start at all
+    ones, shift each byte in lowest bit first, XOR the polynomial <code>0xEDB88320</code> whenever a 1 falls out, invert at the end).
+    Tests: <code>python3 -m unittest discover -s labs/tests</code> (<code>test_ethernet_fcs.py</code>, 18 tests, including "every one
+    of the 512 single-bit flips in the ARP frame is caught").</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/09_ethernet_fcs.py --mac 01:00:5e:00:00:01</pre>
+    <pre class="out">01:00:5e:00:00:01
+  first byte  00000001
+  I/G bit     1 -&gt; group (multicast/broadcast)
+  U/L bit     0 -&gt; universal (burned in by the vendor)
+  OUI         01:00:5e
+  kind        multicast</pre>
+  </div>
+  <table class="parts">
+    <tr><td>(no option)</td><td>the L06 ARP frame built in: header, padding, FCS, sizes, receiver check</td></tr>
+    <tr><td><code>--pcap FILE --frame N</code></td><td>any frame from your own classic pcap (convert pcapng with <code>editcap -F pcap IN OUT</code>)</td></tr>
+    <tr><td><code>--flip-bit N</code></td><td>corrupt bit N of the on-wire frame and check again</td></tr>
+    <tr><td><code>--write-pcap OUT</code></td><td>write the frames <i>with</i> padding and FCS so Wireshark can verify them</td></tr>
+    <tr><td><code>--mac MAC</code></td><td>decode a MAC (accepts <code>aa:bb…</code>, <code>aa-bb…</code>, Cisco's <code>aabb.ccdd.eeff</code>)</td></tr>
+  </table>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: Ethernet frames &amp; MACs</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The frame (bytes)</h3>
+        <ul>
+          <li>Preamble 7 (<code>55</code>) + SFD 1 (<code>d5</code>) · not captured</li>
+          <li>Dst MAC 6 · Src MAC 6 · [802.1Q tag 4: <code>81 00</code> + PRI/DEI/VID]</li>
+          <li>Type/Length 2: ≥ <code>0x0600</code> EtherType (Ethernet II) · ≤ 1500 length (802.3 + LLC)</li>
+          <li>Payload 46–1500 (MTU) · padding up to 46</li>
+          <li>FCS 4 = CRC-32, lowest byte first · not captured</li>
+          <li>Gap 12 (96 bit times) · frame 64–1518 (1522 tagged) · jumbo ≈ 9000 (not IEEE)</li>
+          <li>EtherTypes: <code>0800</code> IPv4 · <code>0806</code> ARP · <code>86dd</code> IPv6 · <code>8100</code> VLAN · <code>88cc</code> LLDP · <code>8808</code> PAUSE</li>
+        </ul>
+      </div>
+      <div>
+        <h3>MAC addresses</h3>
+        <ul>
+          <li>48 bits = OUI (3 bytes, vendor) + 3 bytes serial</li>
+          <li>Byte 0 bit 0 = I/G: 1 = group. Bit 1 = U/L: 1 = local/random</li>
+          <li>2nd hex digit 2/6/A/E = local unicast; odd = group</li>
+          <li><code>ff:ff:ff:ff:ff:ff</code> broadcast · <code>01:00:5e</code>+23 bits IPv4 mcast · <code>33:33</code>+32 bits IPv6 mcast · <code>01:80:c2:00:00:0x</code> never forwarded</li>
+          <li>EUI-64: flip U/L, insert <code>ff:fe</code> → <code>fe80::1017:41ff:fe70:bd3b</code></li>
+          <li>Not identity: spoofable, randomized on phones, gone after the first router</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Sharing &amp; domains</h3>
+        <ul>
+          <li>CSMA/CD: listen · send · collision → 32-bit jam → random backoff (0…2<sup>min(n,10)</sup>−1 slots, 16 tries)</li>
+          <li>Slot = 512 bit times → 64-byte minimum · late collision = after 64 bytes</li>
+          <li>Hub: 1 collision + 1 broadcast domain · switch: 1 collision domain <i>per port</i>, 1 broadcast domain · router/VLAN: splits broadcast domains</li>
+          <li>Full duplex (802.3x) = no CSMA/CD · mismatch → late collisions (half side) + CRC errors (full side)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ip -d link show DEV</code> · <code>ip -s link</code> (collsns) · <code>ip maddr</code> · <code>ip neigh</code></li>
+          <li><code>ip link set dev DEV down; ip link set dev DEV address 02:…; ip link set dev DEV up</code></li>
+          <li><code>ip link set dev DEV mtu 9000</code> · test: <code>ping -M do -s 8972</code> (1472 for 1500)</li>
+          <li><code>ethtool DEV</code> (speed/duplex) · <code>ethtool -S DEV</code> · <code>ethtool -k/-K DEV</code> (offloads)</li>
+          <li><code>tcpdump -e -nn</code> · <code>tshark -T fields -e eth.src -e eth.dst -e eth.type</code> · <code>tshark -G manuf | grep -i ^00:1b:21</code></li>
+          <li>Filters: <code>eth.addr==…</code> · <code>eth.dst.ig==1</code> · <code>eth.src.lg==1</code> · <code>vlan.id==10</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://standards.ieee.org/ieee/802.3/10422/">IEEE 802.3 (Ethernet)</a> (free via the IEEE GET program) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9542">RFC 9542</a> (MAC address bits and IANA's OUI) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9797">RFC 9797</a> (MAC randomization) ·
+    <a href="https://www.wireshark.org/docs/dfref/e/eth.html">Wireshark <code>eth</code> field reference</a> ·
+    <code>man ip-link</code>, <code>man ethtool</code>, <code>man 7 packet</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L04-wireshark-basics.html"><small>← previous</small>L04 · Wireshark basics</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ Real frames (captured 2026-11-15 between hostA and hostB; padding + FCS rebuilt by labs/09) ══════════ */
+const FRAMES = {
+  arp: {
+    label: "ARP request (Ethernet II, padded)",
+    hex: "ffffffffffff12174170bd3b0806" + "0001080006040001" + "12174170bd3b0a000001" + "0000000000000a000002" +
+         "000000000000000000000000000000000000" + "785795b5",
+    say: "Type <code>0x0806</code> ≥ 0x0600, so it's an EtherType: Ethernet II carrying ARP. 42 captured bytes + 18 padding + 4 FCS = the 64-byte minimum.",
+    fields: [
+      { name: "Destination MAC", start: 0, end: 6, cls: "f-dst", meaning: "<code>ff:ff:ff:ff:ff:ff</code> = broadcast: every card on the LAN accepts it. ARP has to shout, because A doesn't know B's MAC yet." },
+      { name: "Source MAC", start: 6, end: 12, cls: "f-src", meaning: "<code>12:17:41:70:bd:3b</code>, hostA. First byte <code>0x12</code> = 0001 0010: I/G = 0 (unicast), U/L = 1 (locally administered: Linux picked it at random)." },
+      { name: "EtherType", start: 12, end: 14, cls: "f-type", meaning: "<code>08 06</code> = ARP. Big-endian: the high byte goes first." },
+      { name: "Payload: ARP request (28 bytes)", start: 14, end: 42, cls: "f-pay", meaning: "hardware type 1 (Ethernet), protocol 0x0800 (IPv4), sizes 6 and 4, opcode 1 = request, sender MAC + IP 10.0.0.1, target MAC 00…00 (unknown), target IP 10.0.0.2. Lesson L07 decodes it." },
+      { name: "Padding (18 zero bytes)", start: 42, end: 60, cls: "f-pad", meaning: "Not captured. A real NIC pads short frames with zeros up to 60 bytes, so frame + FCS is never under 64 bytes (the collision-detection rule). The receiver ignores them: ARP knows its own length." },
+      { name: "FCS (CRC-32)", start: 60, end: 64, cls: "f-fcs", big: true, meaning: "Not captured: added by the sender's NIC, checked and stripped by the receiver's. CRC-32 of bytes 0–59 = 0xb5955778, sent lowest byte first: <code>78 57 95 b5</code>. Wireshark: <code>[correct]</code>." },
+    ] },
+  icmp: {
+    label: "ICMP ping (Ethernet II, no padding)",
+    hex: "222e6d8e401a12174170bd3b0800450000545a1f40004001cc870a0000010a000002080008c94b9c00014e30fa6a000000008e2b0e0000000000101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637" + "0f0189d0",
+    say: "Type <code>0x0800</code> = IPv4. 98 captured bytes is already more than 60, so no padding; + 4 FCS = 102-byte frame.",
+    fields: [
+      { name: "Destination MAC", start: 0, end: 6, cls: "f-dst", meaning: "<code>22:2e:6d:8e:40:1a</code> = hostB, learned from the ARP reply. Unicast: other cards on a shared wire would drop it." },
+      { name: "Source MAC", start: 6, end: 12, cls: "f-src", meaning: "<code>12:17:41:70:bd:3b</code> = hostA." },
+      { name: "EtherType", start: 12, end: 14, cls: "f-type", meaning: "<code>08 00</code> = IPv4. The IP header starts right after." },
+      { name: "Payload part 1: IPv4 header (20 bytes)", start: 14, end: 34, cls: "f-pay", meaning: "<code>45</code> = version 4, 20-byte header; total length <code>00 54</code> = 84; TTL 64; protocol 1 = ICMP; 10.0.0.1 → 10.0.0.2. (L10, L03.)" },
+      { name: "Payload part 2: ICMP echo request (64 bytes)", start: 34, end: 98, cls: "f-pay2", meaning: "type 8 = echo request, id, sequence 1, then ping's timestamp and filler bytes 0x10, 0x11, 0x12… The IP packet is 84 bytes, well under the 1500 MTU." },
+      { name: "FCS (CRC-32)", start: 98, end: 102, cls: "f-fcs", big: true, meaning: "Rebuilt by lab 09: <code>0f 01 89 d0</code>; Wireshark: <code>[correct]</code>." },
+    ] },
+  vlan: {
+    label: "802.1Q tagged (VLAN 10)",
+    hex: "222e6d8e401a02000000000a8100000a080045000054ba39400040016c590a0a00010a0a00020800463a67b900013731fa6a000000004b9c0e0000000000101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637" + "4712cc5f",
+    say: "<code>0x8100</code> where the type should be: an 802.1Q tag (4 bytes) sits between the source MAC and the real EtherType. The source MAC is <code>02:00:00:00:00:0a</code>: this was captured after the MAC change in ④.",
+    fields: [
+      { name: "Destination MAC", start: 0, end: 6, cls: "f-dst", meaning: "hostB." },
+      { name: "Source MAC", start: 6, end: 12, cls: "f-src", meaning: "<code>02:00:00:00:00:0a</code>: the MAC we set by hand in ④ (U/L bit set)." },
+      { name: "TPID: 802.1Q tag", start: 12, end: 14, cls: "f-tag", meaning: "<code>81 00</code> (Tag Protocol ID). An old device that doesn't know VLANs sees an unknown EtherType." },
+      { name: "TCI: priority, DEI, VLAN ID", start: 14, end: 16, cls: "f-tag", meaning: "<code>00 0a</code> = 3 bits priority 0, 1 bit DEI 0, 12 bits VLAN ID 10 (VLANs 1–4094). L09." },
+      { name: "EtherType (inner)", start: 16, end: 18, cls: "f-type", meaning: "<code>08 00</code> = IPv4, exactly as in the untagged frame, just 4 bytes later." },
+      { name: "Payload: IPv4 + ICMP (84 bytes)", start: 18, end: 102, cls: "f-pay", meaning: "10.10.0.1 → 10.10.0.2 echo request." },
+      { name: "FCS (CRC-32)", start: 102, end: 106, cls: "f-fcs", big: true, meaning: "Covers the tag too. Rebuilt by lab 09: <code>47 12 cc 5f</code>; Wireshark: <code>[correct]</code>." },
+    ] },
+  stp: {
+    label: "STP BPDU (IEEE 802.3 + LLC)",
+    hex: "0180c200000002000000000a00264242030000000000800002000000000a00000000800002000000000a80010000140002000f00" + "0000000000000000" + "84126349",
+    say: "<code>0x0026</code> = 38 ≤ 1500, so it's a <b>length</b>: an IEEE 802.3 frame, and the LLC header (DSAP/SSAP 0x42 = Spanning Tree) says what's inside.",
+    fields: [
+      { name: "Destination MAC", start: 0, end: 6, cls: "f-dst", meaning: "<code>01:80:c2:00:00:00</code>: an IEEE-reserved group address for bridges. Switches consume these and never forward them." },
+      { name: "Source MAC", start: 6, end: 12, cls: "f-src", meaning: "the bridge port's MAC (<code>02:00:00:00:00:0a</code>)." },
+      { name: "Length", start: 12, end: 14, cls: "f-type", meaning: "<code>00 26</code> = 38 bytes of LLC + data follow. ≤ 1500 means length, not type." },
+      { name: "LLC header (IEEE 802.2)", start: 14, end: 17, cls: "f-llc", meaning: "DSAP <code>42</code>, SSAP <code>42</code> (Spanning Tree BPDU), control <code>03</code> = Unnumbered Information. LLC does the EtherType's job for 802.3 frames." },
+      { name: "Payload: STP configuration BPDU (35 bytes)", start: 17, end: 52, cls: "f-pay", meaning: "root ID 32768/02:00:00:00:00:0a, cost 0, port 0x8001, max age 20, hello 2, forward delay 15. L08." },
+      { name: "Padding (8 zero bytes)", start: 52, end: 60, cls: "f-pad", meaning: "52 captured bytes → padded to 60 by a real NIC." },
+      { name: "FCS (CRC-32)", start: 60, end: 64, cls: "f-fcs", big: true, meaning: "Rebuilt by lab 09: <code>84 12 63 49</code>; Wireshark: <code>[correct]</code>." },
+    ] },
+};
+
+// Phones get 8 bytes per hex row so a whole row fits without sideways scrolling.
+const BYTES_PER_ROW = window.matchMedia("(max-width: 600px)").matches ? 8 : 16;
+
+/* ══════════ 1 · Frame build: strip + stepper + hex view ══════════ */
+(function frameBuild() {
+  const WIRE = [ // wire order, sizes in bytes
+    { key: "pre", label: "Preamble", bytes: 7, cls: "f-pre" }, { key: "sfd", label: "SFD", bytes: 1, cls: "f-pre" },
+    { key: "dst", label: "Dst MAC", bytes: 6, cls: "f-dst" }, { key: "src", label: "Src MAC", bytes: 6, cls: "f-src" },
+    { key: "type", label: "Type", bytes: 2, cls: "f-type" }, { key: "pay", label: "Payload", bytes: 28, cls: "f-pay" },
+    { key: "pad", label: "Padding", bytes: 18, cls: "f-pad" }, { key: "fcs", label: "FCS", bytes: 4, cls: "f-fcs" },
+    { key: "ifg", label: "Gap", bytes: 12, cls: "f-ifg" },
+  ];
+  const strip = document.getElementById("frame-strip");
+  const key = document.getElementById("frame-key");
+  WIRE.forEach((part) => {
+    const cell = document.createElement("div");
+    cell.className = part.cls; cell.style.flex = String(part.bytes); cell.dataset.key = part.key;
+    cell.textContent = part.bytes >= 12 ? part.label : "";
+    strip.append(cell);
+    const item = document.createElement("li");
+    item.className = part.cls; item.dataset.key = part.key;
+    item.innerHTML = `<i></i>${part.label} <span class="muted">${part.bytes}</span>`;
+    key.append(item);
+  });
+  const arp = FRAMES.arp;
+  const info = document.getElementById("frame-info");
+  const hexView = PacketLab.createHexView(document.getElementById("frame-hex"), info, arp.fields, arp.hex, BYTES_PER_ROW);
+  const FIELD_OF = { dst: 0, src: 1, type: 2, pay: 3, pad: 4, fcs: 5 };
+
+  const steps = [
+    { title: "1. The cargo: an ARP message, 28 bytes", show: ["pay"], now: "pay",
+      html: "<p>The kernel's ARP code hands the driver 28 bytes: \"who has 10.0.0.2? tell 10.0.0.1\". Ethernet doesn't care what they mean; to it this is just <b>payload</b>.</p>" },
+    { title: "2. The label: EtherType 0x0806", show: ["type", "pay"], now: "type",
+      html: "<p>In front goes a 2-byte <b>EtherType</b> so the receiver knows which part of its kernel gets the payload: <code>08 06</code> = ARP (IPv4 would be <code>08 00</code>).</p>" },
+    { title: "3. From: the source MAC", show: ["src", "type", "pay"], now: "src",
+      html: "<p>The sender's own MAC, <code>12:17:41:70:bd:3b</code>. The NIC doesn't check it: software can put anything here (that's MAC spoofing, done for real in ④).</p>" },
+    { title: "4. To: the destination MAC, first on the wire", show: ["dst", "src", "type", "pay"], now: "dst",
+      html: "<p><code>ff:ff:ff:ff:ff:ff</code>, broadcast. It goes <b>first</b> so a receiving card (or a switch) can decide \"mine or not?\" after just 6 bytes. This is the 42 bytes tcpdump captured.</p>",
+      censor: "anyone on this LAN segment: a broadcast reaches every card, so every machine (and anyone sniffing Wi-Fi) learns that 10.0.0.1 is looking for 10.0.0.2." },
+    { title: "5. Bubble wrap: padding to 60 bytes", show: ["dst", "src", "type", "pay", "pad"], now: "pad",
+      html: "<p>42 bytes is too short. The NIC adds <b>18 zero bytes</b> so the frame (without FCS) is 60. Reason: on a shared wire a frame must last long enough (512 bit times) for a collision to be noticed while still sending.</p>" },
+    { title: "6. The seal: FCS = CRC-32", show: ["dst", "src", "type", "pay", "pad", "fcs"], now: "fcs",
+      html: "<p>The NIC runs CRC-32 over bytes 0–59 and appends <code>78 57 95 b5</code>. Total: <b>64 bytes</b>, the minimum frame. The receiver recomputes it; any mismatch → the frame is silently dropped and <code>rx_crc_errors</code> goes up.</p>" },
+    { title: "7. The bell: preamble + SFD", show: ["pre", "sfd", "dst", "src", "type", "pay", "pad", "fcs"], now: "pre",
+      html: "<p>In front of everything: 7 bytes of <code>55</code> (on the wire: 10101010…, a beat to lock the receiver's clock onto) and the <b>SFD</b> <code>d5</code> (10101011: the final \"11\" means \"the frame starts now\"). Not part of the 64; never in a capture. (Fast Ethernet and up encode it differently on the wire, but keep the same bytes.)</p>" },
+    { title: "8. Silence: the interframe gap", show: ["pre", "sfd", "dst", "src", "type", "pay", "pad", "fcs", "ifg"], now: "ifg",
+      html: "<p>After the frame the sender must stay quiet for <b>96 bit times</b> (12 bytes): 9.6 µs at 10 Mb/s, 96 ns at 1 Gb/s, so receivers can get ready. Total cost of this little ARP: <b>84 bytes</b> of wire time for 28 bytes of message.</p>" },
+  ];
+  PacketLab.createStepper(document.getElementById("frame-stepper"), steps, (step) => {
+    strip.querySelectorAll("div").forEach((cell) => {
+      cell.classList.toggle("on", step.show.includes(cell.dataset.key));
+      cell.classList.toggle("now", cell.dataset.key === step.now);
+    });
+    key.querySelectorAll("li").forEach((item) => item.classList.toggle("on", step.show.includes(item.dataset.key)));
+    if (step.now in FIELD_OF) {
+      hexView.select(FIELD_OF[step.now]);
+    } else {
+      hexView.select(-1);
+      info.className = "hex-info f-pre";
+      info.innerHTML = step.now === "ifg"
+        ? '<div class="name">Interframe gap</div><div>12 bytes of silence. Not data, so not in the hex view.</div>'
+        : '<div class="name">Preamble + SFD</div><div class="bytes">55 55 55 55 55 55 55 d5</div><div>Sent before byte 0. The NIC strips it on arrival, so it never appears in a hex view or capture.</div>';
+    }
+  });
+})();
+
+/* ══════════ 2 · Frame picker (four real frames) ══════════ */
+(function framePicker() {
+  const pick = document.getElementById("frame-pick");
+  const hex = document.getElementById("kind-hex");
+  const info = document.getElementById("kind-info");
+  const say = document.getElementById("kind-say");
+  function show(id) {
+    const frame = FRAMES[id];
+    PacketLab.createHexView(hex, info, frame.fields, frame.hex, BYTES_PER_ROW).select(2);
+    say.innerHTML = frame.say;
+    pick.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.frame === id)));
+  }
+  Object.entries(FRAMES).forEach(([id, frame]) => {
+    const button = document.createElement("button");
+    button.type = "button"; button.dataset.frame = id; button.textContent = frame.label;
+    button.addEventListener("click", () => show(id));
+    pick.append(button);
+  });
+  show("arp");
+})();
+
+/* ══════════ 3 · MAC decoder ══════════ */
+(function macDecoder() {
+  const OUI = { // excerpt of `tshark -G manuf` (Wireshark 4.6.9)
+    "00:00:01": "Xerox Corporation", "00:00:0c": "Cisco Systems, Inc", "00:0c:29": "VMware, Inc.", "00:50:56": "VMware, Inc.",
+    "00:15:5d": "Microsoft Corporation", "00:16:3e": "Xensource, Inc.", "00:1a:11": "Google, Inc.", "00:1b:21": "Intel Corporate",
+    "00:1c:42": "Parallels, Inc.", "00:e0:4c": "Realtek Semiconductor Corp.", "08:00:27": "PCS Systemtechnik GmbH (VirtualBox)",
+    "28:6c:07": "XIAOMI Electronics,CO.,LTD", "3c:22:fb": "Apple, Inc.", "a4:83:e7": "Apple, Inc.", "f0:18:98": "Apple, Inc.",
+    "50:c7:bf": "Tp-Link Technologies Co.,Ltd.", "b8:27:eb": "Raspberry Pi Foundation", "dc:a6:32": "Raspberry Pi Trading Ltd",
+    "00:18:82": "Huawei Technologies Co.,Ltd", "00:1e:10": "Huawei Technologies Co.,Ltd",
+    "00:00:f0": "Samsung Electronics Co.,Ltd", "00:00:5e": "ICANN, IANA Department", "00:80:c2": "IEEE 802.1 Chair",
+  };
+  const EXAMPLES = [
+    ["12:17:41:70:bd:3b", "our veth"], ["02:00:00:00:00:0a", "spoofed"], ["ff:ff:ff:ff:ff:ff", "broadcast"],
+    ["01:00:5e:00:00:01", "IPv4 mcast"], ["33:33:00:00:00:01", "IPv6 mcast"], ["01:80:c2:00:00:00", "STP"],
+    ["00:1b:21:12:34:56", "Intel card"], ["52:54:00:12:34:56", "QEMU VM"], ["00:00:5e:00:01:01", "VRRP"],
+  ];
+  const IEEE_RESERVED = { 0x00: "Spanning Tree (STP/RSTP) BPDUs", 0x01: "802.3x PAUSE (flow control)", 0x02: "Slow protocols: LACP (link bonding, L09)",
+    0x03: "802.1X port authentication (EAPOL)", 0x0e: "LLDP (neighbour discovery)" };
+  const input = document.getElementById("mac-input");
+  const out = document.getElementById("mac-out");
+  const hex2 = (n) => n.toString(16).padStart(2, "0");
+
+  function parse(text) {
+    const digits = text.trim().toLowerCase().replace(/[\s:.\-]/g, "");
+    if (!/^[0-9a-f]{12}$/.test(digits)) return null;
+    return Array.from({ length: 6 }, (_, i) => parseInt(digits.slice(i * 2, i * 2 + 2), 16));
+  }
+  function eui64LinkLocal(bytes) {
+    const id = [bytes[0] ^ 0x02, bytes[1], bytes[2], 0xff, 0xfe, bytes[3], bytes[4], bytes[5]];
+    const groups = [0, 2, 4, 6].map((i) => ((id[i] << 8) | id[i + 1]).toString(16));
+    while (groups.length && groups[0] === "0") groups.shift();
+    return "fe80::" + groups.join(":");
+  }
+  function specialMeaning(bytes, text) {
+    if (text === "ff:ff:ff:ff:ff:ff") return "<b>Broadcast</b>: every card in the broadcast domain takes it (ARP requests, DHCP discover). Routers don't forward it.";
+    if (bytes[0] === 0x01 && bytes[1] === 0x00 && bytes[2] === 0x5e) {
+      if (bytes[3] & 0x80) return "In IANA's <code>01:00:5e</code> block but above the IPv4-multicast half (only <code>01:00:5e:00…7f</code> maps IPv4 groups).";
+      const low = `${bytes[3] & 0x7f}.${bytes[4]}.${bytes[5]}`;
+      return `<b>IPv4 multicast</b> (RFC 1112): <code>01:00:5e</code> + the low 23 bits of the group, so it stands for <code>224.${low}</code>, and also <code>225.${low}</code>, <code>224.${(bytes[3] & 0x7f) | 0x80}.${bytes[4]}.${bytes[5]}</code>… (32 IPv4 groups share each MAC).`;
+    }
+    if (bytes[0] === 0x33 && bytes[1] === 0x33) {
+      const tail = `${hex2(bytes[2])}${hex2(bytes[3])}:${hex2(bytes[4])}${hex2(bytes[5])}`;
+      return `<b>IPv6 multicast</b> (RFC 2464): <code>33:33</code> + the last 32 bits of the group address (<code>…${tail}</code>). <code>33:33:00:00:00:01</code> = <code>ff02::1</code>, all nodes; <code>33:33:ff:…</code> = a solicited-node group (NDP, L13).`;
+    }
+    if (bytes[0] === 0x01 && bytes[1] === 0x80 && bytes[2] === 0xc2 && bytes[3] === 0 && bytes[4] === 0 && bytes[5] <= 0x0f)
+      return `<b>IEEE reserved link-local group</b> <code>01:80:c2:00:00:0${bytes[5].toString(16)}</code>: ${IEEE_RESERVED[bytes[5]] || "reserved for bridge protocols"}. Switches never forward these.`;
+    if (bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x5e && bytes[3] === 0x00 && (bytes[4] === 0x01 || bytes[4] === 0x02))
+      return `<b>VRRP virtual router</b> (IANA's OUI): a MAC shared by two routers so one can take over (L19), router ID ${bytes[5]}, ${bytes[4] === 1 ? "IPv4" : "IPv6"}.`;
+    if (bytes[0] === 0x52 && bytes[1] === 0x54 && bytes[2] === 0x00) return "QEMU/KVM's default prefix for virtual machines (locally administered).";
+    if (bytes[0] === 0x02 && bytes[1] === 0x42) return "Docker's default prefix for containers (locally administered).";
+    return "";
+  }
+  function decode() {
+    const bytes = parse(input.value);
+    input.classList.toggle("bad", !bytes);
+    if (!bytes) { out.innerHTML = '<p style="color:var(--censor)">Needs 12 hex digits, like <code>aa:bb:cc:dd:ee:ff</code>, <code>aa-bb-…</code> or <code>aabb.ccdd.eeff</code>.</p>'; return; }
+    const text = bytes.map(hex2).join(":");
+    const ig = bytes[0] & 1, ul = (bytes[0] >> 1) & 1;
+    const kind = text === "ff:ff:ff:ff:ff:ff" ? "broadcast" : ig ? "multicast" : "unicast";
+    const oui = bytes.slice(0, 3).map(hex2).join(":");
+    const bits = Array.from({ length: 8 }, (_, i) => 7 - i).map((bit) =>
+      `<div class="${bit === 0 ? "ig" : bit === 1 ? "ul" : ""}"><b>${(bytes[0] >> bit) & 1}</b>b${bit}${bit === 0 ? " I/G" : bit === 1 ? " U/L" : ""}</div>`).join("");
+    let vendor;
+    if (kind === "broadcast") vendor = "none (not a vendor address)";
+    else if (ul && !ig) vendor = "none: the U/L bit is set, so these 3 bytes are not an OUI (random, virtual or spoofed)";
+    else if (ig && ul) vendor = "none: a locally administered group address (no vendor block)";
+    else if (ig) {
+      const base = [bytes[0] & 0xfe, bytes[1], bytes[2]].map(hex2).join(":");
+      vendor = `a group address in the block of OUI <code>${base}</code>${OUI[base] ? ` (<b>${OUI[base]}</b>)` : ""}: the owner of an OUI also owns the matching group addresses (I/G bit set)`;
+    }
+    else vendor = OUI[oui] ? `<b>${OUI[oui]}</b>` : `not in this page's small excerpt; try <code>tshark -G manuf | grep -i '^${oui}'</code>`;
+    const items = [
+      `<b>Kind</b>: ${kind} (I/G bit = ${ig}${ig ? ": group" : ": individual"})`,
+      `<b>Administered</b>: ${kind === "broadcast" ? "n/a, every bit is 1" : ul ? "locally (U/L = 1): set by software" : "universally (U/L = 0): burned in by the maker"}`,
+      `<b>OUI ${oui}</b> → ${vendor}`,
+    ];
+    const special = specialMeaning(bytes, text);
+    if (special) items.push(special);
+    if (!ig) items.push(`<b>IPv6 EUI-64 link-local</b> it would produce: <code>${eui64LinkLocal(bytes)}</code> (flip U/L, insert <code>ff:fe</code>)`);
+    if (!ig && ul) items.push("Could be a phone's private Wi-Fi address, a VM/container, or spoofed: you can't tell which, and that's the point.");
+    if (ig) items.push("Can never be a <b>source</b> address (Linux refuses it: <code>Cannot assign requested address</code>).");
+    out.innerHTML = `
+      <div class="macd-bytes">${bytes.map((b, i) => `<span class="${i < 3 ? "oui" : ""}">${hex2(b)}</span>`).join("")}</div>
+      <div class="muted" style="font-size:13px">first byte <code>0x${hex2(bytes[0])}</code> in bits (b7 … b0); b0 is sent first on the wire:</div>
+      <div class="macd-bits">${bits}</div>
+      <ul class="macd-out">${items.map((item) => `<li>${item}</li>`).join("")}</ul>`;
+  }
+  const examples = document.getElementById("mac-examples");
+  EXAMPLES.forEach(([mac, label]) => {
+    const button = document.createElement("button");
+    button.type = "button"; button.textContent = `${label}`; button.title = mac;
+    button.addEventListener("click", () => { input.value = mac; decode(); });
+    examples.append(button);
+  });
+  document.getElementById("mac-go").addEventListener("click", decode);
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") decode(); });
+  input.addEventListener("input", () => { if (parse(input.value)) decode(); });
+  decode();
+})();
+
+/* ══════════ 4 · CSMA/CD: shared wire vs full duplex vs mismatch ══════════ */
+(function collisions() {
+  const stage = document.getElementById("cd-stage");
+  const say = document.getElementById("cd-say");
+  const countBox = document.getElementById("cd-count");
+  const speed = () => (PacketLab.settings && PacketLab.settings.speed) || 1;
+  let run = 0; // bump to cancel a running animation
+
+  const wait = (ms, token) => new Promise((resolve) => setTimeout(() => resolve(token === run), ms / speed()));
+  function el(cls, style, html) {
+    const node = document.createElement("div");
+    node.className = cls; Object.assign(node.style, style); if (html) node.innerHTML = html;
+    stage.append(node); return node;
+  }
+  function counters(list) {
+    countBox.innerHTML = list.map(([name, value, bad]) => `<span>${name}: <b class="${bad && value ? "bad" : ""}">${value}</b></span>`).join("");
+  }
+  /* Grow bars over time. Each bar: { row, origin (0-100 % of the row), dir: "both"|"right"|"left", to, cls }.
+     onFrame(progress) may draw extra things (the collision overlay). Resolves false if cancelled. */
+  function grow(bars, ms, token, onFrame) {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      const duration = ms / speed();
+      function frame(now) {
+        if (token !== run) { resolve(false); return; }
+        const t = Math.min(1, (now - start) / duration);
+        bars.forEach((bar) => {
+          const reach = bar.reach * t;
+          let left = bar.origin, right = bar.origin;
+          if (bar.dir !== "left") right = Math.min(100, bar.origin + reach);
+          if (bar.dir !== "right") left = Math.max(0, bar.origin - reach);
+          bar.span = [left, right];
+          bar.node.style.left = `${left}%`; bar.node.style.width = `${right - left}%`;
+        });
+        if (onFrame) onFrame(t);
+        if (t < 1) requestAnimationFrame(frame); else resolve(true);
+      }
+      requestAnimationFrame(frame);
+    });
+  }
+  function bar(row, origin, dir, reach, cls) {
+    const node = document.createElement("div");
+    node.className = `cd-bar ${cls}`; row.append(node);
+    return { node, origin, dir, reach, span: [origin, origin] };
+  }
+  function host(leftPct, top, icon, name) {
+    return el("cd-host", { left: `${leftPct}%`, top: `${top}px` }, `<span class="ic">${icon}</span>${name}`);
+  }
+  // Row positions are % of the row (which spans 6%..94% of the stage); hosts are % of the stage.
+  const rowToStage = (pct) => 6 + pct * 0.88;
+
+  async function shared(token) {
+    stage.innerHTML = "";
+    const row = el("cd-row", { top: "78px" });
+    el("cd-label", { left: "6%", top: "98px" }, "one shared coax cable (a bus)");
+    const A = host(rowToStage(0), 20, "💻", "A"), B = host(rowToStage(50), 20, "🖥", "B"), C = host(rowToStage(100), 20, "💻", "C");
+    let collisions = 0;
+    counters([["collisions", 0, true], ["frames delivered", 0]]);
+    say.innerHTML = "<b>Carrier sense</b>: A and C both have a frame. Both listen: the wire is quiet, so both may start.";
+    if (!(await wait(1400, token))) return;
+    say.innerHTML = "A starts. C starts a moment later: A's signal hasn't reached C yet, so C still hears silence.";
+    const a = bar(row, 0, "right", 100, "f-dst"), c = bar(row, 100, "left", 100, "f-src");
+    const hit = document.createElement("div"); hit.className = "cd-hit"; hit.style.display = "none"; row.append(hit);
+    let sawHit = false;
+    const growA = grow([a], 1800, token, () => {
+      const left = Math.max(a.span[0], c.span[0]), right = Math.min(a.span[1], c.span[1]);
+      if (right > left) {
+        hit.style.display = ""; hit.style.left = `${left}%`; hit.style.width = `${right - left}%`;
+        if (!sawHit) { sawHit = true; collisions += 1; counters([["collisions", collisions, true], ["frames delivered", 0]]);
+          say.innerHTML = "💥 <b>Collision!</b> Where the two signals overlap they add up into garbage. Both A and C notice the voltage is wrong while still sending."; }
+      }
+    });
+    await wait(250, token);
+    const growC = grow([c], 1550, token);
+    if (!(await growA) || !(await growC)) return;
+    say.innerHTML = "Both send a 32-bit <b>jam</b> so everyone knows the frame is dead, then stop. <b>Backoff</b>: each picks a random number of slot times (0 or 1 after the 1st collision). A picks 0, C picks 1.";
+    A.classList.add("on"); C.classList.add("on");
+    if (!(await wait(2600, token))) return;
+    A.classList.remove("on"); C.classList.remove("on");
+    a.node.remove(); c.node.remove(); hit.remove();
+    say.innerHTML = "A retries at once. C, waiting one slot, now <b>senses carrier</b> (A's signal) and defers.";
+    const a2 = bar(row, 0, "right", 100, "f-dst");
+    if (!(await grow([a2], 1800, token))) return;
+    B.classList.add("on");
+    counters([["collisions", collisions, true], ["frames delivered", 1]]);
+    say.innerHTML = "B sees its own MAC in the destination field and keeps the frame. (C also received it, saw it wasn't for C, and dropped it.)";
+    if (!(await wait(1500, token))) return;
+    B.classList.remove("on"); a2.node.remove();
+    say.innerHTML = "After A's frame and the 96-bit gap, C sends. Only one talker at a time: that's <b>half duplex</b>.";
+    const c2 = bar(row, 100, "left", 100, "f-src");
+    if (!(await grow([c2], 1800, token))) return;
+    B.classList.add("on");
+    counters([["collisions", collisions, true], ["frames delivered", 2]]);
+    say.innerHTML = "✔ Both frames delivered, after one collision and one backoff. With 50 busy stations this waste adds up, which is why switches replaced the shared wire.";
+  }
+
+  async function full(token) {
+    stage.innerHTML = "";
+    const r1 = el("cd-row", { top: "62px" }), r2 = el("cd-row", { top: "96px" });
+    el("cd-label", { left: "6%", top: "42px" }, "pair 1: A → switch");
+    el("cd-label", { left: "6%", top: "114px" }, "pair 2: switch → A");
+    host(rowToStage(0), 4, "💻", "A"); const S = host(rowToStage(100), 4, "🔀", "switch");
+    counters([["collisions", 0, true], ["frames A→S", 0], ["frames S→A", 0]]);
+    say.innerHTML = "<b>Full duplex</b>: one cable, two devices, separate lanes for each direction. A and the switch both send <i>at the same time</i>.";
+    if (!(await wait(1200, token))) return;
+    for (let round = 1; round <= 2; round += 1) {
+      const up = bar(r1, 0, "right", 100, "f-dst"), down = bar(r2, 100, "left", 100, "f-src");
+      if (!(await grow([up, down], 1600, token))) return;
+      S.classList.add("on");
+      counters([["collisions", 0, true], ["frames A→S", round], ["frames S→A", round]]);
+      if (!(await wait(500, token))) return;
+      S.classList.remove("on"); up.node.remove(); down.node.remove();
+    }
+    say.innerHTML = "✔ No sharing, so no collisions, no carrier sense, no backoff: CSMA/CD is switched off. Each direction gets the full speed (2.5 Gb/s each way on this machine's card).";
+  }
+
+  async function mismatch(token) {
+    stage.innerHTML = "";
+    const r1 = el("cd-row", { top: "62px" }), r2 = el("cd-row", { top: "96px" });
+    el("cd-label", { left: "6%", top: "42px" }, "laptop (forced FULL) → switch");
+    el("cd-label", { left: "6%", top: "114px" }, "switch port (fell back to HALF) → laptop");
+    host(rowToStage(0), 4, "💻", "full"); host(rowToStage(100), 4, "🔀", "half");
+    let late = 0, crc = 0;
+    const show = () => counters([["late collisions (switch)", late, true], ["FCS/CRC errors + runts (laptop)", crc, true]]);
+    show();
+    say.innerHTML = "<b>Duplex mismatch</b>: the laptop was forced to 100/full; the switch heard no negotiation and fell back to half. The switch starts sending a long frame…";
+    if (!(await wait(1300, token))) return;
+    const down = bar(r2, 100, "left", 100, "f-src");
+    const sending = grow([down], 1800, token);
+    if (!(await wait(800, token))) return;
+    say.innerHTML = "…the full-duplex laptop never listens before talking, so it sends too (that's allowed in full duplex).";
+    const up = bar(r1, 0, "right", 100, "f-dst");
+    if (!(await grow([up], 900, token))) return;
+    late += 1; show();
+    const hit = document.createElement("div"); hit.className = "cd-hit"; hit.style.left = "0"; hit.style.width = "100%"; r2.append(hit);
+    say.innerHTML = "💥 The half-duplex switch hears incoming signal while sending: \"collision!\". It's past the first 64 bytes, so it's a <b>late collision</b>. It aborts its frame and jams.";
+    if (!(await sending)) return;
+    if (!(await wait(1500, token))) return;
+    crc += 1; show();
+    say.innerHTML = "The laptop receives a cut-off frame: too short (a <b>runt</b>) with a wrong FCS → <b>CRC error</b>, dropped. TCP retransmits, so the link \"works\" but crawls under load. Fix: auto/auto (or force the same on both ends).";
+  }
+
+  function idle() { // the shared wire at rest, so the stage isn't empty before the first press
+    stage.innerHTML = "";
+    el("cd-row", { top: "78px" });
+    el("cd-label", { left: "6%", top: "98px" }, "one shared cable: A, B and C all tap into it");
+    host(rowToStage(0), 20, "💻", "A"); host(rowToStage(50), 20, "🖥", "B"); host(rowToStage(100), 20, "💻", "C");
+  }
+  idle();
+  const MODES = { shared, full, mismatch };
+  document.getElementById("cd-buttons").addEventListener("click", (event) => {
+    const mode = event.target.closest("button") && event.target.closest("button").dataset.mode;
+    if (!mode) return;
+    run += 1;
+    MODES[mode](run);
+  });
+})();
+
+/* ══════════ 5 · Collision vs broadcast domains ══════════ */
+(function domains() {
+  const svgBox = document.getElementById("dom-svg");
+  const result = document.getElementById("dom-result");
+  const sayBox = document.getElementById("dom-say");
+  let current = "hub";
+  const PCS = [[60, 40], [60, 150], [240, 40], [240, 150]]; // used by hub / switch layouts (x, y)
+  const NETS = {
+    hub: { center: "Hub", collision: 1, broadcast: 1, groups: [[0, 1, 2, 3]], bdom: [[0, 1, 2, 3]],
+      say: "A hub is a repeater: every bit in on one port goes out of all others. All 4 PCs share <b>one</b> half-duplex collision domain and one broadcast domain. Even unicast frames reach everyone (great for sniffing, terrible for speed)." },
+    switch: { center: "Switch", collision: 4, broadcast: 1, groups: [[0], [1], [2], [3]], bdom: [[0, 1, 2, 3]],
+      say: "A switch gives each port its own segment: <b>4 collision domains</b> (and with full duplex, no collisions at all). But it still floods broadcasts out of every port: still <b>one</b> broadcast domain." },
+    router: { center: "Router", collision: 6, broadcast: 2,
+      say: "A router doesn't forward layer-2 broadcasts: <b>2 broadcast domains</b>. Collision domains: 4 PC links + 2 switch-to-router links = <b>6</b>. (VLANs, L09, split broadcast domains inside one switch.)" },
+  };
+  function draw(lit) {
+    const net = NETS[current];
+    const pc = (x, y, i) => `<g><rect x="${x - 26}" y="${y - 16}" width="52" height="32" rx="6" fill="${lit.includes(i) ? "#f0883e" : "#21262d"}" stroke="#9aa7b4"/>
+      <text x="${x}" y="${y + 5}" text-anchor="middle" font-family="sans-serif" font-size="12" fill="${lit.includes(i) ? "#0d1117" : "#e6edf3"}">PC${i + 1}</text></g>`;
+    let body = "";
+    if (current === "router") {
+      const left = [[40, 40], [40, 150]], right = [[400, 40], [400, 150]];
+      const all = [...left, ...right];
+      // broadcast domains (purple)
+      body += `<rect x="6" y="8" width="196" height="174" rx="14" fill="none" stroke="#b083f0" stroke-width="2" stroke-dasharray="7 5"/>
+               <rect x="258" y="8" width="196" height="174" rx="14" fill="none" stroke="#b083f0" stroke-width="2" stroke-dasharray="7 5"/>`;
+      // links + collision domain ovals (orange)
+      [[40, 40, 140, 95], [40, 150, 140, 95], [400, 40, 320, 95], [400, 150, 320, 95], [140, 95, 230, 95], [320, 95, 230, 95]].forEach(([x1, y1, x2, y2]) => {
+        body += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#58a6ff" stroke-width="2"/>`;
+        body += `<ellipse cx="${(x1 + x2) / 2}" cy="${(y1 + y2) / 2}" rx="${Math.abs(x2 - x1) / 2 + 10}" ry="${Math.abs(y2 - y1) / 2 + 10}" fill="none" stroke="#d29922" stroke-width="1.5" stroke-dasharray="3 3" opacity=".85"/>`;
+      });
+      body += `<rect x="116" y="80" width="48" height="30" rx="6" fill="#30363d" stroke="#e6edf3"/><text x="140" y="99" text-anchor="middle" font-size="11" font-family="sans-serif" fill="#e6edf3">Switch</text>`;
+      body += `<rect x="296" y="80" width="48" height="30" rx="6" fill="#30363d" stroke="#e6edf3"/><text x="320" y="99" text-anchor="middle" font-size="11" font-family="sans-serif" fill="#e6edf3">Switch</text>`;
+      body += `<circle cx="230" cy="95" r="22" fill="#1f6feb" stroke="#e6edf3"/><text x="230" y="99" text-anchor="middle" font-size="11" font-family="sans-serif" fill="#fff">Router</text>`;
+      all.forEach(([x, y], i) => { body += pc(x, y, i); });
+    } else {
+      const cx = 150, cy = 95;
+      body += `<rect x="8" y="8" width="284" height="174" rx="14" fill="none" stroke="#b083f0" stroke-width="2" stroke-dasharray="7 5"/>`;
+      if (current === "hub") body += `<rect x="20" y="16" width="260" height="158" rx="40" fill="rgba(210,153,34,.08)" stroke="#d29922" stroke-width="1.5" stroke-dasharray="3 3"/>`;
+      PCS.forEach(([x, y]) => {
+        body += `<line x1="${x}" y1="${y}" x2="${cx}" y2="${cy}" stroke="#58a6ff" stroke-width="2"/>`;
+        if (current === "switch") body += `<ellipse cx="${(x + cx) / 2}" cy="${(y + cy) / 2}" rx="${Math.abs(cx - x) / 2 + 14}" ry="${Math.abs(cy - y) / 2 + 12}" fill="none" stroke="#d29922" stroke-width="1.5" stroke-dasharray="3 3"/>`;
+      });
+      body += `<rect x="${cx - 30}" y="${cy - 16}" width="60" height="32" rx="6" fill="#30363d" stroke="#e6edf3"/><text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#e6edf3">${net.center}</text>`;
+      PCS.forEach(([x, y], i) => { body += pc(x, y, i); });
+    }
+    const width = current === "router" ? 460 : 300;
+    svgBox.innerHTML = `<svg viewBox="0 0 ${width} 190" role="img" aria-label="${net.center} network: ${net.collision} collision domains (orange dotted), ${net.broadcast} broadcast domains (purple dashed)">${body}</svg>`;
+    result.innerHTML = `<span><span style="color:#d29922">◌ collision domains</span> <b>${net.collision}</b></span><span><span style="color:#b083f0">▭ broadcast domains</span> <b>${net.broadcast}</b></span>`;
+    sayBox.innerHTML = net.say;
+  }
+  document.getElementById("dom-buttons").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.id === "dom-bcast") {
+      const reached = current === "router" ? [0, 1] : [0, 1, 2, 3];
+      draw(reached);
+      sayBox.innerHTML = current === "router"
+        ? "📢 PC1's broadcast reaches PC1–PC2 only: the router stops it. PC3 and PC4 never see it."
+        : `📢 PC1's broadcast reaches all 4 PCs: one broadcast domain${current === "switch" ? ", even through a switch" : ""}.`;
+      return;
+    }
+    current = button.dataset.net;
+    document.querySelectorAll("#dom-buttons [data-net]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+    draw([]);
+  });
+  draw([]);
+})();
+
+/* ══════════ 7 · Hops: MACs change, IPs stay (scene) ══════════ */
+(function hops() {
+  // MACs are 00:00:5e:00:53:xx (RFC 9542 documentation range), IPs from RFC 5737: not real devices.
+  const IP = ["IP 192.0.2.10 → 198.51.100.7", "l3"];
+  const IP_NAT = ["IP 203.0.113.5 → 198.51.100.7", "l3"];
+  const FCS_OK = ["FCS ✓", "l2"];
+  const DOC_BADGE = { kind: "illustrative", text: "documentation MACs and IPs (RFC 9542, RFC 5737)" };
+  PacketLab.createScene(document.getElementById("hop-scene"), {
+    title: "Your laptop, your home router, your ISP's router (with a DPI box at the border) and a web server, one Ethernet hop between each",
+    nodes: [
+      { id: "pc", kind: "laptop", label: "Your laptop", sub: "…53:aa", x: 60, y: 300, compact: { x: 50, y: 300 } },
+      { id: "home", kind: "router", label: "Home router", sub: "…53:01 / …53:10", x: 230, y: 190, compact: { x: 190, y: 160 } },
+      { id: "isp", kind: "censor", label: "ISP router", sub: "…53:02 / …53:20", x: 400, y: 300, compact: { x: 330, y: 300 } },
+      { id: "srv", kind: "server", label: "Web server", sub: "…53:30", x: 570, y: 190, compact: { x: 190, y: 440 } },
+    ],
+    links: [["pc", "home"], ["home", "isp"], ["isp", "srv"]],
+    metrics: [
+      { id: "hop", label: "Hop" },
+      { id: "macs", label: "Frame (this hop)" },
+      { id: "check", label: "Receiver's FCS check" },
+    ],
+    steps: [
+      { title: "Hop 1: laptop → home router", short: "Hop 1", highlight: ["pc", "home"], badge: DOC_BADGE,
+        text: "<p>The destination IP is far away, so the laptop puts the <b>router's</b> MAC (<code>…53:01</code>) as destination and its own (<code>…53:aa</code>) as source. ARP (L07) found the router's MAC.</p><p>The laptop's card adds the 4-byte <b>FCS</b>. The router's card runs CRC-32 over frame + FCS: a good frame always gives <code>0x2144df1c</code>, so it keeps the frame, strips the FCS and hands the IP packet up.</p>",
+        censor: "nothing yet: this frame exists only on your home Wi-Fi/cable. Your laptop's MAC is visible to your router and to anyone on your home network.",
+        notes: { home: "FCS ✓ keep" },
+        packets: [{ from: "pc", to: "home", type: "request", layers: [["MAC …53:aa → …53:01", "l2"], IP, FCS_OK] }],
+        metrics: { hop: "1 of 3", macs: "…53:aa → …53:01", check: { value: "0x2144df1c → keep", note: "the good-frame value" } },
+        changed: [["+", "frame 1: src <code>…53:aa</code>, dst <code>…53:01</code>, its own FCS"]] },
+      { title: "Hop 2: home router → ISP router", short: "Hop 2", highlight: ["home", "isp"], badge: DOC_BADGE,
+        text: "<p>The home router strips the old frame and builds a <b>new</b> one: its WAN MAC as source, the ISP router's MAC as destination, and a <b>new FCS</b> over the new bytes. (It also swaps the source IP: NAT, L14.) Your laptop's MAC is <b>gone</b>.</p>",
+        censor: "the ISP sees your router's WAN MAC at most (often not even that: PPPoE, DSL or fibre links may not use Ethernet MACs the same way), plus the whole IP packet.",
+        notes: { isp: "FCS ✓ keep" },
+        packets: [{ from: "home", to: "isp", type: "request", layers: [["MAC …53:10 → …53:02", "l2"], IP_NAT, FCS_OK] }],
+        metrics: { hop: "2 of 3", macs: "…53:10 → …53:02", check: "0x2144df1c → keep" },
+        changed: [["-", "MAC <code>…53:aa</code> (your laptop): left behind at hop 1"], ["~", "MACs: <code>…53:10 → …53:02</code>; source IP → 203.0.113.5 (NAT)"], ["~", "a new FCS for the new frame"]] },
+      { title: "Hop 3: ISP → … → web server", short: "Hop 3", highlight: ["isp", "srv"], badge: DOC_BADGE,
+        text: "<p>Every router on the way repeats the trick: check the FCS, strip the frame, build a new one. The IP addresses travel end to end; the MAC header is rewritten at every hop. The web server only ever sees its own neighbour's MAC.</p>",
+        censor: "a DPI box at the border sees IP, TCP/UDP, TLS SNI, sizes and timing. Your MAC never reaches it, so blocking or tracking you by MAC from there is impossible.",
+        notes: { srv: "FCS ✓ keep" },
+        packets: [{ from: "isp", to: "srv", type: "request", layers: [["MAC …53:20 → …53:30", "l2"], IP_NAT, FCS_OK] }],
+        metrics: { hop: "3 of 3", macs: "…53:20 → …53:30", check: "0x2144df1c → keep" },
+        changed: [["~", "MACs: <code>…53:20 → …53:30</code>"], ["+", "IP packet delivered; three frames, three FCS checks"]] },
+      { kind: "case", title: "Case · noise flips one bit on hop 1: FCS mismatch, dropped", short: "Case: bad FCS", reset: true,
+        highlight: ["home"], camera: { fit: ["pc", "home"] },
+        badge: { kind: "measured", text: "labs/09_ethernet_fcs.py --flip-bit 100 + tshark 4.6.9, bench frame of 15 Nov 2026" },
+        text: "<p>Change <b>one bit</b> on the cable. Lab 09 did exactly this to the bench's real ARP frame (④): bit 100, byte 12, <code>0x08</code> → <code>0x18</code>, the way noise would. Picture that frame on the laptop's cable.</p><p>The receiving card runs CRC-32 over frame + FCS and gets <code>0x0b3e0089</code> instead of <code>0x2144df1c</code>. Mismatch: the frame is <b>dropped</b>, not repaired, and only the <code>rx_crc_errors</code> counter goes up. Wireshark (told the FCS is there) flags it <i>[ETHERNET FRAME CHECK SEQUENCE INCORRECT]</i>; the sent FCS <code>78 57 95 b5</code> \"should be 0x3a9669d8\" for the damaged bytes. TCP (L20) resends if needed.</p>",
+        censor: "nothing: the frame dies at the first card that receives it, before any router or DPI box beyond it.",
+        notes: { home: "CRC ≠ 0x2144df1c → DROP" },
+        labels: { pc: "…53:aa" },
+        packets: [{ from: "pc", to: "home", type: "request", fate: "drop", until: "home",
+                    layers: [["bench ARP frame", "l2"], ["byte 12: 08 → 18", "censor"], ["FCS 78 57 95 b5", "l2"]] }],
+        metrics: { hop: "1 of 3", macs: "type 0x0806 → 0x1806", check: { value: "0x0b3e0089 → DROP", tone: "censor", note: "rx_crc_errors +1" } },
+        changed: [["~", "byte 12: <code>0x08</code> → <code>0x18</code> (one bit)"], ["~", "receiver check: <code>0x2144df1c</code> → <code>0x0b3e0089</code>"], ["-", "frame dropped at the home router's card; hops 2 and 3 never happen"]] },
+    ],
+  });
+})();
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("eth-quiz"), [
+  { tag: "what",
+    prompt: "What is the FCS at the end of an Ethernet frame?",
+    options: [
+      { text: "A CRC-32 checksum the receiver uses to detect accidental damage; bad frames are dropped.", correct: true,
+        explain: "Right. Sender's NIC computes it over dst MAC … padding; receiver recomputes. Mismatch → drop + <code>rx_crc_errors</code>. Nothing is repaired: TCP (L20) resends if needed." },
+      { text: "An encryption tag that stops others from reading the frame.",
+        explain: "Ethernet has no encryption (MACsec, 802.1AE, is a separate add-on). Every byte before the FCS is plain." },
+      { text: "A signature that proves which computer sent the frame.",
+        explain: "Anyone can compute a CRC: an attacker who changes a frame just recomputes it. It protects against noise, not people." },
+      { text: "The frame's sequence number, so frames can be put back in order.",
+        explain: "Ethernet frames have no sequence numbers. \"Frame Check Sequence\" means \"a sequence of check bits\"." },
+    ] },
+  { tag: "what",
+    prompt: "A frame goes to <code>33:33:00:00:00:01</code>. What kind of address is that?",
+    options: [
+      { text: "Unicast to a device made by a vendor with OUI 33:33:00.",
+        explain: "Check the first byte: <code>0x33</code> = 0011 0011. Bit 0 (I/G) is 1, so it's a group address, not one device. And bit 1 (U/L) is 1 too, so it's not a vendor OUI." },
+      { text: "Broadcast.",
+        explain: "Broadcast is only <code>ff:ff:ff:ff:ff:ff</code>. This is a group that cards must <i>join</i>." },
+      { text: "IPv6 multicast: <code>33:33</code> + the last 32 bits of the group <code>ff02::1</code> (all nodes).", correct: true,
+        explain: "Right (RFC 2464). You saw it in <code>ip maddr</code> and in the ping to <code>ff02::1%vethA</code> in ④." },
+      { text: "A locally administered unicast address, like a phone's random MAC.",
+        explain: "Locally administered, yes, but I/G = 1 makes it a group address. A random phone MAC always has I/G = 0 (it must be a valid source)." },
+    ] },
+  { tag: "why",
+    prompt: "Why must every Ethernet frame be at least 64 bytes, even if it carries only a 28-byte ARP message?",
+    options: [
+      { text: "So the FCS has enough data to work with.",
+        explain: "CRC-32 works on any length, even 1 byte. The minimum is about time, not maths." },
+      { text: "On a shared wire, a sender must still be transmitting when a collision anywhere on the network comes back to it; 512 bit times = 64 bytes covers that round trip.", correct: true,
+        explain: "Right. If a short frame finished before the collision news arrived, the sender would think it succeeded. Padding makes short frames long enough. Full duplex made the reason obsolete, but the rule stayed for compatibility." },
+      { text: "Because switches can't read frames shorter than 64 bytes.",
+        explain: "Switches decide on the first 6 bytes. The rule predates switches: it comes from the 1970s–80s shared coax." },
+      { text: "To make room for the preamble inside the frame.",
+        explain: "The preamble comes <i>before</i> the frame and isn't counted in the 64 bytes." },
+    ] },
+  { tag: "why",
+    prompt: "Why did the first Ethernet need CSMA/CD at all?",
+    options: [
+      { text: "Because every computer was tapped into one shared coax cable with no central controller, so they needed a polite rule for taking turns.", correct: true,
+        explain: "Right. Listen first, detect collisions, back off randomly: a distributed rule with no boss, improving on ALOHAnet's \"send and hope\". Switches gave each device its own cable, and full duplex removed the need." },
+      { text: "To stop hackers from reading other people's frames.",
+        explain: "On a shared cable everyone <i>could</i> read everything. CSMA/CD only decides who talks when." },
+      { text: "Because cables were too slow for more than one frame per second.",
+        explain: "The 1973 prototype signalled at 2.94 MHz and DIX Ethernet ran at 10 Mb/s. The issue was sharing, not speed." },
+      { text: "To find the shortest route to the destination.",
+        explain: "Routes are layer 3 (L15). Ethernet only moves frames across one link." },
+    ] },
+  { tag: "where",
+    prompt: "Where would you still expect collisions (or their cousins) in a network today?",
+    options: [
+      { text: "On every gigabit switch port: they're a normal part of Ethernet.",
+        explain: "No: full-duplex switch ports never collide. Your <code>eno1</code> showed <code>collsns 0</code> after 10 million frames." },
+      { text: "On Wi-Fi (a shared radio medium, handled with CSMA/CA), on old hubs or half-duplex 10/100 links, and on a duplex-mismatched port.", correct: true,
+        explain: "Right. Radio is shared and half duplex, so Wi-Fi uses collision <i>avoidance</i> (L26). On wired Ethernet, collisions today mean old gear or a misconfiguration." },
+      { text: "On the internet backbone between countries.",
+        explain: "Backbone links are point-to-point, full duplex, 100 Gb/s and up: no shared medium, no CSMA/CD." },
+      { text: "Inside Linux veth pairs.",
+        explain: "A veth is a virtual full-duplex cable (<code>ethtool</code> said <code>Duplex: Full</code>); its <code>collsns</code> counter stays 0." },
+    ] },
+  { tag: "how",
+    prompt: "A capture shows <code>01 80 c2 00 00 00 02 00 00 00 00 0a <b>00 26</b> 42 42 03 …</code>. What do the bold bytes mean?",
+    options: [
+      { text: "EtherType 0x0026, an unknown protocol.",
+        explain: "EtherTypes start at 0x0600 (1536). 0x0026 is far below that." },
+      { text: "A length of 38 bytes: this is an IEEE 802.3 frame, and the LLC header (<code>42 42 03</code>) says what's inside (STP).", correct: true,
+        explain: "Right. ≤ 1500 means length. DSAP/SSAP 0x42 = Spanning Tree. This is the BPDU you captured from the Linux bridge in ④." },
+      { text: "VLAN 38.",
+        explain: "A VLAN tag would start with <code>81 00</code> at that position." },
+      { text: "The frame is corrupted: 0x0026 is not allowed.",
+        explain: "It's allowed and Wireshark decoded it fine. Only 1501–1535 (0x05DD–0x05FF) are invalid." },
+    ] },
+  { tag: "how",
+    prompt: "Your laptop sends a packet to a web server three routers away. What happens to the Ethernet header at each router?",
+    options: [
+      { text: "Nothing: the laptop's MAC travels all the way, so the server knows it.",
+        explain: "A frame lives only on one link. The server never sees your MAC (watch the hop animation in ①)." },
+      { text: "The router removes the old frame and builds a new one: its own MAC as source, the next hop's MAC as destination. The IP addresses stay.", correct: true,
+        explain: "Right. L2 addresses are per-link, L3 addresses are end-to-end (only NAT changes them, L14). That's also why a censor at the border can't see or block your MAC." },
+      { text: "The router keeps the source MAC but changes the destination MAC.",
+        explain: "Both change: the router sends from its own interface, so it uses its own MAC as the source." },
+      { text: "The router encrypts the MAC addresses.",
+        explain: "Routers don't encrypt anything by default; they simply rebuild the frame." },
+    ] },
+  { tag: "how",
+    prompt: "Count the domains: 3 PCs on a <b>hub</b>; the hub plugs into a <b>switch</b> that also has 2 PCs; the switch plugs into a <b>router</b>, whose other port has 1 PC. How many collision domains and broadcast domains?",
+    hint: "A hub = one shared segment. Every switch port and router port is its own segment. Only the router splits broadcasts.",
+    reveal: "<p><b>Collision domains: 5.</b> (1) the hub with its 3 PCs and the switch port it plugs into, (2) and (3) each of the switch's 2 PC ports, (4) the switch ↔ router link, (5) the router ↔ lone PC link.</p><p><b>Broadcast domains: 2.</b> Everything on the hub and the switch (5 PCs) is one; the router's other side (1 PC) is the second. Use the domains widget in ① to check the pieces.</p>" },
+  { tag: "notfor",
+    prompt: "A friend says: \"Websites in Iran can block my laptop by its MAC address, so I should spoof it before browsing.\" Best reply?",
+    options: [
+      { text: "\"Yes, spoof it every time.\"",
+        explain: "It wouldn't help: the website never receives your MAC." },
+      { text: "\"Your MAC stops at your own router; websites and the border DPI only see IP addresses and up. Spoofing matters on the <i>local</i> network (café Wi-Fi tracking), not for the internet.\"", correct: true,
+        explain: "Right. MACs are rewritten at every hop. What remote parties see is your IP, TLS fingerprint, SNI, cookies and timing. One local catch: an EUI-64 IPv6 address can carry your MAC to the world (you saw <code>fe80::1017:41ff:fe70:bd3b</code>); modern OSes use privacy addresses for that reason." },
+      { text: "\"MACs are encrypted by HTTPS, so they're safe anyway.\"",
+        explain: "HTTPS doesn't touch layer 2, and RFC 9797 notes MACs aren't encrypted even on encrypted Wi-Fi. They just never leave the LAN." },
+      { text: "\"Only if you use IPv4.\"",
+        explain: "The MAC is rewritten at each hop for both IPv4 and IPv6. (IPv6 EUI-64 addresses can <i>embed</i> it, which is a different issue.)" },
+    ] },
+  { tag: "notfor",
+    prompt: "A small office protects its Wi-Fi with only a <b>MAC allow-list</b> (no password). Is that real security?",
+    options: [
+      { text: "Yes: MAC addresses are burned into the hardware and can't be changed.",
+        explain: "You changed one with a single command in ④ (<code>ip link set dev vethA address 02:00:00:00:00:0a</code>). Drivers let software override the burned-in address." },
+      { text: "No: an attacker can watch the air for an allowed MAC (frames are not hidden) and copy it. Use WPA2/WPA3 with a strong password or 802.1X.", correct: true,
+        explain: "Right. A MAC is a label, not a secret: it's sent in clear in every frame. Real access control needs cryptographic authentication (L27)." },
+      { text: "Yes, as long as MAC randomization is turned off on phones.",
+        explain: "Randomization makes allow-lists annoying for legitimate users, but turning it off doesn't stop attackers from spoofing." },
+      { text: "No, because MAC addresses are only 32 bits and easy to guess.",
+        explain: "They're 48 bits. Guessing isn't needed: the attacker simply reads one off the air." },
+    ] },
+  { tag: "scenario",
+    prompt: "You set your file server's NIC to MTU 9000 \"for speed\" but left the switch and PCs at 1500. SSH and the web UI work, but large UDP-based backups fail and <code>ping -M do -s 8972</code> from the server gets no replies. What's going on?",
+    options: [
+      { text: "The server's NIC is broken; replace it.",
+        explain: "Small packets work fine, so the NIC works. The size dependency is the clue." },
+      { text: "MTU mismatch: big frames from the server are dropped silently by the 1500-byte devices. TCP survives because each side announces its MSS (1460 from the PCs), UDP and big pings don't. Set the same MTU everywhere on the path.", correct: true,
+        explain: "Right, exactly what you measured: <code>mss 1460</code> vs <code>mss 8960</code> in the SYNs, 1514-byte frames for TCP, 0 replies for 9000-byte pings and a rising <code>tx_dropped</code>." },
+      { text: "Jumbo frames need a special EtherType that the switch doesn't support.",
+        explain: "Jumbo frames use the same EtherTypes (0x0800 etc.). They're simply longer; every device must be configured to accept the length." },
+      { text: "The switch has too many collisions.",
+        explain: "A full-duplex switch has no collisions. Check <code>ip -s link</code>: the drops show up as dropped/oversize, not collisions." },
+    ] },
+  { tag: "scenario",
+    prompt: "A colleague's desktop on a 100 Mb/s port is \"fast for small things, terrible for big copies\". The switch port shows rising <b>late collisions</b>; the PC's <code>ethtool</code> shows <code>Speed: 100Mb/s, Duplex: Full, Auto-negotiation: off</code>. Diagnosis?",
+    options: [
+      { text: "Duplex mismatch: the PC was forced to full; the switch, getting no negotiation, fell back to half. Set both to auto (or force both the same).", correct: true,
+        explain: "Right. Late collisions on the half side + CRC errors/runts on the full side is the textbook signature. Small requests rarely overlap, big copies always do. Play the \"Duplex mismatch\" mode in ①." },
+      { text: "The cable is too long; replace it with fibre.",
+        explain: "A too-long cable can also cause late collisions, but <code>Auto-negotiation: off</code> with forced full duplex on one side is the much likelier cause here." },
+      { text: "The PC needs jumbo frames.",
+        explain: "Frame size isn't the problem; the two ends disagree on whether they may talk at the same time." },
+      { text: "Someone spoofed the PC's MAC address.",
+        explain: "A duplicate MAC causes flapping and lost connectivity (L08), not collisions." },
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

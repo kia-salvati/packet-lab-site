@@ -1,0 +1,1627 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Redundancy &amp; high availability</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .fig .scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .fig .scroll svg.wide { min-width: 540px; } .fig .scroll svg#vrrp-svg { min-width: 470px; } }
+    .swipe-hint { display: none; }
+    @media (max-width: 600px) { .swipe-hint { display: inline; } }
+    #nines-table { font-size: 13px; }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .table-wrap { overflow-x: auto; }
+    table.data { width: 100%; border-collapse: collapse; font-size: 14px; margin: 10px 0; }
+    table.data th, table.data td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    table.data td { overflow-wrap: anywhere; }
+    table.data td code { white-space: normal; }
+    table.data tr.hl td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+    @media (max-width: 600px) {
+      table.data.stack thead { display: none; }
+      table.data.stack tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      table.data.stack td { display: block; border: 0; padding: 2px 6px; }
+      table.data.stack td::before { content: attr(data-label); display: block; font-size: 11.5px; color: var(--text-dim); }
+    }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget h4 { margin: 0 0 8px; }
+    .form-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    .form-grid label { display: grid; gap: 4px; font-size: 13.5px; color: var(--text-dim); min-width: 0; }
+    .form-grid input, .form-grid select { width: 100%; min-width: 0; font: 15px var(--mono); padding: 6px 8px; min-height: 40px;
+      background: var(--bg-sunken); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-sizing: border-box; }
+    .form-grid input[type=range] { padding: 0; min-height: 32px; }
+    .result-row { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin-top: 12px; }
+    .stat { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+    .stat small { display: block; color: var(--text-dim); font-size: 12px; }
+    .stat b { font: 700 17px var(--mono); overflow-wrap: anywhere; }
+    .stat.good { border-color: var(--ok); }
+    .stat.bad { border-color: var(--censor); }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .presets button { font: 12.5px var(--mono); padding: 4px 10px; min-height: 36px; }
+    /* VRRP picture */
+    svg .node rect { fill: #1c2128; stroke: var(--l3); stroke-width: 2.5; transition: stroke .3s, fill .3s, opacity .3s; }
+    svg .node.master rect { stroke: var(--ok); stroke-width: 3.5; }
+    svg .node.backup rect { stroke: var(--warn); }
+    svg .node.dead rect { fill: #0b0d10; stroke: var(--censor); stroke-dasharray: 6 5; }
+    svg .node.dead text { fill: #5d6570; }
+    svg .node text { fill: var(--text); font-family: sans-serif; }
+    svg .node .sub { font-family: monospace; fill: var(--text-dim); }
+    svg .edge { stroke: #3a4655; stroke-width: 4; fill: none; transition: stroke .3s, opacity .3s; }
+    svg .edge.flow { stroke: var(--ok); stroke-dasharray: 10 8; animation: dashflow 1s linear infinite; }
+    svg .edge.flow.rev { animation-direction: reverse; }
+    svg .edge.advert { stroke: var(--warn); stroke-dasharray: 4 8; animation: dashflow .8s linear infinite; }
+    svg .edge.advert.rev { animation-direction: reverse; }
+    svg .edge.lost { stroke: var(--censor); stroke-dasharray: 3 7; }
+    svg .edge.arp { stroke: var(--l2); stroke-dasharray: 8 6; animation: dashflow .9s linear infinite; }
+    svg .edge.arp.rev { animation-direction: reverse; }
+    svg #vip-badge { transition: transform .9s ease-in-out; }
+    svg .state { font: 700 15px sans-serif; }
+    svg .xmark { opacity: 0; transition: opacity .3s; }
+    svg .xmark.on { opacity: 1; }
+    @keyframes dashflow { to { stroke-dashoffset: -36; } }
+    @media (prefers-reduced-motion: reduce) { svg .edge.flow, svg .edge.advert, svg .edge.arp { animation: none; } svg #vip-badge { transition: none; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    #rto-svg text { font-family: sans-serif; }
+    .flowpath { font: 13px var(--mono); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L19 · Ch 4 · Redundancy &amp; high availability · ~100 min (45 reading + 55 hands-on)</span>
+  <h1>Redundancy &amp; high availability</h1>
+  <p class="lede">Everything fails: disks, power supplies, cables, routers, whole buildings, and (if you live in Iran) whole countries'
+    international links. <b>High availability</b> is the art of failing <i>without anyone noticing</i>, or at least of coming back fast.
+    We watch a <b>virtual IP hop</b> from a dead router to a live one, read a real VRRP advertisement byte by byte, play with
+    calculators for <b>"nines"</b>, <b>MTBF/MTTR</b> and <b>RTO/RPO</b>, and walk the physical side (UPS, generators, cooling, fire
+    suppression, backup sites). Then we build it for real with no sudo: two FRRouting gateways sharing a VIP with <b>VRRP</b>, freeze one
+    and count the lost pings, a <b>bond</b> that survives a pulled cable, and <b>ECMP</b> spreading flows over two paths. The question we
+    keep asking: <b>when this part dies, what notices, how long does it take, and what is lost?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> first-hop redundancy (HSRP, VRRP, GLBP, CARP): virtual IP, virtual MAC, election, preemption, and how a backup notices the master is gone</li>
+        <li><b>tell apart</b> redundancy and backup, active-active and active-passive, load balancing, multipathing/ECMP and NIC teaming</li>
+        <li><b>compute</b> availability from MTBF and MTTR, convert "nines" to downtime, and read RTO/RPO on a timeline</li>
+        <li><b>describe</b> the physical layer of availability: UPS, PDU, generators, HVAC, fire suppression, cold/warm/hot/cloud sites, config backups</li>
+        <li><b>build</b> a VRRP pair, a bond and an ECMP route in namespaces, measure failover, and <b>design</b> your own VPN service to survive failures</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><b>FRRouting 10.4.5</b> <code>vrrpd</code> (real VRRPv3) + <code>vtysh</code>; <code>keepalived</code> shown as the alternative (not installed here)</li>
+        <li>a new rootless bench, <code>labs/bench/ha-pair.sh</code>: VRRP pair, bond and ECMP in one holder</li>
+        <li><code>ip link … type macvlan / bond</code>, <code>ip route … nexthop … nexthop</code>, <code>ip route get</code>, <code>/proc/net/bonding</code></li>
+        <li><code>ping -D -O</code>, <code>arping</code>, <code>nft</code>, <code>tcpdump</code> → <code>tshark</code> / Wireshark, <code>ncat</code></li>
+        <li>optional: 🔷 Cisco IOS view (HSRP and VRRP)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L15-routing.html">L15 How a router decides</a>: default gateway, routing table, <code>ip route get</code></li>
+        <li><a href="L07-arp.html">L07 ARP</a> (gratuitous ARP) · <a href="L09-vlans.html#bond">L09 bonds &amp; LACP</a> · <a href="L17-dynamic-routing.html#why-bfd">L17 BFD</a></li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a>: the holder pattern</li>
+      </ul>
+    </div>
+  </div>
+
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li><li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li><li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">a spare for every part, and a stopwatch for every failure</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <ul>
+      <li><b>Single point of failure (SPOF)</b>: one part whose death stops the whole service. Redundancy is the hunt for SPOFs.</li>
+      <li><b>Redundancy</b>: a spare part ready to do the same job. <b>Fault tolerance</b>: the service keeps working <i>during</i> a failure.
+        <b>High availability (HA)</b>: designing so the service is up as much of the time as possible.</li>
+      <li><b>Failover</b>: the switch from a dead part to its spare. <b>Failback</b>: going back when the original returns.</li>
+      <li><b>Default gateway / first hop</b>: the router a host sends everything non-local to (L15). <b>FHRP</b> (first-hop redundancy
+        protocol): HSRP, VRRP, GLBP, CARP, protocols that let two or more routers share that job.</li>
+      <li><b>VIP (virtual IP)</b> and <b>virtual MAC</b>: an address that belongs to "whichever router is in charge right now", not to one box.</li>
+      <li><b>Master / Active</b> and <b>Backup / Standby</b>: the router holding the VIP and the one waiting. (RFC 9568, 2024, renamed VRRP's
+        "Master" to "Active"; FRR and many docs still say Master.) <b>Preempt</b>: a higher-priority router takes the VIP back when it returns.</li>
+      <li><b>Active-active</b>: all copies carry traffic at once. <b>Active-passive</b>: one works, the other waits.</li>
+      <li><b>Load balancing</b>: spreading work over several servers or links. <b>ECMP</b> (equal-cost multipath): a route with several
+        next hops used together. <b>NIC teaming / bonding / link aggregation</b>: several network cards acting as one.</li>
+      <li><b>MTBF</b> (mean time between failures), <b>MTTR</b> (mean time to repair/recover), <b>RTO</b> (recovery time objective: how long
+        you may be down), <b>RPO</b> (recovery point objective: how much recent data you may lose), <b>"nines"</b> (99.9 %, 99.99 %… uptime).</li>
+      <li><b>Backup</b>: a separate, older copy of data you can restore. Not the same as redundancy (section 7).</li>
+    </ul>
+  </div>
+
+  <h3 id="see-spof">1 · Where can one failure take you down?</h3>
+  <p>Follow one packet from your laptop to your VPN server. Every box and cable on the way is a possible SPOF. Redundancy has to exist at
+    <b>every layer</b>, or the weakest one decides your uptime.</p>
+  <figure class="fig">
+    <div class="scroll">
+      <svg class="wide" viewBox="0 0 760 250" role="img" aria-label="A chain of parts from power to site, each with its redundancy: UPS and generator for power, two PSUs, bonded NICs, two switches, a VRRP router pair, two ISPs with BGP or ECMP, two servers behind a load balancer, and a second site.">
+        <g font-family="sans-serif" font-size="13" fill="#e6edf3" text-anchor="middle">
+          <g><rect x="6" y="20" width="86" height="56" rx="8" fill="#1c2128" stroke="#d29922" stroke-width="2"/><text x="49" y="44">⚡ power</text><text x="49" y="63" fill="#9aa7b4" font-size="11.5">grid feed</text></g>
+          <g><rect x="100" y="20" width="86" height="56" rx="8" fill="#1c2128" stroke="#d29922" stroke-width="2"/><text x="143" y="44">🔌 PSU</text><text x="143" y="63" fill="#9aa7b4" font-size="11.5">in the box</text></g>
+          <g><rect x="194" y="20" width="86" height="56" rx="8" fill="#1c2128" stroke="#b083f0" stroke-width="2"/><text x="237" y="44">NIC</text><text x="237" y="63" fill="#9aa7b4" font-size="11.5">+ cable</text></g>
+          <g><rect x="288" y="20" width="86" height="56" rx="8" fill="#1c2128" stroke="#b083f0" stroke-width="2"/><text x="331" y="44">switch</text><text x="331" y="63" fill="#9aa7b4" font-size="11.5">L2</text></g>
+          <g><rect x="382" y="20" width="86" height="56" rx="8" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/><text x="425" y="44">gateway</text><text x="425" y="63" fill="#9aa7b4" font-size="11.5">first hop</text></g>
+          <g><rect x="476" y="20" width="86" height="56" rx="8" fill="#1c2128" stroke="#58a6ff" stroke-width="2"/><text x="519" y="44">ISP link</text><text x="519" y="63" fill="#9aa7b4" font-size="11.5">uplink</text></g>
+          <g><rect x="570" y="20" width="86" height="56" rx="8" fill="#1c2128" stroke="#f0883e" stroke-width="2"/><text x="613" y="44">server</text><text x="613" y="63" fill="#9aa7b4" font-size="11.5">the service</text></g>
+          <g><rect x="664" y="20" width="90" height="56" rx="8" fill="#1c2128" stroke="#f85149" stroke-width="2"/><text x="709" y="44">🏢 site</text><text x="709" y="63" fill="#9aa7b4" font-size="11.5">building/region</text></g>
+          <g fill="#3fb950" font-size="12">
+            <text x="49" y="104">UPS +</text><text x="49" y="120">generator</text><text x="49" y="136">A/B PDUs</text>
+            <text x="143" y="104">dual PSUs</text><text x="143" y="120">on A and B</text>
+            <text x="237" y="104">bond /</text><text x="237" y="120">NIC teaming</text><text x="237" y="136">(L09, here)</text>
+            <text x="331" y="104">two switches</text><text x="331" y="120">STP / MLAG</text>
+            <text x="425" y="104">VRRP / HSRP</text><text x="425" y="120">GLBP / CARP</text><text x="425" y="136">(here)</text>
+            <text x="519" y="104">two ISPs</text><text x="519" y="120">BGP (L18),</text><text x="519" y="136">ECMP (here)</text>
+            <text x="613" y="104">cluster, load</text><text x="613" y="120">balancer (L25)</text>
+            <text x="709" y="104">warm/hot/</text><text x="709" y="120">cloud site</text><text x="709" y="136">+ backups</text>
+          </g>
+          <text x="380" y="180" fill="#9aa7b4" font-size="13">top row: the single part · green: how you double it · and behind all of it: HVAC, fire suppression, people, procedures</text>
+          <text x="380" y="214" fill="#f85149" font-size="13">the chain is only as available as its weakest link (series), so double the weak links first</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption>One SPOF anywhere in the chain undoes all the others. Our hands-on covers the three blue/purple ones in the middle: bond, VRRP, ECMP.</figcaption>
+  </figure>
+
+  <h3 id="see-vrrp">2 · A virtual IP hops between two routers</h3>
+  <p>Hosts get <b>one</b> default gateway (by DHCP or by hand), here <code>10.0.0.1</code>. Nobody owns that address for real: two routers,
+    gw1 and gw2, run <b>VRRP</b> and agree that the one with the higher <b>priority</b> holds it. The holder (Master) shouts "I'm alive" to a
+    multicast group every second. If the shouting stops, the backup waits a little, then grabs the VIP and its <b>virtual MAC</b>
+    (<code>00:00:5e:00:01:01</code>) and tells the switch with a <b>gratuitous ARP</b>. The host never changes its settings. Step through it
+    (the numbers are the ones measured on our bench in ④).</p>
+  <figure class="fig">
+    <div class="scroll">
+      <svg class="wide" id="vrrp-svg" viewBox="0 0 680 330" role="img" aria-label="h1 connects to a switch, which connects to gw1 (top) and gw2 (bottom); both connect to srv on the right. A badge labelled VIP 10.0.0.1 sits next to the Master router and moves to the other router during failover.">
+        <path class="edge" id="e-h1-sw" d="M120 165 H210"/>
+        <path class="edge" id="e-sw-gw1" d="M290 150 L380 80"/>
+        <path class="edge" id="e-sw-gw2" d="M290 180 L380 250"/>
+        <path class="edge" id="e-gw1-srv" d="M500 80 L570 150"/>
+        <path class="edge" id="e-gw2-srv" d="M500 250 L570 180"/>
+        <g class="node" id="n-h1"><rect x="10" y="130" width="110" height="70" rx="10"/><text x="65" y="160" text-anchor="middle" font-size="18">💻 h1</text><text class="sub" x="65" y="184" text-anchor="middle" font-size="13">10.0.0.10</text></g>
+        <g class="node" id="n-sw"><rect x="210" y="135" width="80" height="60" rx="10"/><text x="250" y="160" text-anchor="middle" font-size="16">switch</text><text class="sub" x="250" y="181" text-anchor="middle" font-size="11.5" id="fdb-text">vMAC → gw1</text></g>
+        <g class="node master" id="n-gw1"><rect x="380" y="45" width="120" height="70" rx="10"/><text x="440" y="74" text-anchor="middle" font-size="18">gw1</text><text class="sub" x="440" y="97" text-anchor="middle" font-size="13">.2 · prio 200</text></g>
+        <g class="node backup" id="n-gw2"><rect x="380" y="215" width="120" height="70" rx="10"/><text x="440" y="244" text-anchor="middle" font-size="18">gw2</text><text class="sub" x="440" y="267" text-anchor="middle" font-size="13">.3 · prio 100</text></g>
+        <g class="node" id="n-srv"><rect x="570" y="130" width="100" height="70" rx="10"/><text x="620" y="160" text-anchor="middle" font-size="18">🖥 srv</text><text class="sub" x="620" y="184" text-anchor="middle" font-size="12">10.9.0.10</text></g>
+        <text class="state" id="st-gw1" x="440" y="30" text-anchor="middle" fill="#3fb950">MASTER</text>
+        <text class="state" id="st-gw2" x="440" y="310" text-anchor="middle" fill="#d29922">BACKUP</text>
+        <g class="xmark" id="x-gw1"><path d="M395 55 L485 105 M485 55 L395 105" stroke="#f85149" stroke-width="5"/></g>
+        <g id="vip-badge" transform="translate(0,0)">
+          <rect x="300" y="18" width="74" height="44" rx="8" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+          <text x="337" y="37" text-anchor="middle" font-size="12" font-weight="700" fill="#3fb950" font-family="sans-serif">VIP</text>
+          <text x="337" y="54" text-anchor="middle" font-size="12" fill="#e6edf3" font-family="monospace">10.0.0.1</text>
+        </g>
+        <text id="timer-text" x="560" y="300" text-anchor="middle" font-size="14" font-family="monospace" fill="#d29922"></text>
+      </svg>
+    </div>
+    <figcaption><span class="swipe-hint">↔ swipe the picture sideways to see srv. </span>Green dashes = your traffic · amber dots = VRRP advertisements · purple = ARP · red = packets lost. Real WAN side has its own VIP (10.9.0.1) doing the same dance.</figcaption>
+  </figure>
+  <div id="vrrp-stepper"></div>
+
+  <h4 id="see-vrrp-lane">The same failover, packet by packet, and the bench's other failures</h4>
+  <p>VRRP advertisements are multicast: every box on the LAN hears them, including h1 and anyone who taps the cable. The first five steps replay
+    the freeze above packet by packet; the <b>cases</b> then change one thing each (faster adverts, a power cut, a missing ARP setting, a bonded
+    cable) and show what the bench in ④ measured.</p>
+  <div id="vrrp-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: <code>labs/bench/ha-pair.sh</code> on this machine, 16 Nov 2026
+    (④ <a href="#build">build scenario</a>: <code>failover freeze</code> twice at 1000 ms adverts, once with <code>up 100</code>,
+    <code>failover power</code>, the preempt run; <a href="#tool-arp">tool tour 5</a> <code>arping</code> with and without the ARP fix;
+    <a href="#tool-bond">tool tour 6</a> <code>bond-failover</code>). One run each, except the freeze (two runs). The lab's MACs are random per run.</p>
+
+  <h3 id="see-advert">3 · One real VRRP advertisement, byte by byte</h3>
+  <p>Captured on our bench's LAN switch (<code>tcpdump -i br-lan vrrp</code>, ④ tool tour 3). 46 bytes: Ethernet, IPv4, and only 12 bytes of VRRP.
+    Hover or tap a byte.</p>
+  <div class="hex-wrap">
+    <div class="hex" id="advert-hex"></div>
+    <div class="hex-info" id="advert-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view"><b>everything</b>, and so does anyone else on the LAN. VRRPv3 has <b>no authentication at all</b> (RFC 9568 §9 says the old
+    VRRPv2 password schemes were dropped because they didn't really help). Any box on the segment can send "VRID 1, priority 254" and become
+    the gateway for every host: a ready-made man-in-the-middle, just like ARP spoofing (L07). The defence is at layer 2: trusted ports, ACLs
+    that drop IP protocol 112 from host ports, or separate management VLANs.</div>
+
+  <h3 id="see-multi">4 · Two cables, two paths: bonding and ECMP</h3>
+  <div class="side">
+    <figure class="fig" style="margin:0">
+      <svg viewBox="0 0 330 200" role="img" aria-label="A server b1 with two cables b1-a (active, green) and b1-b (backup, dashed) into a switch; one IP 10.5.0.1 sits on bond0 above both.">
+        <g font-family="sans-serif" fill="#e6edf3">
+          <rect x="14" y="60" width="96" height="80" rx="10" fill="#1c2128" stroke="#b083f0" stroke-width="2.5"/>
+          <text x="62" y="92" text-anchor="middle" font-size="16">b1</text>
+          <text x="62" y="114" text-anchor="middle" font-size="12" font-family="monospace" fill="#9aa7b4">bond0</text>
+          <text x="62" y="130" text-anchor="middle" font-size="12" font-family="monospace" fill="#9aa7b4">10.5.0.1</text>
+          <rect x="220" y="60" width="96" height="80" rx="10" fill="#1c2128" stroke="#b083f0" stroke-width="2.5"/>
+          <text x="268" y="106" text-anchor="middle" font-size="16">switch</text>
+          <path d="M110 80 H220" stroke="#3fb950" stroke-width="5"/>
+          <path d="M110 120 H220" stroke="#d29922" stroke-width="4" stroke-dasharray="7 6"/>
+          <text x="165" y="70" text-anchor="middle" font-size="12" fill="#3fb950">b1-a · active</text>
+          <text x="165" y="142" text-anchor="middle" font-size="12" fill="#d29922">b1-b · backup</text>
+          <text x="165" y="182" text-anchor="middle" font-size="12.5" fill="#9aa7b4">mode active-backup · miimon 100 ms</text>
+          <text x="165" y="30" text-anchor="middle" font-size="13">one IP, one MAC, two cables</text>
+        </g>
+      </svg>
+      <figcaption><b>Bond (NIC teaming)</b>, layer 2: one logical interface over several cables to the same switch. active-backup =
+        one carries traffic; if its link dies (checked every 100 ms by <code>miimon</code>), the other takes over. LACP (802.3ad) uses all at once (<a href="L09-vlans.html#bond">L09</a>).</figcaption>
+    </figure>
+    <figure class="fig" style="margin:0">
+      <svg viewBox="0 0 330 200" role="img" aria-label="e1 with two routes via ea and eb to es. Six flows labelled by source port: 40001, 40005, 40006 go via eb; 40002, 40003, 40004 via ea.">
+        <g font-family="sans-serif" fill="#e6edf3">
+          <rect x="10" y="70" width="70" height="60" rx="10" fill="#1c2128" stroke="#58a6ff" stroke-width="2.5"/><text x="45" y="105" text-anchor="middle" font-size="15">e1</text>
+          <rect x="130" y="18" width="70" height="48" rx="10" fill="#1c2128" stroke="#58a6ff" stroke-width="2.5"/><text x="165" y="47" text-anchor="middle" font-size="15">ea</text>
+          <rect x="130" y="134" width="70" height="48" rx="10" fill="#1c2128" stroke="#58a6ff" stroke-width="2.5"/><text x="165" y="163" text-anchor="middle" font-size="15">eb</text>
+          <rect x="250" y="70" width="70" height="60" rx="10" fill="#1c2128" stroke="#f0883e" stroke-width="2.5"/><text x="285" y="98" text-anchor="middle" font-size="15">es</text><text x="285" y="116" text-anchor="middle" font-size="10" font-family="monospace" fill="#9aa7b4">10.99.0.10</text>
+          <path d="M80 90 L130 45 M200 45 L250 90" stroke="#3fb950" stroke-width="4" fill="none"/>
+          <path d="M80 110 L130 158 M200 158 L250 110" stroke="#58a6ff" stroke-width="4" fill="none"/>
+          <text x="165" y="92" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#3fb950">sport 40002 40003 40004</text>
+          <text x="165" y="114" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#58a6ff">sport 40001 40005 40006</text>
+        </g>
+      </svg>
+      <figcaption><b>ECMP</b>, layer 3: one route, two next hops. The kernel <b>hashes each flow</b> (here on src/dst IP + protocol + ports) and
+        sends every packet of that flow the same way, so packets don't arrive out of order. Real <code>ip route get</code> answers from ④.</figcaption>
+    </figure>
+  </div>
+  <p><b>Load balancing</b> is the same idea one level up: a load balancer (HAProxy, nginx, a cloud LB, L25) spreads <i>connections</i> over
+    several servers and stops sending to one that fails its health check. <b>Multipathing</b> also has a storage meaning: a server reaching
+    its disk array (SAN, iSCSI) over two separate paths (Linux <code>dm-multipath</code>, "MPIO" on Windows), so one dead cable or switch doesn't
+    take the disks away.</p>
+
+  <h3 id="see-nines">5 · "Nines": how much downtime is 99.9 %?</h3>
+  <p>Availability is the fraction of time a service works: <code>A = uptime / (uptime + downtime)</code>. Type a percentage or a downtime;
+    the other side updates. A year is 365 days and a month 30 days here.</p>
+  <div class="widget" id="nines-widget">
+    <h4>🧮 Nines calculator</h4>
+    <div class="form-grid">
+      <label>Availability (%)<input id="n-avail" type="number" step="any" min="0" max="100" value="99.9" inputmode="decimal"></label>
+      <label>…or downtime per year (hours)<input id="n-down-year" type="number" step="any" min="0" inputmode="decimal"></label>
+      <label>…or downtime per month (minutes)<input id="n-down-month" type="number" step="any" min="0" inputmode="decimal"></label>
+    </div>
+    <div class="presets" id="n-presets"></div>
+    <div class="result-row" id="n-results" aria-live="polite"></div>
+  </div>
+  <div class="table-wrap"><table class="data" id="nines-table">
+    <thead><tr><th>Availability</th><th>Name</th><th>Down per year</th><th>Down per month</th><th>Down per day</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <p><b>Series and parallel.</b> Parts in a chain multiply: two 99.9 % parts in series = 0.999 × 0.999 = <b>99.8 %</b> (worse than either).
+    Two <i>independent</i> 99 % parts in parallel (either one is enough) = 1 − 0.01 × 0.01 = <b>99.99 %</b>. Redundancy buys nines only if the
+    copies fail <b>independently</b>: two servers in the same rack, on the same power feed, behind the same filtered IP range, fail together.</p>
+
+  <h3 id="see-mtbf">6 · MTBF and MTTR: how often, and how long</h3>
+  <p><b>MTBF</b> = total working time ÷ number of failures (how long it usually runs between failures). <b>MTTR</b> = total repair time ÷
+    number of failures (how long each outage usually lasts). Then <code>A = MTBF / (MTBF + MTTR)</code>. You can raise availability two ways:
+    fail less often (better parts, redundancy) or <b>recover faster</b> (spares on the shelf, automation, a script that rebuilds a server
+    in 10 minutes). For things you replace rather than repair, like a disk, people say <b>MTTF</b> (mean time to failure).</p>
+  <div class="widget" id="mtbf-widget">
+    <h4>🧮 MTBF / MTTR calculator</h4>
+    <div class="form-grid">
+      <label>Period you watched (days)<input id="m-days" type="number" min="1" step="any" value="90"></label>
+      <label>Number of failures<input id="m-fails" type="number" min="0" step="1" value="3"></label>
+      <label>Total downtime (hours)<input id="m-down" type="number" min="0" step="any" value="36"></label>
+      <label>Identical independent copies (parallel)<input id="m-copies" type="number" min="1" max="6" step="1" value="1"></label>
+    </div>
+    <div class="presets" id="m-presets"></div>
+    <div class="result-row" id="m-results" aria-live="polite"></div>
+    <p class="muted" style="margin:10px 0 0;font-size:13.5px" id="m-note"></p>
+  </div>
+
+  <h3 id="see-rto">7 · RTO and RPO on a timeline</h3>
+  <p>When disaster strikes, two clocks matter. Looking <b>back</b>: everything since your last good backup or copy is lost; the <b>RPO</b> is how
+    much of that you've decided you can afford. Looking <b>forward</b>: the time until the service works again; the <b>RTO</b> is how long you've
+    decided you can afford. (NIST SP 800-34 also names the <b>MTD</b>, maximum tolerable downtime: the business limit RTO must fit inside.)
+    Move the sliders.</p>
+  <div class="widget" id="rto-widget">
+    <h4>⏱ RTO / RPO timeline</h4>
+    <div class="form-grid">
+      <label><span>Backup every <span id="r-int-v"></span></span><input id="r-int" type="range" min="1" max="24" step="1" value="24"></label>
+      <label><span>Disaster at <span id="r-dis-v"></span></span><input id="r-dis" type="range" min="1" max="45" step="1" value="41"></label>
+      <label><span>Restore takes <span id="r-rest-v"></span></span><input id="r-rest" type="range" min="1" max="24" step="1" value="4"></label>
+      <label><span>Targets: RPO <span id="r-rpo-v"></span> · RTO <span id="r-rto-v"></span></span>
+        <select id="r-target">
+          <option value="24|8">a small office (RPO 24 h, RTO 8 h)</option>
+          <option value="1|1" selected>an online shop (RPO 1 h, RTO 1 h)</option>
+          <option value="1|2">your VPN config (RPO 1 h, RTO 2 h)</option>
+        </select></label>
+    </div>
+    <figure class="fig"><div class="scroll"><svg id="rto-svg" viewBox="0 0 480 200" role="img" aria-label="Timeline of 48 hours with backup ticks, a disaster marker, the data-loss window back to the last backup (RPO) and the downtime window forward to the restore (RTO)."></svg></div></figure>
+    <div class="result-row" id="r-results" aria-live="polite"></div>
+  </div>
+  <p>Redundancy shrinks both numbers for <i>hardware</i> failures (a hot standby with live replication: RPO ≈ seconds, RTO ≈ seconds). But a
+    mistake, ransomware or a bad config is copied to the standby instantly, so only a <b>backup</b> (an older, separate copy) can undo it.</p>
+
+  <div class="memory-hook">
+    <strong>The badge, the spare tyre, the photo album and the stopwatch</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 210" role="img" aria-label="A name badge reading GATEWAY passing between two people; a spare tyre; a photo album; a stopwatch.">
+        <g font-family="sans-serif" fill="#e6edf3">
+          <circle cx="50" cy="60" r="22" fill="#1c2128" stroke="#3fb950" stroke-width="2.5"/><text x="50" y="66" text-anchor="middle" font-size="18">🙂</text>
+          <circle cx="160" cy="60" r="22" fill="#1c2128" stroke="#d29922" stroke-width="2.5"/><text x="160" y="66" text-anchor="middle" font-size="18">🙂</text>
+          <rect x="72" y="88" width="66" height="30" rx="5" fill="#0d1117" stroke="#3fb950" stroke-width="2"/><text x="105" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#3fb950">GATEWAY</text>
+          <path d="M80 130 C100 150, 120 150, 140 130" stroke="#9aa7b4" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+          <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9aa7b4"/></marker></defs>
+          <text x="105" y="178" text-anchor="middle" font-size="12" fill="#9aa7b4">the badge moves, the name stays</text>
+          <circle cx="260" cy="60" r="30" fill="none" stroke="#6e7681" stroke-width="10"/><circle cx="260" cy="60" r="10" fill="#6e7681"/>
+          <text x="260" y="116" text-anchor="middle" font-size="12" fill="#9aa7b4">spare tyre</text><text x="260" y="132" text-anchor="middle" font-size="12" fill="#9aa7b4">= redundancy</text>
+          <rect x="320" y="32" width="56" height="56" rx="4" fill="#1c2128" stroke="#f0883e" stroke-width="2.5"/><text x="348" y="68" text-anchor="middle" font-size="22">📷</text>
+          <text x="348" y="116" text-anchor="middle" font-size="12" fill="#9aa7b4">photo album</text><text x="348" y="132" text-anchor="middle" font-size="12" fill="#9aa7b4">= backup</text>
+          <circle cx="300" cy="175" r="20" fill="#1c2128" stroke="#58a6ff" stroke-width="2.5"/><path d="M300 175 L300 162 M300 175 L310 180" stroke="#58a6ff" stroke-width="2.5"/>
+          <text x="370" y="172" text-anchor="middle" font-size="12" fill="#9aa7b4">stopwatch =</text><text x="370" y="188" text-anchor="middle" font-size="12" fill="#9aa7b4">MTTR · RTO · RPO</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>The badge</b> "GATEWAY" (the VIP) is passed to whoever is on duty. Hosts talk to the badge, not the person.</li>
+        <li><b>The spare tyre</b> (redundancy) keeps you driving after a puncture, but if you drove into the wrong city, the spare goes with you.</li>
+        <li><b>The photo album</b> (backup) can't drive the car, but it's the only way to get back what you lost or broke.</li>
+        <li><b>The stopwatch</b> asks three things: how long to notice and switch (failover time, MTTR, RTO) and how old is the newest photo (RPO).</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">because the second router was always there, and hosts couldn't use it</span></h2>
+  <ul class="timeline">
+    <li class="l3">1998 HSRP published (Cisco, RFC 2281)</li>
+    <li class="l3">1998 VRRP (RFC 2338)</li>
+    <li class="l2">2000 link aggregation (IEEE 802.3ad)</li>
+    <li class="l3">2000 ECMP analysis (RFC 2991, 2992)</li>
+    <li class="l3">2004 VRRPv2 (RFC 3768) · CARP (OpenBSD 3.5)</li>
+    <li class="l3">2010 VRRPv3 (RFC 5798) · BFD (RFC 5880)</li>
+    <li class="l7">2010 NIST SP 800-34 Rev. 1 (RTO, RPO, MTD)</li>
+    <li class="l3">2024 VRRPv3 update (RFC 9568)</li>
+  </ul>
+
+  <div class="card origin l3" id="why-fhrp">
+    <h3>🔁 First-hop redundancy: HSRP, VRRP, GLBP, CARP <span class="year">1998 → 2024</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A host has <b>one</b> default gateway. If that router dies, the host is cut off, even when a second router sits on the same LAN.
+        Making hosts run a routing protocol or juggle several gateways was impractical, so the fix had to live in the routers.</dd>
+      <dt>🔧 Fix</dt><dd><b>HSRP</b> (Hot Standby Router Protocol): Cisco's, published as informational RFC 2281 (March 1998). UDP port 1985, multicast
+        224.0.0.2, virtual MAC <code>00:00:0c:07:ac:XX</code> (XX = group), hello 3 s and hold 10 s recommended, states Active/Standby. HSRPv2
+        (Cisco-only) uses 224.0.0.102 and more groups.<br>
+        <b>VRRP</b> (Virtual Router Redundancy Protocol): the IETF standard. RFC 2338 (April 1998) → RFC 3768 (VRRPv2, 2004) → RFC 5798 (VRRPv3,
+        IPv4 + IPv6, 2010) → <b>RFC 9568</b> (April 2024, current). IP protocol <b>112</b>, multicast <b>224.0.0.18</b>, virtual MAC
+        <code>00-00-5E-00-01-{VRID}</code>, default priority 100, priority 255 = the router that really owns the address, advert every 1 s.
+        A backup declares the master dead after <code>3 × interval + skew</code>, where <code>skew = (256 − priority) × interval / 256</code>.<br>
+        <b>GLBP</b> (Gateway Load Balancing Protocol): Cisco-only. One router (the AVG) answers ARP for the one VIP with up to four different
+        virtual MACs, so different hosts use different routers: <b>active-active</b> on the first hop.<br>
+        <b>CARP</b> (Common Address Redundancy Protocol): OpenBSD's free alternative, first in OpenBSD 3.5 (2004), born from Cisco's patent claims
+        on HSRP/VRRP-style redundancy (OpenBSD's account). It reuses VRRP's protocol number 112, which is still disputed. Used in pfSense/OPNsense;
+        <code>ucarp</code> on Linux.</dd>
+      <dt>🌍 Used today</dt><dd>Every pair of office, campus and data-centre gateways; firewalls in HA pairs (pfSense CARP, keepalived on Linux);
+        Kubernetes bare-metal load balancers (keepalived, kube-vip) moving a VIP between nodes; FRR's <code>vrrpd</code> on Linux routers.</dd>
+      <dt>🚫 NOT for</dt><dd>Not security: VRRPv3 has <b>no authentication</b> (RFC 9568 §9), so a rogue box can win the election. Not load sharing
+        (VRRP/HSRP are active-passive per group; you can split hosts across two groups by hand, or use GLBP). Not fast by default: ~3 s to notice
+        a silent death (our bench: 2.8–3.4 s lost). Not end-to-end: it protects only the first hop; the routers' own uplinks need dynamic
+        routing (L17/L18) or <b>tracking</b> (lower the priority when the uplink dies).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2281">RFC 2281</a> (HSRP) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2338">RFC 2338</a> · <a href="https://www.rfc-editor.org/rfc/rfc3768">RFC 3768</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5798">RFC 5798</a> · <a href="https://www.rfc-editor.org/rfc/rfc9568">RFC 9568</a> (§5.2.8 checksum, §6.1 timers, §9 security) ·
+      <a href="https://man.openbsd.org/carp.4">OpenBSD carp(4)</a> ("first appeared in OpenBSD 3.5") ·
+      <a href="https://en.wikipedia.org/wiki/Common_Address_Redundancy_Protocol">CARP history (Wikipedia, patent background)</a> ·
+      <a href="https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/ipapp_fhrp/configuration/xe-16/fhp-xe-16-book/fhp-glbp.html">Cisco GLBP guide</a> ·
+      <a href="https://docs.frrouting.org/en/latest/vrrp.html">FRR VRRP docs</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-team">
+    <h3>🔗 NIC teaming, bonding and link aggregation <span class="year">2000 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>One network card, one cable, one switch port: three SPOFs on every server, and a speed cap of one link.</dd>
+      <dt>🔧 Fix</dt><dd>Group several NICs into one logical interface. Vendors did it their own way ("teaming"); IEEE standardised <b>LACP</b> in
+        802.3ad (2000), later moved to <b>802.1AX</b> (2008). Linux's <b>bonding</b> driver offers modes such as <code>active-backup</code>
+        (failover only, works with any switch), <code>802.3ad</code> (LACP, needs switch support), <code>balance-alb</code> and others. Details and a
+        LACP demo: <a href="L09-vlans.html#tool-bond">L09</a>.</dd>
+      <dt>🌍 Used today</dt><dd>Every serious server (two NICs to two switches, with MLAG/stacking on the switch side), hypervisors, NAS boxes,
+        switch-to-switch uplinks (EtherChannel/port-channel on Cisco).</dd>
+      <dt>🚫 NOT for</dt><dd>Not faster for one connection: LACP hashes each flow onto one member, so one TCP stream still gets one link's speed.
+        Not protection against a dead <i>switch</i> unless the members go to two switches that cooperate (MLAG). Not layer 3: across routers you
+        use ECMP instead.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.kernel.org/doc/html/latest/networking/bonding.html">Linux bonding driver documentation</a> ·
+      <a href="https://standards.ieee.org/ieee/802.1AX/6768/">IEEE 802.1AX</a> (link aggregation, formerly 802.3ad clause 43)</p>
+  </div>
+
+  <div class="card origin l3" id="why-ecmp">
+    <h3>🛣 ECMP and multipathing <span class="year">2000 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Routing protocols pick <i>one</i> best path; a second equal path sits idle until the first breaks, then convergence takes time.</dd>
+      <dt>🔧 Fix</dt><dd>Install all equal-cost next hops and spread traffic by <b>hashing</b> each flow (RFC 2991/2992, November 2000, explain why
+        per-packet spreading reorders TCP and recommend hash-based "hash-threshold"). OSPF and BGP (with <code>maximum-paths</code>) feed ECMP
+        routes to the kernel. Linux: <code>ip route add … nexthop via A nexthop via B</code>, with
+        <code>net.ipv4.fib_multipath_hash_policy</code> 0 = L3 (addresses only), 1 = L4 (addresses + ports), 2 = L3 or inner L3, 3 = custom fields.</dd>
+      <dt>🌍 Used today</dt><dd>Data-centre leaf-spine fabrics (every leaf has 4–16 equal paths), ISPs' parallel links, anycast (L50) and
+        load balancers that sit behind ECMP routers. Storage multipathing (dm-multipath, MPIO) is the same idea for disks.</dd>
+      <dt>🚫 NOT for</dt><dd>Not a speed-up for a single flow (it's pinned to one path). Not smart: plain ECMP doesn't know if a path is
+        congested, and if a next hop dies silently, traffic keeps hashing to it until routing (or BFD) removes it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2991">RFC 2991</a> · <a href="https://www.rfc-editor.org/rfc/rfc2992">RFC 2992</a> ·
+      <a href="https://www.kernel.org/doc/html/latest/networking/ip-sysctl.html">ip-sysctl (fib_multipath_hash_policy)</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-bfd">
+    <h3>⚡ Faster detection: tune the timers, or add BFD <span class="year">2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Failover is only as fast as <b>failure detection</b>. VRRP at default timers needs 3+ seconds to notice a router that
+        froze without dropping its link; an OSPF dead timer is 40 s.</dd>
+      <dt>🔧 Fix</dt><dd>Shorter VRRP adverts (VRRPv3 allows centiseconds: on our bench, 100 ms adverts cut the loss from ~3 s to 0.4 s), or
+        <b>BFD</b> (Bidirectional Forwarding Detection, RFC 5880, June 2010): a tiny hello protocol, often every 50–300 ms, that other protocols
+        subscribe to (see <a href="L17-dynamic-routing.html#why-bfd">L17</a>). keepalived can track BFD sessions (<code>bfd_instance</code>,
+        <code>track_bfd</code>); FRR's <code>bfdd</code> serves OSPF, BGP and static routes.</dd>
+      <dt>🌍 Used today</dt><dd>ISPs and data centres run BFD on most routed links; first-hop pairs track their uplinks.</dd>
+      <dt>🚫 NOT for</dt><dd>Faster isn't free: very short timers trigger false failovers when a CPU is busy or a link drops a few packets
+        ("flapping"). Detection doesn't fix anything by itself; something must act on it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5880">RFC 5880</a> ·
+      <a href="https://github.com/acassen/keepalived/blob/master/doc/man/man5/keepalived.conf.5.in">keepalived.conf(5)</a> (bfd_instance, track_bfd)</p>
+  </div>
+
+  <div class="card origin l7" id="why-power">
+    <h3>🏭 The physical layer: power, cooling, fire <span class="year">always</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Networks run on electricity and die from heat, smoke and water. A blackout, a broken air conditioner or a fire takes
+        everything in the room down together, redundant routers included.</dd>
+      <dt>🔧 Fix</dt><dd><b>UPS</b> (uninterruptible power supply): batteries that bridge the first seconds to minutes. Types: <i>standby/offline</i>
+        (switches to battery when power fails, cheapest), <i>line-interactive</i> (also corrects small voltage sags), <i>online/double-conversion</i>
+        (always runs from the inverter, no switch-over gap, for data centres).
+        <b>Generator</b>: diesel or gas for hours to days; it needs seconds to start (NFPA 110 "Type 10" = power within 10 s), which is why a UPS
+        sits in front of it. <b>PDU</b> (power distribution unit): the rack power strip; basic, metered (shows load) or switched (turn outlets
+        on/off remotely). Servers with <b>dual PSUs</b> plug into an "A" PDU and a "B" PDU on separate circuits.
+        <b>HVAC</b> (heating, ventilation, air conditioning): ASHRAE recommends 18–27 °C at the equipment's air inlet; hot/cold aisles keep exhaust
+        away from intakes; redundant (N+1) cooling units. <b>Fire suppression</b>: wet-pipe sprinklers (water always in the pipe), dry-pipe and
+        <b>pre-action</b> (pipes fill only after a detector trips, so a broken pipe doesn't flood the room), and <b>clean agents</b> (inert gases,
+        FM-200, Novec 1230) that put out fires without wetting equipment. Halon, the old favourite, damages the ozone layer; its production was
+        phased out under the Montreal Protocol (1994 in developed countries).</dd>
+      <dt>🌍 Used today</dt><dd>Every data centre, telecom exchange and cell tower; a small UPS under the desk for your home router and modem;
+        rolling power cuts in Iran in recent summers (reported) make a router UPS a real VPN-availability tool.</dd>
+      <dt>🚫 NOT for</dt><dd>A UPS isn't a generator: most home units last minutes. A generator isn't instant. Redundant power on one circuit
+        breaker isn't redundant. Sprinklers protect the building, not the servers.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.ashrae.org/technical-resources/bookstore/datacom-series">ASHRAE TC 9.9 Datacom series</a> (thermal guidelines) ·
+      <a href="https://www.nfpa.org/codes-and-standards/nfpa-110-standard-development/110">NFPA 110</a> (emergency power, Type 10) ·
+      <a href="https://ozone.unep.org/treaties/montreal-protocol">UNEP Montreal Protocol</a> (halon phase-out)</p>
+  </div>
+
+  <div class="card origin l7" id="why-sites">
+    <h3>🏢 Recovery sites, metrics and backups <span class="year">1970s → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Some disasters take the whole building (fire, flood, earthquake, a provider going bankrupt or being blocked). You need
+        somewhere else to run, a way to decide how much to spend, and a copy of the data.</dd>
+      <dt>🔧 Fix</dt><dd><b>Sites</b>: <i>cold</i> (space and power, no gear: weeks to recover), <i>warm</i> (gear installed, data restored from
+        backups: hours to days), <i>hot</i> (a live copy with replicated data: minutes), <i>cloud</i> (rent it on demand: as warm or hot as you
+        pay for, no building to own). A hot site run <b>active-active</b> serves traffic all the time; <b>active-passive</b> waits.
+        <b>Metrics</b>: MTBF, MTTR, RTO, RPO, MTD (NIST SP 800-34 Rev. 1 defines RTO, RPO and MTD for contingency planning).
+        <b>Backups</b>: full, incremental (changes since the last backup), differential (changes since the last full), snapshots; the
+        <b>3-2-1</b> rule: 3 copies, 2 different media, 1 off-site (and today: 1 offline or immutable, against ransomware).
+        <b>Config backups</b>: every router/switch config saved after each change (<code>copy running-config startup-config</code>,
+        <code>vtysh -c "write"</code>, tools like Oxidized or RANCID pulling configs into Git).</dd>
+      <dt>🌍 Used today</dt><dd>Banks and hospitals (hot sites, RPO near zero), cloud regions and availability zones, every
+        "restore from backup" button. For your VPN: the server config in a Git repo and a script that rebuilds it is your warm site.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Redundancy isn't a backup.</b> RAID 1, a replicated database or a VRRP pair copies every change at once,
+        including <code>rm -rf</code>, ransomware and a bad config. A backup you have never restored is a hope, not a backup: test restores.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final">NIST SP 800-34 Rev. 1</a> (Contingency Planning Guide, 2010; RTO/RPO/MTD) ·
+      <a href="https://csrc.nist.gov/glossary/term/recovery_point_objective">NIST glossary: RPO</a> ·
+      <a href="https://github.com/ytti/oxidized">Oxidized</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-vpn">
+    <h3>🛡 Beyond the book: designing your own VPN service for availability</h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>For a VPN in Iran the most common "failure" isn't hardware: it's an IP, a domain or a protocol getting <b>blocked</b>
+        (reported many times), plus throttling, and sometimes national shutdowns (November 2019 and June 2025 were widely reported).
+        Each block is a failure with an MTBF (how often) and an MTTR (how fast you move users elsewhere).</dd>
+      <dt>🔧 Fix</dt><dd>Apply the lesson's tools: <b>several servers</b> on different providers, countries and ASes (independent failures);
+        <b>several transports</b> (a block on one protocol fingerprint doesn't hit the others: protocol diversity is redundancy against the
+        censor); <b>client-side failover</b>, the VPN-world VRRP: sing-box's <code>urltest</code> outbound and Xray's <code>balancers</code> +
+        <code>observatory</code> probe each server and switch to a working one; short DNS TTLs or several A records; low <b>MTTR</b> via a
+        one-command rebuild (config in Git, a script, a fresh IP); and <b>monitoring</b> from inside the country (ask a friend's machine, not your
+        own foreign view).</dd>
+      <dt>🌍 Used today</dt><dd>Subscription links that list many servers, CDN fronting (L50) where the CDN gives you many edge IPs, and
+        domestic relays that forward to several foreign exits (reported community practice).</dd>
+      <dt>🚫 NOT for</dt><dd>Redundancy only helps against <b>independent</b> failures. Ten servers in one provider's range, all speaking the same
+        protocol, can be blocked by one rule; a national shutdown takes every foreign path at once, and no number of foreign servers fixes it.
+        That's a common-mode failure: count it separately.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://sing-box.sagernet.org/configuration/outbound/urltest/">sing-box urltest outbound</a> ·
+      <a href="https://xtls.github.io/en/config/observatory.html">Xray observatory</a> ·
+      <a href="https://ioda.inetintel.cc.gatech.edu/">IODA</a> (outage measurements; shutdown dates are reported, not measured here)</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">eleven questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">two gateways, one VIP, a frozen router and a stopwatch</span></h2>
+
+  <div class="callout warn">
+    <strong>Safety first</strong> Everything here runs in <b>private network namespaces</b> on your own machine: no sudo, nothing leaves the box,
+    no other network is touched. Never run VRRP (or send "priority 254" adverts) on a network you don't own: you would hijack its gateway.
+    All output below was captured on this machine (Fedora 43, kernel 7.3.3, FRR 10.4.5, iproute2 6.14) on 2026-11-16.
+  </div>
+
+  <h3 id="tool-check">🛠 Tool tour 1 · Which VRRP software do you have?</h3>
+  <div class="term">
+    <pre class="cmd">rpm -q keepalived frr; ls /usr/libexec/frr/vrrpd</pre>
+    <pre class="out">package keepalived is not installed
+frr-10.4.5-1.fc43.x86_64
+/usr/libexec/frr/vrrpd</pre>
+    <pre class="cmd">dnf info --available keepalived | grep -E 'Name|Version|Repo'</pre>
+    <pre class="out">Name           : keepalived
+Version        : 2.2.8
+Repository     : fedora</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>rpm -q</code></td><td>ask the package database whether a package is installed (no network, no sudo)</td></tr>
+    <tr><td><code>/usr/libexec/frr/vrrpd</code></td><td>FRR's VRRP daemon: installed with FRR, so we use it. It needs <b>macvlan</b> interfaces (below)</td></tr>
+    <tr><td><code>dnf info --available</code></td><td>what the repositories offer; reads metadata, installs nothing</td></tr>
+  </table>
+  <p>keepalived is the most common VRRP tool on Linux servers. To add it: <code>sudo dnf install keepalived</code>. It isn't needed for this
+    lesson; the equivalent config is shown after the build.</p>
+
+  <h3 id="tool-bench">🛠 Tool tour 2 · Two gateways, one VIP (FRR vrrpd)</h3>
+  <p>The bench builds this in one holder: <code>h1 — [switch] — gw1/gw2 — [switch] — srv</code>. Each gateway gets a normal address on
+    <code>lan</code> and <code>wan</code>, plus one <b>macvlan</b> per VRID: a virtual interface on top of the real one, with the RFC's virtual MAC
+    and the VIP. FRR turns the backup's macvlan off with <b>protodown</b> (like a pulled cable) and on when it becomes master.</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/ha-pair.sh up</pre>
+    <pre class="out">[ha-pair] starting holder: unshare -rnm (user + network + mount namespaces)
+[ha-pair] holder ready (pid 723653)
+…  (namespaces, bridges, cables: trimmed)
+[ha-pair] gw1: ip link add vrrp4-1 link lan type macvlan mode bridge; addrgenmode random; MAC 00:00:5e:00:01:01; 10.0.0.1/24
+…
+[ha-pair] gw1: started mgmtd zebra vrrpd
+[ha-pair] gw1: vtysh -N gw1 -b   (VRRP priority 200, advertisement every 1000 ms)
+[ha-pair] gw2: started mgmtd zebra vrrpd
+[ha-pair] gw2: vtysh -N gw2 -b   (VRRP priority 100, advertisement every 1000 ms)
+[ha-pair] gw1 is Master after ~2.5 s; try: ha-pair.sh vrrp · ha-pair.sh failover</pre>
+  </div>
+  <p class="muted">Trimmed: about 40 lines of namespace and cable creation. Every router starts as Backup and waits one Master Down Interval
+    before taking over, hence the ~2.5 s.</p>
+  <p>What the bench does on each gateway, by hand:</p>
+  <div class="term">
+    <pre class="term-label">inside gw1 (the bench runs these for you)</pre>
+    <pre class="out">ip link add vrrp4-1 link lan type macvlan mode bridge
+ip link set vrrp4-1 addrgenmode random
+ip link set vrrp4-1 address 00:00:5e:00:01:01
+ip addr add 10.0.0.1/24 dev vrrp4-1
+ip link set vrrp4-1 up
+sysctl -w net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2 net.ipv4.conf.all.ignore_routes_with_linkdown=1
+
+# frr.conf
+interface lan
+ vrrp 1 version 3
+ vrrp 1 priority 200
+ vrrp 1 advertisement-interval 1000
+ vrrp 1 ip 10.0.0.1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>type macvlan mode bridge</code></td><td>a second "virtual NIC" sharing <code>lan</code>'s cable with its own MAC. <code>bridge</code> mode is required: in it the parent still receives the other router's adverts while the macvlan is in protodown (FRR docs)</td></tr>
+    <tr><td><code>addrgenmode random</code></td><td>give the macvlan a random IPv6 link-local, not one derived from the shared virtual MAC (two routers with the same link-local would both think they are master). FRR's docs put it inside <code>ip link add</code>; on this kernel that fails with <code>Address family not supported by protocol</code>, so it's set right after</td></tr>
+    <tr><td><code>address 00:00:5e:00:01:01</code></td><td>the RFC's IPv4 virtual MAC: <code>00:00:5e:00:01</code> + VRID 1. IPv6 VRRP uses <code>…:02:{VRID}</code></td></tr>
+    <tr><td><code>arp_ignore=1 arp_announce=2</code></td><td>answer ARP only for addresses on the receiving interface. Without these, the real <code>lan</code> also answers for the VIP with its own MAC, even on the Backup (we caught it: tool tour 5)</td></tr>
+    <tr><td><code>ignore_routes_with_linkdown=1</code></td><td>don't use routes through a protodown macvlan (FRR's troubleshooting advice)</td></tr>
+    <tr><td><code>vrrp 1 …</code></td><td>VRID 1 on parent <code>lan</code>; priority 200 (gw2: 100); interval in <b>ms</b>, multiples of 10 (VRRP counts in centiseconds); <code>vrrp 1 ip</code> adds the VIP and starts the router. Preempt is on by default</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">labs/bench/ha-pair.sh vtysh gw1 show vrrp summary</pre>
+    <pre class="out"> Interface   VRID   Priority   IPv4   IPv6   State (v4)   State (v6)
+ ----------------------------------------------------------------------
+ lan         1      200        1      0      <mark>Master</mark>       Backup
+ wan         2      200        1      0      <mark>Master</mark>       Backup</pre>
+    <pre class="cmd">labs/bench/ha-pair.sh vrrp        # = show vrrp on gw1 and gw2 (gw2, VRID 1, trimmed)</pre>
+    <pre class="out"> Virtual Router ID                       1
+ Protocol Version                        3
+ Interface                               lan
+ VRRP interface (v4)                     vrrp4-1
+ Virtual MAC (v4)                        00:00:5e:00:01:01
+ Status (v4)                             <mark>Backup</mark>
+ Priority                                100
+ Preempt Mode                            Yes
+ Accept Mode                             Yes
+ Advertisement Interval                  1000 ms
+ Advertisements Rx (v4)                  11
+ Skew Time (v4)                          <mark>600 ms</mark>
+ Master Down Interval (v4)               <mark>3600 ms</mark>
+ ..................................      10.0.0.1</pre>
+    <pre class="cmd">labs/bench/ha-pair.sh exec gw2 ip -d link show vrrp4-1 | head -2</pre>
+    <pre class="out">9: vrrp4-1@lan: &lt;NO-CARRIER,BROADCAST,MULTICAST,UP&gt; mtu 1500 qdisc noqueue state DOWN mode DEFAULT group default qlen 1000
+    link/ether 00:00:5e:00:01:01 brd ff:ff:ff:ff:ff:ff <mark>protodown on</mark> protodown_reason &lt;7&gt; promiscuity 0 allmulti 0 minmtu 68 maxmtu 65535</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>Skew Time 600 ms</code></td><td><code>(256 − 100) × 100 cs / 256 = 60.9 cs</code> → 60 cs. Lower priority = longer skew, so the best backup always wins the race</td></tr>
+    <tr><td><code>Master Down Interval 3600 ms</code></td><td><code>3 × 1000 + 600</code>: how long gw2 waits without hearing gw1 before taking over (gw1's own value: 3210 ms)</td></tr>
+    <tr><td><code>ip -d</code></td><td>detailed link info: shows <code>protodown on</code>, FRR's "not your turn" switch. The VIP stays configured, but the interface can't send</td></tr>
+  </table>
+
+  <h3 id="tool-capture">🛠 Tool tour 3 · Watch the adverts on the wire</h3>
+  <div class="term">
+    <pre class="cmd">labs/bench/ha-pair.sh exec sw tcpdump -Z root -i br-lan -c 3 -nn -e -v vrrp</pre>
+    <pre class="out">15:09:37.115172 00:00:5e:00:01:01 &gt; 01:00:5e:00:00:12, ethertype IPv4 (0x0800), length 46: (tos 0xc0, <mark>ttl 255</mark>, id 18243, offset 0, flags [DF], proto <mark>VRRP (112)</mark>, length 32)
+    10.0.0.2 &gt; <mark>224.0.0.18</mark>: VRRPv3, Advertisement, vrid 1, prio 200, intvl 10cs, length 12, addrs: 10.0.0.1
+15:09:37.215319 00:00:5e:00:01:01 &gt; 01:00:5e:00:00:12, ethertype IPv4 (0x0800), length 46: (tos 0xc0, ttl 255, id 18342, offset 0, flags [DF], proto VRRP (112), length 32)
+    10.0.0.2 &gt; 224.0.0.18: VRRPv3, Advertisement, vrid 1, prio 200, intvl 10cs, length 12, addrs: 10.0.0.1
+15:09:37.315553 …  (third advert, same)
+3 packets captured</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>exec sw</code></td><td>run inside the "switch" namespace, on the bridge itself: it sees every frame on the LAN</td></tr>
+    <tr><td><code>-Z root</code></td><td>inside our user namespace there's no <code>tcpdump</code> user to drop privileges to; without it: <code>Couldn't change to 'tcpdump' uid=72</code></td></tr>
+    <tr><td><code>-e -v vrrp</code></td><td>print MAC addresses and IP details; filter on IP protocol 112</td></tr>
+  </table>
+  <p>Read it: source MAC is the <b>virtual</b> MAC, source IP is gw1's <b>real</b> address (10.0.0.2), TTL 255 (receivers drop adverts with any
+    other TTL, so they can't come from another subnet). This capture was taken with 100 ms adverts (<code>intvl 10cs</code>), hence 0.1 s apart.
+    In Wireshark (<code>-w vrrp.pcap</code>), the checksum shows as <b>bad</b>: FRR includes an IPv4 pseudo-header by default
+    (<code>checksum-with-ipv4-pseudoheader</code>), Wireshark by default doesn't, and RFC 9568 §5.2.8 now says the IPv4 checksum does
+    <b>not</b> include it. Real output, with Wireshark's preference flipped:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r vrrp.pcap -c1 -V | grep Checksum: ; tshark -o vrrp.v3_checksum_as_in_v2:FALSE -r vrrp.pcap -c1 -V | grep Checksum:</pre>
+    <pre class="out">    Checksum: 0x1261 incorrect, should be 0xfcf1
+    Checksum: 0x1261 [correct]</pre>
+  </div>
+  <p>Mixing FRR with other vendors' VRRPv3 on IPv4? Set <code>no vrrp 1 checksum-with-ipv4-pseudoheader</code> on FRR if the others drop its adverts.</p>
+
+  <h3 id="build">🏗 Build scenario · Freeze the master and count the lost pings</h3>
+  <ol>
+    <li><code>labs/bench/ha-pair.sh up</code> (as above). Check <code>vtysh gw1 show vrrp summary</code> says Master.</li>
+    <li><code>labs/bench/ha-pair.sh failover freeze</code>: h1 pings srv every 0.1 s for 12 s; after 2 s gw1 <b>freezes</b> (nft drops
+      everything it receives and sends, but its cables stay plugged in, like a hung box). Then gw1 is thawed and preempts back.</li>
+    <li><code>labs/bench/ha-pair.sh failover power</code>: same, but gw1's two switch ports go <b>down</b> (power cut).</li>
+    <li><code>labs/bench/ha-pair.sh down</code>, then <code>up 100</code> (100 ms adverts) and <code>failover freeze</code> again.</li>
+    <li>Run <code>failover freeze</code> twice and compare: the loss isn't the same every time. Why? (Hint: when was the last advert?)</li>
+  </ol>
+  <div class="term">
+    <pre class="cmd">labs/bench/ha-pair.sh failover freeze          # adverts every 1000 ms</pre>
+    <pre class="out">[ha-pair] h1 -&gt; srv: ping -D -O -i 0.1 for 12 s; gw1 fails (freeze) after 2 s
+[ha-pair] gw1: frozen (nft drops all input on lan/wan and all its own output; carrier stays up)
+sent 116, received 90, <mark class="leak">lost 26</mark> (2.6 s of pings at 0.1 s each); longest gap between replies <mark>2.81 s</mark>
+--- gw2 vrrpd log: last state changes ---
+15:08:13 VRRP: [W23ZH-NY264] [CORE] [VRID 1] [IPv4] Backup -&gt; Master
+15:08:13 VRRP: [W23ZH-NY264] [CORE] [VRID 2] [IPv4] Backup -&gt; Master
+[ha-pair] gw1: thawed (nft tables ha_freeze deleted)
+[ha-pair] gw1 is back: with preempt on (the default) it takes the VIPs back from gw2</pre>
+    <pre class="cmd">labs/bench/ha-pair.sh failover freeze          # the same, a second run</pre>
+    <pre class="out">sent 116, received 84, <mark class="leak">lost 32</mark> (3.2 s of pings at 0.1 s each); longest gap between replies <mark>3.43 s</mark></pre>
+    <pre class="cmd">labs/bench/ha-pair.sh down; labs/bench/ha-pair.sh up 100; labs/bench/ha-pair.sh failover freeze</pre>
+    <pre class="out">[ha-pair] gw1 is Master after ~0.1 s; try: ha-pair.sh vrrp · ha-pair.sh failover
+[ha-pair] h1 -&gt; srv: ping -D -O -i 0.1 for 12 s; gw1 fails (freeze) after 2 s
+[ha-pair] gw1: frozen (nft drops all input on lan/wan and all its own output; carrier stays up)
+sent 116, received 113, <mark>lost 3</mark> (0.3 s of pings at 0.1 s each); longest gap between replies <mark>0.42 s</mark></pre>
+    <pre class="cmd">labs/bench/ha-pair.sh vtysh gw2 show vrrp interface lan 1 | grep -E 'Interval|Skew'     # with 100 ms adverts</pre>
+    <pre class="out"> Advertisement Interval                  100 ms
+ Skew Time (v4)                          60 ms
+ Master Down Interval (v4)               360 ms</pre>
+    <pre class="cmd">labs/bench/ha-pair.sh failover power           # 1000 ms adverts, both ports of gw1 go down</pre>
+    <pre class="out">[ha-pair] gw1: switch ports gw1-lan, gw1-wan down (power off)
+sent 116, received 116, <mark>lost 0</mark> (0.0 s of pings at 0.1 s each); longest gap between replies 0.11 s
+--- gw2 vrrpd log: last state changes ---
+15:08:37 VRRP: [W23ZH-NY264] [CORE] [VRID 1] [IPv4] Backup -&gt; Master</pre>
+  </div>
+  <p class="muted">Lines repeated from the first run are trimmed in the later blocks. The gw1 thaw (preempt back) was also measured separately:
+    58 pings across it, 0 lost.</p>
+  <table class="parts">
+    <tr><td><code>ping -D -O -i 0.1</code></td><td>(inside the bench) <code>-D</code> prints a Unix timestamp per reply, <code>-O</code> reports "no answer yet" for missing ones, <code>-i 0.1</code> one ping every 100 ms, so each lost reply = 0.1 s of outage</td></tr>
+    <tr><td>"longest gap"</td><td>the bench's awk summary: largest time between two consecutive replies = the real outage as h1 saw it</td></tr>
+    <tr><td><code>freeze</code></td><td><code>nft</code> tables in gw1: a <code>netdev ingress</code> drop on <code>lan</code> and <code>wan</code>, an <code>inet output</code> drop. Carrier stays up</td></tr>
+    <tr><td><code>power</code></td><td><code>ip -n sw link set gw1-lan down</code> (and <code>gw1-wan</code>): the switch side of the cable goes dark</td></tr>
+  </table>
+  <p><b>Reading the numbers.</b> Freeze: the gap (2.81 s, 3.43 s) is the Master Down Interval (3.6 s) minus the time since gw1's last advert
+    (0–1 s): if gw1 died right after shouting, gw2 waits almost the full 3.6 s. With 100 ms adverts the interval is 360 ms and the gap 0.42 s.
+    <b>Power: zero loss?</b> When gw1's switch ports go down, the bridge forgets where the virtual MAC lives and <b>floods</b> h1's frames to
+    every port. gw2's <code>lan</code> receives frames for <code>00:00:5e:00:01:01</code> on its macvlan, and the Linux kernel forwards them even while
+    FRR still says Backup (protodown stops sending, not receiving). We checked: 3 pings right after the cut all got through while gw2 was still
+    "Backup"; it became Master 3.6 s later. A Cisco backup would drop those frames, so on real HSRP/VRRP gear a power cut costs about the same
+    as a freeze. Lesson: <b>always measure the failure you actually fear</b>.</p>
+
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>gw1 Master, gw2 Backup: <code>show vrrp summary</code>; gw2's <code>vrrp4-1</code> shows <code>protodown on</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Timers: gw2 Skew 600 ms, Master Down 3600 ms (1000 ms adverts); 60 / 360 ms with <code>up 100</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Adverts on the wire: <code>10.0.0.2 &gt; 224.0.0.18: VRRPv3, Advertisement, vrid 1, prio 200</code>, src MAC <code>00:00:5e:00:01:01</code>, TTL 255</span></label></li>
+    <li><label><input type="checkbox"> <span>Freeze at 1000 ms: 26 and 32 pings lost (2.81 s and 3.43 s gaps); at 100 ms: 3 lost (0.42 s)</span></label></li>
+    <li><label><input type="checkbox"> <span>Power cut: 0 lost (flooding + Linux backup forwarding), gw2 log still shows <code>Backup -&gt; Master</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Preempt: after thaw gw1 is Master again (<code>prio 200</code>), 0 of 58 pings lost across it</span></label></li>
+    <li><label><input type="checkbox"> <span>ARP: <code>arping 10.0.0.1</code> answered only by <code>00:00:5E:00:01:01</code> (tool tour 5)</span></label></li>
+    <li><label><input type="checkbox"> <span>Bond: active slave moves <code>b1-a → b1-b</code>, 0 of 58 pings lost; ECMP: 9 vs 13 packets on the two paths</span></label></li>
+    <li><label><input type="checkbox"> <span>Your own VPN: put your server's real numbers in the MTBF/MTTR calculator (section 6) and write down your RTO and RPO</span></label></li>
+  </ul>
+
+  <h3 id="tool-arp">🛠 Tool tour 5 · The ARP trap (weak-host ARP on Linux)</h3>
+  <p>Our first build had no <code>arp_ignore</code>/<code>arp_announce</code> settings. Failover still "worked", but traffic went to the wrong box:
+    h1 had learned <code>10.0.0.1</code> = gw2's <b>real</b> MAC. Linux by default answers ARP for <i>any</i> of its addresses on <i>any</i>
+    interface (the "weak host model"), so the VIP sitting on gw2's protodown macvlan was still answered by gw2's <code>lan</code>. Reproduce
+    it with <code>ARP_FIX=0</code>:</p>
+  <div class="term">
+    <pre class="cmd">ARP_FIX=0 labs/bench/ha-pair.sh up; labs/bench/ha-pair.sh exec h1 arping -c 2 -I eth0 10.0.0.1</pre>
+    <pre class="out">ARPING 10.0.0.1 from 10.0.0.10 eth0
+Unicast reply from 10.0.0.1 [<mark class="leak">DA:6A:18:37:D9:7D</mark>]  0.549ms     ← gw2's real lan MAC (the BACKUP!)
+Unicast reply from 10.0.0.1 [<mark>00:00:5E:00:01:01</mark>]  0.556ms     ← the virtual MAC (right)
+Unicast reply from 10.0.0.1 [<mark class="leak">72:F0:DF:D4:65:C9</mark>]  0.559ms     ← gw1's real lan MAC
+Unicast reply from 10.0.0.1 [72:F0:DF:D4:65:C9]  0.556ms
+Sent 2 probes (1 broadcast(s))
+Received 4 response(s)</pre>
+    <pre class="cmd">labs/bench/ha-pair.sh down; labs/bench/ha-pair.sh up; labs/bench/ha-pair.sh exec h1 arping -c 2 -I eth0 10.0.0.1</pre>
+    <pre class="out">ARPING 10.0.0.1 from 10.0.0.10 eth0
+Unicast reply from 10.0.0.1 [00:00:5E:00:01:01]  0.605ms
+Unicast reply from 10.0.0.1 [00:00:5E:00:01:01]  0.534ms
+Sent 2 probes (1 broadcast(s))
+Received 2 response(s)</pre>
+  </div>
+  <p class="muted">"← …" notes added; the MACs were checked with <code>cat /sys/class/net/lan/address</code> in each gateway. Each run gets new random MACs.</p>
+  <table class="parts">
+    <tr><td><code>arping -I eth0 10.0.0.1</code></td><td>send ARP requests for 10.0.0.1 out of eth0 and print <b>every</b> reply (normal ARP keeps only one, silently)</td></tr>
+    <tr><td><code>arp_ignore=1</code></td><td>reply only if the asked-for address is configured on the interface the request came in on</td></tr>
+    <tr><td><code>arp_announce=2</code></td><td>in our own ARP requests, use the best local address for that interface, never the VIP from another one</td></tr>
+  </table>
+
+  <h3 id="tool-bond">🛠 Tool tour 6 · A bond in active-backup (NIC teaming)</h3>
+  <div class="term">
+    <pre class="cmd">labs/bench/ha-pair.sh bond        # = cat /proc/net/bonding/bond0 inside b1</pre>
+    <pre class="out">Ethernet Channel Bonding Driver: v7.3.3-100.fc43.x86_64
+
+Bonding Mode: <mark>fault-tolerance (active-backup)</mark>
+Primary Slave: None
+Currently Active Slave: <mark>b1-a</mark>
+MII Status: up
+MII Polling Interval (ms): 100
+Up Delay (ms): 0
+Down Delay (ms): 0
+Peer Notification Delay (ms): 0
+
+Slave Interface: b1-a
+MII Status: up
+Speed: 10000 Mbps
+Duplex: full
+Link Failure Count: 0
+Permanent HW addr: fe:df:9c:ed:5d:cf
+Slave queue ID: 0
+
+Slave Interface: b1-b
+MII Status: up
+Speed: 10000 Mbps
+Duplex: full
+Link Failure Count: 0
+Permanent HW addr: b6:36:64:c3:8e:a6
+Slave queue ID: 0</pre>
+    <pre class="cmd">labs/bench/ha-pair.sh bond-failover</pre>
+    <pre class="out">[ha-pair] b1 -&gt; b2: ping -D -O -i 0.1 for 6 s; active slave b1-a is unplugged (at the switch) after 2 s
+sent 58, received 58, <mark>lost 0</mark> (0.0 s of pings at 0.1 s each); longest gap between replies 0.11 s
+Currently Active Slave: <mark>b1-b</mark>
+MII Status: up
+Slave Interface: b1-a
+MII Status: <mark class="leak">down</mark>
+Link Failure Count: 1
+Slave Interface: b1-b
+MII Status: up
+Link Failure Count: 0
+[ha-pair] plugged b1-a back in (it stays backup: active-backup has no preempt unless primary= is set)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip link add bond0 type bond mode active-backup miimon 100</code></td><td>(in the bench) create the bond; check each member's carrier every 100 ms. Members must be <b>down</b> before <code>ip link set b1-a master bond0</code></td></tr>
+    <tr><td><code>Currently Active Slave</code></td><td>the one cable in use. Only this member sends; the bond's MAC moves with it and the bond sends a gratuitous ARP so the switch relearns</td></tr>
+    <tr><td><code>Link Failure Count</code></td><td>how many times this member's link died: a cheap MTBF counter for a cable</td></tr>
+    <tr><td><code>primary b1-a</code></td><td>(option) prefer b1-a and fail back to it when it returns; without it, the bond stays on b1-b</td></tr>
+  </table>
+  <p>Zero loss: the carrier dropped (we pulled the switch side), <code>miimon</code> saw it within 100 ms, and the next ping went out on b1-b. A
+    failure that keeps carrier up (a broken switch ASIC, a bad cable that still links) is invisible to miimon: use <code>arp_interval</code> +
+    <code>arp_ip_target</code> (the bond pings a target) or LACP, whose partner stops answering.</p>
+
+  <h3 id="tool-ecmp">🛠 Tool tour 7 · ECMP: one route, two next hops</h3>
+  <div class="term">
+    <pre class="cmd">labs/bench/ha-pair.sh ecmp</pre>
+    <pre class="out">===== e1: ip route show 10.99.0.10 =====
+10.99.0.10
+	nexthop via <mark>10.6.1.2</mark> dev e1-a weight 1
+	nexthop via <mark>10.6.2.2</mark> dev e1-b weight 1
+===== which path would each flow take? (ip route get ... ipproto udp sport P dport 9) =====
+sport 40001 -&gt; 10.99.0.10 via 10.6.2.2 dev e1-b src 10.6.2.1 uid 0
+sport 40002 -&gt; 10.99.0.10 via 10.6.1.2 dev e1-a src 10.6.1.1 uid 0
+sport 40003 -&gt; 10.99.0.10 via 10.6.1.2 dev e1-a src 10.6.1.1 uid 0
+sport 40004 -&gt; 10.99.0.10 via 10.6.1.2 dev e1-a src 10.6.1.1 uid 0
+sport 40005 -&gt; 10.99.0.10 via 10.6.2.2 dev e1-b src 10.6.2.1 uid 0
+sport 40006 -&gt; 10.99.0.10 via 10.6.2.2 dev e1-b src 10.6.2.1 uid 0
+===== 20 UDP flows (ncat -u -p 41001..41020) =====
+via ea (e1-a): <mark>9</mark> packets   via eb (e1-b): <mark>13</mark> packets</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip route replace 10.99.0.10/32 nexthop via 10.6.1.2 weight 1 nexthop via 10.6.2.2 weight 1</code></td><td>(in the bench) one route, two next hops of equal weight. <code>weight 2</code> on one would send it about twice as many flows</td></tr>
+    <tr><td><code>sysctl net.ipv4.fib_multipath_hash_policy=1</code></td><td>hash on the 5-tuple. With the default 0 (addresses only) every flow from e1 to es would take the same path, because the addresses never change</td></tr>
+    <tr><td><code>ip route get … ipproto udp sport P dport 9</code></td><td>ask the kernel "which next hop for this exact flow?" without sending anything</td></tr>
+    <tr><td><code>ncat -u --send-only -p P</code></td><td>(in the bench) send one UDP datagram from source port P: 20 different flows. Counts come from <code>ip -s -j link</code> before and after</td></tr>
+  </table>
+  <p>9 + 13 = 22, not 20: the first packet on each path also needed an ARP request (counted as a transmitted packet). Note the source address
+    changes with the path (<code>src 10.6.1.1</code> or <code>10.6.2.1</code>): e1 has a different address on each link. A hash spreads <i>flows</i>,
+    not bytes: one big download stays on one path.</p>
+
+  <h3 id="tool-backup">🛠 Tool tour 8 · Config backup: save what you built</h3>
+  <div class="term">
+    <pre class="cmd">labs/bench/ha-pair.sh vtysh gw1 show running-config &gt; gw1-backup-$(date +%F).conf; cat gw1-backup-2026-11-16.conf</pre>
+    <pre class="out">Building configuration...
+
+Current configuration:
+!
+frr version 10.4.5
+frr defaults traditional
+hostname fedora
+!
+interface lan
+ vrrp 1 version 3
+ vrrp 1 priority 200
+ vrrp 1 ip 10.0.0.1
+exit
+!
+interface wan
+ vrrp 2 version 3
+ vrrp 2 priority 200
+ vrrp 2 ip 10.9.0.1
+exit
+!
+end</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>show running-config</code></td><td>the config the router is using <i>now</i> (default values such as <code>advertisement-interval 1000</code> are not printed)</td></tr>
+    <tr><td><code>&gt; gw1-backup-$(date +%F).conf</code></td><td>a dated file. Better: commit it to Git after every change, then <code>git diff</code> shows exactly what changed (Oxidized/RANCID automate this for many devices)</td></tr>
+    <tr><td><code>hostname fedora</code></td><td>the bench's frr.conf says <code>hostname gw1</code>, yet FRR shows the machine's name here; on a real router you see the router's name</td></tr>
+  </table>
+  <p>On a real FRR box, <code>vtysh -c "write memory"</code> saves running → <code>/etc/frr/frr.conf</code> (Cisco: <code>copy running-config
+    startup-config</code>). A config backup lowers your <b>MTTR</b>: a dead router is replaced and reloaded in minutes instead of rebuilt from memory.</p>
+
+  <div class="if-then">
+    <div class="card"><strong>Both gateways say Master</strong>They don't hear each other's adverts: macvlan not in <code>bridge</code> mode, no IPv4
+      address on the parent, a firewall dropping protocol 112 / 224.0.0.18, or (IPv6) <code>addrgenmode</code> not random. Check with
+      <code>tcpdump -i br-lan vrrp</code>: you should see only one source.</div>
+    <div class="card"><strong><code>RTNETLINK answers: Address family not supported by protocol</code></strong>You put <code>addrgenmode random</code>
+      inside <code>ip link add … type macvlan</code> (as in FRR's docs). Create the macvlan first, then <code>ip link set DEV addrgenmode random</code>.</div>
+    <div class="card"><strong>Failover "works" but traffic goes through the backup</strong>Weak-host ARP: set <code>arp_ignore=1</code>,
+      <code>arp_announce=2</code>. <code>arping</code> shows several MACs answering for the VIP when it's wrong.</div>
+    <div class="card"><strong>0 % loss when you pull a cable, seconds of loss when a box hangs</strong>Different failures, different detectors.
+      Carrier loss is noticed at once (and the bridge floods); a silent hang only by the missing adverts. Test both.</div>
+    <div class="card"><strong>The loss changes from run to run</strong>Normal: gap = Master Down Interval − time since the last advert. Use many
+      runs and quote the worst case (3.6 s at default timers).</div>
+    <div class="card"><strong>Traffic bounces back and forth between routers</strong>Flapping: timers too short for a busy CPU or a lossy link, or
+      preempt fighting with a tracking rule. Lengthen the interval, add a preempt delay (keepalived <code>preempt_delay</code>, Cisco
+      <code>standby 1 preempt delay minimum 60</code>).</div>
+    <div class="card"><strong>Wireshark marks VRRP checksums bad</strong>FRR's IPv4 pseudo-header default vs RFC 9568. Flip Wireshark's
+      <code>vrrp.v3_checksum_as_in_v2</code> preference, or <code>no vrrp N checksum-with-ipv4-pseudoheader</code> on FRR for other vendors.</div>
+    <div class="card"><strong>ECMP sends everything one way</strong>Hash policy 0 and one source/destination pair, or one big flow. Set
+      <code>fib_multipath_hash_policy=1</code> and test with many flows; check with <code>ip route get … sport …</code>.</div>
+    <div class="card"><strong>Bond doesn't fail over</strong>The link didn't really go down (carrier still up): <code>miimon</code> can't see it. Use
+      <code>arp_interval</code>/<code>arp_ip_target</code> or LACP. Members must be <code>down</code> when you enslave them.</div>
+    <div class="card"><strong><code>Couldn't change to 'tcpdump' uid=72</code></strong>Inside a user namespace: add <code>-Z root</code>.</div>
+  </div>
+
+  <h3 id="keepalived">🧰 The same VRRP pair with keepalived (not run here)</h3>
+  <p>keepalived is not installed on this machine (<code>sudo dnf install keepalived</code>), so this config is <b>not tested here</b>; it follows
+    <code>keepalived.conf(5)</code>. keepalived adds the VIP itself (no macvlan needed; it uses the real MAC unless you set
+    <code>use_vmac</code>) and can run scripts on state changes.</p>
+  <div class="term">
+    <pre class="term-label">/etc/keepalived/keepalived.conf on gw1 (gw2: state BACKUP, priority 100) · not run here</pre>
+    <pre class="out">vrrp_instance LAN {
+    state MASTER
+    interface lan
+    virtual_router_id 1
+    priority 200
+    advert_int 1
+    virtual_ipaddress {
+        10.0.0.1/24
+    }
+    notify_master "/usr/local/bin/became-master.sh"
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>virtual_router_id 1</code></td><td>the VRID (same on both routers)</td></tr>
+    <tr><td><code>advert_int 1</code></td><td>seconds between adverts (keepalived's VRRPv3 accepts fractions)</td></tr>
+    <tr><td><code>notify_master</code></td><td>a script to run on becoming master (e.g. start a VPN service only on the active node)</td></tr>
+    <tr><td><code>unicast_peer { … }</code></td><td>(optional) send adverts to the peer's IP instead of multicast: needed in clouds that block multicast</td></tr>
+  </table>
+
+  <h3 id="cisco">🔷 Cisco view (optional) · the same pair with HSRP and VRRP</h3>
+  <div class="card cisco">
+    <p style="margin-top:0"><span class="cisco-tag">Cisco IOS syntax · not run here</span> Packet Tracer is Cisco's free simulator. It needs a
+      <b>Cisco Networking Academy (NetAcad)</b> account to download and sign in, and access from Iran is <b>unconfirmed</b> (Cisco lists Iran as an
+      embargoed destination), so it may not work for you and that's fine: nothing in this course depends on it. On Fedora it runs via
+      Distrobox (the official script is tested only up to Fedora 37); see <a href="L00-lab-bench.html#install-emulators">L00's install
+      notes</a>. Packet Tracer supports HSRP on its routers and multilayer switches; VRRP and GLBP support depends on the version and device,
+      so treat those lines as real-IOS reference. The outputs below are <b>typical output in the format of Cisco's documentation</b>, not captured
+      on this machine.</p>
+    <p><b>Topology:</b> the bench's own: PC h1 (10.0.0.10, gateway 10.0.0.1) → switch → R1 G0/0 (10.0.0.2) and R2 G0/0 (10.0.0.3); R1 G0/1
+      (10.9.0.2) and R2 G0/1 (10.9.0.3) → switch → server 10.9.0.10.</p>
+  </div>
+  <div class="term">
+    <pre class="term-label">HSRP on R1 (R2: same, but priority 100 and its own address .3)</pre>
+    <pre class="out">R1(config)# interface GigabitEthernet0/0
+R1(config-if)# ip address 10.0.0.2 255.255.255.0
+R1(config-if)# standby version 2
+R1(config-if)# standby 1 ip 10.0.0.1
+R1(config-if)# standby 1 priority 110
+R1(config-if)# standby 1 preempt
+R1(config-if)# standby 1 timers 1 3
+R1(config-if)# standby 1 track GigabitEthernet0/1 20
+R1(config-if)# end
+R1# show standby brief
+                     P indicates configured to preempt.
+                     |
+Interface   Grp  Pri P State   Active          Standby         Virtual IP
+Gi0/0       1    110 P Active  local           10.0.0.3        10.0.0.1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>standby version 2</code></td><td>HSRPv2: multicast 224.0.0.102, groups 0–4095, virtual MAC <code>0000.0c9f.fXXX</code> (v1: 224.0.0.2, <code>0000.0c07.acXX</code>)</td></tr>
+    <tr><td><code>standby 1 ip 10.0.0.1</code></td><td>group 1's virtual IP (FRR: <code>vrrp 1 ip 10.0.0.1</code>)</td></tr>
+    <tr><td><code>standby 1 priority 110</code></td><td>higher wins; default 100 (FRR: <code>vrrp 1 priority 200</code>)</td></tr>
+    <tr><td><code>standby 1 preempt</code></td><td>take the role back when it returns. <b>Off by default in HSRP</b>, on by default in VRRP</td></tr>
+    <tr><td><code>standby 1 timers 1 3</code></td><td>hello 1 s, hold 3 s (defaults 3 / 10)</td></tr>
+    <tr><td><code>standby 1 track Gi0/1 20</code></td><td>if the uplink dies, lower the priority by 20 (110 → 90 &lt; 100), so R2 takes over</td></tr>
+    <tr><td><code>show standby brief</code></td><td>one line per group: state, who is Active/Standby, the VIP (FRR: <code>show vrrp summary</code>)</td></tr>
+  </table>
+  <div class="term">
+    <pre class="term-label">VRRP on R1 · classic IOS, then IOS-XE VRRPv3</pre>
+    <pre class="out">R1(config-if)# vrrp 1 ip 10.0.0.1
+R1(config-if)# vrrp 1 priority 200
+R1(config-if)# vrrp 1 timers advertise 1
+R1# show vrrp brief
+Interface          Grp Pri Time  Own Pre State   Master addr     Group addr
+Gi0/0              1   200 3218       Y  Master  10.0.0.2        10.0.0.1
+
+! IOS-XE, VRRPv3:
+R1(config)# fhrp version vrrp v3
+R1(config)# interface GigabitEthernet0/0
+R1(config-if)# vrrp 1 address-family ipv4
+R1(config-if-vrrp)# address 10.0.0.1 primary
+R1(config-if-vrrp)# priority 200</pre>
+  </div>
+  <div class="table-wrap"><table class="data stack">
+    <thead><tr><th>Job</th><th>FRR / Linux (this lesson)</th><th>Cisco IOS</th></tr></thead>
+    <tbody>
+      <tr><td data-label="Job">virtual IP</td><td data-label="FRR"><code>vrrp 1 ip 10.0.0.1</code> + macvlan <code>vrrp4-1</code></td><td data-label="IOS"><code>standby 1 ip 10.0.0.1</code> · <code>vrrp 1 ip 10.0.0.1</code></td></tr>
+      <tr><td data-label="Job">priority</td><td data-label="FRR"><code>vrrp 1 priority 200</code></td><td data-label="IOS"><code>standby 1 priority 110</code> · <code>vrrp 1 priority 200</code></td></tr>
+      <tr><td data-label="Job">preempt</td><td data-label="FRR"><code>vrrp 1 preempt</code> (default on)</td><td data-label="IOS"><code>standby 1 preempt</code> (HSRP default off)</td></tr>
+      <tr><td data-label="Job">timers</td><td data-label="FRR"><code>vrrp 1 advertisement-interval 100</code> (ms)</td><td data-label="IOS"><code>standby 1 timers 1 3</code> · <code>vrrp 1 timers advertise 1</code></td></tr>
+      <tr><td data-label="Job">status</td><td data-label="FRR"><code>show vrrp summary</code> · <code>show vrrp</code></td><td data-label="IOS"><code>show standby brief</code> · <code>show vrrp brief</code></td></tr>
+      <tr><td data-label="Job">uplink tracking</td><td data-label="FRR">not in FRR vrrpd; keepalived <code>track_interface</code> / <code>track_bfd</code></td><td data-label="IOS"><code>standby 1 track Gi0/1 20</code></td></tr>
+      <tr><td data-label="Job">bond / EtherChannel</td><td data-label="FRR"><code>ip link add bond0 type bond mode active-backup</code></td><td data-label="IOS"><code>channel-group 1 mode active</code> (LACP)</td></tr>
+      <tr><td data-label="Job">ECMP</td><td data-label="FRR"><code>ip route add P nexthop via A nexthop via B</code></td><td data-label="IOS">two <code>ip route P M A</code> lines; <code>maximum-paths 4</code> in OSPF/BGP</td></tr>
+      <tr><td data-label="Job">save config</td><td data-label="FRR"><code>vtysh -c "write memory"</code></td><td data-label="IOS"><code>copy running-config startup-config</code></td></tr>
+    </tbody>
+  </table></div>
+  <p><b>What to watch in Simulation Mode:</b> filter the Event List to <b>HSRP</b> (or VRRP) and <b>ARP</b>. You'll see Hello envelopes from the
+    Active router every hello interval. Click one: the PDU shows group, priority, state and the virtual IP, like our <code>tcpdump -v</code>. Power
+    off R1 (or shut G0/0): Hellos stop, after the hold time R2's state goes Standby → Active, and it sends a gratuitous ARP for 10.0.0.1. A
+    continuous <code>ping -t</code> from the PC shows the gap. Turn R1 back on and watch preemption (only with <code>standby 1 preempt</code>).</p>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: redundancy &amp; HA</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>First hop</h3>
+        <ul>
+          <li><b>VRRP</b> RFC 9568 · IP proto 112 · 224.0.0.18 · TTL 255 · vMAC <code>00:00:5e:00:01:VRID</code> · prio 100 default, 255 owner · advert 1 s · preempt on</li>
+          <li>Master Down = 3 × adv + (256 − prio) × adv / 256 → 3.6 s at prio 100</li>
+          <li><b>HSRP</b> Cisco, RFC 2281 · UDP 1985 · 224.0.0.2 (v2 .102) · <code>0000.0c07.acXX</code> · hello 3 / hold 10 · preempt off</li>
+          <li><b>GLBP</b> Cisco, active-active, up to 4 vMACs · <b>CARP</b> OpenBSD, proto 112</li>
+          <li>no authentication: anyone on the LAN can win · Linux: <code>arp_ignore=1 arp_announce=2</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Numbers</h3>
+        <ul>
+          <li><code>A = MTBF / (MTBF + MTTR)</code> · series A₁×A₂ · parallel 1 − (1−A)ⁿ (if independent)</li>
+          <li>99 % 3.65 d/yr · 99.9 % 8.76 h · 99.99 % 52.6 min · 99.999 % 5.26 min</li>
+          <li><b>RPO</b> = data you may lose (back to last copy) · <b>RTO</b> = time to be back · MTD = the business limit</li>
+          <li>cold (weeks) · warm (hours–days) · hot (minutes) · cloud (pay for the level)</li>
+          <li>UPS (seconds–minutes) → generator (starts in ~10 s, runs hours) · A/B PDUs · dual PSUs · 18–27 °C inlet</li>
+          <li><b>redundancy ≠ backup</b> · 3-2-1 · test restores · config in Git</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>vtysh -c "show vrrp summary"</code> · <code>show vrrp</code> · <code>ip -d link</code> (protodown)</li>
+          <li><code>tcpdump -i IF -nn -e -v vrrp</code> · <code>arping -I IF VIP</code> (who answers?)</li>
+          <li><code>ip link add bond0 type bond mode active-backup miimon 100</code> · <code>cat /proc/net/bonding/bond0</code></li>
+          <li><code>ip route add P nexthop via A nexthop via B</code> · <code>fib_multipath_hash_policy=1</code> · <code>ip route get P ipproto udp sport N</code></li>
+          <li><code>ping -D -O -i 0.1</code> to measure failover · <code>show running-config &gt; backup.conf</code></li>
+          <li>bench: <code>up [ms] · vrrp · failover [freeze|power] · bond · bond-failover · ecmp · down</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc9568">RFC 9568</a> (VRRPv3) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2281">RFC 2281</a> (HSRP) ·
+    <a href="https://docs.frrouting.org/en/latest/vrrp.html">FRR VRRP</a> ·
+    <a href="https://keepalived.readthedocs.io/">keepalived docs</a> ·
+    <a href="https://www.kernel.org/doc/html/latest/networking/bonding.html">Linux bonding</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2992">RFC 2992</a> (ECMP hashing) ·
+    <a href="https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final">NIST SP 800-34</a> (contingency planning) ·
+    <a href="https://sre.google/sre-book/embracing-risk/">Google SRE book: Embracing risk</a> (error budgets and nines)
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L18-bgp.html"><small>← previous</small>L18 · BGP: how the internet's networks connect</a>
+    <a href="L20-tcp-udp.html"><small>next →</small>L20 · TCP &amp; UDP in depth</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* ══════════ ① 2 · the VRRP picture + stepper ══════════ */
+const EDGE_IDS = ["e-h1-sw", "e-sw-gw1", "e-sw-gw2", "e-gw1-srv", "e-gw2-srv"];
+const BADGE_AT = { gw1: "translate(0,0)", gw2: "translate(0,248)" };
+let vrrpGeneration = 0;
+
+const VRRP_STEPS = [
+  { title: "1 · Two routers, one gateway address",
+    html: "<p>h1's default gateway is <code>10.0.0.1</code>. gw1 (priority 200) and gw2 (priority 100) both have it configured, but only the <b>Master</b> may use it. gw1 has the higher priority, so it wins. gw2 keeps its copy switched off (FRR: <code>protodown on</code>).</p>",
+    censor: "Nothing on the wire yet tells an outsider which box is in charge… until the first advertisement.",
+    badge: "gw1", gw1: "master", gw2: "backup", edges: {}, fdb: "vMAC → gw1", timer: "" },
+  { title: "2 · The Master shouts every second",
+    html: "<p>gw1 multicasts a VRRP <b>advertisement</b> to <code>224.0.0.18</code> (IP protocol 112) every second: \"VRID 1, priority 200, I hold 10.0.0.1\". gw2 hears it and resets its <b>Master Down timer</b> (3.6 s). As long as adverts keep coming, gw2 stays quiet.</p>",
+    censor: "Plaintext, unauthenticated, multicast: everyone on the LAN sees VRID, priority and the VIP (section 3).",
+    badge: "gw1", gw1: "master", gw2: "backup", edges: { "e-sw-gw1": "advert rev", "e-sw-gw2": "advert" }, fdb: "vMAC → gw1", timer: "gw2 timer: 3.6 s (reset)" },
+  { title: "3 · h1 asks: who has 10.0.0.1?",
+    html: "<p>h1 sends an ARP request. Only the Master answers, with the <b>virtual MAC</b> <code>00:00:5e:00:01:01</code>, not its own. h1 caches that. The switch learns \"vMAC lives on gw1's port\".</p>",
+    censor: "ARP is broadcast: everyone sees the question and can answer it (ARP spoofing, L07).",
+    badge: "gw1", gw1: "master", gw2: "backup", edges: { "e-h1-sw": "arp", "e-sw-gw1": "arp" }, fdb: "vMAC → gw1", timer: "" },
+  { title: "4 · Traffic flows through gw1",
+    html: "<p>h1's pings to srv go to the virtual MAC, the switch sends them to gw1, gw1 routes them on. srv's replies come back through the WAN-side VIP <code>10.9.0.1</code> (VRID 2), also on gw1.</p>",
+    censor: "To an observer, the gateway looks like one stable MAC and IP. Nobody outside the LAN sees VRRP at all (TTL 255, link-local multicast).",
+    badge: "gw1", gw1: "master", gw2: "backup", edges: { "e-h1-sw": "flow", "e-sw-gw1": "flow", "e-gw1-srv": "flow" }, fdb: "vMAC → gw1", timer: "" },
+  { title: "5 · gw1 freezes: the shouting stops",
+    html: "<p>gw1 hangs (our bench: nft drops everything; its cables stay plugged in). The switch still sends h1's frames to gw1's port, and they vanish. gw2 hears no adverts, and its timer runs down: <b>3.6 s</b> after the last advert. On our bench h1 lost 26–32 pings (2.8–3.4 s).</p>",
+    censor: "From outside: replies just stop for a few seconds. Exactly what a short outage looks like.",
+    badge: "gw1", gw1: "dead", gw2: "backup", edges: { "e-h1-sw": "flow", "e-sw-gw1": "lost" }, fdb: "vMAC → gw1 (stale)", timer: "countdown" },
+  { title: "6 · gw2 takes the badge",
+    html: "<p>Timer expired: gw2 becomes <b>Master</b>. FRR turns its macvlan on (protodown off), so gw2 now owns <code>10.0.0.1</code> and <code>00:00:5e:00:01:01</code>. It sends a <b>gratuitous ARP</b> (\"10.0.0.1 is at 00:00:5e:00:01:01\") and starts advertising. The switch relearns: vMAC → gw2's port.</p>",
+    censor: "h1's ARP cache doesn't even change: same IP, same MAC. Only the switch's table moved.",
+    badge: "gw2", gw1: "dead", gw2: "master", edges: { "e-sw-gw2": "arp rev", "e-h1-sw": "arp rev" }, fdb: "vMAC → gw2", timer: "gw2: Backup → Master" },
+  { title: "7 · Traffic flows through gw2",
+    html: "<p>h1's next ping goes to the same MAC, now on gw2's port, and gets through. h1 never knew anything happened apart from the gap. The WAN side (VRID 2) did the same, so srv's replies also use gw2.</p>",
+    censor: "Same as before the failure. The outage is visible only as missing replies.",
+    badge: "gw2", gw1: "dead", gw2: "master", edges: { "e-h1-sw": "flow", "e-sw-gw2": "flow", "e-gw2-srv": "flow" }, fdb: "vMAC → gw2", timer: "" },
+  { title: "8 · gw1 comes back: preemption",
+    html: "<p>gw1 recovers and advertises priority 200. With <b>preempt</b> (VRRP's default), the higher priority takes over again: gw2 hears 200 &gt; 100, goes back to Backup. Our bench lost 0 of 58 pings during the handover. Without preempt (HSRP's default) gw2 would keep the role.</p>",
+    censor: "Two role changes in a row show up only as two gratuitous ARPs on the LAN.",
+    badge: "gw1", gw1: "master", gw2: "backup", edges: { "e-sw-gw1": "advert rev", "e-sw-gw2": "advert", "e-h1-sw": "flow", "e-gw1-srv": "flow" }, fdb: "vMAC → gw1", timer: "gw2: Master → Backup" },
+];
+
+function setNodeState(id, state) {
+  const node = document.getElementById(`n-${id}`);
+  node.classList.remove("master", "backup", "dead");
+  node.classList.add(state);
+  const label = document.getElementById(`st-${id}`);
+  label.textContent = state === "dead" ? "FROZEN" : state.toUpperCase();
+  label.setAttribute("fill", state === "master" ? "#3fb950" : state === "dead" ? "#f85149" : "#d29922");
+}
+
+function setEdges(edgeStates) {
+  EDGE_IDS.forEach((id) => {
+    const edge = document.getElementById(id);
+    edge.setAttribute("class", "edge " + (edgeStates[id] || ""));
+  });
+}
+
+async function runCountdown(generation) {
+  const timer = document.getElementById("timer-text");
+  if (reduceMotion) { timer.textContent = "gw2 timer: 3.6 s → 0"; return; }
+  for (let tenths = 36; tenths >= 0; tenths -= 2) {
+    if (generation !== vrrpGeneration) return;
+    timer.textContent = `gw2 timer: ${(tenths / 10).toFixed(1)} s`;
+    await wait(110);
+  }
+  if (generation === vrrpGeneration) timer.textContent = "gw2 timer: expired!";
+}
+
+PacketLab.createStepper(document.getElementById("vrrp-stepper"), VRRP_STEPS, async (step) => {
+  vrrpGeneration += 1;
+  const generation = vrrpGeneration;
+  setNodeState("gw1", step.gw1);
+  setNodeState("gw2", step.gw2);
+  document.getElementById("x-gw1").classList.toggle("on", step.gw1 === "dead");
+  document.getElementById("vip-badge").setAttribute("transform", BADGE_AT[step.badge]);
+  document.getElementById("fdb-text").textContent = step.fdb;
+  setEdges(step.edges);
+  const timer = document.getElementById("timer-text");
+  if (step.timer === "countdown") await runCountdown(generation);
+  else timer.textContent = step.timer;
+});
+
+/* ══════════ ① 2b · the failover scene (the old lane's packets + the bench's cases) ══════════ */
+const HA_FREEZE = { kind: "measured", text: "ha-pair.sh failover freeze, 16 Nov 2026" };
+const VMAC_PING = [["dst 00:00:5e:00:01:01", "l2"], ["ICMP echo → srv", "l3"]];
+const VRRP_NODES = ["h1", "sw", "tap", "gw1", "gw2", "srv"];
+const BOND_NODES = ["b1", "nica", "nicb", "swb", "b2"];
+const VRRP_LABELS = { gw1: "Master (200)", gw2: "Backup (100)", sw: "vMAC → gw1" };
+PacketLab.createScene(document.getElementById("vrrp-scene"), {
+  title: "VRRP bench: host h1 on a LAN switch with two gateways gw1 and gw2 sharing the virtual IP 10.0.0.1, a server srv behind them, and anyone else on the LAN listening; below, a separate bonding lab with host b1, two network cards, a switch and host b2",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "10.0.0.10", ghostUntil: 0, x: 60, y: 300, compact: { x: 50, y: 250 } },
+    { id: "sw", kind: "switch", label: "Switch", sub: "vMAC → gw1", ghostUntil: 0, x: 240, y: 300, compact: { x: 190, y: 250 } },
+    { id: "tap", kind: "censor", label: "Anyone on the LAN", ghostUntil: 0, x: 240, y: 110, compact: { x: 50, y: 450 } },
+    { id: "gw1", kind: "router", label: "gw1", sub: "Master (200)", ghostUntil: 0, x: 430, y: 160, compact: { x: 330, y: 110 } },
+    { id: "gw2", kind: "router", label: "gw2", sub: "Backup (100)", ghostUntil: 0, x: 430, y: 440, compact: { x: 330, y: 400 } },
+    { id: "srv", kind: "server", label: "srv", sub: "10.9.0.10", ghostUntil: 0, x: 610, y: 300, compact: { x: 460, y: 250 } },
+    { id: "b1", kind: "laptop", label: "b1", sub: "bond0 10.5.0.1", hiddenUntil: 9, x: 60, y: 900, compact: { x: 50, y: 1000 } },
+    { id: "nica", kind: "box", label: "NIC b1-a", sub: "active", hiddenUntil: 9, x: 230, y: 800, compact: { x: 190, y: 890 } },
+    { id: "nicb", kind: "box", label: "NIC b1-b", sub: "backup", hiddenUntil: 9, x: 230, y: 1000, compact: { x: 190, y: 1110 } },
+    { id: "swb", kind: "switch", label: "Switch", sub: "br-bond", hiddenUntil: 9, x: 400, y: 900, compact: { x: 330, y: 1000 } },
+    { id: "b2", kind: "laptop", label: "b2", sub: "10.5.0.2", hiddenUntil: 9, x: 570, y: 900, compact: { x: 460, y: 1000 } },
+  ],
+  links: [["h1", "sw"], { from: "sw", to: "tap", style: "tap" }, ["sw", "gw1"], ["sw", "gw2"], ["gw1", "srv"], ["gw2", "srv"],
+    ["b1", "nica"], ["b1", "nicb"], ["nica", "swb"], ["nicb", "swb"], ["swb", "b2"]],
+  metrics: [
+    { id: "holder", label: "VIP 10.0.0.1 held by" },
+    { id: "lost", label: "Pings lost (1 per 0.1 s)", unit: "pings" },
+    { id: "gap", label: "Longest gap" },
+    { id: "arp", label: "ARP answer for .1" },
+  ],
+  steps: [
+    { title: "Normal day: gw1 is Master and shouts every second", short: "Normal", highlight: ["gw1"], badge: { kind: "measured", text: "ha-pair.sh up, 16 Nov 2026" },
+      text: "<p>Every 1 s gw1 sends a VRRP <b>advertisement</b> to the multicast group 224.0.0.18: “VRID 1, priority 200, I'm alive”. The switch floods multicast to every port, so gw2, h1 and anyone else on the LAN get it. gw2 resets its timer; h1 ignores it.</p><p>h1's pings to srv go to the <b>virtual MAC</b> <code>00:00:5e:00:01:01</code>, which the switch has learned on gw1's port.</p>",
+      censor: "every advert (multicast reaches every port, and VRRPv3 has no authentication). h1's unicast pings go only to gw1's port.",
+      labels: VRRP_LABELS,
+      packets: [
+        { from: "gw1", to: "gw2", via: ["sw"], type: "handshake", layers: [["IP 112 → 224.0.0.18", "l3"], ["ADVERT vrid 1 prio 200", "l3"]] },
+        { from: "sw", to: "tap", type: "copy", label: "advert copy", parallel: true },
+        { wait: 200 },
+        { from: "h1", to: "srv", via: ["sw", "gw1"], type: "request", layers: VMAC_PING },
+        { from: "srv", to: "h1", via: ["gw1", "sw"], type: "response", layers: [["ICMP reply", "l3"]] },
+      ],
+      metrics: { holder: "gw1", lost: 0, gap: "0.1 s", arp: "vMAC" },
+      keyIdea: "h1 has one gateway, <code>10.0.0.1</code>, and never changes it. Which box answers for it is the routers' business.",
+      changed: [["+", "gw1 Master (prio 200), gw2 Backup (prio 100)"], ["+", "adverts every 1 s"]] },
+    { title: "gw1 freezes: no more adverts, pings disappear", short: "Freeze", highlight: ["gw1"], badge: HA_FREEZE,
+      text: "<p>gw1 hangs (our <code>freeze</code>: nft drops everything it receives and sends; its cables stay plugged in). No more adverts. Worse, the switch still sends the virtual MAC to gw1's port, so h1's pings go into a black hole.</p><p>gw2 waits for the <b>Master Down Interval</b>: 3 × 1 s + a skew of 0.6 s = <b>3.6 s</b> after the last advert it heard.</p>",
+      censor: "silence: the advert every second stops. That gap is all anyone on the LAN can see.",
+      labels: { gw1: "🧊 frozen · cables up" },
+      notes: { gw1: "no adverts" },
+      packets: [
+        { from: "h1", to: "srv", via: ["sw", "gw1"], type: "request", fate: "drop", until: "gw1", layers: VMAC_PING },
+        { wait: 250 },
+        { from: "h1", to: "srv", via: ["sw", "gw1"], type: "request", fate: "drop", until: "gw1", layers: VMAC_PING },
+      ],
+      metrics: { holder: { value: "gw1 (frozen)", tone: "censor" }, lost: { value: "counting…", tone: "censor" }, gap: "growing" },
+      keyIdea: "A box that hangs with its links up is the worst kind of failure: only the missing adverts give it away.",
+      changed: [["-", "gw1's adverts stop"], ["-", "pings to the vMAC lost at gw1"]] },
+    { title: "gw2's timer expires: Backup → Master, gratuitous ARP", short: "Takeover", highlight: ["gw2"], badge: HA_FREEZE,
+      text: "<p>3.6 s of silence: gw2 becomes <b>Master</b>. It switches on its copy of the virtual MAC and sends a <b>gratuitous ARP</b> (“10.0.0.1 is at 00:00:5e:00:01:01”) that nobody asked for. The switch sees the vMAC arrive on gw2's port and moves its table entry.</p><p>Then gw2 advertises every second with its own priority, 100.</p>",
+      censor: "a gratuitous ARP and adverts from a different real IP (gw2's .3 instead of gw1's .2). The VIP and vMAC stay the same.",
+      labels: { gw2: "Master (100)", sw: "vMAC → gw2" },
+      packets: [
+        { from: "gw2", to: "h1", via: ["sw"], type: "handshake", layers: [["gratuitous ARP", "l2"], ["10.0.0.1 is-at 00:00:5e:00:01:01", "l2"]] },
+        { from: "sw", to: "tap", type: "copy", label: "gARP copy", parallel: true },
+        { from: "gw2", to: "gw1", via: ["sw"], type: "handshake", layers: [["ADVERT vrid 1 prio 100", "l3"]] },
+      ],
+      metrics: { holder: "gw2" },
+      keyIdea: "h1's ARP cache doesn't even change: same IP, same MAC. Only the <b>switch's</b> table moved.",
+      changed: [["~", "gw2: Backup → <b>Master</b>"], ["~", "switch: vMAC → gw2's port"]] },
+    { title: "Traffic flows through gw2: h1 only saw a gap", short: "Restored", highlight: ["gw2"], badge: HA_FREEZE,
+      text: "<p>h1's next ping goes to the same MAC, now on gw2's port, and gets through. The WAN side (VRID 2, VIP 10.9.0.1) failed over the same way, so srv's replies use gw2 too.</p><p>Measured on two runs: <b>26</b> and <b>32</b> pings lost (one every 0.1 s); longest gap between replies <b>2.81 s</b> and <b>3.43 s</b>. The gap is the 3.6 s Master Down Interval minus the time since gw1's last advert.</p>",
+      censor: "the same as before the failure. The outage shows only as missing replies.",
+      packets: [
+        { from: "h1", to: "srv", via: ["sw", "gw2"], type: "request", layers: VMAC_PING },
+        { from: "srv", to: "h1", via: ["gw2", "sw"], type: "response", layers: [["ICMP reply", "l3"]] },
+      ],
+      metrics: { lost: { value: 26, tone: "censor", note: "run 2: 32" }, gap: { value: "2.81 s", tone: "censor", note: "run 2: 3.43 s" } },
+      keyIdea: "Failover time ≈ <b>detection</b> time. Nothing else in this story took long.",
+      changed: [["~", "pings lost: <b>26</b> (32 on run 2)"], ["~", "longest gap: <b>2.81 s</b> (3.43 s)"]] },
+    { title: "gw1 thaws: preemption takes the VIP back", short: "Preempt", highlight: ["gw1"],
+      badge: { kind: "measured", text: "ha-pair.sh, preempt run, 16 Nov 2026" },
+      text: "<p>gw1 recovers and advertises priority 200. With <b>preempt</b> (VRRP's default) the higher priority takes over again: gw2 hears 200 &gt; 100 and goes back to Backup. A separate run across this handover lost <b>0 of 58</b> pings: both boxes were alive the whole time.</p><p>Without preempt (HSRP's default) gw2 would keep the role.</p>",
+      censor: "two role changes in a row show up only as gratuitous ARPs and a change of advert source.",
+      labels: VRRP_LABELS,
+      packets: [
+        { from: "gw1", to: "gw2", via: ["sw"], type: "handshake", layers: [["ADVERT vrid 1 prio 200", "l3"]] },
+        { from: "gw1", to: "h1", via: ["sw"], type: "handshake", layers: [["gratuitous ARP", "l2"], ["vMAC", "l2"]] },
+        { from: "h1", to: "srv", via: ["sw", "gw1"], type: "request", layers: VMAC_PING },
+      ],
+      metrics: { holder: "gw1", lost: { value: 0, note: "0 of 58 across preempt" }, gap: "0.1 s" },
+      keyIdea: "A planned handover (both boxes alive) is free. Only the <b>surprise</b> costs seconds.",
+      changed: [["~", "gw2: Master → Backup; gw1 Master again"], ["~", "pings lost across it: 0 of 58"]] },
+    { kind: "case", title: "Case 1 · Same freeze, adverts every 100 ms", short: "Case: 100 ms", reset: true, highlight: ["gw2"],
+      badge: { kind: "measured", text: "ha-pair.sh up 100 + failover freeze, 16 Nov 2026" },
+      text: "<p>Change <b>one</b> thing: <code>up 100</code> makes gw1 advertise every <b>100 ms</b>. gw2's Master Down Interval shrinks to 3 × 100 ms + 60 ms skew = <b>360 ms</b>.</p><p>Freeze gw1 again: only <b>3</b> pings lost, longest gap <b>0.42 s</b>. The price: ten times more adverts, and a busy CPU missing three in a row could trigger a false failover.</p>",
+      censor: "ten adverts a second instead of one, then a short silence.",
+      labels: { gw1: "🧊 frozen · cables up", gw2: "Master after 0.36 s", sw: "vMAC → gw2" },
+      packets: [
+        { from: "h1", to: "srv", via: ["sw", "gw1"], type: "request", fate: "drop", until: "gw1", layers: VMAC_PING },
+        { from: "gw2", to: "h1", via: ["sw"], type: "handshake", layers: [["gratuitous ARP", "l2"], ["vMAC", "l2"]] },
+        { from: "h1", to: "srv", via: ["sw", "gw2"], type: "request", layers: VMAC_PING },
+      ],
+      metrics: { holder: "gw2", lost: 3, gap: "0.42 s", arp: "vMAC" },
+      keyIdea: "Detection time scales with the advert interval: 1 s → ~3 s of loss, 100 ms → ~0.3 s.",
+      changed: [["~", "advert interval: 1000 → <b>100 ms</b>"], ["~", "Master Down: 3.6 s → 0.36 s"], ["~", "pings lost: 26–32 → <b>3</b>"]] },
+    { kind: "case", title: "Case 2 · Power cut instead of a freeze: zero loss (on Linux)", short: "Case: power", reset: true, hide: ["gw1"], highlight: ["gw2", "sw"],
+      camera: { fit: VRRP_NODES },
+      badge: { kind: "measured", text: "ha-pair.sh failover power, 16 Nov 2026" },
+      text: "<p>Back to 1 s adverts; this time gw1's two switch ports go <b>down</b>. The switch forgets where the virtual MAC lives and <b>floods</b> h1's frames to every port. gw2's vMAC interface receives them and the Linux kernel forwards them, even while FRR still says <b>Backup</b>.</p><p>Result: <b>0</b> lost, longest gap 0.11 s. gw2 became Master 3.6 s later anyway.</p>",
+      censor: "h1's pings themselves: with no table entry the switch floods them to every port, including yours.",
+      labels: { gw1: "🔌 both ports down", gw2: "still Backup, forwards", sw: "vMAC unknown: flood" },
+      packets: [
+        { from: "h1", to: "srv", via: ["sw", "gw2"], type: "request", layers: VMAC_PING },
+        { from: "sw", to: "tap", type: "copy", label: "flooded copy", parallel: true },
+        { from: "srv", to: "h1", via: ["gw2", "sw"], type: "response", layers: [["ICMP reply", "l3"]] },
+      ],
+      metrics: { holder: "gw2 (Backup!)", lost: 0, gap: "0.11 s", arp: "vMAC" },
+      keyLabel: "⚠ Don't generalise",
+      keyIdea: "A Cisco backup would drop those frames, so on real HSRP/VRRP gear a power cut costs about the same as a freeze. <b>Measure the failure you actually fear.</b>",
+      changed: [["~", "failure: freeze → <b>ports down</b>"], ["+", "the switch floods; gw2 forwards while Backup"], ["~", "pings lost: 26–32 → <b>0</b>"]] },
+    { kind: "case", title: "Case 3 · The ARP trap: three MACs answer for the VIP", short: "Case: ARP", reset: true, show: ["gw1"], highlight: ["gw2"],
+      badge: { kind: "measured", text: "ARP_FIX=0 ha-pair.sh up + arping, 16 Nov 2026" },
+      text: "<p>Our first build had no <code>arp_ignore</code>/<code>arp_announce</code> settings. h1 asks “who has 10.0.0.1?” (<code>arping</code> prints every reply). Linux answers ARP for <i>any</i> of its addresses on <i>any</i> interface (the weak-host model), so both gateways also answer with their <b>real</b> MACs, the Backup included.</p><p>2 probes, <b>4</b> replies: gw2's real MAC, the vMAC, gw1's real MAC twice. If h1 keeps gw2's real MAC, its traffic goes to the Backup and failover is broken.</p>",
+      censor: "the broadcast question and every answer: ARP is broadcast and unauthenticated.",
+      labels: VRRP_LABELS,
+      notes: { gw2: "answers too ✗" },
+      packets: [
+        { from: "h1", to: "gw1", via: ["sw"], type: "request", parallel: true, layers: [["ARP broadcast", "l2"], ["who has 10.0.0.1?", "l2"]] },
+        { from: "h1", to: "gw2", via: ["sw"], type: "request", layers: [["ARP broadcast", "l2"], ["who has 10.0.0.1?", "l2"]] },
+        { from: "gw2", to: "h1", via: ["sw"], type: "response", layers: [["is-at DA:6A:18:…", "l2"], ["gw2's real MAC ✗", "l2"]] },
+        { from: "gw1", to: "h1", via: ["sw"], type: "response", layers: [["is-at 00:00:5e:00:01:01", "l2"]] },
+        { from: "gw1", to: "h1", via: ["sw"], type: "response", layers: [["is-at 72:F0:DF:…", "l2"], ["gw1's real MAC ✗", "l2"]] },
+      ],
+      metrics: { holder: "gw1", lost: "–", gap: "–", arp: { value: "3 different MACs", tone: "censor", note: "4 replies to 2 probes" } },
+      keyIdea: "Failover “worked” in the logs, but traffic went to the wrong box. Always check <b>who answers ARP</b> for a VIP.",
+      changed: [["-", "<code>arp_ignore</code>/<code>arp_announce</code> not set"], ["+", "gw2's and gw1's real MACs answer for 10.0.0.1"]] },
+    { kind: "case", title: "Case 3, fixed · arp_ignore=1, arp_announce=2: only the vMAC answers", short: "ARP fixed", reset: true, highlight: ["gw1"],
+      badge: { kind: "measured", text: "ha-pair.sh up + arping, 16 Nov 2026" },
+      text: "<p>The bench's default build sets two sysctls on each gateway. <code>arp_ignore=1</code>: reply only if the asked-for address is configured on the interface the request came in on. <code>arp_announce=2</code>: in our own ARP requests use the interface's own best address, never the VIP.</p><p>Same <code>arping</code>: 2 probes, 2 replies, both <code>00:00:5E:00:01:01</code>.</p>",
+      censor: "one question, one kind of answer: the virtual MAC.",
+      labels: VRRP_LABELS,
+      packets: [
+        { from: "h1", to: "gw1", via: ["sw"], type: "request", parallel: true, layers: [["ARP broadcast", "l2"], ["who has 10.0.0.1?", "l2"]] },
+        { from: "h1", to: "gw2", via: ["sw"], type: "request", layers: [["ARP broadcast", "l2"], ["who has 10.0.0.1?", "l2"]] },
+        { from: "gw1", to: "h1", via: ["sw"], type: "response", layers: [["is-at 00:00:5e:00:01:01", "l2"], ["×2", "l2"]] },
+      ],
+      metrics: { holder: "gw1", lost: "–", gap: "–", arp: "vMAC only" },
+      keyIdea: "Two sysctls turn Linux from “weak host” to “strict” for ARP: what every Linux VRRP/keepalived setup needs.",
+      changed: [["+", "<code>arp_ignore=1</code>, <code>arp_announce=2</code>"], ["~", "replies: 3 MACs → <b>vMAC only</b>"]] },
+    { kind: "case", title: "Case 4 · A bond: one host, two cables, one address", short: "Case: bond", reset: true, hide: VRRP_NODES, highlight: ["nica"],
+      camera: { fit: BOND_NODES },
+      badge: { kind: "measured", text: "ha-pair.sh bond, 16 Nov 2026" },
+      text: "<p>Redundancy one level down: b1 has <b>two</b> network cards bonded in <b>active-backup</b> mode (<code>bond0</code>, 10.5.0.1). Only the active member, <b>b1-a</b>, sends; b1-b waits. The bond checks each member's carrier every 100 ms (<code>miimon 100</code>).</p><p>b1 pings b2 every 0.1 s.</p>",
+      packets: [
+        { from: "b1", to: "b2", via: ["nica", "swb"], type: "request", layers: [["ICMP echo → 10.5.0.2", "l3"]] },
+        { from: "b2", to: "b1", via: ["swb", "nica"], type: "response", layers: [["ICMP reply", "l3"]] },
+      ],
+      metrics: { holder: "– (no VIP here)", lost: 0, gap: "0.1 s", arp: "bond0's MAC" },
+      keyIdea: "A bond hides two cables behind one interface, one IP and one MAC: the host's own first-hop redundancy.",
+      changed: [["+", "b1: bond0 = b1-a (active) + b1-b (backup)"]] },
+    { title: "Unplug the active cable: the bond moves to b1-b", short: "Unplug", hide: ["nica"], highlight: ["nicb"],
+      camera: { fit: BOND_NODES },
+      badge: { kind: "measured", text: "ha-pair.sh bond-failover, 16 Nov 2026" },
+      labels: { nica: "MII down", nicb: "now active" },
+      text: "<p>The switch side of b1-a is unplugged after 2 s. Its carrier drops, miimon sees it within 100 ms, and the next ping leaves on <b>b1-b</b>. The bond's MAC moves with it, and a gratuitous ARP tells the switch.</p><p>Result: <b>58 sent, 58 received</b>, longest gap 0.11 s. <code>Link Failure Count: 1</code> on b1-a.</p>",
+      packets: [
+        { from: "b1", to: "b2", via: ["nicb", "swb"], type: "request", layers: [["ICMP echo → 10.5.0.2", "l3"]] },
+        { from: "b2", to: "b1", via: ["swb", "nicb"], type: "response", layers: [["ICMP reply", "l3"]] },
+      ],
+      metrics: { lost: { value: 0, note: "0 of 58" }, gap: "0.11 s" },
+      keyIdea: "Carrier loss is loud, so it's fast. A failure that keeps carrier up needs <code>arp_interval</code> or LACP to be seen.",
+      changed: [["-", "b1-a unplugged (MII down)"], ["~", "active member: b1-a → <b>b1-b</b>"], ["~", "pings lost: <b>0 of 58</b>"]] },
+    { kind: "recap", title: "Recap: how it failed decided how long it hurt", short: "Recap", reset: true, show: VRRP_NODES, hide: BOND_NODES, highlight: ["gw1", "gw2"],
+      badge: { kind: "measured", text: "ha-pair.sh, 16 Nov 2026" },
+      labels: { ...VRRP_LABELS, nica: "active", nicb: "backup" },
+      text: "<p>Same pair of gateways, four results: a freeze at 1 s adverts lost <b>26–32</b> pings (2.8–3.4 s); at 100 ms only <b>3</b>; a power cut <b>0</b> (thanks to flooding and a Linux quirk); a planned preempt <b>0 of 58</b>. Without <code>arp_ignore</code>/<code>arp_announce</code> the backup answered ARP for the VIP. A bonded host lost <b>0 of 58</b> when its active cable was pulled.</p>",
+      metrics: { holder: "gw1", lost: { value: 32, note: "worst run: freeze, 1 s adverts" }, gap: "3.43 s worst", arp: "vMAC only" },
+      keyIdea: "Redundancy costs exactly its <b>detection time</b>. Loud failures (carrier loss) are detected in milliseconds; quiet ones (a hung box) take timer-many seconds.",
+      changed: [["~", "freeze: 26–32 lost (1 s) · 3 lost (100 ms)"], ["+", "power cut: 0 · preempt: 0 / 58 · bond: 0 / 58"], ["+", "ARP trap fixed by two sysctls"]] },
+  ],
+});
+
+/* ══════════ ① 3 · the real VRRP advert (46 bytes, tshark -x) ══════════ */
+const ADVERT_HEX = "01005e00001200005e000101080045c00020493e4000ff70475b0a000002e000001231 01c801000a12610a000001".replace(/\s/g, "");
+PacketLab.createHexView(document.getElementById("advert-hex"), document.getElementById("advert-info"), [
+  { name: "Ethernet dst 01:00:5e:00:00:12", start: 0, end: 6, cls: "l2", meaning: "the multicast MAC for 224.0.0.18 (01:00:5e + the low 23 bits of the group address). Every VRRP router's NIC listens for it." },
+  { name: "Ethernet src 00:00:5e:00:01:01", start: 6, end: 12, cls: "l2", big: true, meaning: "the VRRP virtual MAC for VRID 1 (00:00:5e is IANA's block, 00:01 = IPv4 VRRP). Sent from gw1's macvlan, so the switch learns the vMAC on gw1's port with every advert." },
+  { name: "EtherType 0x0800", start: 12, end: 14, cls: "l2", meaning: "IPv4 follows." },
+  { name: "IPv4 version 4, header 20 bytes", start: 14, end: 15, cls: "l3", meaning: "0x45: version 4, IHL 5 × 4 = 20 bytes." },
+  { name: "TOS 0xc0", start: 15, end: 16, cls: "l3", meaning: "DSCP CS6 (network control): routers' own control traffic gets priority in queues (L37)." },
+  { name: "Total length 32", start: 16, end: 18, cls: "l3", meaning: "20 bytes IP + 12 bytes VRRP." },
+  { name: "ID, flags DF", start: 18, end: 22, cls: "l3", meaning: "IP identification and Don't Fragment: an advert is tiny, it never needs fragmenting." },
+  { name: "TTL 255", start: 22, end: 23, cls: "l3", big: true, meaning: "always 255. A receiver drops any advert with a different TTL, proving it wasn't routed in from another subnet (a cheap, partial protection)." },
+  { name: "Protocol 112 (VRRP)", start: 23, end: 24, cls: "l3", big: true, meaning: "0x70 = 112: VRRP runs directly on IP, no UDP or TCP. (HSRP uses UDP 1985; CARP also uses 112.)" },
+  { name: "Header checksum", start: 24, end: 26, cls: "l3", meaning: "IPv4 header checksum." },
+  { name: "Source 10.0.0.2", start: 26, end: 30, cls: "l3", meaning: "gw1's REAL address on lan, not the VIP. VRRP requires the parent interface to have an IPv4 address for this reason." },
+  { name: "Destination 224.0.0.18", start: 30, end: 34, cls: "l3", meaning: "the VRRP multicast group (link-local, never forwarded by routers)." },
+  { name: "Version 3, type 1 (Advertisement)", start: 34, end: 35, cls: "l7", meaning: "0x31: high 4 bits = version 3, low 4 bits = type 1. Advertisement is the only type." },
+  { name: "VRID 1", start: 35, end: 36, cls: "l7", big: true, meaning: "Virtual Router ID 1–255; also the last byte of the virtual MAC. Two groups on one LAN need different VRIDs." },
+  { name: "Priority 200", start: 36, end: 37, cls: "l7", big: true, meaning: "0xc8 = 200. Highest priority wins; ties go to the higher primary IP. 255 = owns the address; 0 = \"I'm quitting, take over now\" (sent on clean shutdown, so failover is instant)." },
+  { name: "Count of addresses: 1", start: 37, end: 38, cls: "l7", meaning: "how many virtual IPs follow." },
+  { name: "Reserved + Max Adver Int = 10 cs", start: 38, end: 40, cls: "l7", big: true, meaning: "4 reserved bits, then 12 bits of advertisement interval in centiseconds: 0x00a = 10 cs = 100 ms (this capture was taken with up 100). Default 100 cs = 1 s." },
+  { name: "Checksum 0x1261", start: 40, end: 42, cls: "censor", meaning: "FRR computed it WITH an IPv4 pseudo-header (its default); RFC 9568 says without. Wireshark calls it bad unless you flip its preference (tool tour 3)." },
+  { name: "Virtual IP 10.0.0.1", start: 42, end: 46, cls: "l7", big: true, meaning: "the address being protected: h1's default gateway." },
+], ADVERT_HEX);
+
+/* ══════════ ① 5 · nines calculator ══════════ */
+const HOURS_PER_YEAR = 365 * 24;
+const HOURS_PER_MONTH = 30 * 24;
+function formatDuration(hours) {
+  if (!Number.isFinite(hours) || hours < 0) return "–";
+  const seconds = hours * 3600;
+  if (seconds < 1) return `${(seconds * 1000).toFixed(0)} ms`;
+  if (seconds < 120) return `${seconds.toFixed(1)} s`;
+  if (seconds < 7200) return `${(seconds / 60).toFixed(1)} min`;
+  if (hours < 72) return `${hours.toFixed(2)} h`;
+  return `${(hours / 24).toFixed(2)} days`;
+}
+function formatPercent(fraction) {
+  if (!Number.isFinite(fraction)) return "–";
+  if (fraction >= 1) return "100 %";
+  // enough decimals to show every nine plus one more digit, so 99.9999998 % never rounds up to "100 %"
+  const decimals = Math.min(10, Math.max(3, Math.ceil(-Math.log10(1 - fraction)) - 1));
+  return `${(fraction * 100).toFixed(decimals).replace(/0+$/, "").replace(/\.$/, "")} %`;
+}
+function ninesCount(fraction) {
+  if (fraction >= 1) return "∞";
+  if (fraction <= 0) return "0";
+  return (-Math.log10(1 - fraction)).toFixed(2);
+}
+
+const ninesInputs = {
+  avail: document.getElementById("n-avail"),
+  year: document.getElementById("n-down-year"),
+  month: document.getElementById("n-down-month"),
+};
+function renderNines(source) {
+  let fraction;
+  if (source === "year") fraction = 1 - Number(ninesInputs.year.value) / HOURS_PER_YEAR;
+  else if (source === "month") fraction = 1 - Number(ninesInputs.month.value) / 60 / HOURS_PER_MONTH;
+  else fraction = Number(ninesInputs.avail.value) / 100;
+  const valid = Number.isFinite(fraction) && fraction >= 0 && fraction <= 1;
+  const results = document.getElementById("n-results");
+  if (!valid) { results.innerHTML = '<div class="stat bad"><small>input</small><b>out of range</b></div>'; return; }
+  const down = 1 - fraction;
+  if (source !== "avail") ninesInputs.avail.value = +(fraction * 100).toFixed(6);
+  if (source !== "year") ninesInputs.year.value = +(down * HOURS_PER_YEAR).toFixed(4);
+  if (source !== "month") ninesInputs.month.value = +(down * HOURS_PER_MONTH * 60).toFixed(3);
+  results.innerHTML = [
+    ["nines", ninesCount(fraction)],
+    ["down per year", formatDuration(down * HOURS_PER_YEAR)],
+    ["down per month", formatDuration(down * HOURS_PER_MONTH)],
+    ["down per week", formatDuration(down * 168)],
+    ["down per day", formatDuration(down * 24)],
+  ].map(([label, value]) => `<div class="stat"><small>${label}</small><b>${value}</b></div>`).join("");
+}
+ninesInputs.avail.addEventListener("input", () => renderNines("avail"));
+ninesInputs.year.addEventListener("input", () => renderNines("year"));
+ninesInputs.month.addEventListener("input", () => renderNines("month"));
+const NINES_ROWS = [[90, "one nine"], [99, "two nines"], [99.5, ""], [99.9, "three nines"], [99.95, ""], [99.99, "four nines"], [99.999, "five nines"], [99.9999, "six nines"]];
+document.getElementById("n-presets").innerHTML = NINES_ROWS.map(([percent]) => `<button type="button" data-avail="${percent}">${percent} %</button>`).join("");
+document.getElementById("n-presets").addEventListener("click", (event) => {
+  const value = event.target.dataset.avail;
+  if (!value) return;
+  ninesInputs.avail.value = value;
+  renderNines("avail");
+});
+document.querySelector("#nines-table tbody").innerHTML = NINES_ROWS.map(([percent, name]) => {
+  const down = 1 - percent / 100;
+  return `<tr><td data-label="Availability"><code>${percent} %</code></td><td data-label="Name">${name || "–"}</td>` +
+    `<td data-label="Down per year">${formatDuration(down * HOURS_PER_YEAR)}</td>` +
+    `<td data-label="Down per month">${formatDuration(down * HOURS_PER_MONTH)}</td>` +
+    `<td data-label="Down per day">${formatDuration(down * 24)}</td></tr>`;
+}).join("");
+renderNines("avail");
+
+/* ══════════ ① 6 · MTBF / MTTR calculator ══════════ */
+const mtbfInputs = ["m-days", "m-fails", "m-down", "m-copies"].map((id) => document.getElementById(id));
+const MTBF_PRESETS = [
+  { label: "VPN server, blocked monthly (example)", days: 360, fails: 12, down: 288, copies: 1,
+    note: "Made-up example, not a measurement: an IP blocked about once a month, 24 h each time to move users. Now try 2 copies (on independent providers and protocols)." },
+  { label: "…and a 1-hour rebuild script", days: 360, fails: 12, down: 12, copies: 1,
+    note: "Same failure rate, MTTR cut from 24 h to 1 h: the availability jumps without adding a single server." },
+  { label: "home router, 2 power cuts a month", days: 30, fails: 2, down: 4, copies: 1,
+    note: "Example: two 2-hour power cuts. A UPS that lasts 2 h would take MTTR to ~0 for these." },
+  { label: "our VRRP bench (3.6 s per failure)", days: 30, fails: 30, down: 0.03, copies: 1,
+    note: "One failover a day, each costing the 3.6 s Master Down Interval: still about 99.996 %. Fast detection keeps MTTR tiny." },
+];
+function renderMtbf() {
+  const [days, fails, downHours, copies] = mtbfInputs.map((input) => Number(input.value));
+  const totalHours = days * 24;
+  const results = document.getElementById("m-results");
+  if (!(totalHours > 0) || fails < 0 || downHours < 0 || downHours > totalHours || !(copies >= 1)) {
+    results.innerHTML = '<div class="stat bad"><small>input</small><b>check the numbers</b></div>';
+    return;
+  }
+  const upHours = totalHours - downHours;
+  const mtbf = fails > 0 ? upHours / fails : Infinity;
+  const mttr = fails > 0 ? downHours / fails : 0;
+  const single = fails > 0 ? mtbf / (mtbf + mttr) : 1;
+  const combined = 1 - Math.pow(1 - single, Math.round(copies));
+  results.innerHTML = [
+    ["MTBF", fails > 0 ? formatDuration(mtbf) : "no failures"],
+    ["MTTR", formatDuration(mttr)],
+    ["availability (1 copy)", formatPercent(single)],
+    [`with ${Math.round(copies)} independent cop${Math.round(copies) === 1 ? "y" : "ies"}`, formatPercent(combined)],
+    ["downtime per year", formatDuration((1 - combined) * HOURS_PER_YEAR)],
+  ].map(([label, value], index) => `<div class="stat${index === 3 ? (combined >= 0.999 ? " good" : " bad") : ""}"><small>${label}</small><b>${value}</b></div>`).join("");
+}
+mtbfInputs.forEach((input) => input.addEventListener("input", () => { document.getElementById("m-note").textContent = ""; renderMtbf(); }));
+document.getElementById("m-presets").innerHTML = MTBF_PRESETS.map((preset, index) => `<button type="button" data-preset="${index}">${preset.label}</button>`).join("");
+document.getElementById("m-presets").addEventListener("click", (event) => {
+  const preset = MTBF_PRESETS[event.target.dataset.preset];
+  if (!preset) return;
+  [preset.days, preset.fails, preset.down, preset.copies].forEach((value, index) => { mtbfInputs[index].value = value; });
+  document.getElementById("m-note").textContent = preset.note;
+  renderMtbf();
+});
+renderMtbf();
+
+/* ══════════ ① 7 · RTO / RPO timeline ══════════ */
+const rto = {
+  interval: document.getElementById("r-int"), disaster: document.getElementById("r-dis"),
+  restore: document.getElementById("r-rest"), target: document.getElementById("r-target"),
+};
+const clock = (hour) => `day ${Math.floor(hour / 24) + 1} ${String(hour % 24).padStart(2, "0")}:00`;
+function renderRto() {
+  const interval = Number(rto.interval.value), disaster = Number(rto.disaster.value), restore = Number(rto.restore.value);
+  const [rpoTarget, rtoTarget] = rto.target.value.split("|").map(Number);
+  const lastBackup = Math.floor(disaster / interval) * interval;
+  const dataLost = disaster - lastBackup;
+  const backAt = disaster + restore;
+  document.getElementById("r-int-v").textContent = `${interval} h`;
+  document.getElementById("r-dis-v").textContent = clock(disaster);
+  document.getElementById("r-rest-v").textContent = `${restore} h`;
+  document.getElementById("r-rpo-v").textContent = `${rpoTarget} h`;
+  document.getElementById("r-rto-v").textContent = `${rtoTarget} h`;
+  const span = 48, x0 = 16, width = 448, x = (hour) => x0 + (hour / span) * width;
+  let svg = `<line x1="${x0}" y1="118" x2="${x0 + width}" y2="118" stroke="#3a4655" stroke-width="3"/>`;
+  for (let hour = 0; hour <= span; hour += 12) {
+    svg += `<line x1="${x(hour)}" y1="111" x2="${x(hour)}" y2="125" stroke="#6e7681"/><text x="${x(hour)}" y="145" text-anchor="middle" font-size="14" fill="#9aa7b4">${hour % 24 === 0 ? "day " + (hour / 24 + 1) : "12:00"}</text>`;
+  }
+  for (let hour = 0; hour <= span; hour += interval) {
+    svg += `<circle cx="${x(hour)}" cy="118" r="${interval < 3 ? 3 : 5}" fill="${hour === lastBackup ? "#3fb950" : "#58a6ff"}"/>`;
+  }
+  const anchorFor = (px) => (px < 120 ? "start" : px > 360 ? "end" : "middle");
+  svg += `<rect x="${x(lastBackup)}" y="84" width="${Math.max(2, x(disaster) - x(lastBackup))}" height="22" rx="4" fill="#f0883e" opacity=".85"/>`;
+  const lostX = (x(lastBackup) + x(disaster)) / 2;
+  svg += `<text x="${lostX}" y="76" text-anchor="${anchorFor(lostX)}" font-size="15" fill="#f0883e">lost: ${dataLost} h (RPO)</text>`;
+  svg += `<rect x="${x(disaster)}" y="84" width="${Math.max(2, x(Math.min(backAt, span)) - x(disaster))}" height="22" rx="4" fill="#f85149" opacity=".85"/>`;
+  svg += `<line x1="${x(disaster)}" y1="40" x2="${x(disaster)}" y2="128" stroke="#f85149" stroke-width="2.5"/>`;
+  svg += `<text x="${x(disaster)}" y="30" text-anchor="${anchorFor(x(disaster))}" font-size="15" fill="#f85149">💥 down ${restore} h (RTO)</text>`;
+  svg += `<text x="${x0}" y="172" font-size="13" fill="#9aa7b4">● backups (green = the one you restore)</text>`;
+  svg += `<text x="${x0}" y="191" font-size="13" fill="#9aa7b4">orange = changes lost · red = service down</text>`;
+  document.getElementById("rto-svg").innerHTML = svg;
+  const rpoOk = dataLost <= rpoTarget, rtoOk = restore <= rtoTarget;
+  document.getElementById("r-results").innerHTML = [
+    ["last good backup", clock(lastBackup), ""],
+    ["data lost (RPO)", `${dataLost} h · target ${rpoTarget} h`, rpoOk ? " good" : " bad"],
+    ["downtime (RTO)", `${restore} h · target ${rtoTarget} h`, rtoOk ? " good" : " bad"],
+    ["verdict", rpoOk && rtoOk ? "meets both targets" : !rpoOk ? "back up more often (or replicate)" : "restore faster (warm/hot site)", rpoOk && rtoOk ? " good" : " bad"],
+  ].map(([label, value, cls]) => `<div class="stat${cls}"><small>${label}</small><b>${value}</b></div>`).join("");
+}
+Object.values(rto).forEach((input) => input.addEventListener("input", renderRto));
+renderRto();
+
+/* ══════════ ③ quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "In a VRRP pair, what is the <b>virtual IP</b> (VIP)?",
+    options: [
+      { text: "The real address of the Master router's interface.", explain: "No: the Master has its own real address (gw1: 10.0.0.2) and holds the VIP on top. The real address is the advert's <i>source</i>." },
+      { text: "An address that belongs to whichever router is Master right now; hosts use it as their default gateway.", correct: true,
+        explain: "Right. It moves (with the virtual MAC 00:00:5e:00:01:VRID) between routers, so hosts never need reconfiguring. Our bench: 10.0.0.1." },
+      { text: "A public IP the ISP gives you for redundancy.", explain: "No: the VIP is usually a private LAN address. VRRP is purely local to one LAN segment." },
+      { text: "The multicast address 224.0.0.18.", explain: "That's where adverts are <i>sent</i>, not the protected address." },
+    ] },
+  { tag: "why",
+    prompt: "Why were HSRP and VRRP invented (1998), when a LAN could already have two routers?",
+    options: [
+      { text: "To double the bandwidth of the uplink.", explain: "No: HSRP/VRRP are active-passive per group; only one router forwards for a given VIP." },
+      { text: "Hosts are configured with only one default gateway, so a second router was useless to them when the first died.", correct: true,
+        explain: "Right. The fix lives in the routers: they share one gateway address, so hosts need no change and no routing protocol." },
+      { text: "To encrypt traffic between hosts and the router.", explain: "VRRP encrypts nothing; VRRPv3 doesn't even authenticate." },
+      { text: "Because DHCP couldn't hand out gateway addresses.", explain: "DHCP can (option 3), but it hands out a fixed address: that's the very thing that needs to stay up." },
+    ] },
+  { tag: "how",
+    prompt: "gw2 has priority 100 and adverts come every 1 s. gw1 freezes silently. When does gw2 take over?",
+    options: [
+      { text: "Immediately: it notices the first missing advert.", explain: "No: one lost advert could be a dropped packet. VRRP waits for three intervals plus a skew." },
+      { text: "After 3 × 1 s + (256 − 100) × 1 s / 256 ≈ 3.6 s after the last advert.", correct: true,
+        explain: "Right: the Master Down Interval. FRR showed 3600 ms; our bench lost 2.8–3.4 s, because gw1's last advert came 0–1 s before the freeze." },
+      { text: "After 10 s, the hold time.", explain: "10 s is HSRP's default hold time, not VRRP's." },
+      { text: "Never: a frozen router still has its link up, so gw2 can't tell.", explain: "Link state doesn't matter to VRRP: the missing adverts are the signal. (It's bonding's miimon that can't see a frozen peer.)" },
+    ] },
+  { tag: "how",
+    prompt: "e1 has an ECMP route via ea and eb, but a single long <code>ping</code> always goes via ea. Why?",
+    options: [
+      { text: "ECMP is broken: it should alternate packets.", explain: "Per-packet alternation reorders TCP, so Linux (and RFC 2991/2992) hash per flow on purpose." },
+      { text: "The kernel hashes each flow's header fields and keeps a whole flow on one path; one ping is one flow.", correct: true,
+        explain: "Right. Many flows spread (our 20 UDP flows: 9 vs 13 packets); one flow never does. With hash policy 0 even different ports don't help." },
+      { text: "eb is down.", explain: "Then <code>ip route get</code> with other source ports wouldn't pick eb, but it did (sport 40001 → eb)." },
+      { text: "ICMP can't use ECMP.", explain: "It can; an ICMP flow is hashed on its addresses and protocol, so all pings between two hosts follow one path." },
+    ] },
+  { tag: "where",
+    prompt: "A bank needs its payment service back within minutes after losing a data centre, with almost no lost transactions. Which site?",
+    options: [
+      { text: "Cold site", explain: "Empty room with power: weeks to buy, install and restore." },
+      { text: "Warm site", explain: "Gear in place but data restored from backups: hours to days, and you lose everything since the last backup." },
+      { text: "Hot site (or active-active in two data centres / cloud regions) with live replication", correct: true,
+        explain: "Right: RTO of minutes and RPO near zero need equipment running and data replicated continuously. Most expensive option." },
+      { text: "A nightly tape backup in the same building", explain: "Same building = same fire; and nightly means up to 24 h of lost transactions (RPO)." },
+    ] },
+  { tag: "what",
+    prompt: "Backups run every night at 02:00. The disk dies at 17:00, and restoring takes 3 hours. What were the RPO and RTO you actually achieved?",
+    options: [
+      { text: "RPO 3 h, RTO 15 h", explain: "Swapped. RPO looks back (data lost), RTO looks forward (downtime)." },
+      { text: "RPO 15 h (02:00 → 17:00 of changes lost), RTO 3 h (down until 20:00)", correct: true,
+        explain: "Right. Try it in the timeline widget. To shrink the RPO back up more often or replicate; to shrink the RTO, restore faster." },
+      { text: "RPO 24 h, RTO 24 h", explain: "24 h is the backup interval (the worst case RPO), not what happened this time." },
+      { text: "Both zero, because there was a backup", explain: "A backup bounds the loss; it doesn't make it zero." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your server has two mirrored disks (RAID 1) and ransomware encrypts your files. What happens?",
+    options: [
+      { text: "The second disk still has the clean files.", explain: "No: the mirror copies every write, including the encryption, instantly." },
+      { text: "Both disks hold encrypted files: redundancy protects against hardware failure, not against bad changes. You need a separate, older backup.", correct: true,
+        explain: "Right: redundancy ≠ backup. Keep 3-2-1 copies, one offline or immutable, and test restores." },
+      { text: "RAID detects ransomware and blocks it.", explain: "RAID knows nothing about file contents." },
+      { text: "Only one disk is affected because RAID 1 alternates writes.", explain: "That's not RAID 1 (mirroring writes to both)." },
+    ] },
+  { tag: "notfor",
+    prompt: "\"VRRP keeps my LAN safe because only my two routers know the VRID.\" What's wrong?",
+    options: [
+      { text: "Nothing: VRIDs are secret.", explain: "They're in every advert, in plaintext (byte 35 of our capture)." },
+      { text: "VRRPv3 has no authentication: any host can send a higher-priority advert and become everyone's gateway (man-in-the-middle).", correct: true,
+        explain: "Right (RFC 9568 §9). Protect it at layer 2: filter IP protocol 112 from host ports, trusted ports, separate VLANs." },
+      { text: "VRRP is encrypted, so attackers can't read the VRID.", explain: "VRRP encrypts nothing." },
+      { text: "Only the TTL check is needed for security.", explain: "TTL 255 only stops adverts routed from another subnet; an attacker on the same LAN sends TTL 255 too." },
+    ] },
+  { tag: "how",
+    prompt: "A VPN server fails every 30 days on average and takes 1 day to replace. Roughly what is its availability, and what helps most cheaply?",
+    options: [
+      { text: "99.9 %; nothing to improve.", explain: "720 / (720 + 24) = 96.8 %, about 11.8 days down per year." },
+      { text: "≈ 96.8 %; cutting MTTR (a rebuild script: 1 h) gives ≈ 99.86 %, and a second independent server more still.", correct: true,
+        explain: "Right: A = MTBF / (MTBF + MTTR). Try both presets in the MTBF calculator. Faster recovery is often cheaper than more hardware." },
+      { text: "50 %, because it's up 30 days and down 1.", explain: "That's not how ratios work: 30 / 31 ≈ 96.8 %." },
+      { text: "100 %, because it comes back.", explain: "Coming back doesn't erase the day it was down." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your friend in Tehran runs two VPN servers \"for redundancy\": same hosting provider, same /24, same protocol and port. One morning both stop working at the same moment. What went wrong in the design?",
+    options: [
+      { text: "Bad luck: two independent failures at once.", explain: "Possible but very unlikely. Simultaneous failures usually have one cause." },
+      { text: "The copies weren't independent: one block on the provider's range or on the protocol fingerprint hit both (a common-mode failure).", correct: true,
+        explain: "Right. Real redundancy means diversity: different providers/ASes, different transports, client-side failover (sing-box urltest, Xray balancers). A national shutdown is common-mode for every foreign server." },
+      { text: "They should have used VRRP between the servers.", explain: "VRRP shares an address on one LAN; it can't help two servers in a datacentre far away that are blocked by the same rule." },
+      { text: "Two is not enough; ten servers in the same /24 would fix it.", explain: "Ten copies with the same weakness fail together just as well." },
+    ] },
+  { tag: "scenario",
+    prompt: "On our bench, pulling gw1's cables cost <b>0</b> pings, but freezing gw1 cost <b>26–32</b>. A colleague concludes \"VRRP failover is instant\". What do you tell them?",
+    hint: "What did the switch do with the virtual MAC in each case, and who forwarded the frames?",
+    reveal: "<p>The two tests exercise different detectors. When the ports went <b>down</b>, the bridge forgot where the virtual MAC lived and flooded frames to every port; gw2's Linux kernel accepted and forwarded them although FRR still had it in Backup (protodown stops sending, not receiving). So no loss, but by luck of the Linux implementation. When gw1 <b>froze</b>, carrier stayed up, the switch kept sending to the dead port, and only VRRP's missing adverts could trigger failover: up to 3.6 s. Real HSRP/VRRP gear behaves like the freeze in both cases. Measure the failure you fear, quote the worst case, and shorten detection with faster adverts (100 ms → 0.42 s here) or BFD.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+PacketLab.markCurrentNav();
+</script>
+</body>
+</html>

@@ -1,0 +1,1476 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What a network is</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── Topology morph ── */
+    .topo-wrap { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+    .topo-tabs, .topo-actions, .cut-list { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+    .topo-tabs button[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; }
+    .cut-list button { font-size: 13px; padding: 5px 10px; min-height: 36px; }
+    .cut-list button[aria-pressed="true"] { border-color: var(--censor); color: var(--censor); text-decoration: line-through; }
+    .cut-list .cut-label { font-size: 13px; color: var(--text-dim); align-self: center; }
+    .topo-svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border-radius: 8px; }
+    .topo-svg text { font-family: var(--sans); }
+    .topo-svg .link-line { stroke: #9aa7b4; stroke-width: 3.5; transition: stroke .2s; }
+    .topo-svg .link-line.backbone { stroke: var(--l3); stroke-width: 5; }
+    .topo-svg .link-line.uplink { stroke: var(--l7); stroke-width: 5; }
+    .topo-svg .link-line.radio { stroke-dasharray: 3 6; stroke: var(--l2); }
+    .topo-svg .link-line.is-cut { stroke: var(--censor); stroke-dasharray: 6 6; opacity: .7; }
+    .topo-svg .link-hit { stroke: transparent; stroke-width: 18; cursor: pointer; }
+    .topo-svg .cut-mark { font-size: 22px; pointer-events: none; }
+    .topo-svg .tnode { cursor: pointer; }
+    .topo-svg .tnode rect, .topo-svg .tnode circle { fill: #171e26; stroke: var(--ok); stroke-width: 2.5; transition: stroke .2s, fill .2s; }
+    .topo-svg .tnode.kind-hub rect { stroke: var(--l3); }
+    .topo-svg .tnode.kind-tap circle { fill: var(--l3); stroke: var(--l3); }
+    .topo-svg .tnode.kind-term rect { fill: var(--l3); stroke: var(--l3); }
+    .topo-svg .tnode.st-part rect { stroke: var(--warn); }
+    .topo-svg .tnode.st-cut rect { stroke: var(--censor); fill: #2a1416; }
+    .topo-svg .tnode.st-dead rect { stroke: var(--secret); fill: #111; }
+    .topo-svg .tnode text { fill: var(--text); font-weight: 700; font-size: 21px; text-anchor: middle; pointer-events: none; }
+    .topo-svg .tnode.kind-hub text { font-size: 15px; }
+    .topo-status { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); font-size: 14.5px; }
+    .topo-status .groups { margin: 4px 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .topo-status .grp { font: 600 13px var(--mono); padding: 2px 8px; border-radius: 99px; border: 1px solid var(--ok); color: var(--ok); }
+    .topo-status .grp.alone { border-color: var(--censor); color: var(--censor); }
+    .topo-status .grp.down { border-color: var(--secret); color: var(--secret); }
+    .topo-facts { display: grid; gap: 6px 12px; grid-template-columns: max-content minmax(0, 1fr); margin: 10px 0 0; font-size: 14px; }
+    .topo-facts dt { color: var(--text-dim); }
+    .topo-facts dd { margin: 0; }
+    @media (max-width: 560px) { .topo-facts { grid-template-columns: 1fr; } .topo-facts dd { margin-bottom: 4px; } }
+    .legend-dots { font-size: 13px; color: var(--text-dim); display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 0; }
+    .legend-dots b { font-weight: 700; }
+    /* ── Network types zoom ── */
+    .types-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+    .types-tabs button[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; }
+    .types-panel { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; }
+    .types-panel h4 { margin: 0 0 6px; }
+    .types-panel dl { display: grid; grid-template-columns: minmax(0, 140px) minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+    .types-panel dt { color: var(--text-dim); font-size: 13.5px; }
+    .types-panel dd { margin: 0; min-width: 0; }
+    @media (max-width: 560px) { .types-panel dl { grid-template-columns: 1fr; } .types-panel dt { margin-top: 6px; } }
+    .fig-svg { width: 100%; height: auto; display: block; }
+    .fig-svg text { font-family: var(--sans); }
+    .fig-svg .mono { font-family: var(--mono); }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } .hook-grid svg { max-width: 360px; margin: 0 auto; } }
+    .hook-list { margin: 0; padding-left: 1.1em; }
+    .hook-list li { margin: 4px 0; }
+    .two-col { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L02 · Ch 1 · What a network is · ~60 min (25 reading + 35 hands-on)</span>
+  <h1>What a network is: shapes, sizes and who talks to whom</h1>
+  <p class="lede">A network is computers joined so they can share: a printer, a file, a video, the way to the rest of the world.
+    In this lesson you see the <b>shapes</b> networks come in (bus, ring, star, mesh and their mixes), the <b>sizes</b> they come
+    in (from your pocket to the whole planet), and the two ways programs share (client-server and peer-to-peer). Then you build a
+    real star and a real mesh on your laptop and cut cables to see what breaks. The question we keep asking:
+    <b>if this one cable or box fails, who can still talk?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> a network by its size (PAN, LAN, WLAN, CAN, MAN, WAN, SAN) and give a real example of each</li>
+        <li><b>draw</b> bus, ring, star, mesh, hybrid, point-to-point and point-to-multipoint, and <b>predict</b> what one cut breaks in each</li>
+        <li><b>tell apart</b> a physical topology (the cables) from a logical one (how the signals actually flow)</li>
+        <li><b>explain</b> client-server vs peer-to-peer, backbone and segment, and why the internet is "a network of networks"</li>
+        <li><b>build</b> a star (a Linux bridge + 3 namespaces) and a 3-router mesh, cut links and read which pings die</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip link</code>, <code>ip addr</code>, <code>ip route</code> on your own machine</li>
+        <li><code>bridge link</code>, <code>ping</code>, <code>traceroute</code>, <code>ip route get</code></li>
+        <li>this course's benches: <code>labs/bench/star.sh</code> and <code>labs/bench/mesh.sh</code> (new), built like <code>two-hosts.sh</code></li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L00-lab-bench.html">L00 · Your lab bench</a> (namespaces, veth cables, the holder pattern)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">shapes, sizes, and what one cut breaks</span></h2>
+
+  <div class="callout why">
+    <strong>New words (you'll meet them in the pictures)</strong>
+    <b>Network</b>: two or more devices joined so they can exchange data. <b>Node</b>: any device on a network (a laptop, a phone,
+    a switch, a router). <b>Host</b>: a node that runs programs for people (a laptop, a server), as opposed to a box that only
+    passes traffic on. <b>Link</b>: the connection between two nodes (a cable, a fiber, a radio channel). <b>Topology</b>: the
+    shape of a network, which node is linked to which. <b>Physical topology</b>: how the cables really run. <b>Logical
+    topology</b>: how the signals or data actually flow (it can differ from the cables). <b>Hub</b>: an old box that copies every
+    signal to every port. <b>Switch</b>: a box that joins hosts of one local network and sends each frame only to the port it's
+    for (L08). <b>Router</b>: a box that joins <i>different</i> networks and picks a path between them (L15). <b>Bridge</b>: in
+    Linux, a virtual switch inside the kernel. <b>Single point of failure</b> (SPOF): one part whose failure stops everything.
+    <b>Redundancy</b>: spare paths or parts, so one failure doesn't stop everything. <b>Segment</b>: one piece of a network,
+    separated from the others by a switch, bridge or router. <b>Backbone</b>: the link (or small network) that joins the
+    segments and carries the traffic between them. <b>ISP</b> (Internet Service Provider): the company that connects you to
+    the internet. <b>IXP</b> (Internet Exchange Point): a building with a big switch where many networks plug in to swap traffic.
+  </div>
+
+  <h3 id="topo-morph">Watch it: one set of computers, seven shapes</h3>
+  <p>Five computers (<b>A</b>–<b>E</b>) and the same question each time. Pick a shape, then <b>click any cable</b> (or its
+    ✂ button) to cut it, or click a box to switch it off. The colors and the "who can still talk" line update at once.
+    <b>▶ Play the tour</b> morphs bus → ring → star → mesh and cuts one cable in each.</p>
+  <div class="topo-wrap" id="topo-widget">
+    <div class="topo-tabs" role="group" aria-label="Topology">
+      <button type="button" data-topo="bus">Bus</button>
+      <button type="button" data-topo="ring">Ring</button>
+      <button type="button" data-topo="star">Star</button>
+      <button type="button" data-topo="mesh">Full mesh</button>
+      <button type="button" data-topo="partial">Partial mesh</button>
+      <button type="button" data-topo="hybrid">Hybrid (star of stars)</button>
+      <button type="button" data-topo="p2p">Point-to-point</button>
+      <button type="button" data-topo="p2mp">Point-to-multipoint</button>
+    </div>
+    <svg class="topo-svg" id="topo-svg" viewBox="0 0 640 360" role="img" aria-label="Network topology diagram. The current shape and its status are described in the text below the picture.">
+      <g id="topo-links"></g>
+      <g id="topo-nodes"></g>
+    </svg>
+    <div class="legend-dots" aria-hidden="true">
+      <span><b style="color:var(--ok)">■</b> reaches everyone</span>
+      <span><b style="color:var(--warn)">■</b> reaches only some</span>
+      <span><b style="color:var(--censor)">■</b> reaches nobody</span>
+      <span><b style="color:var(--secret)">■</b> switched off</span>
+      <span><b style="color:var(--l3)">━</b> backbone</span>
+    </div>
+    <div class="topo-actions">
+      <button type="button" class="primary" id="topo-play">▶ Play the tour (bus → ring → star → mesh)</button>
+      <button type="button" id="topo-mend">↺ Mend everything</button>
+      <label id="dual-ring-label" hidden><input type="checkbox" id="dual-ring"> Dual ring (FDDI-style: a second ring heals a cut)</label>
+    </div>
+    <div class="cut-list" id="topo-cuts" aria-label="Cables and boxes you can cut or switch off"></div>
+    <div class="topo-status" id="topo-status" aria-live="polite"></div>
+    <dl class="topo-facts" id="topo-facts"></dl>
+  </div>
+
+  <div class="censor-view">a censor thinks in topology too. It doesn't need to sit on every cable: it puts its box where many
+    paths squeeze into few, the "hub" of a star (a country's international gateways, an ISP's uplink). In a mesh with many
+    independent paths that's harder, which is exactly why the internet's designers wanted meshes (see ②).</div>
+
+  <h3 id="physical-logical">Physical vs logical: the cables can lie</h3>
+  <p>The shape you see (cables into one box) is the <b>physical</b> topology. What the signals do is the <b>logical</b>
+    topology. They often differ:</p>
+  <svg class="fig-svg" viewBox="0 0 640 210" role="img" aria-label="Left: a hub with four computers wired as a physical star; a frame from A is copied to B, C and D, so logically it is one shared bus. Right: a switch with four computers; A's frame goes only to C, so each conversation is point-to-point.">
+    <rect x="6" y="6" width="300" height="198" rx="12" fill="#171e26" stroke="#2a3441"/>
+    <text x="20" y="28" font-size="14" fill="#e6edf3" font-weight="700">Hub (1990s): star cables, bus logic</text>
+    <rect x="128" y="96" width="56" height="34" rx="6" fill="#0a0e12" stroke="#58a6ff" stroke-width="2"/>
+    <text x="156" y="118" font-size="12" fill="#e6edf3" text-anchor="middle" font-weight="700">HUB</text>
+    <g stroke="#f0883e" stroke-width="3"><line x1="156" y1="96" x2="60" y2="56"/><line x1="156" y1="96" x2="252" y2="56"/><line x1="156" y1="130" x2="60" y2="170"/><line x1="156" y1="130" x2="252" y2="170"/></g>
+    <g font-size="13" fill="#e6edf3" text-anchor="middle" font-weight="700">
+      <rect x="38" y="40" width="44" height="30" rx="6" fill="#0a0e12" stroke="#3fb950" stroke-width="2"/><text x="60" y="60">A</text>
+      <rect x="230" y="40" width="44" height="30" rx="6" fill="#0a0e12" stroke="#f0883e" stroke-width="2"/><text x="252" y="60">B</text>
+      <rect x="38" y="156" width="44" height="30" rx="6" fill="#0a0e12" stroke="#f0883e" stroke-width="2"/><text x="60" y="176">C</text>
+      <rect x="230" y="156" width="44" height="30" rx="6" fill="#0a0e12" stroke="#f0883e" stroke-width="2"/><text x="252" y="176">D</text>
+    </g>
+    <text x="156" y="196" font-size="11.5" fill="#9aa7b4" text-anchor="middle">A → C is copied to B, C and D: one shared "wire"</text>
+    <rect x="334" y="6" width="300" height="198" rx="12" fill="#171e26" stroke="#2a3441"/>
+    <text x="348" y="28" font-size="14" fill="#e6edf3" font-weight="700">Switch (today): star cables, star logic</text>
+    <rect x="456" y="96" width="56" height="34" rx="6" fill="#0a0e12" stroke="#58a6ff" stroke-width="2"/>
+    <text x="484" y="118" font-size="12" fill="#e6edf3" text-anchor="middle" font-weight="700">SWITCH</text>
+    <g stroke="#9aa7b4" stroke-width="3"><line x1="484" y1="96" x2="580" y2="56"/><line x1="484" y1="130" x2="580" y2="170"/></g>
+    <g stroke="#f0883e" stroke-width="4"><line x1="484" y1="96" x2="388" y2="56"/><line x1="484" y1="130" x2="388" y2="170"/></g>
+    <g font-size="13" fill="#e6edf3" text-anchor="middle" font-weight="700">
+      <rect x="366" y="40" width="44" height="30" rx="6" fill="#0a0e12" stroke="#3fb950" stroke-width="2"/><text x="388" y="60">A</text>
+      <rect x="558" y="40" width="44" height="30" rx="6" fill="#0a0e12" stroke="#2a3441" stroke-width="2"/><text x="580" y="60">B</text>
+      <rect x="366" y="156" width="44" height="30" rx="6" fill="#0a0e12" stroke="#f0883e" stroke-width="2"/><text x="388" y="176">C</text>
+      <rect x="558" y="156" width="44" height="30" rx="6" fill="#0a0e12" stroke="#2a3441" stroke-width="2"/><text x="580" y="176">D</text>
+    </g>
+    <text x="484" y="196" font-size="11.5" fill="#9aa7b4" text-anchor="middle">A → C goes only to C's port</text>
+  </svg>
+  <div class="table-scroll"><table>
+    <tr><th>Setup</th><th>Physical (cables)</th><th>Logical (signals)</th></tr>
+    <tr><td>Ethernet on a hub (10BASE-T, 1990s)</td><td>star</td><td>bus: every frame reaches every port, one talker at a time</td></tr>
+    <tr><td>IBM Token Ring with a wiring box (MAU)</td><td>star</td><td>ring: the box passes a "token" round each port in turn</td></tr>
+    <tr><td>Ethernet on a switch (today)</td><td>star</td><td>point-to-point per conversation (after the switch learns where each host is, L08)</td></tr>
+    <tr><td>Wi-Fi</td><td>no cables at all</td><td>a shared medium (the air) like a bus, centered on the access point: point-to-multipoint</td></tr>
+    <tr><td>Your VPN tunnel</td><td>whatever your ISP's cables are</td><td>one point-to-point link from you to the VPN server</td></tr>
+  </table></div>
+
+  <h3 id="segments">Segments and the backbone</h3>
+  <p>Real networks are <b>hybrids</b>: small stars (one switch per floor) joined by a faster <b>backbone</b>. Each floor is a
+    <b>segment</b>: a piece you can manage, fault-find and limit on its own. The backbone is the critical part: cut it and the
+    segments still work inside, but can't reach each other or the internet.</p>
+  <svg class="fig-svg" viewBox="0 0 640 250" role="img" aria-label="A building: segment 1 on floor 1 is a switch with three hosts, segment 2 on floor 2 is a switch with three hosts. Both floor switches connect by thick backbone links to a core switch, which connects to a router and the ISP.">
+    <rect x="6" y="6" width="628" height="238" rx="14" fill="#12181f" stroke="#2a3441"/>
+    <text x="20" y="28" font-size="14" fill="#e6edf3" font-weight="700">🏢 One office building (a LAN made of two segments)</text>
+    <rect x="20" y="44" width="250" height="190" rx="10" fill="none" stroke="#b083f0" stroke-dasharray="5 4"/>
+    <text x="32" y="64" font-size="12.5" fill="#b083f0" font-weight="700">segment 1 · floor 1</text>
+    <rect x="370" y="44" width="250" height="190" rx="10" fill="none" stroke="#b083f0" stroke-dasharray="5 4"/>
+    <text x="382" y="64" font-size="12.5" fill="#b083f0" font-weight="700">segment 2 · floor 2</text>
+    <g stroke="#9aa7b4" stroke-width="2.5">
+      <line x1="145" y1="160" x2="60" y2="205"/><line x1="145" y1="160" x2="145" y2="205"/><line x1="145" y1="160" x2="230" y2="205"/>
+      <line x1="495" y1="160" x2="410" y2="205"/><line x1="495" y1="160" x2="495" y2="205"/><line x1="495" y1="160" x2="580" y2="205"/>
+    </g>
+    <g stroke="#58a6ff" stroke-width="6"><line x1="145" y1="140" x2="300" y2="96"/><line x1="495" y1="140" x2="340" y2="96"/></g>
+    <line x1="320" y1="80" x2="320" y2="50" stroke="#f0883e" stroke-width="4"/>
+    <g font-size="12" fill="#e6edf3" text-anchor="middle" font-weight="700">
+      <rect x="115" y="138" width="60" height="26" rx="5" fill="#0a0e12" stroke="#58a6ff" stroke-width="2"/><text x="145" y="156">switch</text>
+      <rect x="465" y="138" width="60" height="26" rx="5" fill="#0a0e12" stroke="#58a6ff" stroke-width="2"/><text x="495" y="156">switch</text>
+      <rect x="284" y="80" width="72" height="28" rx="5" fill="#0a0e12" stroke="#58a6ff" stroke-width="2.5"/><text x="320" y="99">core</text>
+      <rect x="40" y="203" width="40" height="22" rx="4" fill="#0a0e12" stroke="#3fb950"/><text x="60" y="219">💻</text>
+      <rect x="125" y="203" width="40" height="22" rx="4" fill="#0a0e12" stroke="#3fb950"/><text x="145" y="219">💻</text>
+      <rect x="210" y="203" width="40" height="22" rx="4" fill="#0a0e12" stroke="#3fb950"/><text x="230" y="219">🖨</text>
+      <rect x="390" y="203" width="40" height="22" rx="4" fill="#0a0e12" stroke="#3fb950"/><text x="410" y="219">💻</text>
+      <rect x="475" y="203" width="40" height="22" rx="4" fill="#0a0e12" stroke="#3fb950"/><text x="495" y="219">💻</text>
+      <rect x="560" y="203" width="40" height="22" rx="4" fill="#0a0e12" stroke="#3fb950"/><text x="580" y="219">🗄</text>
+    </g>
+    <text x="232" y="112" font-size="12" fill="#58a6ff" font-weight="700" text-anchor="middle">backbone</text>
+    <text x="408" y="112" font-size="12" fill="#58a6ff" font-weight="700" text-anchor="middle">backbone</text>
+    <text x="330" y="46" font-size="12" fill="#f0883e">→ router → ISP (the WAN)</text>
+  </svg>
+  <p class="muted">The same words scale up: an ISP's <b>backbone</b> is its long-distance fiber between cities, and the
+    <b>internet backbone</b> is the set of big carriers and exchange points that join the ISPs.</p>
+
+  <h3 id="types">Sizes: PAN, LAN, WLAN, CAN, MAN, WAN, SAN</h3>
+  <p>Networks are also named by <b>how much ground they cover</b> and <b>who owns the cables</b>. Tap a size, from your pocket
+    outwards. (Distances are only rough guides: the names are about scope and ownership, not exact meters.)</p>
+  <div class="types-tabs" id="types-tabs" role="group" aria-label="Network size"></div>
+  <div class="types-panel" id="types-panel" aria-live="polite"></div>
+
+  <h3 id="cs-p2p">Who serves whom: client-server vs peer-to-peer</h3>
+  <p>Topology is about cables. <b>Client-server</b> and <b>peer-to-peer</b> (P2P) are about the <b>roles</b> of programs. A
+    <b>server</b> waits and answers; a <b>client</b> asks. In P2P every node (a <b>peer</b>) is both. The scene puts both side
+    by side: client-server on the left, three peers on the right. The two <b>cases</b> take one node away and you watch what
+    still works. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="cs-scene"></div>
+  <div class="table-scroll"><table>
+    <tr><th></th><th>Client-server</th><th>Peer-to-peer</th></tr>
+    <tr><td>Who holds the data</td><td>the server (one place, or a few)</td><td>spread over the peers</td></tr>
+    <tr><td>Fails when</td><td>the server (or the path to it) fails</td><td>too few peers stay online</td></tr>
+    <tr><td>Control, logins, backups</td><td>easy: one place to manage</td><td>hard: nobody is in charge</td></tr>
+    <tr><td>Examples</td><td>websites (HTTP), email, DNS, your VPN server</td><td>BitTorrent, a home "workgroup" sharing folders, some chat/call apps</td></tr>
+  </table></div>
+
+  <h3 id="internet">The internet: a network of networks</h3>
+  <p>Your home LAN is one network. Your ISP runs another. Google runs another. The internet is tens of thousands of separately
+    owned networks that agreed to pass each other's packets. Each one is called an <b>autonomous system</b> (AS); they tell
+    each other which addresses they can reach with <b>BGP</b> (the Border Gateway Protocol, lesson L18). They meet either
+    privately or at an <b>IXP</b>, where one cable into a shared switch reaches many other networks.</p>
+  <svg class="fig-svg" viewBox="0 0 640 230" role="img" aria-label="From left to right: your PAN and LAN at home, the home router and the demarcation point, your ISP's network, the national backbone and international gateway, an exchange point or transit provider abroad, and the content network such as YouTube. Each cloud is its own autonomous system.">
+    <g font-size="12" fill="#e6edf3" text-anchor="middle">
+      <rect x="8" y="60" width="100" height="110" rx="12" fill="#171e26" stroke="#3fb950" stroke-width="2"/>
+      <text x="58" y="82" font-weight="700">🏠 home</text><text x="58" y="102">📱 PAN</text><text x="58" y="120">💻 LAN/WLAN</text><text x="58" y="140">📶 router</text>
+      <text x="58" y="158" fill="#9aa7b4" font-size="10.5">your network</text>
+      <rect x="132" y="60" width="100" height="110" rx="12" fill="#171e26" stroke="#58a6ff" stroke-width="2"/>
+      <text x="182" y="88" font-weight="700">🏢 your ISP</text><text x="182" y="108">one AS</text><text x="182" y="126" fill="#9aa7b4" font-size="10.5">city MAN +</text><text x="182" y="140" fill="#9aa7b4" font-size="10.5">backbone</text>
+      <rect x="256" y="60" width="116" height="110" rx="12" fill="#2a1416" stroke="#f85149" stroke-width="2"/>
+      <text x="314" y="88" font-weight="700">🇮🇷 national</text><text x="314" y="106" font-weight="700">gateway</text><text x="314" y="126" fill="#9aa7b4" font-size="10.5">few exits abroad</text><text x="314" y="140" fill="#f85149" font-size="10.5">👁 filtering (reported)</text>
+      <rect x="396" y="60" width="110" height="110" rx="12" fill="#171e26" stroke="#b083f0" stroke-width="2"/>
+      <text x="451" y="88" font-weight="700">🔀 IXP /</text><text x="451" y="106" font-weight="700">transit</text><text x="451" y="126" fill="#9aa7b4" font-size="10.5">many ASes meet</text>
+      <rect x="530" y="60" width="102" height="110" rx="12" fill="#171e26" stroke="#f0883e" stroke-width="2"/>
+      <text x="581" y="88" font-weight="700">▶ YouTube</text><text x="581" y="106">Google's AS</text><text x="581" y="126" fill="#9aa7b4" font-size="10.5">its own WAN</text>
+    </g>
+    <g stroke="#9aa7b4" stroke-width="3"><line x1="108" y1="115" x2="132" y2="115"/><line x1="232" y1="115" x2="256" y2="115"/><line x1="372" y1="115" x2="396" y2="115"/><line x1="506" y1="115" x2="530" y2="115"/></g>
+    <text x="120" y="50" font-size="11" fill="#d29922" text-anchor="middle">demarc</text>
+    <line x1="120" y1="54" x2="120" y2="176" stroke="#d29922" stroke-dasharray="3 3"/>
+    <text x="320" y="204" font-size="12" fill="#9aa7b4" text-anchor="middle">each box = a separately run network (an AS). BGP between them: L18.</text>
+    <text x="320" y="222" font-size="12" fill="#9aa7b4" text-anchor="middle">LAN → WAN: the home router is the door between them.</text>
+  </svg>
+  <p>The <b>demarcation point</b> ("demarc") is where your network ends and the provider's begins: usually the modem/ONT
+    box the ISP installed (a "smartjack" is a demarc box the provider can test remotely). Everything on your side is your
+    problem; everything after it is theirs. Provider links (DSL, cable, fiber, satellite, leased lines), SD-WAN and MPLS get
+    their own lesson (L28).</p>
+  <div class="censor-view">topology is politics. Inside Iran there are many paths, but the paths to the rest of the world
+    are reported to squeeze through a small number of state-controlled international gateways (mainly TIC, the
+    Telecommunication Infrastructure Company, plus IPM for academic networks). That narrow waist is a star's hub: it's where
+    filtering is applied and why a national shutdown can be done at all (reported: ARTICLE 19, 2020; an arXiv study of the
+    January 2026 shutdown). A mesh with many owners has no single hub to close.</div>
+
+  <div class="memory-hook" id="hook">
+    <strong>🧠 Memory hook: the city map</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 360 230" role="img" aria-label="Nested boxes: pocket inside house inside campus inside city inside world. Next to it, four road layouts: one main street, a roundabout, a central square with roads, and a street grid.">
+        <rect x="4" y="4" width="200" height="222" rx="12" fill="none" stroke="#f0883e" stroke-width="2"/><text x="14" y="22" font-size="11" fill="#f0883e" font-weight="700">🌍 world · WAN</text>
+        <rect x="16" y="32" width="176" height="186" rx="10" fill="none" stroke="#b083f0" stroke-width="2"/><text x="26" y="50" font-size="11" fill="#b083f0" font-weight="700">🏙 city · MAN</text>
+        <rect x="28" y="60" width="152" height="150" rx="10" fill="none" stroke="#58a6ff" stroke-width="2"/><text x="38" y="78" font-size="11" fill="#58a6ff" font-weight="700">🎓 campus · CAN</text>
+        <rect x="40" y="88" width="128" height="114" rx="10" fill="none" stroke="#3fb950" stroke-width="2"/><text x="50" y="106" font-size="11" fill="#3fb950" font-weight="700">🏠 house · LAN/WLAN</text>
+        <rect x="56" y="118" width="96" height="70" rx="10" fill="none" stroke="#d29922" stroke-width="2"/><text x="66" y="138" font-size="11" fill="#d29922" font-weight="700">👖 pocket</text><text x="66" y="154" font-size="11" fill="#d29922" font-weight="700">PAN</text>
+        <g font-size="11" fill="#9aa7b4"><text x="218" y="22">Road shapes:</text></g>
+        <g stroke="#e6edf3" stroke-width="2.5" fill="none">
+          <line x1="220" y1="50" x2="350" y2="50"/><g stroke-width="1.5"><line x1="240" y1="50" x2="240" y2="38"/><line x1="270" y1="50" x2="270" y2="38"/><line x1="300" y1="50" x2="300" y2="38"/><line x1="330" y1="50" x2="330" y2="38"/></g>
+          <circle cx="250" cy="100" r="22"/>
+          <line x1="320" y1="100" x2="320" y2="78"/><line x1="320" y1="100" x2="342" y2="100"/><line x1="320" y1="100" x2="320" y2="122"/><line x1="320" y1="100" x2="298" y2="100"/>
+          <path d="M226 160h112M226 185h112M226 210h112M240 150v70M282 150v70M324 150v70"/>
+        </g>
+        <rect x="314" y="94" width="12" height="12" fill="#58a6ff"/>
+        <g font-size="10.5" fill="#9aa7b4"><text x="220" y="66">bus: one main street</text><text x="210" y="138">ring: roundabout</text><text x="292" y="138">star: square</text><text x="250" y="229">mesh: street grid</text></g>
+      </svg>
+      <ul class="hook-list">
+        <li><b>The size gives the name</b>: pocket = PAN, house = LAN (WLAN if it's radio), campus = CAN, city = MAN, between
+          cities and countries = WAN. The data center's storage room = SAN.</li>
+        <li><b>The road shape says what one roadblock breaks</b>: block the one main street (bus) or the roundabout (ring) and the
+          whole town stops; block the central square (star) and everyone is stuck, block one side road and only that house is;
+          in a street grid (mesh) you just drive round.</li>
+        <li><b>Whoever owns the square controls the town</b>: the hub of a star is where a censor stands.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">from one wire per pair to a network of networks</span></h2>
+
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l3">Aug 1964 Baran: distributed networks (RAND)</li>
+    <li class="l3">1965–66 Davies names the "packet" (NPL)</li>
+    <li class="l3">29 Oct 1969 first ARPANET message</li>
+    <li class="l2">May 1973 Ethernet memo (bus on coax)</li>
+    <li class="l3">May 1974 Cerf &amp; Kahn: internetworking</li>
+    <li class="l2">Feb 1980 IEEE 802 committee forms</li>
+    <li class="l3">1 Jan 1983 ARPANET switches to TCP/IP</li>
+    <li class="l2">1985 IBM Token Ring (IEEE 802.5)</li>
+    <li class="l3">Jun 1989 BGP (RFC 1105)</li>
+    <li class="l2">1990 10BASE-T: Ethernet becomes a star</li>
+    <li class="l2">1997 IEEE 802.11 (Wi-Fi)</li>
+    <li class="l7">Jul 2001 BitTorrent (P2P)</li>
+    <li class="l7">2004 iSCSI (SAN over IP)</li>
+  </ul>
+
+  <div class="card origin l3" id="why-packets">
+    <h3>📦 Shared links and packet switching <span class="year">1964 → 1969</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The phone network gave every call its own circuit through a few big exchanges: a star of stars.
+        A computer talks in short bursts, so a whole circuit sits idle most of the time, and if a central exchange is destroyed,
+        everything behind it goes silent.</dd>
+      <dt>🔧 Fix</dt><dd>Paul Baran (RAND, <i>On Distributed Communications</i>, RM-3420, August 1964) drew three shapes,
+        centralized (a star), decentralized and distributed (a mesh), and showed that a mesh with a little redundancy survives
+        heavy damage. Donald Davies (UK National Physical Laboratory, 1965–66) independently proposed cutting messages into
+        small blocks he named <b>packets</b>, so many conversations share one line. ARPANET put both ideas to work: the first
+        message (UCLA → SRI) was sent on 29 October 1969; by December four sites were linked.</dd>
+      <dt>🌍 Used today</dt><dd>Every IP network. Your Wi-Fi, your ISP and every VPN tunnel carry packets from thousands of
+        conversations on the same links; ISP and internet cores are partial meshes so traffic can route around a cut.</dd>
+      <dt>🚫 NOT for</dt><dd>A mesh is not automatically hard to cut: if all the meshes inside a country meet the outside world
+        through a few gateways, the border is a star again. And packets give no privacy: every packet still carries its
+        source and destination in plain sight (L10).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rand.org/pubs/research_memoranda/RM3420.html">RAND RM-3420 (Baran, 1964)</a> ·
+      <a href="https://www.internetsociety.org/internet/history-internet/brief-history-internet/">Internet Society: A Brief History of the Internet</a> ·
+      <a href="https://www.lk.cs.ucla.edu/internet_first_words.html">L. Kleinrock, "The first words on the Internet" (UCLA)</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-bus-ring">
+    <h3>🚌 Bus and ring LANs <span class="year">1973 → 1990s</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>In the 1970s a building full of computers needed a cheap way to share printers and files without a
+        cable from every machine to every other (5 machines need 10 cables for a full mesh; 50 need 1,225).</dd>
+      <dt>🔧 Fix</dt><dd><b>Bus</b>: Bob Metcalfe's memo at Xerox PARC (22 May 1973) named "Ether": one coaxial cable down the
+        corridor, every computer tapped into it, each listening before talking. DEC, Intel and Xerox published it in 1980; IEEE
+        802.3 standardised it. <b>Ring</b>: IBM's Token Ring (1985, standardised as IEEE 802.5) passed a "token" round a ring so
+        only the holder talks; FDDI used two rings so one cut could be healed by wrapping.</dd>
+      <dt>🌍 Used today</dt><dd>Almost nowhere as cables. The ideas live on: Wi-Fi is a shared medium like the old bus (everyone
+        hears everyone, so they take turns), and metro fiber networks still use rings that heal themselves.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Modern wired Ethernet is not a bus.</b> A bus has a single point of failure along its whole length:
+        one cut or loose terminator makes signals reflect and the whole segment dies; one faulty card can jam it for everyone.
+        That's why 10BASE-T (IEEE 802.3i, 1990) rewired Ethernet as a <b>star</b> of twisted pair into a hub, later a switch.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ethw.org/Milestones:Ethernet_Local_Area_Network_(LAN),_1973-1985">ETHW Milestone: Ethernet LAN, 1973–1985</a> ·
+      <a href="https://ethw.org/Milestones:Origin_of_the_IEEE_802_Family_of_Networking_Standards,_1980-1999">ETHW Milestone: Origin of IEEE 802, 1980–1999</a> ·
+      <a href="https://www.ieee802.org/">IEEE 802 LAN/MAN Standards Committee</a> (Token Ring's IEEE year is usually given as 1989; IBM's product launched in 1985)</p>
+  </div>
+
+  <div class="card origin l2" id="why-star">
+    <h3>⭐ The star (and star of stars) <span class="year">1990 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>On a bus, one bad cable anywhere means walking the corridor to find it. Buildings already had
+        phone-style wiring: one cable from each desk to a closet.</dd>
+      <dt>🔧 Fix</dt><dd>Put a hub (later a switch) in the closet and run one cable per desk: a star. A cut now only isolates one
+        desk, and the closet is one place to see every link light. Join closets with a backbone and you get a hybrid star of
+        stars, the shape of almost every office, campus and data center.</dd>
+      <dt>🌍 Used today</dt><dd>Your home: every device to one Wi-Fi router. Offices: desks → floor switch → core. Your bench in
+        ④: three namespaces on one Linux bridge.</dd>
+      <dt>🚫 NOT for</dt><dd>Surviving a failure of the center: the hub is a single point of failure (switch off the router at home
+        and everything stops). Big networks add a second core switch and two uplinks (L19), which turns the top of the star back
+        into a small mesh.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ethw.org/Milestones:Ethernet_Local_Area_Network_(LAN),_1973-1985">ETHW: Ethernet history</a> ·
+      <a href="https://www.ieee802.org/3/">IEEE 802.3 Ethernet Working Group</a> · measured in ④: <code>star.sh cut-hub</code></p>
+  </div>
+
+  <div class="card origin l3" id="why-internet">
+    <h3>🌐 Network of networks: ISPs, IXPs and BGP <span class="year">1974 → 1989 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>By the early 1970s there were several packet networks (ARPANET, packet radio, satellite) with
+        different packet sizes and rules. A host on one couldn't talk to a host on another.</dd>
+      <dt>🔧 Fix</dt><dd>Vint Cerf and Bob Kahn, "A Protocol for Packet Network Intercommunication" (IEEE Transactions on
+        Communications, May 1974), put <b>gateways</b> (today: routers) between networks and one common protocol on top. That
+        became TCP/IP; ARPANET switched to it on 1 January 1983 (RFC 801). Once many independent networks joined, they needed a
+        way to announce "these addresses are behind me": BGP (RFC 1105, June 1989; today RFC 4271).</dd>
+      <dt>🌍 Used today</dt><dd>Every ISP, mobile operator, cloud and content network is an autonomous system. They connect through
+        paid <b>transit</b> (a bigger network carries your traffic everywhere) or free <b>peering</b>, often at IXPs.</dd>
+      <dt>🚫 NOT for</dt><dd>BGP was built on trust between operators, not security: a network can announce addresses it doesn't own
+        (a "hijack"). Pakistan Telecom's 2008 YouTube hijack, meant as a local block, leaked worldwide (L18).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.cs.princeton.edu/courses/archive/fall08/cos561/papers/cerf74.pdf">Cerf &amp; Kahn 1974 (PDF)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc801">RFC 801</a> · <a href="https://www.rfc-editor.org/rfc/rfc1105">RFC 1105</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4271">RFC 4271</a> ·
+      <a href="https://www.internetsociety.org/resources/doc/2020/explainer-what-is-internet-peering/">Internet Society: What is peering?</a> ·
+      <a href="https://www.ripe.net/publications/news/industry-developments/youtube-hijacking-a-ripe-ncc-ris-case-study">RIPE NCC: YouTube hijacking case study</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-cs-p2p">
+    <h3>🤝 Client-server and peer-to-peer <span class="year">1980s → 2001 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Who should hold the data? One powerful machine is easy to manage but becomes a bottleneck and a
+        single point of failure. Spreading the work means nobody is in charge.</dd>
+      <dt>🔧 Fix</dt><dd><b>Client-server</b>: file servers in 1980s office LANs, then the web, where HTTP defines the roles
+        exactly (a client opens a connection and sends a request; a server answers). <b>Peer-to-peer</b>: every node serves too.
+        Bram Cohen's BitTorrent (first released 2 July 2001) splits a file into pieces that peers trade with each other, so the
+        more people download, the more upload.</dd>
+      <dt>🌍 Used today</dt><dd>Client-server: websites, email, DNS, your VPN server. P2P: BitTorrent, Linux ISO downloads, game
+        updates, parts of video calls (WebRTC can go peer-to-peer). Small home "workgroups" sharing folders are P2P networks.</dd>
+      <dt>🚫 NOT for</dt><dd>P2P is <b>not anonymous</b>: every peer sees the IP of every peer it trades with, and the protocol
+        handshake is easy for DPI to recognise. Client-server is <b>not resilient</b>: block the server's IP or name and every
+        client fails, which is the censor's favourite move (L33).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9110#section-3.3">RFC 9110 §3.3, "Connections, Clients, and Servers"</a> ·
+      <a href="https://www.bittorrent.org/beps/bep_0003.html">BEP 3: The BitTorrent Protocol</a> (release date 2 July 2001 as widely reported)</p>
+  </div>
+
+  <div class="card origin l2" id="why-sizes">
+    <h3>📏 Names by size: LAN, MAN, WAN, WLAN, PAN, SAN <span class="year">1980 → 1997 → 2004</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Vendors built incompatible local networks; buyers needed standards, and a vocabulary for what a
+        network covers and who owns the cables.</dd>
+      <dt>🔧 Fix</dt><dd>The IEEE 802 committee (first met February 1980) is literally the "LAN/MAN Standards Committee": 802.3
+        Ethernet (LAN), 802.6 (an early MAN standard), 802.11 Wi-Fi (WLAN, first published 1997), 802.15 (PAN, e.g. Bluetooth as
+        802.15.1). SANs came from storage: Fibre Channel, then iSCSI carried disk commands over plain TCP/IP (RFC 3720, April
+        2004; now RFC 7143).</dd>
+      <dt>🌍 Used today</dt><dd>Exactly as in the zoom widget above. You use a PAN (phone ↔ earbuds), a WLAN and a LAN at home,
+        your ISP's MAN in the city and its WAN links to the world, all in one YouTube visit.</dd>
+      <dt>🚫 NOT for</dt><dd>The names are <b>not precise measurements</b>: a "LAN" can span a big campus and a "WAN" link can be
+        two buildings apart if a provider owns the cable. The useful test is: who owns the cables, and how far is it?</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ethw.org/Milestones:Origin_of_the_IEEE_802_Family_of_Networking_Standards,_1980-1999">ETHW: Origin of IEEE 802</a> ·
+      <a href="https://standards.ieee.org/standard/802_11-1997.html">IEEE 802.11-1997</a> · <a href="https://www.rfc-editor.org/rfc/rfc3720">RFC 3720</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7143">RFC 7143</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">11 questions · pick an answer and every option explains itself</span></h2>
+  <div id="network-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">look at your own network, then build a star and a mesh and cut them</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs on <b>your own laptop</b>: the first three tours only <i>read</i> your network settings, and both
+    builds live inside private namespaces with <b>no internet</b> and <b>no sudo</b>. Nothing is sent to any other network.
+    All output below was captured on this machine (Fedora, kernel 7.3.3, iproute2 6.14.0) on 15 November 2026.
+  </div>
+
+  <h3 id="tool-link">🛠 Tool tour 1 · <code>ip link</code>: which "sockets in the wall" do you have?</h3>
+  <div class="term">
+    <pre class="cmd">ip -br link</pre>
+    <pre class="out">lo               UNKNOWN        00:00:00:00:00:00 &lt;LOOPBACK,UP,LOWER_UP&gt;
+eno1             UP             00:00:5e:00:53:01 &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt;</pre>
+    <pre class="cmd">ip link show eno1</pre>
+    <pre class="out">2: eno1: &lt;BROADCAST,MULTICAST,<mark>UP,LOWER_UP</mark>&gt; mtu 1500 qdisc fq_codel state UP mode DEFAULT group default qlen 1000
+    link/ether 00:00:5e:00:53:01 brd ff:ff:ff:ff:ff:ff
+    altname enp5s0
+    altname enx00005e005301</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip link</code></td><td>list network interfaces (layer 2: the "plug" level, no IP addresses yet)</td></tr>
+    <tr><td><code>-br</code></td><td>brief: one line per interface (name, state, MAC, flags)</td></tr>
+    <tr><td><code>show eno1</code></td><td>only this interface, in full. <code>eno1</code> = "Ethernet, on-board, #1", your wired card</td></tr>
+    <tr><td><code>UP</code> / <code>LOWER_UP</code></td><td><code>UP</code>: switched on by software. <code>LOWER_UP</code>: the cable has a live signal (carrier). Pull the cable and <code>LOWER_UP</code> goes, <code>NO-CARRIER</code> appears; you'll see exactly that in the star build.</td></tr>
+    <tr><td><code>BROADCAST,MULTICAST</code></td><td>this link can send to everyone on the LAN at once (broadcast) or to groups (multicast): it's a shared LAN segment, not a point-to-point link</td></tr>
+    <tr><td><code>mtu 1500</code></td><td>largest packet the link carries (L06)</td></tr>
+    <tr><td><code>qdisc fq_codel</code></td><td>the queue that orders outgoing packets (L27)</td></tr>
+    <tr><td><code>link/ether cc:28:…</code></td><td>the card's MAC address; <code>brd ff:ff:…</code> is the broadcast address</td></tr>
+    <tr><td><code>altname</code></td><td>other names for the same card (by PCI slot, by MAC)</td></tr>
+  </table>
+  <p>What it tells you about your network: you have <b>one</b> real link (wired, <code>eno1</code>), it's live, and it's on a
+    broadcast LAN. <code>lo</code> is the loopback, a network with one member: you.</p>
+
+  <h3 id="tool-addr">🛠 Tool tour 2 · <code>ip addr</code>: which network are you in?</h3>
+  <div class="term">
+    <pre class="cmd">ip -br addr</pre>
+    <pre class="out">lo               UNKNOWN        127.0.0.1/8 ::1/128
+eno1             UP             <mark>192.168.1.153/24</mark> fe80::db8:6c1:2f3a:9e10/64</pre>
+    <pre class="cmd">ip addr show eno1</pre>
+    <pre class="out">2: eno1: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    link/ether 00:00:5e:00:53:01 brd ff:ff:ff:ff:ff:ff
+    altname enp5s0
+    altname enx00005e005301
+    inet 192.168.1.153/24 brd 192.168.1.255 scope <mark>global</mark> <mark>dynamic</mark> noprefixroute eno1
+       valid_lft 45327sec preferred_lft 45327sec
+    inet6 fe80::db8:6c1:2f3a:9e10/64 scope <mark>link</mark> noprefixroute
+       valid_lft forever preferred_lft forever</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip addr</code></td><td>list addresses (layer 3) on each interface</td></tr>
+    <tr><td><code>192.168.1.153/24</code></td><td>your address, and <code>/24</code> = "the first 24 bits name the network". So your LAN is <code>192.168.1.0</code>–<code>.255</code>: everyone whose address starts <code>192.168.1.</code> is on your segment (L10, L11)</td></tr>
+    <tr><td><code>brd 192.168.1.255</code></td><td>the LAN's broadcast address: send here and every host on the segment gets it</td></tr>
+    <tr><td><code>scope global</code></td><td>usable beyond this link. <code>scope link</code> (the <code>fe80::</code> IPv6 address) only works on this one cable/segment</td></tr>
+    <tr><td><code>dynamic</code>, <code>valid_lft</code></td><td>given out by DHCP for a limited time (L12): 45327 s left here</td></tr>
+  </table>
+
+  <h3 id="tool-route">🛠 Tool tour 3 · <code>ip route</code>: the door from your LAN to the WAN</h3>
+  <div class="term">
+    <pre class="cmd">ip route</pre>
+    <pre class="out"><mark>default via 192.168.1.1</mark> dev eno1 proto dhcp src 192.168.1.153 metric 100
+192.168.1.0/24 dev eno1 proto kernel scope link src 192.168.1.153 metric 100</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>192.168.1.0/24 dev eno1 … scope link</code></td><td>"my own LAN: reach those hosts directly through eno1". No router needed inside a segment.</td></tr>
+    <tr><td><code>default via 192.168.1.1</code></td><td>"everything else: give it to 192.168.1.1". That's your home router, the door from your LAN to your ISP's WAN and the rest of the internet</td></tr>
+    <tr><td><code>proto dhcp</code> / <code>proto kernel</code></td><td>who added the route: the DHCP client, or the kernel itself when the address was set</td></tr>
+    <tr><td><code>metric 100</code></td><td>the route's cost; with several routes to the same place, the lowest metric wins. The mesh build uses exactly this for its backup paths.</td></tr>
+  </table>
+  <p>So your home is a <b>star</b> (devices → router) and a single <b>segment</b> (<code>192.168.1.0/24</code>), and the router
+    is its single point of failure and its only door to the WAN.</p>
+
+  <h3 id="build">🏗 Build scenario A · A star: one bridge, three hosts, then cut a cable</h3>
+  <p>The new bench <code>labs/bench/star.sh</code> builds this, with the same no-sudo holder pattern as
+    <a href="L00-lab-bench.html#build">L00's two-hosts.sh</a>:</p>
+  <pre>             h1 10.0.1.1/24
+                  │ eth0
+                  │ port1
+  h2 ──────── [ br0 in "sw" ] ──────── h3
+  10.0.1.2/24  port2      port3   10.0.1.3/24</pre>
+  <p>Four namespaces: <code>sw</code> holds the bridge <code>br0</code> (the switch at the center), and <code>h1</code>,
+    <code>h2</code>, <code>h3</code> are the hosts. Each host's <code>eth0</code> is one end of a veth cable; the other end
+    (<code>port1</code>…<code>port3</code>) is plugged into the bridge. All three are on one segment, <code>10.0.1.0/24</code>.</p>
+  <ol>
+    <li><b>Build</b>: <code>labs/bench/star.sh up</code></li>
+    <li><b>Test everyone → everyone</b>: <code>labs/bench/star.sh matrix</code> (one ping per pair)</li>
+    <li><b>Cut h2's cable</b> at the switch: <code>labs/bench/star.sh cut h2</code> (this runs <code>ip -n sw link set port2 down</code>, like pulling the plug from the switch)</li>
+    <li><b>Look at h2's end</b>: <code>labs/bench/star.sh exec h2 ip link show eth0</code>, then <code>matrix</code> again</li>
+    <li><b>Mend</b>: <code>labs/bench/star.sh up</code> (it only fixes what's missing)</li>
+    <li><b>Switch off the center</b>: <code>labs/bench/star.sh cut-hub</code>, <code>matrix</code>, then <code>up</code></li>
+    <li><b>Tear down</b>: <code>labs/bench/star.sh down</code></li>
+  </ol>
+  <p>The real run:</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/star.sh up</pre>
+    <pre class="out">[star] starting holder: unshare -rnm (user + network + mount namespaces)
+[star] holder ready (pid 682773)
+[star] namespace sw: ip netns add sw
+[star] bridge: ip -n sw link add br0 type bridge
+[star] namespace h1: ip netns add h1
+[star] cable: ip link add eth0 netns h1 type veth peer name port1 netns sw
+[star] h1/eth0: ip addr add 10.0.1.1/24
+[star] namespace h2: ip netns add h2
+[star] cable: ip link add eth0 netns h2 type veth peer name port2 netns sw
+[star] h2/eth0: ip addr add 10.0.1.2/24
+[star] namespace h3: ip netns add h3
+[star] cable: ip link add eth0 netns h3 type veth peer name port3 netns sw
+[star] h3/eth0: ip addr add 10.0.1.3/24
+[star] star is up: h1 h2 h3 on br0 (10.0.1.0/24)
+[star] try: star.sh matrix</pre>
+    <pre class="cmd">labs/bench/star.sh matrix</pre>
+    <pre class="out">from\to h1          h2          h3
+h1      (self)      ok ttl=64   ok ttl=64
+h2      ok ttl=64   (self)      ok ttl=64
+h3      ok ttl=64   ok ttl=64   (self)</pre>
+    <pre class="cmd">labs/bench/star.sh exec sw bridge link</pre>
+    <pre class="out">3: port1@br0: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+4: port2@br0: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2
+5: port3@br0: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; mtu 1500 master br0 state forwarding priority 32 cost 2</pre>
+    <pre class="cmd">labs/bench/star.sh cut h2</pre>
+    <pre class="out">[star] ✂ unplug: ip -n sw link set port2 down
+[star] mend it with: star.sh up</pre>
+    <pre class="cmd">labs/bench/star.sh exec h2 ip link show eth0</pre>
+    <pre class="out">2: eth0@if4: &lt;<mark class="leak">NO-CARRIER</mark>,BROADCAST,MULTICAST,UP&gt; mtu 1500 qdisc noqueue state <mark class="leak">DOWN</mark> mode DEFAULT group default qlen 1000
+    link/ether 5a:75:5e:0f:61:15 brd ff:ff:ff:ff:ff:ff link-netns sw</pre>
+    <pre class="cmd">labs/bench/star.sh exec h2 ip route</pre>
+    <pre class="out">10.0.1.0/24 dev eth0 proto kernel scope link src 10.0.1.2 <mark>linkdown</mark></pre>
+    <pre class="cmd">labs/bench/star.sh matrix</pre>
+    <pre class="out">from\to h1          h2          h3
+h1      (self)      <mark class="leak">--</mark>          <mark>ok ttl=64</mark>
+h2      <mark class="leak">--</mark>          (self)      <mark class="leak">--</mark>
+h3      <mark>ok ttl=64</mark>   <mark class="leak">--</mark>          (self)</pre>
+    <pre class="cmd">labs/bench/star.sh exec h1 ping -c 3 -W 1 10.0.1.2</pre>
+    <pre class="out">PING 10.0.1.2 (10.0.1.2) 56(84) bytes of data.
+
+--- 10.0.1.2 ping statistics ---
+3 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 2066ms</pre>
+    <pre class="cmd">labs/bench/star.sh up</pre>
+    <pre class="out">[star] holder already running (pid 682773)
+[star] namespace sw: already exists
+[star] bridge br0: already exists
+…  (each part says "already exists" / "already plugged in" / "already set")
+[star] star is up: h1 h2 h3 on br0 (10.0.1.0/24)</pre>
+    <pre class="cmd">labs/bench/star.sh matrix</pre>
+    <pre class="out">from\to h1          h2          h3
+h1      (self)      ok ttl=64   ok ttl=64
+h2      ok ttl=64   (self)      ok ttl=64
+h3      ok ttl=64   ok ttl=64   (self)</pre>
+    <pre class="cmd">labs/bench/star.sh cut-hub</pre>
+    <pre class="out">[star] ✂ hub off: ip -n sw link set br0 down
+[star] switch it back on with: star.sh up</pre>
+    <pre class="cmd">labs/bench/star.sh matrix</pre>
+    <pre class="out">from\to h1          h2          h3
+h1      (self)      <mark class="leak">--</mark>          <mark class="leak">--</mark>
+h2      <mark class="leak">--</mark>          (self)      <mark class="leak">--</mark>
+h3      <mark class="leak">--</mark>          <mark class="leak">--</mark>          (self)</pre>
+  </div>
+  <p class="muted">Trimmed: the second <code>up</code>'s twelve "already …" lines are shortened to one <code>…</code> line.
+    <code>--</code> means the single ping got no reply within 1 second.</p>
+  <table class="parts">
+    <tr><td><code>star.sh up</code></td><td>holder → <code>ip netns add</code> ×4 → <code>ip link add br0 type bridge</code> → for each host: <code>ip link add eth0 netns hN type veth peer name portN netns sw</code> (makes the cable with each end already in its room), <code>ip link set portN master br0</code> (plug into the switch), <code>ip addr add 10.0.1.N/24 dev eth0</code></td></tr>
+    <tr><td><code>matrix</code></td><td>from each host, <code>ping -n -c 1 -W 1</code> every other host: <code>-n</code> no name lookups, <code>-c 1</code> one probe, <code>-W 1</code> wait at most 1 s</td></tr>
+    <tr><td><code>bridge link</code></td><td>list the bridge's ports. <code>master br0</code> = plugged into br0; <code>state forwarding</code> = passing traffic; <code>state disabled</code> when the port is down</td></tr>
+    <tr><td><code>cut h2</code></td><td><code>ip -n sw link set port2 down</code>: the switch end goes off, so h2's end loses its carrier (<code>NO-CARRIER</code>), just like an unplugged cable</td></tr>
+    <tr><td><code>linkdown</code></td><td>the kernel marks h2's routes through a dead link; it still tries them (so ping says 100% loss, not "unreachable")</td></tr>
+    <tr><td><code>cut-hub</code></td><td><code>ip -n sw link set br0 down</code>: the switch itself is off. All ports still show <code>UP</code>, yet nothing passes</td></tr>
+    <tr><td><code>ttl=64</code></td><td>the reply's "time to live" counter, started at 64 by Linux and lowered by 1 at each router. 64 = no router in between: a switch doesn't count</td></tr>
+  </table>
+  <p><b>What died and why:</b> cutting one spoke isolated only <b>h2</b>; h1 ↔ h3 kept working, because their paths never used
+    h2's cable. Switching off the center killed <b>every</b> pair: the hub is the single point of failure. Exactly what the
+    widget in ① predicted for a star.</p>
+
+  <h3 id="build-mesh">🏗 Build scenario B · A mesh of three routers: cut one link, then two</h3>
+  <p><code>labs/bench/mesh.sh</code> builds three <b>routers</b> (namespaces with forwarding switched on), each wired to both
+    others. Every router also has a <b>loopback address</b> (<code>10.255.0.N</code>, on <code>lo</code>): an address that
+    doesn't belong to any one cable, so it stays reachable as long as <i>some</i> path exists. Each link is its own little
+    segment (<code>10.0.12.0/24</code>, <code>10.0.23.0/24</code>, <code>10.0.13.0/24</code>).</p>
+  <pre>                r1  (10.255.0.1)
+     10.0.12.0/24 ╱      ╲ 10.0.13.0/24
+                 ╱        ╲
+  (10.255.0.2) r2 ──────── r3 (10.255.0.3)
+                10.0.23.0/24</pre>
+  <p>With three routers, linking each to the other two is already a <b>full mesh</b> (3 links). Cut one and it becomes a
+    <b>partial mesh</b>: the shape the internet's core has. No routing protocol yet (that's L15/L17): each router gets two static
+    routes to each other loopback, the direct link with <b>metric 10</b> and the detour through the third router with
+    <b>metric 20</b>. When a link goes down, Linux deletes every route that used it, so the metric-20 route takes over.</p>
+  <ol>
+    <li><code>labs/bench/mesh.sh up</code>, then <code>exec r1 ip route</code> and <code>matrix</code></li>
+    <li><code>exec r1 traceroute -n -q 1 -N 1 10.255.0.3</code>: the path from r1 to r3</li>
+    <li><b>Cut</b> <code>labs/bench/mesh.sh cut r1 r3</code>, then the routes, <code>ip route get</code>, <code>matrix</code> and traceroute again</li>
+    <li>Ping r3's <b>link</b> address <code>10.0.13.3</code> (on the cut cable) from r1</li>
+    <li><b>Cut a second link</b> <code>cut r1 r2</code>, <code>matrix</code>; then <code>up</code> to mend both, and <code>down</code></li>
+  </ol>
+  <div class="term">
+    <pre class="cmd">labs/bench/mesh.sh up</pre>
+    <pre class="out">[mesh] starting holder: unshare -rnm (user + network + mount namespaces)
+[mesh] holder ready (pid 684134)
+[mesh] namespace r1: ip netns add r1
+[mesh] r1/lo: ip addr add 10.255.0.1/32
+[mesh] namespace r2: ip netns add r2
+[mesh] r2/lo: ip addr add 10.255.0.2/32
+[mesh] namespace r3: ip netns add r3
+[mesh] r3/lo: ip addr add 10.255.0.3/32
+[mesh] cable: ip link add to-r2 netns r1 type veth peer name to-r1 netns r2
+[mesh] r1/to-r2: ip addr add 10.0.12.1/24
+[mesh] r2/to-r1: ip addr add 10.0.12.2/24
+[mesh] cable: ip link add to-r3 netns r2 type veth peer name to-r2 netns r3
+[mesh] r2/to-r3: ip addr add 10.0.23.2/24
+[mesh] r3/to-r2: ip addr add 10.0.23.3/24
+[mesh] cable: ip link add to-r3 netns r1 type veth peer name to-r1 netns r3
+[mesh] r1/to-r3: ip addr add 10.0.13.1/24
+[mesh] r3/to-r1: ip addr add 10.0.13.3/24
+[mesh] r1: routes to the other loopbacks (direct metric 10, detour metric 20)
+[mesh] r2: routes to the other loopbacks (direct metric 10, detour metric 20)
+[mesh] r3: routes to the other loopbacks (direct metric 10, detour metric 20)
+[mesh] mesh is up: r1 r2 r3, loopbacks 10.255.0.1-3
+[mesh] try: mesh.sh matrix</pre>
+    <pre class="cmd">labs/bench/mesh.sh exec r1 ip route</pre>
+    <pre class="out">10.0.12.0/24 dev to-r2 proto kernel scope link src 10.0.12.1
+10.0.13.0/24 dev to-r3 proto kernel scope link src 10.0.13.1
+10.255.0.2 via 10.0.12.2 dev to-r2 src 10.255.0.1 metric 10
+10.255.0.2 via 10.0.13.3 dev to-r3 src 10.255.0.1 metric 20
+<mark>10.255.0.3 via 10.0.13.3 dev to-r3 src 10.255.0.1 metric 10</mark>
+10.255.0.3 via 10.0.12.2 dev to-r2 src 10.255.0.1 metric 20</pre>
+    <pre class="cmd">labs/bench/mesh.sh matrix</pre>
+    <pre class="out">from\to r1          r2          r3
+r1      (self)      ok ttl=64   ok ttl=64
+r2      ok ttl=64   (self)      ok ttl=64
+r3      ok ttl=64   ok ttl=64   (self)</pre>
+    <pre class="cmd">labs/bench/mesh.sh exec r1 traceroute -n -q 1 -N 1 10.255.0.3</pre>
+    <pre class="out">traceroute to 10.255.0.3 (10.255.0.3), 30 hops max, 60 byte packets
+ 1  10.255.0.3  0.052 ms</pre>
+    <pre class="cmd">labs/bench/mesh.sh cut r1 r3</pre>
+    <pre class="out">[mesh] ✂ unplug: ip -n r1 link set to-r3 down
+[mesh] ✂ unplug: ip -n r3 link set to-r1 down
+[mesh] link r1-r3 is cut; mend it with: mesh.sh up</pre>
+    <pre class="cmd">labs/bench/mesh.sh exec r1 ip route</pre>
+    <pre class="out">10.0.12.0/24 dev to-r2 proto kernel scope link src 10.0.12.1
+10.255.0.2 via 10.0.12.2 dev to-r2 src 10.255.0.1 metric 10
+<mark>10.255.0.3 via 10.0.12.2 dev to-r2 src 10.255.0.1 metric 20</mark></pre>
+    <pre class="cmd">labs/bench/mesh.sh exec r1 ip route get 10.255.0.3</pre>
+    <pre class="out">10.255.0.3 via 10.0.12.2 dev to-r2 src 10.255.0.1 uid 0
+    cache</pre>
+    <pre class="cmd">labs/bench/mesh.sh matrix</pre>
+    <pre class="out">from\to r1          r2          r3
+r1      (self)      ok ttl=64   <mark>ok ttl=63</mark>
+r2      ok ttl=64   (self)      ok ttl=64
+r3      <mark>ok ttl=63</mark>   ok ttl=64   (self)</pre>
+    <pre class="cmd">labs/bench/mesh.sh exec r1 traceroute -n -q 1 -N 1 10.255.0.3</pre>
+    <pre class="out">traceroute to 10.255.0.3 (10.255.0.3), 30 hops max, 60 byte packets
+ 1  <mark>10.255.0.2</mark>  0.057 ms
+ 2  10.255.0.3  0.030 ms</pre>
+    <pre class="cmd">labs/bench/mesh.sh exec r1 ping -c 2 -W 1 10.0.13.3</pre>
+    <pre class="out">ping: connect: <mark class="leak">Network is unreachable</mark></pre>
+    <pre class="cmd">labs/bench/mesh.sh cut r1 r2</pre>
+    <pre class="out">[mesh] ✂ unplug: ip -n r1 link set to-r2 down
+[mesh] ✂ unplug: ip -n r2 link set to-r1 down
+[mesh] link r1-r2 is cut; mend it with: mesh.sh up</pre>
+    <pre class="cmd">labs/bench/mesh.sh matrix</pre>
+    <pre class="out">from\to r1          r2          r3
+r1      (self)      <mark class="leak">--</mark>          <mark class="leak">--</mark>
+r2      <mark class="leak">--</mark>          (self)      ok ttl=64
+r3      <mark class="leak">--</mark>          ok ttl=64   (self)</pre>
+    <pre class="cmd">labs/bench/mesh.sh exec r1 ping -c 1 -W 1 10.255.0.2</pre>
+    <pre class="out">ping: connect: <mark class="leak">Network is unreachable</mark></pre>
+    <pre class="cmd">labs/bench/mesh.sh up; labs/bench/mesh.sh matrix</pre>
+    <pre class="out">…  (every part "already exists" / "already set", then the routes are re-added)
+from\to r1          r2          r3
+r1      (self)      ok ttl=64   ok ttl=64
+r2      ok ttl=64   (self)      ok ttl=64
+r3      ok ttl=64   ok ttl=64   (self)</pre>
+  </div>
+  <p class="muted">Trimmed: the mending <code>up</code>'s log lines are shortened to one <code>…</code> line.</p>
+  <table class="parts">
+    <tr><td><code>sysctl -w net.ipv4.ip_forward=1</code></td><td>(done by <code>up</code> in each router) let this namespace pass packets that aren't for itself. This one switch is what turns a host into a router</td></tr>
+    <tr><td><code>ip route replace 10.255.0.3/32 via 10.0.13.3 dev to-r3 metric 10 src 10.255.0.1</code></td><td>the route the script adds: to r3's loopback (<code>/32</code> = exactly one address), hand it to <code>10.0.13.3</code> out of <code>to-r3</code>, cost 10, and use my own loopback as the source so replies can come back by any path</td></tr>
+    <tr><td><code>cut r1 r3</code></td><td><code>ip link set … down</code> on <b>both</b> ends: a real cut takes the signal away from both routers. Linux then deletes every route through those interfaces</td></tr>
+    <tr><td><code>ip route get 10.255.0.3</code></td><td>ask the kernel "which route would you use for this address right now?" without sending anything</td></tr>
+    <tr><td><code>traceroute -n -q 1 -N 1</code></td><td>list the routers on the path. <code>-n</code> numbers only, <code>-q 1</code> one probe per hop, <code>-N 1</code> one probe at a time (the default sends 16 at once, and Linux rate-limits its ICMP replies, so most hops would show <code>*</code>; we saw that on the first try)</td></tr>
+    <tr><td><code>ttl=63</code></td><td>the reply crossed <b>one</b> router (r2) on the way: 64 − 1</td></tr>
+    <tr><td><code>Network is unreachable</code></td><td>r1 has <b>no route at all</b>, so no packet even leaves. Compare the star's <code>100% packet loss</code>: there a route existed and packets left, but nothing answered</td></tr>
+  </table>
+  <p><b>What died and why:</b> after one cut, every router still reached every other one, just one hop longer (ttl 63, the
+    traceroute through r2): that's a mesh's redundancy. But the <b>cable's own address</b> <code>10.0.13.3</code> died with
+    the cable; that's why real routers are reached by their loopback. After the second cut r1 had no cable left, so r1 was
+    cut off while r2 ↔ r3 carried on. Redundancy only covers as many failures as you have spare paths.</p>
+
+  <h4 id="checklist">✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><b>Your own LAN</b>: <code>ip -br addr</code> → real: <code>eno1 192.168.1.153/24</code>; <code>ip route</code> → <code>default via 192.168.1.1</code> (the door to the WAN).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Star up</b>: <code>star.sh matrix</code> → 6 × <code>ok ttl=64</code>; <code>bridge link</code> → 3 ports <code>state forwarding</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Cut one spoke</b>: <code>star.sh cut h2</code> → h2's <code>eth0</code> shows <code>NO-CARRIER</code>; matrix: h1 ↔ h3 ok, 4 cells with h2 are <code>--</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Kill the hub</b>: <code>star.sh cut-hub</code> → all 6 cells <code>--</code>, even though every port still says <code>UP</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Mesh up</b>: <code>mesh.sh matrix</code> → 6 × <code>ok ttl=64</code>; r1 has 2 routes (metric 10 and 20) to each other loopback.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>One cut, detour</b>: <code>mesh.sh cut r1 r3</code> → r1 ↔ r3 <code>ok ttl=63</code>; traceroute hop 1 is <code>10.255.0.2</code>; <code>ping 10.0.13.3</code> → <code>Network is unreachable</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Two cuts, split</b>: <code>mesh.sh cut r1 r2</code> → r1's row and column all <code>--</code>, r2 ↔ r3 still <code>ok ttl=64</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Clean up</b>: <code>star.sh down</code> and <code>mesh.sh down</code> → <code>bench is down</code>.</span></label></li>
+  </ul>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>NO-CARRIER</code> / <code>state DOWN</code> on an interface you switched on</strong>
+      Your end is <code>UP</code>, but there's no signal from the other end: the cable is cut, the other end is off, or (real
+      hardware) the cable is unplugged or broken. Check the other end, not yours.</div>
+    <div class="card"><strong><code>100% packet loss</code>, no error</strong>
+      A route exists and packets leave, but nothing answers: the far host is cut off, switched off, or a link on the way is dead
+      (<code>linkdown</code> in <code>ip route</code>). In the star, that's h1 pinging cut-off h2.</div>
+    <div class="card"><strong><code>ping: connect: Network is unreachable</code></strong>
+      There's no route for that address at all, so nothing is sent. In the mesh: the cable that carried that subnet is down
+      and no other route covers it. Check <code>ip route</code> and <code>ip route get ADDRESS</code>.</div>
+    <div class="card"><strong><code>ttl=63</code> where you had <code>ttl=64</code></strong>
+      Traffic now crosses one extra router: your direct path failed and a backup took over. Confirm with <code>traceroute -n</code>.</div>
+    <div class="card"><strong>traceroute shows <code>*</code> for most hops, then the target</strong>
+      Not a broken path: traceroute sent many probes at once and the target's kernel rate-limited its ICMP answers. Add
+      <code>-N 1</code> (one at a time). We hit this on the first run.</div>
+    <div class="card"><strong>All bridge ports say <code>UP</code> but nothing passes</strong>
+      The bridge itself is down (<code>ip -n sw -br link show br0</code> → <code>DOWN</code>). Like a switch whose power is off
+      while its cables are still plugged in.</div>
+    <div class="card"><strong>The first ping after you mend a link fails (<code>+2 errors</code>), the next works</strong>
+      While the cable was cut, the host's ARP questions ("who has 10.0.1.3?", L07) went unanswered, so its neighbour table
+      (<code>ip neigh</code>) holds <code>INCOMPLETE</code> or <code>FAILED</code> entries, and the kernel only asks again about once a second.
+      We hit this on this machine: h2 → h3 failed in 6 of 8 test runs right after mending. Fix: <code>ip neigh flush nud failed</code>
+      and <code>… nud incomplete</code> in the host (<code>star.sh up</code> and <code>mesh.sh up</code> now do it for you), or just wait a second.</div>
+    <div class="card"><strong><code>the bench is not up. Run: star.sh up</code></strong>
+      The holder process is gone (you ran <code>down</code>, logged out or rebooted). Benches don't survive a reboot; run
+      <code>up</code> again.</div>
+    <div class="card"><strong><code>unshare failed: Operation not permitted</code></strong>
+      Rootless user namespaces are disabled here. Check <code>cat /proc/sys/user/max_user_namespaces</code> (0 = off). Plan B
+      with root: <code>sudo ip netns add …</code> and the same <code>ip</code> commands without the holder.</div>
+  </div>
+
+  <h3 id="script">🧩 How <code>star.sh</code> and <code>mesh.sh</code> are built</h3>
+  <p>Both scripts share <code>labs/bench/bench-lib.sh</code>: the holder pattern from L00 (<code>start_holder</code>,
+    <code>in_lab</code>, <code>stop_holder</code>) plus small single-job helpers: <code>ensure_netns</code>,
+    <code>ensure_cable NS_A DEV_A NS_B DEV_B</code>, <code>ensure_addr</code>, <code>unplug</code>, <code>ping_once</code>. <code>wait_for_carrier</code> and
+    <code>forget_failed_neighbours</code> (see the if-then card above). Every
+    <code>ensure_…</code> checks first and only creates what's missing, which is why <code>up</code> doubles as "mend". Each
+    bench keeps its own state folder (<code>$XDG_RUNTIME_DIR/packet-lab-star</code>, <code>…-mesh</code>), so they can run
+    next to each other and next to <code>two-hosts.sh</code>. Override it with <code>BENCH_STATE_DIR</code>. In
+    <code>mesh.sh</code>, every name and address is computed from the router numbers (<code>loopback_of 3</code> →
+    <code>10.255.0.3</code>, <code>link_addr 1 3</code> → <code>10.0.13.1</code>), so there's one source of truth. Tests:
+    <code>labs/tests/test_bench_star_mesh.py</code> (cuts, checks which pings die, mends) runs with
+    <code>python3 -m unittest discover -s labs/tests</code> (120 tests OK here, including other lessons' labs).</p>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: what a network is</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Sizes and roles</h3>
+        <ul>
+          <li><b>PAN</b> pocket (Bluetooth, 802.15) · <b>LAN</b> house/office (802.3) · <b>WLAN</b> LAN over radio (802.11)</li>
+          <li><b>CAN</b> campus · <b>MAN</b> city · <b>WAN</b> between cities/countries, provider-owned links · <b>SAN</b> storage (Fibre Channel, iSCSI)</li>
+          <li><b>Client-server</b>: server answers, clients ask; easy to manage, server = SPOF</li>
+          <li><b>P2P</b>: every peer serves; no center, no control, not anonymous</li>
+          <li>Internet = network of networks (ASes) joined by transit/peering, often at <b>IXPs</b>; BGP (L18)</li>
+          <li><b>Demarc</b>: where your network ends and the ISP's begins</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Shapes: what one cut breaks</h3>
+        <ul>
+          <li><b>Bus</b>: one shared cable; one cut → all down (history; Wi-Fi is "bus-like" air)</li>
+          <li><b>Ring</b>: one cut → all down; <b>dual ring</b> wraps and survives one cut</li>
+          <li><b>Star</b>: spoke cut → one host; hub down → all (home, office)</li>
+          <li><b>Full mesh</b>: n(n−1)/2 links (5 → 10, 50 → 1,225); survives many cuts</li>
+          <li><b>Partial mesh</b>: some spare links (internet core); <b>hybrid</b>: stars on a backbone</li>
+          <li><b>Point-to-point</b>: one link, two ends · <b>point-to-multipoint</b>: one center, many ends</li>
+          <li><b>Physical</b> = cables, <b>logical</b> = signal flow (hub: star/bus)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ip -br link</code> (UP, LOWER_UP, NO-CARRIER) · <code>ip -br addr</code> · <code>ip route</code></li>
+          <li><code>star.sh up | matrix | cut h2 | cut-hub | exec NS CMD | down</code></li>
+          <li><code>mesh.sh up | matrix | cut r1 r3 | exec r1 CMD | down</code></li>
+          <li><code>bridge link</code> · <code>ip route get ADDR</code> · <code>traceroute -n -q 1 -N 1 ADDR</code></li>
+          <li>ttl 64 = no router between, 63 = one · "unreachable" = no route · "100% loss" = route but no answer</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rand.org/pubs/research_memoranda/RM3420.html">Baran, On Distributed Communications (1964)</a> ·
+    <a href="https://www.internetsociety.org/internet/history-internet/brief-history-internet/">ISOC: A Brief History of the Internet</a> ·
+    <a href="https://man7.org/linux/man-pages/man8/bridge.8.html">bridge(8)</a> ·
+    <a href="https://man7.org/linux/man-pages/man8/ip-route.8.html">ip-route(8)</a> ·
+    <a href="https://www.article19.org/wp-content/uploads/2020/09/TTN-report-2020.pdf">ARTICLE 19, "Tightening the Net" (2020): Iran's gateways</a> ·
+    <a href="https://arxiv.org/abs/2603.28753">arXiv 2603.28753: Iran's January 2026 shutdown</a>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L01-binary-hex.html"><small>← previous</small>L01 · Bits, bytes, binary &amp; hex</a>
+    <a class="next" href="01-packets-and-layers.html"><small>next →</small>L03 · Packets &amp; layers</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+(() => {
+  /* ══════════════ ① Topology morph + "cut one link" ══════════════ */
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const PCS = ["A", "B", "C", "D", "E"];
+  const NODE_KINDS = { H: "hub", G: "hub", t1: "tap", t2: "tap", t3: "tap", t4: "tap", t5: "tap", z0: "term", z6: "term" };
+  const NODE_LABELS = { H: "SWITCH", G: "SWITCH", z0: "", z6: "" };
+  const kindOf = (id) => NODE_KINDS[id] || "pc";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function onCircle(index, radius = 130, centerX = 320, centerY = 182) {
+    const angle = (-90 + index * 72) * Math.PI / 180;
+    return [centerX + radius * Math.cos(angle), centerY + radius * Math.sin(angle)];
+  }
+  const circlePositions = Object.fromEntries(PCS.map((pc, index) => [pc, onCircle(index)]));
+  const link = (a, b, kind = "") => ({ id: `${a}-${b}`, a, b, kind });
+  const allPairs = (list) => list.flatMap((a, i) => list.slice(i + 1).map((b) => link(a, b)));
+
+  const busX = [110, 215, 320, 425, 530];
+  const TOPOLOGIES = {
+    bus: {
+      label: "Bus", rule: "bus",
+      positions: { ...Object.fromEntries(PCS.map((pc, i) => [pc, [busX[i], 100]])),
+                   ...Object.fromEntries(busX.map((x, i) => [`t${i + 1}`, [x, 230]])), z0: [40, 230], z6: [600, 230] },
+      links: [...PCS.map((pc, i) => link(pc, `t${i + 1}`, "drop")),
+              link("z0", "t1", "backbone"), link("t1", "t2", "backbone"), link("t2", "t3", "backbone"),
+              link("t3", "t4", "backbone"), link("t4", "t5", "backbone"), link("t5", "z6", "backbone")],
+      facts: { Cables: "1 shared cable + a short drop per computer; a terminator at each end",
+               "One cut means": "a cut in the shared cable kills <b>everyone</b>: the open end reflects the signal back and every frame is garbled. A cut drop cable isolates only that computer.",
+               "Single point of failure": "the whole length of the shared cable",
+               "Used today": "history (10BASE5/10BASE2 coax Ethernet). Shared-medium ideas live on in Wi-Fi." } },
+    ring: {
+      label: "Ring", rule: "ring", positions: circlePositions,
+      links: PCS.map((pc, i) => link(pc, PCS[(i + 1) % PCS.length])),
+      facts: { Cables: "5 (one per computer)",
+               "One cut means": "single ring: the token can't go round, so <b>everyone</b> stops. Dual ring: traffic wraps back on the second ring and everyone keeps working.",
+               "Single point of failure": "every cable and every station (in a pure ring)",
+               "Used today": "Token Ring and FDDI are history; self-healing fiber rings are still common in metro and provider networks." } },
+    star: {
+      label: "Star", rule: "graph",
+      positions: { ...Object.fromEntries(PCS.map((pc, i) => [pc, onCircle(i, 140)])), H: [320, 182] },
+      links: PCS.map((pc) => link("H", pc)),
+      facts: { Cables: "5 (one per computer) + the central box",
+               "One cut means": "only the computer on that cable is cut off. Switch off the center and <b>everyone</b> is cut off.",
+               "Single point of failure": "the center (switch, hub, Wi-Fi router)",
+               "Used today": "almost every home and office LAN; your star bench in ④" } },
+    mesh: {
+      label: "Full mesh", rule: "graph", positions: circlePositions, links: allPairs(PCS),
+      facts: { Cables: "n(n−1)/2 = 10 for 5 computers (50 would need 1,225)",
+               "One cut means": "nothing visible: traffic takes another path. You must cut 4 cables around one computer to isolate it.",
+               "Single point of failure": "none",
+               "Used today": "small sets of critical routers or data centers; too many cables for big networks" } },
+    partial: {
+      label: "Partial mesh", rule: "graph", positions: circlePositions,
+      links: [...PCS.map((pc, i) => link(pc, PCS[(i + 1) % PCS.length])), link("A", "C"), link("A", "D")],
+      facts: { Cables: "7 here: spare paths only where they matter",
+               "One cut means": "usually nothing: there's another path. Some computers (B, E here) have only 2 cables, so 2 cuts isolate them.",
+               "Single point of failure": "none, if designed well",
+               "Used today": "ISP backbones and the internet core; your 3-router mesh after one cut" } },
+    hybrid: {
+      label: "Hybrid", rule: "graph",
+      positions: { H: [200, 190], G: [450, 190], A: [90, 90], B: [90, 290], C: [230, 310], D: [560, 90], E: [560, 290] },
+      links: [link("H", "A"), link("H", "B"), link("H", "C"), link("G", "D"), link("G", "E"), link("H", "G", "uplink")],
+      facts: { Cables: "a star per segment + the backbone between the switches (orange)",
+               "One cut means": "a spoke: one computer. The backbone: two halves that still work inside but can't reach each other.",
+               "Single point of failure": "the backbone link and each segment's switch (unless doubled)",
+               "Used today": "every office, campus and data center (stars of stars)" } },
+    p2p: {
+      label: "Point-to-point", rule: "graph", positions: { A: [150, 182], B: [490, 182] },
+      links: [link("A", "B", "backbone")],
+      facts: { Cables: "1 link with exactly two ends",
+               "One cut means": "the two ends can't talk; there's nobody else to ask",
+               "Single point of failure": "the link",
+               "Used today": "a leased line between two offices, a fiber between two routers, your VPN tunnel, every veth pair" } },
+    p2mp: {
+      label: "Point-to-multipoint", rule: "graph",
+      positions: { A: [320, 80], B: [110, 280], C: [250, 300], D: [390, 300], E: [530, 280] },
+      links: ["B", "C", "D", "E"].map((pc) => link("A", pc, "radio")),
+      facts: { Cables: "one sender (A) reaching many receivers, often over radio",
+               "One cut means": "only that receiver loses A. If A fails, everyone does.",
+               "Single point of failure": "the central point A",
+               "Used today": "a Wi-Fi access point and its clients, a cell tower, a wireless ISP's rooftop antenna, a hub-and-spoke WAN" } },
+  };
+
+  const svg = document.getElementById("topo-svg");
+  const linkLayer = document.getElementById("topo-links");
+  const nodeLayer = document.getElementById("topo-nodes");
+  const cutList = document.getElementById("topo-cuts");
+  const statusBox = document.getElementById("topo-status");
+  const factsBox = document.getElementById("topo-facts");
+  const dualRing = document.getElementById("dual-ring");
+  const dualRingLabel = document.getElementById("dual-ring-label");
+  const tabButtons = [...document.querySelectorAll("#topo-widget [data-topo]")];
+
+  const state = { topo: "bus", cutLinks: new Set(), deadNodes: new Set(), positions: {}, generation: 0 };
+  const nodeElements = {};
+  let linkElements = [];
+
+  function svgElement(tag, attributes) {
+    const node = document.createElementNS(SVG_NS, tag);
+    Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
+    return node;
+  }
+
+  function buildNodes() {
+    const ids = new Set(Object.values(TOPOLOGIES).flatMap((topology) => Object.keys(topology.positions)));
+    ids.forEach((id) => {
+      const kind = kindOf(id);
+      const group = svgElement("g", { class: `tnode kind-${kind}`, "data-node": id, opacity: "0" });
+      if (kind === "tap") group.append(svgElement("circle", { r: 5 }));
+      else if (kind === "term") group.append(svgElement("rect", { x: -7, y: -12, width: 14, height: 24, rx: 3 }));
+      else if (kind === "hub") group.append(svgElement("rect", { x: -42, y: -20, width: 84, height: 40, rx: 8 }));
+      else group.append(svgElement("rect", { x: -28, y: -22, width: 56, height: 44, rx: 8 }));
+      if (kind === "pc" || kind === "hub") {
+        const text = svgElement("text", { y: kind === "hub" ? 5 : 7 });
+        text.textContent = NODE_LABELS[id] !== undefined ? NODE_LABELS[id] : id;
+        group.append(text);
+        group.addEventListener("click", () => { cancelTour(); toggleNode(id); });
+      }
+      nodeLayer.append(group);
+      nodeElements[id] = group;
+      state.positions[id] = [320, 182];
+    });
+  }
+
+  /* Phones: squeeze the drawing sideways (x 40–600 → 110–530) and crop the view to match, so nodes are drawn ~33% bigger. */
+  const narrowScreen = window.matchMedia("(max-width: 560px)");
+  const project = ([x, y]) => (narrowScreen.matches ? [320 + (x - 320) * 0.75, y] : [x, y]);
+  function applyViewBox() { svg.setAttribute("viewBox", narrowScreen.matches ? "80 0 480 360" : "0 0 640 360"); }
+  function placeNode(id, position) {
+    const [x, y] = project(position);
+    nodeElements[id].setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+  }
+
+  function drawLinks(opacity) {
+    linkElements.forEach(({ line, hit, mark, link: l }) => {
+      const [x1, y1] = project(state.positions[l.a]);
+      const [x2, y2] = project(state.positions[l.b]);
+      [line, hit].forEach((element) => {
+        element.setAttribute("x1", x1); element.setAttribute("y1", y1);
+        element.setAttribute("x2", x2); element.setAttribute("y2", y2);
+      });
+      mark.setAttribute("x", (x1 + x2) / 2 - 9); mark.setAttribute("y", (y1 + y2) / 2 + 6);
+      line.parentNode.setAttribute("opacity", opacity);
+    });
+  }
+
+  function createLinkElements(topology) {
+    linkLayer.innerHTML = "";
+    linkElements = topology.links.map((l) => {
+      const group = svgElement("g", { opacity: "0" });
+      const line = svgElement("line", { class: `link-line ${l.kind}` });
+      const hit = svgElement("line", { class: "link-hit" });
+      const mark = svgElement("text", { class: "cut-mark" });
+      hit.addEventListener("click", () => { cancelTour(); toggleLink(l.id); });
+      group.append(line, hit, mark);
+      linkLayer.append(group);
+      return { line, hit, mark, link: l };
+    });
+  }
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, reducedMotion ? 0 : ms));
+
+  function morphTo(name, generation, instant = false) {
+    const topology = TOPOLOGIES[name];
+    state.topo = name;
+    state.cutLinks.clear();
+    state.deadNodes.clear();
+    tabButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.topo === name)));
+    dualRingLabel.hidden = topology.rule !== "ring";
+    createLinkElements(topology);
+    buildControls(topology);
+    const start = Object.fromEntries(Object.entries(state.positions).map(([id, p]) => [id, [...p]]));
+    const duration = reducedMotion || instant ? 0 : 750;
+    const began = performance.now();
+    return new Promise((resolve) => {
+      function frame(now) {
+        if (generation !== state.generation) { resolve(); return; }
+        const t = duration ? Math.min(1, (now - began) / duration) : 1;
+        const ease = t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        Object.keys(nodeElements).forEach((id) => {
+          const target = topology.positions[id];
+          if (target) state.positions[id] = [0, 1].map((k) => start[id][k] + (target[k] - start[id][k]) * ease);
+          placeNode(id, state.positions[id]);
+          const wasVisible = Number(nodeElements[id].getAttribute("opacity")) > 0.5;
+          const opacity = target ? (wasVisible ? 1 : ease) : (wasVisible ? 1 - ease : 0);
+          nodeElements[id].setAttribute("opacity", opacity.toFixed(2));
+        });
+        drawLinks(ease.toFixed(2));
+        if (t < 1) requestAnimationFrame(frame);
+        else { Object.keys(nodeElements).forEach((id) => nodeElements[id].setAttribute("opacity", topology.positions[id] ? "1" : "0")); render(); resolve(); }
+      }
+      if (duration === 0) frame(performance.now());   // no animation: draw now (also works before the first paint)
+      else requestAnimationFrame(frame);
+    });
+  }
+
+  function linkLabel(l) {
+    if (state.topo === "bus") {
+      if (l.kind === "drop") return `${l.a}'s drop cable`;
+      const left = l.a === "z0" ? "left end" : PCS[Number(l.a.slice(1)) - 1];
+      const right = l.b === "z6" ? "right end" : PCS[Number(l.b.slice(1)) - 1];
+      return `bus ${left}–${right}`;
+    }
+    const name = (id) => (kindOf(id) === "hub" ? (id === "H" ? "switch 1" : "switch 2") : id);
+    if (state.topo === "star") return `${name(l.b)}'s cable`;
+    return `${name(l.a)}–${name(l.b)}`;
+  }
+
+  function buildControls(topology) {
+    cutList.innerHTML = '<span class="cut-label">✂ cut:</span>';
+    topology.links.forEach((l) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.dataset.link = l.id; button.setAttribute("aria-pressed", "false");
+      button.textContent = linkLabel(l);
+      button.addEventListener("click", () => { cancelTour(); toggleLink(l.id); });
+      cutList.append(button);
+    });
+    const switchable = Object.keys(topology.positions).filter((id) => ["pc", "hub"].includes(kindOf(id)));
+    const offLabel = document.createElement("span");
+    offLabel.className = "cut-label"; offLabel.textContent = "💥 switch off:";
+    cutList.append(offLabel);
+    switchable.forEach((id) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.dataset.node = id; button.setAttribute("aria-pressed", "false");
+      button.textContent = kindOf(id) === "hub" ? (id === "H" ? "switch 1" : "switch 2") : id;
+      if (state.topo === "star" && id === "H") button.textContent = "the switch";
+      button.addEventListener("click", () => { cancelTour(); toggleNode(id); });
+      cutList.append(button);
+    });
+  }
+
+  function toggleLink(id, forceCut) {
+    const cut = forceCut !== undefined ? forceCut : !state.cutLinks.has(id);
+    if (cut) state.cutLinks.add(id); else state.cutLinks.delete(id);
+    render();
+  }
+  function toggleNode(id) {
+    if (state.deadNodes.has(id)) state.deadNodes.delete(id); else state.deadNodes.add(id);
+    render();
+  }
+
+  /* Groups of computers that can still reach each other, plus a topology-specific verdict. */
+  function analyse() {
+    const topology = TOPOLOGIES[state.topo];
+    const alive = Object.keys(topology.positions).filter((id) => !state.deadNodes.has(id));
+    const neighbours = Object.fromEntries(alive.map((id) => [id, []]));
+    topology.links.forEach((l) => {
+      if (state.cutLinks.has(l.id) || !neighbours[l.a] || !neighbours[l.b]) return;
+      neighbours[l.a].push(l.b); neighbours[l.b].push(l.a);
+    });
+    const seen = new Set();
+    const groups = [];
+    alive.forEach((start) => {
+      if (seen.has(start)) return;
+      const queue = [start]; const members = []; seen.add(start);
+      while (queue.length) {
+        const id = queue.shift();
+        if (kindOf(id) === "pc") members.push(id);
+        neighbours[id].forEach((next) => { if (!seen.has(next)) { seen.add(next); queue.push(next); } });
+      }
+      if (members.length) groups.push(members.sort());
+    });
+    const pcs = Object.keys(topology.positions).filter((id) => kindOf(id) === "pc");
+    const anyCut = state.cutLinks.size > 0 || state.deadNodes.size > 0;
+    let collapse = "";
+    if (topology.rule === "bus" && topology.links.some((l) => l.kind === "backbone" && state.cutLinks.has(l.id)))
+      collapse = "The shared cable is cut: without a terminator the signal bounces back from the open end and garbles every frame. On a real coax bus the <b>whole</b> segment goes down, not just one side.";
+    if (topology.rule === "ring" && !dualRing.checked && anyCut)
+      collapse = "Single ring: the token (permission to talk) can't travel round any more, so <b>nobody</b> can send. Tick <i>Dual ring</i> to see how a second ring heals one cut. (Real IBM Token Ring hid the ring inside a wiring box that bypasses a switched-off station: physical star, logical ring.)";
+    return { groups, pcs, collapse, anyCut };
+  }
+
+  function render() {
+    const topology = TOPOLOGIES[state.topo];
+    const { groups, pcs, collapse, anyCut } = analyse();
+    const alivePcs = pcs.filter((pc) => !state.deadNodes.has(pc));
+    const groupOf = Object.fromEntries(groups.flatMap((g) => g.map((pc) => [pc, g])));
+    Object.entries(nodeElements).forEach(([id, element]) => {
+      element.classList.remove("st-part", "st-cut", "st-dead");
+      if (!topology.positions[id]) return;
+      if (state.deadNodes.has(id)) { element.classList.add("st-dead"); return; }
+      if (kindOf(id) !== "pc") return;
+      const size = (groupOf[id] || [id]).length;
+      if (collapse || size === 1) element.classList.add("st-cut");
+      else if (size < alivePcs.length) element.classList.add("st-part");
+    });
+    linkElements.forEach(({ line, mark, link: l }) => {
+      const cut = state.cutLinks.has(l.id);
+      line.classList.toggle("is-cut", cut);
+      mark.textContent = cut ? "✂" : "";
+    });
+    cutList.querySelectorAll("[data-link]").forEach((b) => b.setAttribute("aria-pressed", String(state.cutLinks.has(b.dataset.link))));
+    cutList.querySelectorAll("[data-node]").forEach((b) => b.setAttribute("aria-pressed", String(state.deadNodes.has(b.dataset.node))));
+
+    let chips;
+    if (collapse) chips = alivePcs.map((pc) => `<span class="grp alone">${pc}</span>`).join("");
+    else chips = groups.map((g) => `<span class="grp${g.length === 1 ? " alone" : ""}">${g.join(" ")}</span>`).join("");
+    const dead = pcs.filter((pc) => state.deadNodes.has(pc)).map((pc) => `<span class="grp down">${pc} off</span>`).join("");
+    let summary;
+    if (!anyCut) summary = `<b>${topology.label}</b>: nothing cut. Every computer reaches every other one.`;
+    else if (collapse) summary = `<b>${topology.label}</b>: ${collapse}`;
+    else if (groups.length === 1 && groups[0].length === alivePcs.length) summary = `<b>${topology.label}</b>: still one network. Traffic finds another way round (or the cut part wasn't on anyone's path).`;
+    else summary = `<b>${topology.label}</b>: the network has split into ${groups.length} islands. Computers in different islands can't talk.`;
+    statusBox.innerHTML = `${summary}<div class="groups">Who can still talk: ${chips || "nobody"} ${dead}</div>`;
+    factsBox.innerHTML = Object.entries(topology.facts).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  }
+
+  function cancelTour() { state.generation += 1; }
+  async function selectTopology(name) { cancelTour(); await morphTo(name, state.generation); }
+
+  const TOUR = [["bus", "t2-t3"], ["ring", "B-C"], ["star", "H-C"], ["mesh", "A-C"]];
+  async function playTour() {
+    cancelTour();
+    const generation = state.generation;
+    dualRing.checked = false;
+    for (const [name, linkId] of TOUR) {
+      await morphTo(name, generation);
+      if (generation !== state.generation) return;
+      await wait(800);
+      if (generation !== state.generation) return;
+      toggleLink(linkId, true);
+      await wait(2000);
+      if (generation !== state.generation) return;
+    }
+  }
+
+  buildNodes();
+  applyViewBox();
+  narrowScreen.addEventListener("change", () => {
+    applyViewBox();
+    Object.keys(nodeElements).forEach((id) => placeNode(id, state.positions[id]));
+    drawLinks("1");
+  });
+  tabButtons.forEach((button) => button.addEventListener("click", () => selectTopology(button.dataset.topo)));
+  document.getElementById("topo-play").addEventListener("click", playTour);
+  document.getElementById("topo-mend").addEventListener("click", () => { cancelTour(); state.cutLinks.clear(); state.deadNodes.clear(); render(); });
+  dualRing.addEventListener("change", render);
+  morphTo("star", state.generation, true);   // first drawing is instant, so the picture exists even without animation frames
+
+  /* ══════════════ ① Network sizes ══════════════ */
+  const TYPES = [
+    { id: "pan", label: "PAN", title: "📱 PAN · Personal Area Network", rows: [
+      ["Covers", "the space around one person: a desk, a pocket"],
+      ["Example", "phone ↔ wireless earbuds or smartwatch (Bluetooth); a USB cable from phone to laptop"],
+      ["Owner", "you"], ["Standard", "IEEE 802.15 family (Bluetooth is 802.15.1); also USB"],
+      ["Censor angle", "nobody on the internet sees it: it never leaves the room"] ] },
+    { id: "lan", label: "LAN", title: "🏠 LAN · Local Area Network", rows: [
+      ["Covers", "one home, one office floor, one building"],
+      ["Example", "your laptop, phone and TV on your home router; on this machine <code>192.168.1.0/24</code>"],
+      ["Owner", "you or your company: you own the cables and the switch"], ["Standard", "Ethernet, IEEE 802.3"],
+      ["Censor angle", "invisible from outside; everything leaves through one door, the router (<code>default via 192.168.1.1</code>)"] ] },
+    { id: "wlan", label: "WLAN", title: "📶 WLAN · Wireless LAN", rows: [
+      ["Covers", "the same as a LAN, over radio"],
+      ["Example", "your Wi-Fi; a café hotspot"],
+      ["Owner", "whoever runs the access point"], ["Standard", "IEEE 802.11 (Wi-Fi), first published 1997"],
+      ["Censor angle", "the air is shared: anyone nearby can record the radio signal; only Wi-Fi encryption (WPA2/WPA3) hides the content (L31)"] ] },
+    { id: "can", label: "CAN", title: "🎓 CAN · Campus Area Network", rows: [
+      ["Covers", "several buildings on one site: a university, a hospital, a factory"],
+      ["Example", "a university's buildings joined by its own fiber backbone"],
+      ["Owner", "one organization owns all the cables between its buildings"], ["Standard", "LAN technology (Ethernet, fiber), just bigger"],
+      ["Censor angle", "one exit to the internet, so one place for the campus's own filter"] ] },
+    { id: "man", label: "MAN", title: "🏙 MAN · Metropolitan Area Network", rows: [
+      ["Covers", "a city"],
+      ["Example", "an ISP's fiber rings around Tehran joining its exchanges; a city government linking its offices"],
+      ["Owner", "usually a provider, or a city"], ["Standard", "historically IEEE 802.6; today metro Ethernet and fiber rings"],
+      ["Censor angle", "your traffic rides your ISP's MAN to its core, where filtering boxes are reported to sit"] ] },
+    { id: "wan", label: "WAN", title: "🌍 WAN · Wide Area Network", rows: [
+      ["Covers", "between cities, countries, continents"],
+      ["Example", "a company's offices in Tehran and Isfahan; an ISP's links abroad; the internet itself is the biggest WAN"],
+      ["Owner", "providers: you rent capacity (leased lines, MPLS, the internet + a VPN). SD-WAN picks between links automatically (L28)"],
+      ["Standard", "many: fiber, DSL, cable, cellular, satellite (L28)"],
+      ["Censor angle", "the international WAN links are the narrow waist where national filtering is applied (reported)"] ] },
+    { id: "san", label: "SAN", title: "🗄 SAN · Storage Area Network", rows: [
+      ["Covers", "a data center (named by job, not size)"],
+      ["Example", "servers using disks in a shared storage array as if they were local"],
+      ["Owner", "the data center"], ["Standard", "Fibre Channel; iSCSI (SCSI disk commands over TCP/IP, RFC 3720, 2004); details in L29"],
+      ["Censor angle", "none: it's kept apart from user traffic on purpose, for speed and safety"] ] },
+  ];
+  const typesTabs = document.getElementById("types-tabs");
+  const typesPanel = document.getElementById("types-panel");
+  TYPES.forEach((type) => {
+    const button = document.createElement("button");
+    button.type = "button"; button.dataset.type = type.id; button.textContent = type.label;
+    button.addEventListener("click", () => showType(type.id));
+    typesTabs.append(button);
+  });
+  function showType(id) {
+    const type = TYPES.find((t) => t.id === id);
+    typesPanel.innerHTML = `<h4>${type.title}</h4><dl>${type.rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+    typesTabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.type === id)));
+  }
+  showType("lan");
+
+  /* ══════════════ ① Client-server vs P2P: one scene, two "what if" cases ══════════════ */
+  const ask = (text) => [[text, "l7"]];
+  const ROLES_BADGE = { kind: "illustrative", text: "a teaching picture, no measured numbers" };
+  PacketLab.createScene(document.getElementById("cs-scene"), {
+    title: "Left: two clients linked to one server. Right: three peers, A, B and C, each linked to the other two.",
+    nodes: [
+      { id: "srv", kind: "server", label: "Server", sub: "one place", x: 170, y: 170, compact: { x: 150, y: 90 } },
+      { id: "c1", kind: "laptop", label: "Client 1", sub: "laptop", x: 50, y: 330, compact: { x: 40, y: 230 } },
+      { id: "c2", kind: "laptop", label: "Client 2", sub: "phone", x: 290, y: 330, compact: { x: 260, y: 230 } },
+      { id: "pb", kind: "laptop", label: "Peer B", sub: "has piece 1", x: 560, y: 170, compact: { x: 150, y: 520 } },
+      { id: "pa", kind: "laptop", label: "Peer A", sub: "has piece 3", x: 440, y: 330, compact: { x: 40, y: 660 } },
+      { id: "pc", kind: "laptop", label: "Peer C", sub: "has piece 2", x: 680, y: 330, compact: { x: 260, y: 660 } },
+    ],
+    links: [["c1", "srv"], ["c2", "srv"], ["pa", "pb"], ["pb", "pc"], ["pc", "pa"]],
+    metrics: [
+      { id: "serving", label: "Who serves" },
+      { id: "answered", label: "Got an answer" },
+      { id: "block", label: "To block it all" },
+    ],
+    steps: [
+      { title: "Clients ask, the server answers", short: "Client-server", highlight: ["srv"], camera: { fit: ["srv", "c1", "c2"] },
+        badge: ROLES_BADGE,
+        text: "<p>Both clients send a <b>request</b> to the one server (like <code>GET /video</code>); the server sends each an answer. Clients never talk to each other.</p>",
+        censor: "one destination address for everyone. Block that one IP or name and every client fails at once.",
+        packets: [
+          { from: "c1", to: "srv", type: "request", layers: ask("request") },
+          { from: "srv", to: "c1", type: "response", layers: ask("answer") },
+          { from: "c2", to: "srv", type: "request", layers: ask("request") },
+          { from: "srv", to: "c2", type: "response", layers: ask("answer") },
+        ],
+        metrics: { serving: "1 server", answered: "2 of 2", block: "1 address" },
+        keyIdea: "One server holds the data: easy to manage, and one place everything depends on.",
+        changed: [["+", "two clients and one server"], ["~", "answered: 2 of 2"]] },
+      { kind: "case", title: "Case 1 · The server goes down", short: "Case: server down", reset: true,
+        highlight: ["srv"], camera: { fit: ["srv", "c1", "c2"] }, badge: ROLES_BADGE,
+        labels: { srv: "💥 down" }, notes: { srv: "no answer" },
+        text: "<p>Change <b>one</b> thing: the server fails. Requests leave and nothing comes back, however many clients there are. That's why big services run many servers in many places (CDNs, L23).</p>",
+        censor: "this is exactly what blocking a server looks like from the client: requests leave and nothing comes back.",
+        packets: [
+          { from: "c1", to: "srv", type: "request", layers: ask("request … no answer"), fate: "drop", until: "srv" },
+          { from: "c2", to: "srv", type: "request", layers: ask("request … no answer"), fate: "drop", until: "srv" },
+        ],
+        metrics: { serving: { value: "nobody", tone: "censor" }, answered: { value: "0 of 2", tone: "censor", note: "requests time out" }, block: "already down" },
+        keyLabel: "🔍 Single point of failure",
+        keyIdea: "The server is a <b>SPOF</b>: one part whose failure stops everything.",
+        changed: [["~", "server: up → <b>down</b>"], ["~", "answered: 2 of 2 → <b>0 of 2</b>"]] },
+      { title: "Peers trade pieces", short: "Peer-to-peer", reset: true, highlight: ["pa", "pb", "pc"],
+        camera: { fit: ["pa", "pb", "pc"] }, badge: ROLES_BADGE, labels: { srv: "one place" },
+        text: "<p>In P2P each peer holds some pieces and serves them. A gets a piece from B, B gets one from C, C one from A. Every peer is client <i>and</i> server.</p>",
+        censor: "many addresses instead of one, but each peer sees all the others' IPs, and the protocol handshake (e.g. BitTorrent's) is easy to fingerprint.",
+        packets: [
+          { from: "pb", to: "pa", type: "response", layers: ask("piece 1") },
+          { from: "pc", to: "pb", type: "response", layers: ask("piece 2") },
+          { from: "pa", to: "pc", type: "response", layers: ask("piece 3") },
+        ],
+        metrics: { serving: "3 peers", answered: "3 of 3", block: "every peer" },
+        keyIdea: "The data is spread over the peers: no one place holds it all.",
+        changed: [["~", "roles: client <i>or</i> server → every peer is <b>both</b>"], ["~", "who serves: 1 server → 3 peers"]] },
+      { kind: "case", title: "Case 2 · A peer leaves, the rest carry on", short: "Case: peer leaves", reset: true,
+        hide: ["pb"], highlight: ["pa", "pc"], camera: { fit: ["pa", "pb", "pc"] }, badge: ROLES_BADGE,
+        labels: { pb: "offline" },
+        text: "<p>Change <b>one</b> thing: peer B goes offline. A and C keep trading. No single node is essential, but nobody is in charge either: no central login, backup or control.</p>",
+        censor: "no single server to block; censors go after the trackers/indexes that help peers find each other, or the traffic pattern itself.",
+        packets: [
+          { from: "pc", to: "pa", type: "response", layers: ask("piece 2") },
+          { from: "pa", to: "pc", type: "response", layers: ask("piece 1") },
+        ],
+        metrics: { serving: "2 peers", answered: { value: "2 of 2", note: "everyone still online" }, block: { value: "every peer", note: "or the tracker" } },
+        keyLabel: "🔍 No SPOF, no boss",
+        keyIdea: "Losing one peer costs only its pieces (if nobody else has them). Compare case 1: losing the server cost everything.",
+        changed: [["-", "peer B (offline)"], ["~", "answered: still everyone who is online"]] },
+    ],
+  });
+
+  /* ══════════════ ③ Check it ══════════════ */
+  PacketLab.createQuiz(document.getElementById("network-quiz"), [
+    { tag: "what",
+      prompt: "Your phone talks to your earbuds, your laptop to your home Wi-Fi router, and your ISP links Tehran to Frankfurt. Which names fit, in that order?",
+      options: [
+        { text: "LAN, WAN, MAN",
+          explain: "Earbuds are not a LAN: a network around one person is a PAN. And a link between countries is a WAN, not a MAN (city)." },
+        { text: "PAN, WLAN, WAN", correct: true,
+          explain: "Right. Around one person = PAN (Bluetooth), a LAN over radio = WLAN (Wi-Fi), between countries over provider links = WAN." },
+        { text: "PAN, SAN, MAN",
+          explain: "A SAN is a storage network in a data center, not your home Wi-Fi. A MAN covers one city, not Tehran to Frankfurt." },
+        { text: "WLAN, LAN, CAN",
+          explain: "A CAN is one organization's campus. An international link owned by providers is a WAN." },
+      ] },
+    { tag: "what",
+      prompt: "In the 1990s, ten PCs were wired with one cable each into a <b>hub</b>, which copies every signal to every port. What are the physical and logical topologies?",
+      options: [
+        { text: "Physical star, logical star.",
+          explain: "The cables are a star, but a hub doesn't pick a port: every frame goes to everyone, so logically it's a shared bus. A <i>switch</i> makes it a logical star." },
+        { text: "Physical star, logical bus.", correct: true,
+          explain: "Right. Star-shaped cables, but one shared medium where only one PC can talk at a time, exactly like the old coax bus. That's why switches replaced hubs (L08)." },
+        { text: "Physical bus, logical star.",
+          explain: "Reversed. The cables all meet at one box, so the physical shape is a star." },
+        { text: "Physical ring, logical bus.",
+          explain: "Nothing is wired in a loop here. A logical ring was Token Ring's trick, with a token passed station to station." },
+      ] },
+    { tag: "why",
+      prompt: "Why did Paul Baran (RAND, 1964) argue for <b>distributed</b> (mesh-like) networks instead of centralized ones?",
+      options: [
+        { text: "They need fewer cables.",
+          explain: "The opposite: a mesh needs more links than a star. Baran accepted that cost on purpose." },
+        { text: "With several paths between nodes, the network keeps working even when many nodes or links are destroyed.", correct: true,
+          explain: "Right. A centralized network (a star) dies with its center. He showed a mesh with modest redundancy survives heavy damage. Our mesh bench showed the small version: one cut, everyone still reachable." },
+        { text: "They encrypt traffic automatically.",
+          explain: "Topology has nothing to do with encryption; packets on a mesh are as readable as on a star." },
+        { text: "They make censorship impossible.",
+          explain: "Not by themselves: if every path out of a country passes a few gateways, the border is a star again." },
+      ] },
+    { tag: "why",
+      prompt: "Ethernet started as a bus (one coax cable) in 1973. Why was it rewired as a star (10BASE-T, 1990)?",
+      options: [
+        { text: "Stars are faster by design.",
+          explain: "10BASE-T ran at the same 10 Mbit/s as coax Ethernet. Speed wasn't the reason." },
+        { text: "On a bus, one cut or bad tap anywhere took the whole segment down and was hard to find; a star isolates a fault to one cable and uses phone-style wiring buildings already had.", correct: true,
+          explain: "Right. With a hub in the closet, one broken cable only cuts one desk, and you can see every link light in one place." },
+        { text: "Buses can't carry IP.",
+          explain: "IP doesn't care about the cable shape; it ran over coax Ethernet for years." },
+        { text: "Stars have no single point of failure.",
+          explain: "They do: the center. We proved it with <code>star.sh cut-hub</code>: every ping died." },
+      ] },
+    { tag: "where",
+      prompt: "Where would you find a <b>partial mesh</b> today?",
+      options: [
+        { text: "Between your phone and your earbuds.",
+          explain: "That's one link with two ends: point-to-point (and a PAN)." },
+        { text: "In an ISP's backbone and the internet core: routers in many cities with spare links, so traffic can route around a cut fiber.", correct: true,
+          explain: "Right. A full mesh would need too many links; a partial mesh adds spares where they matter. Our 3-router bench after one cut is the tiny version." },
+        { text: "Your home LAN.",
+          explain: "Home is a star: everything into one router. That's why rebooting the router stops everything." },
+        { text: "An old Token Ring office.",
+          explain: "That's a (logical) ring, not a mesh." },
+      ] },
+    { tag: "how",
+      prompt: "You want a <b>full mesh</b> between 8 offices (every office linked directly to every other). How many links?",
+      options: [
+        { text: "8",
+          explain: "That's a ring (or a star's spokes plus a center). A full mesh links every pair." },
+        { text: "16",
+          explain: "Not quite. Each office needs 7 links; 8 × 7 = 56 counts every link twice." },
+        { text: "28", correct: true,
+          explain: "Right: n(n−1)/2 = 8 × 7 / 2 = 28. It grows fast (50 offices → 1,225), which is why big networks use partial meshes." },
+        { text: "64",
+          explain: "8 × 8 would include each office linked to itself and every link counted twice." },
+      ] },
+    { tag: "how",
+      prompt: "In the mesh bench, after <code>mesh.sh cut r1 r3</code>, ping from r1 to r3's loopback still works but shows <code>ttl=63</code> instead of <code>ttl=64</code>. What happened?",
+      options: [
+        { text: "The ping got slower, so TTL went down.",
+          explain: "TTL isn't time: it's a hop counter. Speed doesn't change it." },
+        { text: "The direct route was deleted with the link, so the metric-20 route via r2 took over; r2 lowered the TTL by one when forwarding.", correct: true,
+          explain: "Right. <code>ip route</code> showed only <code>10.255.0.3 via 10.0.12.2 … metric 20</code>, and traceroute showed hop 1 = r2." },
+        { text: "r3 started its replies at 63 because it's damaged.",
+          explain: "Linux always starts at 64. The missing 1 was taken off by a router on the way." },
+        { text: "A switch was added between them.",
+          explain: "Switches don't change the TTL (the star's pings all said 64 through a bridge). Only routers do." },
+      ] },
+    { tag: "notfor",
+      prompt: "What is a <b>star</b> topology NOT good at?",
+      options: [
+        { text: "Finding a broken cable.",
+          explain: "It's good at that: each cable serves one host, so the dead host shows you the cable." },
+        { text: "Surviving the failure of its center: when the switch or router dies, everyone is cut off.", correct: true,
+          explain: "Right. <code>star.sh cut-hub</code> turned all 6 matrix cells to <code>--</code>. Fix: a second switch and doubled uplinks (L19), which adds mesh back at the top." },
+        { text: "Adding a new computer.",
+          explain: "Easy: one new cable to a free port. Nothing else is touched." },
+        { text: "Working with Ethernet.",
+          explain: "Modern Ethernet is exactly a star of cables into switches." },
+      ] },
+    { tag: "notfor",
+      prompt: "A friend says: \"I use a peer-to-peer app, so nobody can see who I talk to and it can't be blocked.\" What's wrong?",
+      options: [
+        { text: "Nothing: P2P has no server, so it's private and unblockable.",
+          explain: "No server ≠ private. Every peer you trade with learns your IP address, and the traffic has its own fingerprint." },
+        { text: "P2P is about roles, not privacy: peers see each other's IPs, the protocol's handshake can be recognised by DPI, and the trackers that help peers find each other can be blocked.", correct: true,
+          explain: "Right. P2P removes the single server to block, but it was never designed to hide who you are. Privacy needs encryption and indirection (VPNs, Tor), later lessons." },
+        { text: "P2P only works on a LAN.",
+          explain: "BitTorrent works across the whole internet; P2P is about roles, not network size." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran: \"My Wi-Fi router froze. My laptop can't even print to the printer next to it, and of course no internet.\" Why both?",
+      options: [
+        { text: "The ISP blocked the printer.",
+          explain: "The printer is on the home LAN; LAN traffic never reaches the ISP." },
+        { text: "Home is a star with the router at the center: it's both the LAN's switch / access point and the only door to the WAN. Center down → no local and no internet traffic.", correct: true,
+          explain: "Right. Single point of failure in action, just like <code>star.sh cut-hub</code>. A cable straight from laptop to printer (point-to-point) would still work." },
+        { text: "The printer's IP changed.",
+          explain: "Possible in general (DHCP), but it wouldn't also explain the missing internet. One cause explains both: the center." },
+        { text: "A cable is cut somewhere in the city.",
+          explain: "A city cut (in the ISP's MAN) would kill the internet but not printing across the room." },
+      ] },
+    { tag: "scenario",
+      prompt: "Inside Iran there are many ISPs and many paths between cities, yet in January 2026 the country was reported cut off from the global internet almost completely. How can a network with so many paths be cut so easily? Think first, then reveal.",
+      hint: "Look at the shape at the border, not inside the country. Where do the paths go when they leave?",
+      reveal: "<p>Inside, the network is a mesh; at the border it's a <b>star</b>. Reports (ARTICLE 19 2020; an arXiv study of the January 2026 shutdown) say international traffic passes through a small number of state-controlled gateways, mainly TIC (plus IPM for academic networks). Cutting or filtering those few links is like switching off the star's center in our bench: every path out dies at once, while traffic inside the country can keep flowing (the \"National Information Network\"). The lesson: redundancy only helps if the spare paths have <b>different owners and different exits</b>. This is also why circumvention that relies on domestic routes looks so different from foreign VPN routes.</p>" },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+})();
+</script>
+</body>
+</html>

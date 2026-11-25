@@ -1,0 +1,1243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARP: finding your neighbours</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ARP field colours (purple L2 family for Ethernet, blue for the IP parts, amber for the opcode) */
+    .a-dst { --c: #b083f0; } .a-src { --c: #d2a8ff; } .a-type { --c: #f778ba; }
+    .a-hw { --c: #8b949e; } .a-op { --c: #d29922; } .a-mac { --c: #c297ff; } .a-ip { --c: #58a6ff; }
+    .a-tmac { --c: #e3b341; } .a-tip { --c: #79c0ff; }
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .pkt-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .pkt-pick button[aria-pressed="true"] { border-color: var(--accent); background: #1c2a3d; }
+    /* Two-address diagram, state diagram, proxy ARP diagram, memory hook */
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    /* ARP cache widget */
+    .cache { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .cache-clock { font: 700 14px var(--mono); color: var(--warn); margin: 0 0 8px; }
+    .cache-wrap { overflow-x: auto; }
+    .cache table { width: 100%; border-collapse: collapse; font: 13px var(--mono); }
+    .cache th, .cache td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .cache th { color: var(--text-dim); font-weight: 600; }
+    .cache tr.new td { animation: cache-flash 1.2s ease-out; }
+    @keyframes cache-flash { from { background: color-mix(in srgb, var(--warn) 35%, transparent); } to { background: transparent; } }
+    .st { display: inline-block; padding: 1px 8px; border-radius: 99px; font-weight: 700; font-size: 12px; color: #0d1117; }
+    .st-REACHABLE { background: #3fb950; } .st-STALE { background: #8b949e; } .st-DELAY { background: #d29922; }
+    .st-PROBE { background: #f0883e; } .st-FAILED { background: #f85149; } .st-INCOMPLETE { background: #79c0ff; }
+    .st-PERMANENT { background: #b083f0; } .st-empty { background: transparent; color: var(--text-dim); border: 1px dashed var(--line); }
+    #nud-svg .node rect { fill: #1f2630; stroke: #3a4350; stroke-width: 2; transition: fill .3s, stroke .3s; }
+    #nud-svg .node text { fill: #e6edf3; font: 700 12px sans-serif; text-anchor: middle; }
+    #nud-svg .node.on rect { fill: var(--c); stroke: #fff; }
+    #nud-svg .node.on text { fill: #0d1117; }
+    #nud-svg .edge { stroke: #5b6876; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+    #nud-svg .lbl { fill: #9aa7b4; font: 10.5px sans-serif; text-anchor: middle; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .defence { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .defence th, .defence td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .defence th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .defence thead { display: none; }
+      .defence tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .defence td { display: block; border: 0; padding: 3px 4px; }
+      .defence td:first-child { font-weight: 700; }
+    }
+    @media (prefers-reduced-motion: reduce) { .cache tr.new td { animation: none; } #nud-svg .node rect { transition: none; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L07 · Ch 2 · ARP: finding your neighbours · ~75 min (30 reading + 45 hands-on)</span>
+  <h1>ARP: finding your neighbours</h1>
+  <p class="lede">Your computer knows the <b>IP address</b> it wants to reach, but an Ethernet frame can only be delivered to a
+    <b>MAC address</b>. Something has to translate one into the other, on every LAN, thousands of times a day. That something
+    is <b>ARP</b>, the Address Resolution Protocol (1982). In this lesson we watch it happen between three namespaces on one
+    virtual switch: a shouted question, a quiet answer, a cache that fills, ages and rebuilds itself. The question we keep
+    asking: <b>who hears this, who answers, and why does everyone believe the answer?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> why a LAN needs two address systems (IP and MAC) and how ARP glues them together</li>
+        <li><b>decode</b> an ARP request and reply byte by byte, and tell a normal request from a probe and an announcement</li>
+        <li><b>read</b> the Linux neighbour table: REACHABLE, STALE, DELAY, PROBE, INCOMPLETE, FAILED, PERMANENT, and their timers</li>
+        <li><b>use</b> <code>ip neigh</code>, <code>arping</code>, <code>ip monitor neigh</code>, tcpdump and tshark to watch ARP</li>
+        <li><b>describe</b> gratuitous ARP, proxy ARP, RARP, IPv6 NDP, and why ARP's lack of authentication matters (and how networks defend it)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip neigh</code>, <code>ip -s neigh</code>, <code>ip monitor neigh</code>, <code>ip ntable</code> (iproute2 6.14)</li>
+        <li><code>arping</code> (iputils 20250605), the old <code>arp -n</code>, <code>/proc/net/arp</code></li>
+        <li><code>tcpdump -e</code> 4.99 and <code>tshark</code> 4.6 (the <code>arp</code> fields)</li>
+        <li>the star bench <code>labs/bench/star.sh</code>: three hosts on a Linux bridge, no sudo</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L06-ethernet-mac.html">L06 Ethernet frames &amp; MAC addresses</a>: frames, broadcast MAC, EtherType <code>0x0806</code></li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a> (namespaces) and <a href="L04-wireshark-basics.html">L04 Wireshark basics</a> (captures)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">a question to everyone, an answer to one, a cache that ages</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>ARP</b> (Address Resolution Protocol): asks "which MAC address belongs to this IPv4 address?" on the local link.
+    <b>Resolve</b>: turn one kind of address into another.
+    <b>LAN / link / broadcast domain</b>: all the devices that receive each other's broadcast frames (one switch, one Wi-Fi, one VLAN).
+    <b>Neighbour</b>: another device on the same link, reachable without passing a router.
+    <b>Broadcast</b>: a frame to <code>ff:ff:ff:ff:ff:ff</code>, which every card on the LAN accepts. <b>Unicast</b>: a frame to one MAC.
+    <b>ARP cache / neighbour table</b>: the list of IP → MAC answers your machine remembers.
+    <b>NUD</b> (Neighbour Unreachability Detection): the Linux rules that decide when a cached answer is still trusted.
+    <b>Opcode</b>: the field saying "request" (1) or "reply" (2).
+    <b>Gratuitous ARP</b>: an ARP message nobody asked for, sent about your <i>own</i> address.
+    <b>Default gateway</b>: the router your machine sends to for anything outside its own subnet.
+    <b>Namespace / bridge</b>: a private network world on your Linux box / a virtual switch (L00, L02).
+  </div>
+
+  <h3 id="two-addresses">1 · Two address systems on one wire</h3>
+  <p>IP addresses are <b>logical</b>: you choose them, and they say <i>where in the network</i> a machine is (L10). MAC addresses
+    are <b>physical-ish</b>: set by the card (or randomly by software, L06), and they're the only thing an Ethernet switch
+    understands. A program says "send to 10.0.1.2". The kernel must put a <b>destination MAC</b> in the frame, and nothing in
+    "10.0.1.2" tells it what that MAC is. ARP is the lookup.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 640 200" role="img" aria-label="h1 at 10.0.1.1 knows the IP 10.0.1.2 but needs the MAC. A frame has an empty destination MAC box with a question mark; ARP fills it with 86:6a:a8:85:27:18.">
+      <defs><marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9aa7b4"/></marker></defs>
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <rect x="14" y="20" width="150" height="70" rx="10" fill="#1f2630" stroke="#3a4350"/>
+        <text x="89" y="44" text-anchor="middle" font-weight="700">💻 h1</text>
+        <text x="89" y="64" text-anchor="middle" font-family="monospace" font-size="12">10.0.1.1</text>
+        <text x="89" y="80" text-anchor="middle" font-family="monospace" font-size="11" fill="#c297ff">2e:14:c1:64:33:c7</text>
+        <rect x="476" y="20" width="150" height="70" rx="10" fill="#1f2630" stroke="#3a4350"/>
+        <text x="551" y="44" text-anchor="middle" font-weight="700">💻 h2</text>
+        <text x="551" y="64" text-anchor="middle" font-family="monospace" font-size="12">10.0.1.2</text>
+        <text x="551" y="80" text-anchor="middle" font-family="monospace" font-size="11" fill="#c297ff">86:6a:a8:85:27:18</text>
+        <line x1="170" y1="55" x2="468" y2="55" stroke="#9aa7b4" stroke-dasharray="5 4" marker-end="url(#arr2)"/>
+        <text x="320" y="45" text-anchor="middle" fill="#9aa7b4" font-size="12">"ping 10.0.1.2"</text>
+        <g font-family="monospace" font-size="12">
+          <rect x="70" y="120" width="140" height="44" rx="6" fill="#b083f0"/><text x="140" y="140" text-anchor="middle" fill="#0d1117" font-weight="700">dst MAC</text><text x="140" y="156" text-anchor="middle" fill="#0d1117" font-size="18" font-weight="700">?</text>
+          <rect x="214" y="120" width="140" height="44" rx="6" fill="#d2a8ff"/><text x="284" y="140" text-anchor="middle" fill="#0d1117" font-weight="700">src MAC</text><text x="284" y="156" text-anchor="middle" fill="#0d1117" font-size="10">2e:14:c1:64:33:c7</text>
+          <rect x="358" y="120" width="212" height="44" rx="6" fill="#58a6ff"/><text x="464" y="140" text-anchor="middle" fill="#0d1117" font-weight="700">IP packet</text><text x="464" y="156" text-anchor="middle" fill="#0d1117" font-size="10">10.0.1.1 → 10.0.1.2 ✔ known</text>
+        </g>
+        <text x="140" y="190" text-anchor="middle" fill="#f0883e" font-size="12">ARP's job: fill this box</text>
+      </g>
+    </svg>
+    <figcaption>Addresses and MACs are the real ones from the bench in ④. The IP part of the frame is ready; the frame can't leave
+      until the destination MAC is known.</figcaption>
+  </figure>
+  <p><b>Rule that saves a lot of confusion:</b> your machine only ARPs for addresses <b>on its own subnet</b>. To reach
+    <code>8.8.8.8</code> it doesn't ARP for 8.8.8.8 (that machine isn't on your wire). It ARPs for its <b>default gateway</b>, and
+    sends the packet to the router's MAC with 8.8.8.8 still in the IP header (L06 §7, L15).</p>
+
+  <h3 id="lane">2 · Watch it: who has 10.0.1.2?</h3>
+  <p>Three hosts on one switch, exactly as built in ④. <code>h1</code> pings <code>h2</code> with an empty cache; then the
+    entry ages, gets re-checked, and a last case pings a machine on another subnet. Click a step on the timeline, or use <b>Next</b>.</p>
+  <div id="arp-scene"></div>
+  <p class="muted" style="font-size:13px">Where the facts come from: the star bench in ④ (15 Nov 2026): the request/reply pair in
+    <code>arp-h2.pcap</code> (20 µs apart) and the <code>ip -ts monitor neigh</code> timestamps on h1 replayed in §4. The gateway in
+    the last case is illustrative: the bench has no router.</p>
+
+  <h3 id="hex">3 · The real bytes: request, reply, probe, announcement</h3>
+  <p>An ARP message is <b>28 bytes</b> inside an Ethernet frame with EtherType <code>0x0806</code>. RFC 826 made it generic: the
+    first four fields say <i>which</i> hardware and <i>which</i> protocol, so the same format could map any protocol address to
+    any hardware address. Then come the opcode and two address pairs: <b>sender</b> MAC + IP, <b>target</b> MAC + IP. All five
+    packets below were captured on the bench in ④ (42 bytes each: veths don't pad, L06). Hover or tap a byte. The rows are 14 bytes wide
+    on purpose: <b>row 1 is the Ethernet header</b>, rows 2–3 are the 28-byte ARP message (offset <code>000e</code> = 14).</p>
+  <div class="pkt-pick" id="pkt-pick" role="group" aria-label="Choose a captured ARP packet"></div>
+  <div class="hex-wrap">
+    <div class="hex" id="arp-hex"></div>
+    <div class="hex-info" id="arp-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p id="pkt-say" class="muted" style="font-size:14px"></p>
+  <p>Spot the differences between the five: only <b>three fields</b> change their meaning. The <b>opcode</b> (1 or 2), whether the
+    frame goes to <b>broadcast or one MAC</b>, and what's in the <b>sender IP / target IP</b>. Sender IP = target IP means "I'm
+    announcing myself". Sender IP = <code>0.0.0.0</code> means "I'm checking, I don't own an address yet".</p>
+  <div class="censor-view">ARP <b>never leaves the LAN</b>. It isn't IP, so no router forwards it: your ISP's DPI box (and the
+    national filter) never sees your ARP traffic. But on a shared LAN (café Wi-Fi, a dorm, an office) <b>every device</b> receives
+    every request, so anyone there learns which IPs are alive and which MACs they use. Everything is in clear text; ARP has no
+    encryption and, more importantly, no proof of who answered (§7).</div>
+
+  <h3 id="cache">4 · The cache: fill, age, check, rebuild</h3>
+  <p>Asking on every packet would be wasteful, so each answer goes in the <b>neighbour table</b>. But MACs change (a new card,
+    a failover, a phone that left), so Linux doesn't trust an answer forever. It tracks each entry through a small <b>state
+    machine</b> (the NUD states). This replay uses the <b>real timestamps</b> from <code>ip -ts monitor neigh</code> on h1 in ④.</p>
+  <figure class="fig">
+    <svg id="nud-svg" viewBox="0 0 660 250" role="img" aria-label="Linux neighbour states: none to INCOMPLETE; INCOMPLETE to REACHABLE on a reply or to FAILED after 3 broadcasts; REACHABLE to STALE after the timer; STALE to DELAY when a packet is sent; DELAY back to REACHABLE on confirmation or to PROBE after 5 s; PROBE to REACHABLE on a reply or FAILED after 3 unicasts. PERMANENT never changes.">
+      <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5b6876"/></marker></defs>
+      <path class="edge" d="M92,40 L128,40"/>
+      <path class="edge" d="M240,40 L300,40"/><text class="lbl" x="270" y="30">reply</text>
+      <path class="edge" d="M185,58 L185,182"/><text class="lbl" x="150" y="120">3 broadcasts,</text><text class="lbl" x="150" y="133">no answer</text>
+      <path class="edge" d="M412,40 L478,40"/><text class="lbl" x="445" y="30">15–45 s idle</text>
+      <path class="edge" d="M535,58 L535,102"/><text class="lbl" x="590" y="84">a packet is sent</text>
+      <path class="edge" d="M478,120 L414,120"/><text class="lbl" x="446" y="154">5 s, no confirm</text>
+      <path class="edge" d="M490,102 L414,58"/><text class="lbl" x="497" y="72">TCP confirms</text>
+      <path class="edge" d="M357,102 L357,60"/><text class="lbl" x="335" y="84">reply</text>
+      <path class="edge" d="M310,138 L242,192"/><text class="lbl" x="322" y="178">3 unicasts,</text><text class="lbl" x="322" y="191">no answer</text>
+      <g class="node" data-state="none" style="--c:#8b949e"><rect x="10" y="22" width="82" height="36" rx="8"/><text x="51" y="45">(none)</text></g>
+      <g class="node" data-state="INCOMPLETE" style="--c:#79c0ff"><rect x="130" y="22" width="110" height="36" rx="8"/><text x="185" y="45">INCOMPLETE</text></g>
+      <g class="node" data-state="REACHABLE" style="--c:#3fb950"><rect x="302" y="22" width="110" height="36" rx="8"/><text x="357" y="45">REACHABLE</text></g>
+      <g class="node" data-state="STALE" style="--c:#8b949e"><rect x="480" y="22" width="110" height="36" rx="8"/><text x="535" y="45">STALE</text></g>
+      <g class="node" data-state="DELAY" style="--c:#d29922"><rect x="480" y="102" width="110" height="36" rx="8"/><text x="535" y="125">DELAY</text></g>
+      <g class="node" data-state="PROBE" style="--c:#f0883e"><rect x="302" y="102" width="110" height="36" rx="8"/><text x="357" y="125">PROBE</text></g>
+      <g class="node" data-state="FAILED" style="--c:#f85149"><rect x="130" y="184" width="110" height="36" rx="8"/><text x="185" y="207">FAILED</text></g>
+      <g class="node" data-state="PERMANENT" style="--c:#b083f0"><rect x="480" y="184" width="130" height="36" rx="8"/><text x="545" y="207">PERMANENT</text></g>
+      <text class="lbl" x="545" y="236">set by hand · never ages</text>
+    </svg>
+    <figcaption>Linux's NUD states (borrowed from IPv6 Neighbor Discovery, RFC 4861 §7.3). Timers are this machine's defaults:
+      <code>base_reachable_time_ms 30000</code>, <code>delay_first_probe_time 5</code>, <code>mcast_solicit 3</code>,
+      <code>ucast_solicit 3</code>, <code>retrans_time_ms 1000</code>.</figcaption>
+  </figure>
+  <div class="cache" id="cache-widget">
+    <p class="cache-clock" id="cache-clock" aria-live="polite">t = 0 s</p>
+    <div class="cache-wrap">
+      <table aria-label="h1's neighbour table">
+        <thead><tr><th>IP</th><th>MAC (lladdr)</th><th>State</th></tr></thead>
+        <tbody id="cache-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <div id="cache-stepper"></div>
+  <div class="callout real">
+    <strong>Two details worth stopping on</strong>
+    <b>STALE isn't broken.</b> A STALE entry is still <i>used</i>: the packet goes out immediately to the cached MAC, and only
+    then does Linux start checking (DELAY, then a <b>unicast</b> probe to the cached MAC, not a broadcast). That's why
+    you rarely notice ARP at all. <b>"Confirmed" can come from above.</b> If TCP gets acknowledgements back, the kernel knows the
+    neighbour is alive and refreshes REACHABLE without sending any ARP. A plain <code>ping</code> doesn't give that hint,
+    so in ④ you'll see the probe go out after exactly 5 seconds.
+  </div>
+
+  <h3 id="gratuitous">5 · ARP nobody asked for: probes, announcements, gratuitous ARP</h3>
+  <p>Normal ARP answers a question. A <b>gratuitous ARP</b> is a message about <i>your own</i> address that nobody asked for. It
+    has three honest jobs, and RFC 5227 (2008) gave two of them precise names:</p>
+  <ul>
+    <li><b>ARP Probe</b> (duplicate-address detection): before using 10.0.1.3, ask "who has 10.0.1.3?" with sender IP
+      <code>0.0.0.0</code>, so nobody's cache is changed. Any reply means <b>someone already uses it</b>: don't configure it.
+      DHCP clients (RFC 2131 §4.4.1) and NetworkManager's <code>ipv4.dad-timeout</code> do this. In ④, <code>arping -D</code> got a
+      reply from h3 and exited with 1 ("duplicate").</li>
+    <li><b>ARP Announcement</b>: "who has 10.0.1.2? tell 10.0.1.2": sender IP = target IP. Everyone who already has an entry for
+      10.0.1.2 updates it to the MAC in the message. Used after a MAC change, a NIC swap, a VM migration.</li>
+    <li><b>Failover</b>: two routers or servers share one "virtual" IP (VRRP, keepalived, L19). When the backup takes over, it
+      announces the shared IP with its own MAC, and every host's cache switches in milliseconds instead of waiting up to a minute
+      for STALE → PROBE. In ④, changing h2's MAC made h2 announce itself, and h1's cache followed right away.</li>
+  </ul>
+  <p>Linux sends an announcement itself when <code>net.ipv4.conf.IF.arp_notify = 1</code> and the link comes up or the MAC
+    changes. It's <b>0 by default</b>: adding an address with <code>ip addr add</code> sent nothing at all in ④. Tools send them
+    instead (<code>arping -U</code>, keepalived, NetworkManager), and they send <b>several</b>, because a single one can be lost:
+    in ④, the announcement made at link-up reached the switch port but was not forwarded to h3.</p>
+
+  <h3 id="proxy">6 · Proxy ARP, RARP and the IPv6 replacement</h3>
+  <p><b>Proxy ARP</b> (RFC 1027, 1987): a router answers ARP requests <i>on behalf of</i> hosts on another network, with its own
+    MAC. The asking host thinks the far machine is a neighbour; the frames go to the router, which forwards them. It was invented
+    so hosts that didn't understand subnets could still reach them. Today it shows up in some VPN, mobile-IP and cloud setups,
+    and on Linux it's <code>net.ipv4.conf.IF.proxy_arp</code> (0 here). It hides mistakes too: a host with a wrong subnet mask
+    can "work" only because a router is proxying for it.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 640 150" role="img" aria-label="Proxy ARP: host A on network 1 asks who has 10.0.2.5. The router, connected to both networks, replies with its own MAC. A sends frames to the router, which forwards them to B on network 2.">
+      <defs><marker id="arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9aa7b4"/></marker></defs>
+      <g font-family="sans-serif" font-size="12.5" fill="#e6edf3">
+        <rect x="10" y="40" width="130" height="56" rx="10" fill="#1f2630" stroke="#3a4350"/><text x="75" y="64" text-anchor="middle" font-weight="700">💻 A</text><text x="75" y="82" text-anchor="middle" font-family="monospace" font-size="11">thinks it's local</text>
+        <rect x="255" y="40" width="130" height="56" rx="10" fill="#1f2630" stroke="#f0883e"/><text x="320" y="64" text-anchor="middle" font-weight="700">🔀 router</text><text x="320" y="82" text-anchor="middle" font-family="monospace" font-size="11">proxy_arp = 1</text>
+        <rect x="500" y="40" width="130" height="56" rx="10" fill="#1f2630" stroke="#3a4350"/><text x="565" y="64" text-anchor="middle" font-weight="700">💻 B 10.0.2.5</text><text x="565" y="82" text-anchor="middle" font-family="monospace" font-size="11">other network</text>
+        <line x1="145" y1="52" x2="250" y2="52" stroke="#9aa7b4" marker-end="url(#arr3)"/><text x="197" y="34" text-anchor="middle" fill="#9aa7b4" font-size="11">who has 10.0.2.5?</text>
+        <line x1="250" y1="86" x2="145" y2="86" stroke="#f0883e" marker-end="url(#arr3)"/><text x="197" y="116" text-anchor="middle" fill="#f0883e" font-size="11">"it's at MY MAC"</text>
+        <line x1="390" y1="68" x2="495" y2="68" stroke="#9aa7b4" stroke-dasharray="5 4" marker-end="url(#arr3)"/><text x="442" y="58" text-anchor="middle" fill="#9aa7b4" font-size="11">forwards</text>
+        <text x="320" y="140" text-anchor="middle" fill="#9aa7b4" font-size="11">network 1 ◀──────────────▶ network 2</text>
+      </g>
+    </svg>
+  </figure>
+  <p><b>RARP</b> (Reverse ARP, RFC 903, 1984) asked the opposite question: "here's my MAC, what's <i>my</i> IP?". Diskless
+    workstations used it to boot. It only returned an address (no mask, no gateway, no boot file) and needed a server on every
+    LAN, so BOOTP (1985) and then DHCP (1993, today RFC 2131) replaced it. It's history; you'll meet DHCP in L12.</p>
+  <p><b>IPv6 has no ARP.</b> It uses <b>NDP</b> (Neighbor Discovery, RFC 4861): an ICMPv6 <i>Neighbor Solicitation</i> sent not
+    to broadcast but to a <b>solicited-node multicast</b> address derived from the target (<code>ff02::1:ff</code> + its last 24
+    bits), answered by a <i>Neighbor Advertisement</i>. Same idea, same cache (<code>ip -6 neigh</code>, same NUD states), but it
+    rides on IP, so it can use IPsec-style protections (SEND, RFC 3971, rarely deployed). Real capture from the bench:</p>
+  <div class="term"><pre class="out">IP6 fe80::2c14:c1ff:fe64:33c7 &gt; <mark>ff02::1:ff2e:1081</mark>: ICMP6, neighbor solicitation, who has fe80::7014:62ff:fe2e:1081, length 32
+IP6 fe80::7014:62ff:fe2e:1081 &gt; fe80::2c14:c1ff:fe64:33c7: ICMP6, neighbor advertisement, tgt is fe80::7014:62ff:fe2e:1081, length 32</pre></div>
+  <p class="muted" style="font-size:13.5px">L13 covers NDP fully, including router advertisements and RA guard.</p>
+  <p><b>IGMP, briefly</b> (RFC 1112, 1989; v2 RFC 2236, 1997; v3 RFC 3376, 2002): ARP maps one IP to one MAC. For <b>multicast</b>
+    (one sender, many receivers: IPTV, some streaming) the MAC is computed from the group address (<code>01:00:5e</code> + 23 bits,
+    L06), so no lookup is needed. What's needed instead is a way for hosts to say "I want group 239.1.2.3": that's IGMP, sent to the
+    local router. Switches with <b>IGMP snooping</b> listen in, so they send a group's frames only to ports that joined. It reappears in L10.</p>
+
+  <h3 id="security">7 · The weak spot: ARP believes everyone</h3>
+  <p>Look again at RFC 826's receive rule (quoted in ②): if the sender's IP is already in your table, <b>overwrite its MAC with
+    whatever the packet says</b>. There's no password, no signature, no check that the answer came from the real owner. That's what
+    makes failover fast (§5), and it's also the risk: any device on the same LAN can send an ARP message claiming someone else's IP.
+    The industry name is <b>ARP spoofing</b> or <b>ARP cache poisoning</b>. If a victim believes a false answer for the gateway's IP,
+    its traffic goes to the wrong machine first: an on-path ("man-in-the-middle") position, or simply an outage. It works only
+    <b>inside one LAN</b>. This course explains it, but doesn't demonstrate it.</p>
+  <table class="defence">
+    <thead><tr><th>Defence</th><th>Where</th><th>How it helps</th></tr></thead>
+    <tbody>
+      <tr><td>DHCP snooping</td><td>managed switch</td><td>Only "trusted" ports may hand out DHCP leases. The switch records each lease as an IP ↔ MAC ↔ port binding. (Also stops rogue DHCP, L12.)</td></tr>
+      <tr><td>Dynamic ARP Inspection (DAI)</td><td>managed switch</td><td>Checks every ARP packet on untrusted ports against the DHCP snooping bindings, and drops ARP whose sender IP/MAC pair doesn't match. Needs DHCP snooping (or static ARP ACLs) first.</td></tr>
+      <tr><td>Static ARP entries</td><td>hosts, routers</td><td><code>ip neigh add … nud permanent</code>: the entry ignores ARP traffic. Strong but manual; fine for a gateway or a few servers, impossible for a whole office. Built in ④.</td></tr>
+      <tr><td>802.1X (port-based access control)</td><td>switch + RADIUS</td><td>A device must authenticate before its port forwards anything, so strangers can't join the LAN at all.</td></tr>
+      <tr><td>Port security</td><td>managed switch</td><td>Limits how many (and which) MACs may appear on a port, so a plugged-in device can't pretend to be many.</td></tr>
+      <tr><td>Client / port isolation, private VLANs</td><td>Wi-Fi APs, switches</td><td>Guests can't send frames to each other at all, only to the gateway (L09, L26).</td></tr>
+      <tr><td>Encryption above ARP</td><td>your apps</td><td>HTTPS, SSH, a VPN: even if frames are diverted, the content stays unreadable and tampering is detected.</td></tr>
+    </tbody>
+  </table>
+  <div class="censor-view">a national censor sits <b>outside</b> your LAN, so ARP tricks are not how ISPs filter. The ARP risk is
+    local: an untrusted shared network. That's one more reason to keep a VPN or HTTPS on when you're on public Wi-Fi.</div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: the shout in a classroom</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 170" role="img" aria-label="A classroom: one student shouts 'Who is Sara? Tell Ali!'. Everyone hears; only Sara whispers back to Ali. Ali writes it in pencil in a notebook, which fades. Nobody checks ID cards.">
+        <rect x="0" y="0" width="420" height="170" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3" text-anchor="middle">
+          <text x="60" y="70" font-size="30">🙋</text><text x="60" y="92">Ali (h1)</text>
+          <text x="200" y="40" font-size="24">🧑</text><text x="200" y="58" font-size="11" fill="#9aa7b4">hears, ignores</text>
+          <text x="340" y="70" font-size="30">🙋‍♀️</text><text x="340" y="92">Sara (h2)</text>
+          <path d="M90,52 Q200,0 310,52" stroke="#d29922" fill="none" stroke-width="2" stroke-dasharray="6 4"/>
+          <text x="200" y="16" fill="#d29922" font-weight="700">📢 "Who is Sara? Tell Ali!"</text>
+          <path d="M310,80 Q200,110 90,80" stroke="#3fb950" fill="none" stroke-width="2"/>
+          <text x="200" y="118" fill="#3fb950">🤫 "I'm Sara, seat 7"</text>
+          <text x="60" y="140" font-size="20">📓</text><text x="60" y="160" font-size="11" fill="#9aa7b4">pencil, fades</text>
+          <text x="340" y="150" font-size="11" fill="#f85149">nobody checks ID cards 🪪✗</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Shout</b>: the request is broadcast; the whole room (LAN) hears it</li>
+        <li><b>Whisper</b>: only the owner answers, straight back (unicast)</li>
+        <li><b>Notebook</b>: the asker writes it down (cache); Sara also notes Ali, because he'll probably talk to her</li>
+        <li><b>Pencil fades</b>: REACHABLE → STALE; check quietly before trusting it again</li>
+        <li><b>No ID cards</b>: anyone can shout "I'm Sara" (spoofing); the teacher (switch with DAI) can check the class list</li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Shout · Whisper · Notebook · Fades · No ID</b>. And the shout never leaves the classroom: the next
+      room (behind a router) has its own.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">a 1982 fix for a jungle of protocols</span></h2>
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l2">1982 ARP (RFC 826)</li>
+    <li class="l2">1984 RARP (RFC 903)</li>
+    <li class="l3">1985 BOOTP · 1993 DHCP (now RFC 2131)</li>
+    <li class="l2">1987 Proxy ARP (RFC 1027)</li>
+    <li class="l3">1989 IGMP (RFC 1112)</li>
+    <li class="l3">1998 IPv6 NDP (RFC 2461 → 4861, 2007)</li>
+    <li class="censor">2000s DHCP snooping + DAI on switches</li>
+    <li class="l2">2008 Address Conflict Detection (RFC 5227)</li>
+  </ul>
+
+  <div class="card origin l2" id="why-arp">
+    <h3>🔎 ARP <span class="year">November 1982</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>10 Mb/s Ethernet carried many protocols at once (CHAOS, DoD Internet, Xerox PUP, DECnet), each with its
+        own address size (16, 32, 8 bits…), while the cable itself needed 48-bit addresses with no relation to them. RFC 826 in its
+        own words: <i>"The world is a jungle in general, and the networking game contributes many animals."</i> A protocol was
+        needed <i>"to dynamically distribute the correspondences between a &lt;protocol, address&gt; pair and a 48.bit Ethernet
+        address."</i></dd>
+      <dt>🔧 Fix</dt><dd>David C. Plummer, RFC 826 (today Internet Standard STD 37): a generic request/reply with hardware type,
+        protocol type and their lengths, so one format serves any pair. Its receive rule merges the sender into your table
+        <i>before</i> looking at the opcode, <i>"on the assumption that communication is bidirectional"</i>, and lets a new MAC
+        <i>"supersede"</i> the old one. Updated by RFC 5227 and RFC 5494 (2009, IANA codes: opcodes, hardware types).</dd>
+      <dt>🌍 Used today</dt><dd>Every IPv4 host on Ethernet and Wi-Fi, every time it talks to a neighbour or its gateway; inside
+        clouds and container networks (Docker bridges, Kubernetes CNIs, often answered by a virtual switch); in failover (VRRP).</dd>
+      <dt>🚫 NOT for</dt><dd>Crossing routers (it's link-local only); IPv6 (NDP replaced it); and <b>trust</b>: 1982's LANs were a
+        few cooperating lab machines, so it has no authentication at all. Switch features (DHCP snooping + DAI), 802.1X and
+        encryption were bolted on decades later.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc826">RFC 826</a> (Plummer, Nov 1982, quotes from "The Problem"
+      and the packet-reception section) · <a href="https://www.rfc-editor.org/rfc/rfc5494">RFC 5494</a> · <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122</a> §2.3.2 (ARP cache rules for hosts, 1989)</p>
+  </div>
+
+  <div class="card origin l2" id="why-nud">
+    <h3>⏳ The cache states (NUD) <span class="year">1998 → 2007, in Linux since 2.2</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>RFC 826 said nothing about how long an answer stays true. Keep it too long and you send to a MAC that's
+        gone (a swapped card, a failed-over router); flush too often and you flood the LAN with broadcasts.</dd>
+      <dt>🔧 Fix</dt><dd>IPv6 Neighbor Discovery (RFC 2461, 1998; now RFC 4861, 2007) defined Neighbor Unreachability Detection with
+        the states INCOMPLETE, REACHABLE, STALE, DELAY, PROBE. Linux uses one neighbour engine for both IPv4 ARP and IPv6 NDP, so ARP
+        entries get the same states, plus FAILED, NOARP and PERMANENT. Timers live in <code>/proc/sys/net/ipv4/neigh/</code> (<code>man 7 arp</code>).</dd>
+      <dt>🌍 Used today</dt><dd><code>ip neigh</code> on every Linux box, Android phone and home router; the "Destination Host
+        Unreachable" you get from your <i>own</i> IP when ARP fails.</dd>
+      <dt>🚫 NOT for</dt><dd>Security: aging limits how long a wrong entry lives, but a fresh false announcement simply replaces it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4861#section-7.3">RFC 4861 §7.3</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2461">RFC 2461</a> · <code>man 7 arp</code>, <code>man ip-neighbour</code> (on this machine)</p>
+  </div>
+
+  <div class="card origin l2" id="why-garp">
+    <h3>📣 Gratuitous ARP, probes &amp; announcements <span class="year">1980s practice → RFC 5227 (2008)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Two machines configured with the same IP fight silently: each ARP answer overwrites the other, and
+        connections break at random. And after a MAC change, neighbours keep using the old MAC until their entry ages out.</dd>
+      <dt>🔧 Fix</dt><dd>Hosts started sending ARP about their own address. Stuart Cheshire's RFC 5227 (July 2008, "IPv4 Address
+        Conflict Detection", updates RFC 826) defined the <b>ARP Probe</b> (sender IP 0.0.0.0) and the <b>ARP Announcement</b>
+        (sender IP = target IP) and the timing for them. RFC 3927 (2005, 169.254.x.x link-local addresses) relies on the same probes;
+        DHCP clients are told to check an offered address with ARP (RFC 2131 §4.4.1).</dd>
+      <dt>🌍 Used today</dt><dd>NetworkManager (<code>ipv4.dad-timeout</code>), DHCP clients, keepalived/VRRP failover, VM live
+        migration, Linux <code>arp_notify</code>, <code>arping -D / -U / -A</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Proving anything: an announcement is just a claim, and receivers believe it. It's the same mechanism
+        an ARP spoofer abuses, which is why switches with DAI check it against known bindings.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5227">RFC 5227</a> · <a href="https://www.rfc-editor.org/rfc/rfc3927">RFC 3927</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2131#section-4.4.1">RFC 2131 §4.4.1</a> · <code>man arping</code>, <code>man nm-settings-nmcli</code></p>
+  </div>
+
+  <div class="card origin l2" id="why-proxy">
+    <h3>🔀 Proxy ARP <span class="year">October 1987</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Subnetting arrived (1985) while many hosts' software couldn't handle subnet masks or routes. They
+        assumed everything on "their" network was on the same wire, and ARPed for it.</dd>
+      <dt>🔧 Fix</dt><dd>S. Carl-Mitchell and J. S. Quarterman, RFC 1027 "Using ARP to implement transparent subnet gateways": the
+        router answers those ARP requests with its own MAC and forwards the traffic.</dd>
+      <dt>🌍 Used today</dt><dd>Some VPN and point-to-point setups, some cloud and mobile-IP designs; on by default on some vendor
+        router interfaces (check, don't assume).</dd>
+      <dt>🚫 NOT for</dt><dd>Fixing a bad design forever: it hides wrong subnet masks, makes ARP tables grow, and it's another
+        "someone answers for someone else" path that must be trusted.</dd>
+    </dl>
+    <p class="source">Source: <a href="https://www.rfc-editor.org/rfc/rfc1027">RFC 1027</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-rarp">
+    <h3>↩ RARP <span class="year">June 1984 → replaced 1985 / 1993</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Diskless workstations knew only their MAC (burned into the card) and had nowhere to store an IP address.</dd>
+      <dt>🔧 Fix</dt><dd>R. Finlayson, T. Mann, J. Mogul and M. Theimer (Stanford), RFC 903: the ARP format with new opcodes 3/4 and
+        a RARP server per LAN that returns "your IP is…".</dd>
+      <dt>🌍 Used today</dt><dd>Practically nowhere; you may still see the RARP EtherType <code>0x8035</code> in old docs.</dd>
+      <dt>🚫 NOT for</dt><dd>Anything beyond one address. BOOTP (RFC 951, September 1985) added mask, gateway and boot file over UDP,
+        through routers; DHCP grew from BOOTP.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc903">RFC 903</a> · <a href="https://www.rfc-editor.org/rfc/rfc951">RFC 951</a> · <a href="https://www.rfc-editor.org/rfc/rfc2131">RFC 2131</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-ndp">
+    <h3>6️⃣ IPv6 Neighbor Discovery <span class="year">December 1998 → September 2007</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Broadcast wakes every machine on the LAN; ARP is a separate non-IP protocol with no room for security
+        options or extra information like router discovery.</dd>
+      <dt>🔧 Fix</dt><dd>Narten, Nordmark, Simpson (and Soliman for 4861): NDP over ICMPv6. Solicitations go to a solicited-node
+        multicast group, so mostly only the target's card listens; the same messages also find routers and detect duplicates.</dd>
+      <dt>🌍 Used today</dt><dd>Every IPv6 network (mobile networks are IPv6-first). <code>ip -6 neigh</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Trust, again: unsigned NDP can be spoofed just like ARP. SEND (RFC 3971, 2005) signs it but is rarely
+        deployed; switches offer RA guard and ND inspection instead (L13).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4861">RFC 4861</a> · <a href="https://www.rfc-editor.org/rfc/rfc2461">RFC 2461</a> · <a href="https://www.rfc-editor.org/rfc/rfc3971">RFC 3971</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-defences">
+    <h3>🛡 Switch defences: DHCP snooping, DAI, 802.1X <span class="year">2001 → 2000s</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Office and campus LANs grew to thousands of untrusted devices, while ARP still believed anyone.</dd>
+      <dt>🔧 Fix</dt><dd>Not an RFC: switch vendors (Cisco and others) added <b>DHCP snooping</b> (learn real IP ↔ MAC ↔ port
+        bindings from DHCP) and <b>Dynamic ARP Inspection</b> (drop ARP that contradicts them). IEEE <b>802.1X</b> (first published
+        2001) made ports require authentication. These are vendor features, so names and defaults differ; treat dates as approximate.</dd>
+      <dt>🌍 Used today</dt><dd>Enterprise and campus switches, carrier access networks, good Wi-Fi with client isolation.</dd>
+      <dt>🚫 NOT for</dt><dd>Home routers mostly have none of it, and they don't fix the protocol: a host on an unprotected LAN is
+        still exposed. Encryption above (HTTPS, VPN) is the defence that travels with you.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-12/configuration_guide/sec/b_1712_sec_9300_cg/configuring_dynamic_arp_inspection.html">Cisco: Configuring Dynamic ARP Inspection</a> (vendor doc) ·
+      <a href="https://1.ieee802.org/security/802-1x/">IEEE 802.1X</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
+  <div id="arp-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">three namespaces on a virtual switch, on your own machine</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Everything here runs inside <b>private network namespaces</b> with no internet: three "virtual computers" on one virtual switch
+    (a Linux bridge). Nothing reaches your real LAN. Use <code>arping</code> only on networks you own or on this bench; on a real
+    network, even harmless ARP from an unknown device can trip alarms. This lesson deliberately contains <b>no</b> spoofing or
+    poisoning: only normal ARP and legitimate announcements about a host's own address. Every output below is <b>real</b>, made on
+    this machine on <b>2026-11-15</b> (Fedora 43, kernel 7.3.3, iproute2 6.14, iputils arping 20250605, tcpdump 4.99.6,
+    tshark 4.6.9). MACs are the random ones Linux gave the veths; they change every time you build the bench.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? No</h3>
+  <p>The bench enters a user namespace where you're "root" over its own network namespaces, so <code>ip neigh add</code>,
+    <code>arping</code> (needs a raw socket) and <code>tcpdump</code> work there. On your real interface they need root
+    (<code>sudo ip neigh flush dev eno1</code>), which we never need. Reading your real table needs no rights at all:
+    <code>ip neigh</code> on the host is fine. Two traps seen here: tcpdump needs <code>-Z root</code> inside the namespace
+    (L06), and <code>tcpdump -i any</code> inside a namespace printed the <i>host's</i> interface name (<code>eno1</code>) for a
+    namespace packet, so capture on a named interface (<code>-i eth0</code>).</p>
+
+  <h3 id="tool-neigh">🛠 Tool tour 1 · <code>ip neigh</code>: the neighbour table</h3>
+  <div class="term">
+    <pre class="cmd">star.sh exec h1 ip neigh show</pre>
+    <pre class="out">10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 <mark>REACHABLE</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>ip neigh</code></td><td>the neighbour subcommand of iproute2 (also <code>ip n</code>); <code>show</code> is the default</td></tr>
+    <tr><td><code>10.0.1.2</code></td><td>the neighbour's IP</td></tr>
+    <tr><td><code>dev eth0</code></td><td>which interface (link) it's on: entries are per link</td></tr>
+    <tr><td><code>lladdr</code></td><td>"link-layer address" = the MAC</td></tr>
+    <tr><td><code>REACHABLE</code></td><td>the NUD state (§4)</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">star.sh exec h1 ip -s neigh show dev eth0</pre>
+    <pre class="out">10.0.1.2 lladdr 86:6a:a8:85:27:18  ref 1 used <mark>41/41/0</mark>probes 4 STALE</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-s</code></td><td>statistics: adds <code>ref</code> (users of the entry) and timers</td></tr>
+    <tr><td><code>used 41/41/0</code></td><td>seconds since the entry was last <b>used</b> / last <b>confirmed</b> / last <b>updated</b></td></tr>
+    <tr><td><code>probes 4</code></td><td>probes sent while resolving (the count isn't reset by every success)</td></tr>
+  </table>
+  <p>The same table, older styles: <code>arp -n</code> (net-tools, deprecated but often installed) and the raw kernel file:</p>
+  <div class="term">
+    <pre class="cmd">star.sh exec h1 arp -n</pre>
+    <pre class="out">Address                  HWtype  HWaddress           Flags Mask            Iface
+10.0.1.2                 ether   86:6a:a8:85:27:18   C                     eth0
+10.0.1.99                        (incomplete)                              eth0
+10.0.1.98                        (incomplete)                              eth0</pre>
+    <pre class="cmd">star.sh exec h1 cat /proc/net/arp</pre>
+    <pre class="out">IP address       HW type     Flags       HW address            Mask     Device
+10.0.1.2         0x1         0x2         86:6a:a8:85:27:18     *        eth0
+10.0.1.99        0x1         0x0         00:00:00:00:00:00     *        eth0</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">The two outputs were taken a few seconds apart (10.0.1.98 was added in between). <code>-n</code> = don't
+    look up names; flag <code>C</code> / <code>0x2</code> = complete; <code>M</code> / <code>0x6</code> would be a permanent entry.
+    <code>arp -n</code> calls FAILED entries "(incomplete)".</p>
+  <p>The timers for one interface, and the table limits (read on the host; the namespace has no <code>default</code> copy of these three):</p>
+  <div class="term">
+    <pre class="cmd">star.sh exec h1 ip ntable show dev eth0 name arp_cache</pre>
+    <pre class="out">inet arp_cache
+    dev eth0
+    refcnt 4 <mark>reachable 16065</mark> base_reachable 30000 retrans 1000
+    gc_stale 60000 delay_probe 5000 queue 101
+    app_probes 0 ucast_probes 3 mcast_probes 3
+    anycast_delay 1000 proxy_delay 800 proxy_queue 64 locktime 1000</pre>
+    <pre class="cmd">sysctl net.ipv4.neigh.default.gc_thresh1 net.ipv4.neigh.default.gc_thresh2 net.ipv4.neigh.default.gc_thresh3</pre>
+    <pre class="out">net.ipv4.neigh.default.gc_thresh1 = 128
+net.ipv4.neigh.default.gc_thresh2 = 512
+net.ipv4.neigh.default.gc_thresh3 = 1024</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>reachable 16065</code></td><td>this entry's current random REACHABLE time in ms, picked between ½ and 1½ × <code>base_reachable</code> (30 000)</td></tr>
+    <tr><td><code>retrans 1000</code> · <code>mcast_probes 3</code> · <code>ucast_probes 3</code></td><td>resend every 1 s; 3 broadcasts when resolving, 3 unicasts when re-checking</td></tr>
+    <tr><td><code>delay_probe 5000</code></td><td>DELAY lasts 5 s before the first probe</td></tr>
+    <tr><td><code>gc_stale 60000</code></td><td>unused STALE entries become candidates for removal after 60 s</td></tr>
+    <tr><td><code>gc_thresh1/2/3</code></td><td>below 128 entries never garbage-collect; above 512 collect soon; 1024 is the hard maximum (big flat LANs and container hosts raise these)</td></tr>
+  </table>
+
+  <h3 id="tool-arping">🛠 Tool tour 2 · <code>arping</code>: ping with ARP</h3>
+  <p><code>ping</code> tests IP; <code>arping</code> tests the layer below. It works even if the target's firewall drops ICMP,
+    because every IPv4 host must answer ARP for its address.</p>
+  <div class="term">
+    <pre class="cmd">star.sh exec h1 arping -c 2 -I eth0 10.0.1.2</pre>
+    <pre class="out">ARPING 10.0.1.2 from 10.0.1.1 eth0
+Unicast reply from 10.0.1.2 [02:00:00:00:02:02]  0.560ms
+Unicast reply from 10.0.1.2 [02:00:00:00:02:02]  0.583ms
+Sent 2 probes (<mark>1 broadcast(s)</mark>)
+Received 2 response(s)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-c 2</code></td><td>send 2 requests, then stop</td></tr>
+    <tr><td><code>-I eth0</code></td><td>which interface to send on (required when there are several)</td></tr>
+    <tr><td><code>1 broadcast(s)</code></td><td>the first request is broadcast; after a reply arping switches to unicast (<code>-b</code> = broadcast only)</td></tr>
+    <tr><td><code>-D</code></td><td>duplicate address detection: sender IP 0.0.0.0, exit code 0 = address free, 1 = taken</td></tr>
+    <tr><td><code>-U</code> / <code>-A</code></td><td>unsolicited announcement of your own address, as a request (<code>-U</code>) or reply (<code>-A</code>); only for your own IP</td></tr>
+  </table>
+  <p class="muted" style="font-size:13.5px">(This run came after h2's MAC was changed in build step 8, which is why the reply shows <code>02:00:00:00:02:02</code>.)</p>
+
+  <h3 id="tool-capture">🛠 Tool tour 3 · tcpdump and tshark: reading ARP</h3>
+  <div class="term">
+    <pre class="cmd">tcpdump -r arp-h2.pcap -e -nn -c 2</pre>
+    <pre class="out">17:58:54.600019 2e:14:c1:64:33:c7 &gt; <mark>ff:ff:ff:ff:ff:ff</mark>, ethertype ARP (0x0806), length 42: Request who-has 10.0.1.2 tell 10.0.1.1, length 28
+17:58:54.600039 86:6a:a8:85:27:18 &gt; <mark>2e:14:c1:64:33:c7</mark>, ethertype ARP (0x0806), length 42: Reply 10.0.1.2 is-at 86:6a:a8:85:27:18, length 28</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-e</code></td><td>print the Ethernet header (source &gt; destination MAC): this is how you see broadcast vs unicast</td></tr>
+    <tr><td><code>-nn</code></td><td>no name or port lookups</td></tr>
+    <tr><td><code>who-has X tell Y</code></td><td>a request from Y; <code>X is-at MAC</code> = a reply</td></tr>
+    <tr><td><code>length 42</code> / <code>length 28</code></td><td>the frame / the ARP message (14 + 28)</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">tshark -r arp-h2.pcap -V -O arp -Y 'frame.number==1' | sed -n '/Address Resolution/,$p'</pre>
+    <pre class="out">Address Resolution Protocol (request)
+    Hardware type: Ethernet (1)
+    Protocol type: IPv4 (0x0800)
+    Hardware size: 6
+    Protocol size: 4
+    Opcode: request (1)
+    Sender MAC address: 2e:14:c1:64:33:c7 (2e:14:c1:64:33:c7)
+    Sender IP address: 10.0.1.1
+    Target MAC address: 00:00:00_00:00:00 (00:00:00:00:00:00)
+    Target IP address: 10.0.1.2</pre>
+    <pre class="cmd">tshark -r timeline-h2.pcap -T fields -e frame.number -e arp.opcode -e arp.src.proto_ipv4 -e arp.dst.proto_ipv4 -e eth.dst -E header=y</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-V -O arp</code></td><td>full detail, but only expand the ARP layer</td></tr>
+    <tr><td><code>-Y 'frame.number==1'</code></td><td>display filter: just this frame. Useful ARP filters: <code>arp</code>, <code>arp.opcode==2</code>, <code>arp.isgratuitous</code>, <code>arp.src.proto_ipv4==0.0.0.0</code> (probes), <code>arp.duplicate-address-detected</code></td></tr>
+    <tr><td><code>-T fields -e …</code></td><td>print chosen fields as columns: <code>arp.src.hw_mac</code>, <code>arp.src.proto_ipv4</code>, <code>arp.dst.hw_mac</code>, <code>arp.dst.proto_ipv4</code></td></tr>
+  </table>
+  <p class="muted" style="font-size:13.5px">"<code>00:00:00_00:00:00</code>" is Wireshark printing the OUI part as a vendor name (here "00:00:00", the
+    all-zeros OUI). A capture filter for tcpdump is simply <code>arp</code>; in Wireshark use the same display filters as above.</p>
+
+  <h3 id="tool-monitor">🛠 Tool tour 4 · <code>ip monitor neigh</code>: watch states change live</h3>
+  <div class="term">
+    <pre class="cmd">star.sh exec h1 ip -ts monitor neigh</pre>
+    <pre class="out">[2026-11-15T17:59:10.062352] 10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 REACHABLE
+[2026-11-15T17:59:50.531426] 10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 STALE
+[2026-11-15T18:00:16.644414] 10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 PROBE
+[2026-11-15T18:00:16.644514] 10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 REACHABLE</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>monitor neigh</code></td><td>print every neighbour-table change the kernel announces (Ctrl-C to stop)</td></tr>
+    <tr><td><code>-ts</code></td><td>prefix each line with a timestamp</td></tr>
+  </table>
+  <p class="muted" style="font-size:13.5px">DELAY never shows up here: the kernel doesn't send a notification for it. You catch DELAY only with
+    <code>ip neigh show</code> in the 5-second window (build step 4 does).</p>
+
+  <h3 id="build">🏗 Build scenario · Three hosts on a switch: fill, age, flush, pin, announce</h3>
+  <p>Topology: <code>labs/bench/star.sh</code> (lesson L02) builds exactly what this lesson needs: <code>h1</code> 10.0.1.1,
+    <code>h2</code> 10.0.1.2, <code>h3</code> 10.0.1.3, each on its own veth to a bridge <code>br0</code> inside a namespace
+    called <code>sw</code>. h3 plays the "bystander" who hears broadcasts. Below, <code>star.sh</code> means
+    <code>labs/bench/star.sh</code>. To keep tcpdump from running forever, every capture is wrapped in
+    <code>timeout N</code> (lesson learnt here: a tcpdump started with <code>&amp;</code> and "killed" via the wrapper script kept running).</p>
+  <ol>
+    <li><span><b>Build it and note the MACs.</b>
+      <div class="term"><pre class="cmd">labs/bench/star.sh up</pre>
+      <pre class="out">[star] h3/eth0: ip addr add 10.0.1.3/24
+[star] star is up: h1 h2 h3 on br0 (10.0.1.0/24)
+[star] try: star.sh matrix</pre>
+      <pre class="cmd">for h in h1 h2 h3; do star.sh exec $h ip link show eth0 | sed -n 2p; done</pre>
+      <pre class="out">    link/ether 2e:14:c1:64:33:c7 brd ff:ff:ff:ff:ff:ff link-netns sw
+    link/ether 86:6a:a8:85:27:18 brd ff:ff:ff:ff:ff:ff link-netns sw
+    link/ether 72:14:62:2e:10:81 brd ff:ff:ff:ff:ff:ff link-netns sw</pre></div>
+      <span class="muted" style="font-size:13.5px">(first lines of <code>up</code> trimmed.) Running several benches? Set
+      <code>BENCH_STATE_DIR</code> to your own folder so they don't share a holder.</span></span></li>
+    <li><span><b>Empty cache, capture on h2 (the target) and h3 (a bystander), then one ping.</b>
+      <div class="term"><pre class="cmd">star.sh exec h1 ip neigh show            # prints nothing: empty
+star.sh exec h2 timeout 8 tcpdump -i eth0 -w arp-h2.pcap -U -Z root arp &amp;
+star.sh exec h3 timeout 8 tcpdump -i eth0 -w arp-h3.pcap -U -Z root arp &amp;
+star.sh exec h1 ping -c 1 10.0.1.2</pre>
+      <pre class="out">PING 10.0.1.2 (10.0.1.2) 56(84) bytes of data.
+64 bytes from 10.0.1.2: icmp_seq=1 ttl=64 time=0.145 ms</pre>
+      <pre class="cmd">for h in h1 h2 h3; do echo "== $h"; star.sh exec $h ip neigh show; done</pre>
+      <pre class="out">== h1
+10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 <mark>REACHABLE</mark>
+== h2
+10.0.1.1 dev eth0 lladdr 2e:14:c1:64:33:c7 <mark>DELAY</mark>
+== h3</pre>
+      <pre class="cmd">tcpdump -r arp-h2.pcap -e -nn; tcpdump -r arp-h3.pcap -e -nn</pre>
+      <pre class="out">17:58:54.600019 2e:14:c1:64:33:c7 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.0.1.2 tell 10.0.1.1, length 28
+17:58:54.600039 86:6a:a8:85:27:18 &gt; 2e:14:c1:64:33:c7, ethertype ARP (0x0806), length 42: Reply 10.0.1.2 is-at 86:6a:a8:85:27:18, length 28
+--- h3:
+17:58:54.600014 2e:14:c1:64:33:c7 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.0.1.2 tell 10.0.1.1, length 28</pre></div>
+      Three things to read: the <b>reply came 20 µs</b> after the request; <b>h3 got the broadcast but not the reply</b> (the
+      bridge learnt where h1 lives and sent the unicast reply only there, L08); and <b>h2 learnt h1 from the request</b> while
+      <b>h3 learnt nothing</b>: exactly RFC 826's rule "add the sender only if I am the target". h2's entry is DELAY because it
+      learnt h1 unconfirmed (STALE) and then used it to send its reply. (The <code>--- h3:</code> separator line was added for reading.)</span></li>
+    <li><span><b>Decode it field by field.</b> Hex of both frames (<code>tshark -r arp-h2.pcap -x -c 2</code>); this is what §3's hex view shows:
+      <div class="term"><pre class="out">0000  ff ff ff ff ff ff 2e 14 c1 64 33 c7 08 06 00 01   .........d3.....
+0010  08 00 06 04 <mark>00 01</mark> 2e 14 c1 64 33 c7 0a 00 01 01   .........d3.....
+0020  00 00 00 00 00 00 0a 00 01 02                     ..........
+
+0000  2e 14 c1 64 33 c7 86 6a a8 85 27 18 08 06 00 01   ...d3..j..'.....
+0010  08 00 06 04 <mark>00 02</mark> 86 6a a8 85 27 18 0a 00 01 02   .......j..'.....
+0020  2e 14 c1 64 33 c7 0a 00 01 01                     ...d3.....</pre></div>
+      By hand: <code>00 01</code> hardware = Ethernet, <code>08 00</code> protocol = IPv4, <code>06</code> and <code>04</code> = their
+      sizes, <code>00 01</code>/<code>00 02</code> = request/reply, then sender MAC, sender IP (<code>0a 00 01 01</code> = 10.0.1.1), target MAC
+      (zeros in the request: "unknown"), target IP. In the reply the pairs are <b>swapped</b>, just as RFC 826's pseudo-code says.</span></li>
+    <li><span><b>Watch it age.</b> Flush both, start <code>ip -ts monitor neigh</code> on h1 and h2 (Tool tour 4), ping once, and sample
+      <code>ip -s neigh</code> every 10 s; after 61 s ping again.
+      <div class="term"><pre class="out">== t+1s
+10.0.1.2 lladdr 86:6a:a8:85:27:18  ref 1 used 1/1/1probes 4 REACHABLE
+== t+30s
+10.0.1.2 lladdr 86:6a:a8:85:27:18  ref 1 used 31/31/31probes 4 REACHABLE
+== t+40s
+10.0.1.2 lladdr 86:6a:a8:85:27:18  used 41/41/0probes 4 <mark>STALE</mark>
+== t+60s
+10.0.1.2 lladdr 86:6a:a8:85:27:18  used 61/61/20probes 4 STALE
+(second ping at t+61.3 s, then 8 s later:)
+10.0.1.2 lladdr 86:6a:a8:85:27:18  ref 1 used 2/2/2probes 1 REACHABLE</pre></div>
+      <span class="muted" style="font-size:13.5px">(t+10, 20 and 50 trimmed: same as their neighbours.)</span> The monitor said STALE at
+      17:59:50.53, <b>40.5 s</b> after REACHABLE (a random value in 15–45 s). The second ping went out at 18:00:11.35 to the STALE MAC
+      straight away; at 18:00:16.64, <b>5.3 s</b> later, came PROBE. The capture shows the probe is <b>unicast</b>:
+      <div class="term"><pre class="out">18:00:16.644438 2e:14:c1:64:33:c7 &gt; <mark>86:6a:a8:85:27:18</mark>, ethertype ARP (0x0806), length 42: Request who-has 10.0.1.2 tell 10.0.1.1, length 28
+18:00:16.644445 86:6a:a8:85:27:18 &gt; 2e:14:c1:64:33:c7, ethertype ARP (0x0806), length 42: Reply 10.0.1.2 is-at 86:6a:a8:85:27:18, length 28</pre></div>
+      To catch DELAY, look within 5 s of using a STALE entry:
+      <div class="term"><pre class="cmd">star.sh exec h1 ip neigh show; star.sh exec h1 ping -c1 -q 10.0.1.2 &gt;/dev/null; star.sh exec h1 ip neigh show</pre>
+      <pre class="out">10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 STALE
+10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 <mark>DELAY</mark></pre></div></span></li>
+    <li><span><b>Ask for someone who isn't there.</b>
+      <div class="term"><pre class="cmd">star.sh exec h1 ping -c 1 -W 1 10.0.1.99; star.sh exec h1 ip neigh show 10.0.1.99; sleep 3; star.sh exec h1 ip neigh show 10.0.1.99</pre>
+      <pre class="out">1 packets transmitted, 0 received, 100% packet loss, time 0ms
+10.0.1.99 dev eth0 <mark>INCOMPLETE</mark>
+10.0.1.99 dev eth0 <mark class="leak">FAILED</mark></pre>
+      <pre class="cmd">tcpdump -r fail-h3.pcap -nn</pre>
+      <pre class="out">18:00:38.141116 ARP, Request who-has 10.0.1.99 tell 10.0.1.1, length 28
+18:00:39.172390 ARP, Request who-has 10.0.1.99 tell 10.0.1.1, length 28
+18:00:40.196358 ARP, Request who-has 10.0.1.99 tell 10.0.1.1, length 28</pre>
+      <pre class="cmd">star.sh exec h1 ping -c 4 10.0.1.98</pre>
+      <pre class="out">From <mark>10.0.1.1</mark> icmp_seq=1 Destination Host Unreachable
+4 packets transmitted, 0 received, +1 errors, 100% packet loss, time 3069ms</pre></div>
+      <span class="muted" style="font-size:13.5px">(ping banner lines trimmed.)</span> Three broadcasts, one second apart
+      (<code>mcast_solicit 3</code>, <code>retrans 1000</code>), then FAILED. Note who reports "unreachable": <b>your own address</b>,
+      because your kernel gave up on ARP; no packet ever left as IP.</span></li>
+    <li><span><b>Flush and watch it rebuild.</b>
+      <div class="term"><pre class="cmd">star.sh exec h1 ip -s -s neigh flush dev eth0</pre>
+      <pre class="out">10.0.1.2 lladdr 86:6a:a8:85:27:18  used 64/64/47probes 1 STALE
+10.0.1.99  used 68/128/65probes 6 FAILED
+10.0.1.98  used 52/115/49probes 6 FAILED
+
+*** Round 1, deleting 3 entries ***
+*** Flush is complete after 1 round ***</pre>
+      <pre class="cmd">star.sh exec h1 ip neigh show; star.sh exec h1 ping -c1 -q 10.0.1.2; star.sh exec h1 ping -c1 -q 10.0.1.3; star.sh exec h1 ip neigh show</pre>
+      <pre class="out">10.0.1.3 dev eth0 lladdr 72:14:62:2e:10:81 REACHABLE
+10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 REACHABLE</pre></div>
+      <span class="muted" style="font-size:13.5px">(the first <code>show</code> printed nothing; ping output trimmed.)</span>
+      <code>flush</code> deletes; <code>-s -s</code> lists what it deleted. The next packets simply ARP again: flushing is harmless and a
+      classic first fix after changing a cable, a MAC or a router.</span></li>
+    <li><span><b>Pin a static entry.</b> Flush h1 and h3, then:
+      <div class="term"><pre class="cmd">star.sh exec h1 ip neigh add 10.0.1.3 lladdr 72:14:62:2e:10:81 dev eth0 nud permanent; star.sh exec h1 ip neigh show</pre>
+      <pre class="out">10.0.1.3 dev eth0 lladdr 72:14:62:2e:10:81 <mark>PERMANENT</mark></pre>
+      <pre class="cmd">star.sh exec h1 ping -c1 -q 10.0.1.3   # while capturing on h3</pre>
+      <pre class="out">18:01:47.982819 72:14:62:2e:10:81 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has <mark>10.0.1.1 tell 10.0.1.3</mark>, length 28
+18:01:47.982849 2e:14:c1:64:33:c7 &gt; 72:14:62:2e:10:81, ethertype ARP (0x0806), length 42: Reply 10.0.1.1 is-at 2e:14:c1:64:33:c7, length 28</pre>
+      <pre class="cmd">star.sh exec h1 ip neigh flush dev eth0; star.sh exec h1 ip neigh show</pre>
+      <pre class="out">10.0.1.3 dev eth0 lladdr 72:14:62:2e:10:81 PERMANENT</pre>
+      <pre class="cmd">star.sh exec h1 ip neigh add 10.0.1.3 lladdr 72:14:62:2e:10:81 dev eth0 nud permanent</pre>
+      <pre class="out">RTNETLINK answers: File exists</pre>
+      <pre class="cmd">star.sh exec h1 ip neigh del 10.0.1.3 dev eth0; star.sh exec h1 ip neigh show</pre></div>
+      h1 sent <b>no ARP at all</b>, but <b>h3 still had to ARP</b> for h1 to send its echo reply: a static entry is one-sided. It
+      survives <code>flush</code>; only <code>del</code> (or <code>replace</code>) removes it. <code>add</code> fails if an entry exists,
+      so scripts use <code>ip neigh replace</code>. Static entries ignore ARP messages about that IP: that's their defensive value.</span></li>
+    <li><span><b>Gratuitous ARP, the honest kinds.</b> All captured on <b>h3</b>, the bystander.
+      <br>(a) Add a second address the plain way:
+      <div class="term"><pre class="cmd">star.sh exec h2 ip addr add 10.0.1.12/24 dev eth0     # arp_notify = 0 (default)</pre>
+      <pre class="out">(capture on h3: no packets at all)</pre></div>
+      (b) Turn on <code>arp_notify</code> and change h2's MAC (like a NIC swap):
+      <div class="term"><pre class="cmd">star.sh exec h2 ip addr del 10.0.1.12/24 dev eth0
+star.sh exec h2 sysctl -w net.ipv4.conf.eth0.arp_notify=1
+star.sh exec h1 ip neigh show 10.0.1.2</pre>
+      <pre class="out">net.ipv4.conf.eth0.arp_notify = 1
+10.0.1.2 dev eth0 lladdr 86:6a:a8:85:27:18 DELAY</pre>
+      <pre class="cmd">star.sh exec h2 ip link set eth0 address 02:00:00:00:02:02</pre>
+      <pre class="out">18:02:22.683278 02:00:00:00:02:02 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request <mark>who-has 10.0.1.2 tell 10.0.1.2</mark>, length 28</pre>
+      <pre class="cmd">star.sh exec h1 ip neigh show 10.0.1.2</pre>
+      <pre class="out">10.0.1.2 dev eth0 lladdr <mark>02:00:00:00:02:02</mark> STALE</pre>
+      <pre class="cmd">tshark -r macchg-h3.pcap -T fields -e arp.isgratuitous -e _ws.col.Info</pre>
+      <pre class="out">True	ARP Announcement for 10.0.1.2</pre></div>
+      An <b>announcement</b> (sender IP = target IP). h1 already had an entry, so it took the new MAC at once (STALE = "believed,
+      will verify on use"): this is failover in one packet. (c) A link bounce with <code>arp_notify=1</code>, capturing on the switch
+      port <i>and</i> on h3:
+      <div class="term"><pre class="cmd">star.sh exec h2 ip link set eth0 down; star.sh exec h2 ip link set eth0 up</pre>
+      <pre class="out">port2 (switch side of h2 cable):
+18:03:19.112648 02:00:00:00:02:02 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.0.1.2 tell 10.0.1.2, length 28
+h3:
+(nothing)</pre></div>
+      The announcement left h2 and reached the bridge, but <b>h3 never got it</b>, in three tries. The most likely reason
+      (our reading, not proven here): the bridge had not yet marked port2 as forwarding again when the frame arrived. On real switches
+      with STP a port can take 30 s to forward (L08). That's why real tools repeat announcements. (d) Announce again later with arping:
+      <div class="term"><pre class="cmd">star.sh exec h2 arping -U -c 2 -I eth0 10.0.1.2</pre>
+      <pre class="out">ARPING 10.0.1.2 from 10.0.1.2 eth0
+Sent 2 probes (2 broadcast(s))
+Received 0 response(s)
+--- seen on h3:
+18:03:24.190691 02:00:00:00:02:02 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.0.1.2 (<mark>ff:ff:ff:ff:ff:ff</mark>) tell 10.0.1.2, length 28
+18:03:25.190706 02:00:00:00:02:02 &gt; ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 10.0.1.2 (ff:ff:ff:ff:ff:ff) tell 10.0.1.2, length 28</pre></div>
+      Small detail: arping puts <code>ff:ff:ff:ff:ff:ff</code> in the <i>target MAC</i> field, the kernel puts zeros; both are allowed.
+      (e) Duplicate-address detection before using an address:
+      <div class="term"><pre class="cmd">star.sh exec h2 arping -D -c 2 -I eth0 10.0.1.3; echo "exit=$?"</pre>
+      <pre class="out">ARPING 10.0.1.3 from <mark>0.0.0.0</mark> eth0
+Unicast reply from 10.0.1.3 [72:14:62:2E:10:81]  0.595ms
+Sent 1 probes (1 broadcast(s))
+Received 1 response(s)
+exit=<mark class="leak">1</mark></pre>
+      <pre class="cmd">star.sh exec h2 arping -D -c 2 -I eth0 10.0.1.50; echo "exit=$?"</pre>
+      <pre class="out">ARPING 10.0.1.50 from 0.0.0.0 eth0
+Sent 2 probes (2 broadcast(s))
+Received 0 response(s)
+exit=<mark>0</mark></pre></div>
+      10.0.1.3 is taken (h3 answered the probe; arping stopped after the first answer), 10.0.1.50 is free. Probes use sender IP
+      0.0.0.0 so they never change anyone's cache.</span></li>
+    <li><span><b>Preview: the IPv6 version.</b>
+      <div class="term"><pre class="cmd">star.sh exec h1 ping -6 -c1 -q fe80::7014:62ff:fe2e:1081%eth0; star.sh exec h1 ip -6 neigh show</pre>
+      <pre class="out">rtt min/avg/max/mdev = 0.084/0.084/0.084/0.000 ms
+fe80::7014:62ff:fe2e:1081 dev eth0 lladdr 72:14:62:2e:10:81 REACHABLE</pre></div>
+      <span class="muted" style="font-size:13.5px">(ping output trimmed to its last line.)</span> Same table, same states. The
+      capture on h3 is the NDP pair shown in §6: h3 received the solicitation only because a plain Linux bridge floods multicast.</span></li>
+    <li><span><b>Clean up:</b> <code>labs/bench/star.sh down</code>. The kernel frees all namespaces, the bridge and the cables.</span></li>
+  </ol>
+
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Request: dst <code>ff:ff:ff:ff:ff:ff</code>, opcode 1, target MAC all zeros; reply: unicast, opcode 2, pairs swapped (<code>tcpdump -e</code>, <code>tshark -V -O arp</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>h3 (bystander) saw the request but not the reply, and its table stayed empty; h2 learnt h1 from the request</span></label></li>
+    <li><label><input type="checkbox"> <span>REACHABLE → STALE after 40.5 s here (random 15–45 s); STALE + a packet → DELAY → PROBE 5.3 s later, probe unicast</span></label></li>
+    <li><label><input type="checkbox"> <span>Missing host: 3 broadcasts 1 s apart → FAILED; ping says "Destination Host Unreachable" from 10.0.1.1</span></label></li>
+    <li><label><input type="checkbox"> <span><code>ip -s -s neigh flush</code> deleted 3 entries; the next pings rebuilt both</span></label></li>
+    <li><label><input type="checkbox"> <span>PERMANENT entry: no ARP from h1, survives flush, <code>add</code> again → <code>File exists</code></span></label></li>
+    <li><label><input type="checkbox"> <span><code>ip addr add</code> sent no ARP; MAC change with <code>arp_notify=1</code> sent an announcement and h1 switched to <code>02:00:00:00:02:02</code></span></label></li>
+    <li><label><input type="checkbox"> <span><code>arping -D</code>: exit 1 for 10.0.1.3 (taken), exit 0 for 10.0.1.50 (free); sender IP 0.0.0.0</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>"Destination Host Unreachable" from your own IP</strong>
+      ARP failed: nobody on the link answered for that address (off, wrong IP, wrong VLAN, cable out). <code>ip neigh</code> shows
+      FAILED or INCOMPLETE. It's not a router telling you; it's your own kernel.</div>
+    <div class="card"><strong>Entries stuck in STALE for a long time</strong>
+      Normal. STALE means "unused lately"; nothing is checked until you send again. Unused entries are removed by garbage collection
+      later (<code>gc_stale_time</code>, <code>gc_thresh*</code>).</div>
+    <div class="card"><strong>The gateway's MAC in <code>ip neigh</code> for an internet IP</strong>
+      You won't find 8.8.8.8 there at all: off-subnet traffic goes to the gateway, so only the gateway's IP appears. If you
+      <i>do</i> see far-away IPs, someone is answering for them: proxy ARP (or a wrong subnet mask).</div>
+    <div class="card"><strong>The same IP flips between two MACs</strong>
+      Two machines with the same address, a failover pair, or someone answering who shouldn't. Run <code>arping -D</code> for that
+      IP, check <code>ip -ts monitor neigh</code>, and tell the network owner. Wireshark flags it as <code>arp.duplicate-address-detected</code>.</div>
+    <div class="card"><strong>Everything works by IP, but a new machine/MAC isn't reached for ~a minute</strong>
+      Old cache entries on the neighbours. Flush (<code>ip neigh flush dev IF</code>, root on real hosts) or have the new box announce
+      itself (<code>arping -U</code>).</div>
+    <div class="card"><strong>A gratuitous ARP you sent never arrived</strong>
+      The switch port wasn't forwarding yet (link just came up, STP listening/learning). Send a few, spaced out, as keepalived and
+      NetworkManager do.</div>
+    <div class="card"><strong>tcpdump keeps running after you killed the script</strong>
+      Killing a wrapper (<code>star.sh exec …</code>) doesn't always kill the child inside the namespace. Use <code>timeout N tcpdump …</code>
+      or <code>-c COUNT</code>.</div>
+    <div class="card"><strong><code>RTNETLINK answers: Operation not permitted</code> on <code>ip neigh add/flush</code></strong>
+      You ran it on your real interface as a normal user. Use the bench, or <code>sudo</code> on a machine you own.</div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: ARP</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The flow</h3>
+        <ul>
+          <li>Same subnet? ARP for the target. Otherwise ARP for the <b>gateway</b></li>
+          <li>Request: broadcast, "who has T? tell S" · Reply: unicast, "T is at MAC"</li>
+          <li>Target learns the sender from the request (RFC 826); bystanders only update entries they already have</li>
+          <li>Never crosses a router · IPv6 uses NDP (ICMPv6 NS/NA to <code>ff02::1:ffXX:XXXX</code>)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The 28 bytes (EtherType 0x0806)</h3>
+        <ul>
+          <li>HTYPE 2 (<code>00 01</code> Ethernet) · PTYPE 2 (<code>08 00</code> IPv4) · HLEN 1 (6) · PLEN 1 (4)</li>
+          <li>OPER 2: 1 request · 2 reply (3/4 = RARP)</li>
+          <li>SHA 6 · SPA 4 · THA 6 (zeros in a request) · TPA 4</li>
+          <li>Probe: SPA = 0.0.0.0 · Announcement: SPA = TPA</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Linux states &amp; timers</h3>
+        <ul>
+          <li>INCOMPLETE → REACHABLE (15–45 s) → STALE → DELAY (5 s) → PROBE → REACHABLE</li>
+          <li>No answer: 3 broadcasts / 3 unicasts, 1 s apart → FAILED · PERMANENT = static</li>
+          <li><code>base_reachable_time_ms 30000</code> · <code>delay_first_probe_time 5</code> · <code>gc_stale_time 60</code> · <code>gc_thresh3 1024</code></li>
+          <li><code>arp_notify</code> (0) · <code>proxy_arp</code> (0) · <code>arp_ignore</code> / <code>arp_announce</code> (0)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands &amp; filters</h3>
+        <ul>
+          <li><code>ip neigh</code> · <code>ip -s neigh</code> · <code>ip -ts monitor neigh</code> · <code>ip ntable show</code></li>
+          <li><code>ip neigh flush dev IF</code> · <code>ip neigh replace IP lladdr MAC dev IF nud permanent</code> · <code>ip neigh del IP dev IF</code></li>
+          <li><code>arping -c N -I IF IP</code> · <code>-D</code> DAD · <code>-U</code>/<code>-A</code> announce own IP</li>
+          <li><code>tcpdump -e -nn arp</code> · Wireshark: <code>arp</code>, <code>arp.opcode==2</code>, <code>arp.isgratuitous</code>, <code>arp.duplicate-address-detected</code></li>
+          <li>Defences: DHCP snooping + DAI · static entries · 802.1X · port security · isolation · encryption</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc826">RFC 826</a> (ARP, short and readable) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5227">RFC 5227</a> (probes and announcements) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4861">RFC 4861</a> (NDP and the NUD states) ·
+    <a href="https://www.wireshark.org/docs/dfref/a/arp.html">Wireshark <code>arp</code> field reference</a> ·
+    <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl</a> (<code>arp_notify</code>, <code>arp_ignore</code>, neigh timers) ·
+    <code>man ip-neighbour</code>, <code>man 7 arp</code>, <code>man arping</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L06-ethernet-mac.html"><small>← previous</small>L06 · Ethernet frames &amp; MAC addresses</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① Scene: who has 10.0.1.2? (3-host star bench from ④) ══════════ */
+const BCAST = [["to ff:ff:ff:ff:ff:ff", "l2"], ["who has 10.0.1.2?", "l7"]];
+const REPLY = [["to 2e:14:…:c7", "l2"], ["10.0.1.2 is at 86:6a:…:18", "l7"]];
+const PING = [["to 86:6a:…:18", "l2"], ["IP 10.0.1.1 → 10.0.1.2", "l3"]];
+const PONG = [["to 2e:14:…:c7", "l2"], ["IP 10.0.1.2 → 10.0.1.1", "l3"]];
+const BENCH_BADGE = { kind: "measured", text: "star bench in ④, tcpdump + ip -ts monitor neigh, 15 Nov 2026" };
+PacketLab.createScene(document.getElementById("arp-scene"), {
+  title: "Three hosts h1, h2 and h3 on one switch (br0); in the last case a gateway router towards the internet joins the switch",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "10.0.1.1", x: 60, y: 300, compact: { x: 40, y: 330 } },
+    { id: "sw", kind: "switch", glyph: "SW", label: "switch", sub: "br0", x: 250, y: 300, compact: { x: 175, y: 330 } },
+    { id: "h2", kind: "laptop", label: "h2", sub: "10.0.1.2", x: 450, y: 210, compact: { x: 320, y: 230 } },
+    { id: "h3", kind: "laptop", label: "h3", sub: "10.0.1.3", x: 450, y: 400, compact: { x: 320, y: 450 } },
+    { id: "gw", kind: "router", label: "gateway", sub: "10.0.1.254", x: 250, y: 130, compact: { x: 175, y: 160 } },
+    { id: "net", kind: "cloud", label: "internet", sub: "8.8.8.8", x: 450, y: 50, compact: { x: 320, y: 60 } },
+  ],
+  links: [["h1", "sw"], ["sw", "h2"], ["sw", "h3"], ["sw", "gw"], ["gw", "net"]],
+  metrics: [
+    { id: "entry", label: "h1's entry for 10.0.1.2" },
+    { id: "frames", label: "frames so far" },
+  ],
+  steps: [
+    { title: "h1 checks its neighbour table", short: "Cache?", highlight: ["h1"], badge: BENCH_BADGE,
+      text: "<p><code>ping 10.0.1.2</code>. Same subnet (10.0.1.0/24), so h1 needs h2's MAC. Its neighbour table is <b>empty</b>. The ping packet waits in a small queue while h1 asks (Linux keeps up to 101 packets queued per entry, <code>queue 101</code> in ④).</p>",
+      censor: "nothing yet: no frame has left h1.",
+      notes: { h1: "10.0.1.2? not in my cache" },
+      metrics: { entry: "(none)", frames: "0" },
+      changed: [["+", "a ping to 10.0.1.2, waiting in h1's queue"]] },
+    { title: "Shout: a broadcast request", short: "Broadcast", highlight: ["sw"], badge: BENCH_BADGE,
+      text: "<p>h1 sends an ARP <b>request</b> to <code>ff:ff:ff:ff:ff:ff</code>: <i>who has 10.0.1.2? tell 10.0.1.1</i>, with its own MAC and IP inside. The switch must <b>flood</b> broadcasts out of every port, so h2 <i>and</i> h3 get it.</p>",
+      censor: "everyone on this LAN (h2, h3, anyone on the Wi-Fi) sees h1's IP and MAC and whom it's looking for. Nobody beyond the router sees anything.",
+      packets: [
+        { from: "h1", to: "sw", type: "request", layers: BCAST },
+        { from: "sw", to: "h2", type: "request", layers: BCAST },
+        { from: "sw", to: "h3", type: "request", layers: BCAST, parallel: true },
+      ],
+      metrics: { entry: "INCOMPLETE", frames: "1 broadcast" },
+      changed: [["~", "h1's entry: (none) → INCOMPLETE (no MAC yet)"], ["+", "1 broadcast, flooded to every other port"]] },
+    { title: "h3 ignores it; h2 takes notes", short: "Notes", highlight: ["h2", "h3"], badge: BENCH_BADGE,
+      text: "<p><b>h3</b> isn't 10.0.1.2, so it drops the request and (Linux, following RFC 826) doesn't even add h1 to its table. <b>h2</b> is the target, so it adds <i>10.0.1.1 → 2e:14:c1:64:33:c7</i> before replying: h1 will surely want an answer, and h2 will need h1's MAC to send it.</p>",
+      censor: "no new frames.",
+      notes: { h2: "that's me! 10.0.1.1 = 2e:14:…:c7", h3: "not me: drop" },
+      changed: [["+", "h2's table: 10.0.1.1 → 2e:14:c1:64:33:c7"], ["-", "h3 keeps nothing"]] },
+    { title: "Whisper: a unicast reply", short: "Reply", highlight: ["h2"], badge: BENCH_BADGE,
+      text: "<p>h2 swaps the fields, sets opcode 2 and sends the <b>reply</b> straight to h1's MAC: <i>10.0.1.2 is at 86:6a:a8:85:27:18</i>. The switch learnt h1's port from the request, so h3 never sees the reply. Measured on the bench: 20 µs after the request.</p>",
+      censor: "only h1 (and the switch) see the reply.",
+      packets: [{ from: "h2", to: "h1", type: "response", layers: REPLY }],
+      metrics: { frames: "1 broadcast + 1 unicast" },
+      changed: [["+", "1 unicast reply, 20 µs after the request"]] },
+    { title: "Cache it, send the real packet", short: "Cached", highlight: ["h1"], badge: BENCH_BADGE,
+      text: "<p>h1 stores <i>10.0.1.2 → 86:6a:a8:85:27:18</i> as <b>REACHABLE</b> and releases the queued ping inside a frame to that MAC. The echo reply comes back the same way; h2 already knows h1's MAC, so no second ARP is needed.</p>",
+      censor: "from here on: normal unicast IP frames.",
+      labels: { h1: "10.0.1.1 · knows h2" },
+      packets: [
+        { from: "h1", to: "h2", type: "request", layers: PING },
+        { from: "h2", to: "h1", type: "response", layers: PONG },
+      ],
+      metrics: { entry: { value: "REACHABLE", note: "86:6a:a8:85:27:18" }, frames: "ARP done, pings flow" },
+      changed: [["~", "h1's entry: INCOMPLETE → <b>REACHABLE</b>, <code>86:6a:a8:85:27:18</code>"], ["+", "the waiting ping leaves; the echo reply needs no ARP"]] },
+    { title: "40.5 s idle: the entry goes STALE", short: "STALE", highlight: ["h1"], badge: BENCH_BADGE,
+      text: "<p>Nothing confirmed h2 for 40.5 s (the REACHABLE timer is a random 15–45 s), so <code>ip -ts monitor neigh</code> on h1 printed <code>STALE</code> at 17:59:50.53. The entry is still kept and still usable, but no longer trusted without a check. No frame was sent for this.</p>",
+      notes: { h1: "10.0.1.2: STALE" },
+      metrics: { entry: { value: "STALE", note: "t = 40.5 s" } },
+      changed: [["~", "h1's entry: REACHABLE → <b>STALE</b> (t = 40.5 s)"], ["-", "no frames: ageing happens inside h1"]] },
+    { title: "A new ping: DELAY, then a unicast check", short: "Re-check", highlight: ["h1", "h2"], badge: BENCH_BADGE,
+      text: "<p>t = 61.3 s: a new ping. The frame leaves <b>at once</b> to the STALE MAC and the entry goes <b>DELAY</b> (wait 5 s for a hint from TCP; ping gives none). At 66.6 s: <b>PROBE</b>, a request sent <b>unicast</b> to 86:6a:…:18, not broadcast. The reply came back 7 µs later: <b>REACHABLE</b> again.</p>",
+      censor: "only h2 sees the check: a unicast probe floods nobody.",
+      packets: [
+        { from: "h1", to: "h2", type: "request", layers: PING },
+        { wait: 300 },
+        { from: "h1", to: "h2", type: "request", layers: [["to 86:6a:…:18", "l2"], ["still 10.0.1.2?", "l7"]] },
+        { from: "h2", to: "h1", type: "response", layers: REPLY },
+      ],
+      metrics: { entry: { value: "REACHABLE", note: "STALE → DELAY → PROBE → REACHABLE" }, frames: "0 broadcasts" },
+      changed: [["~", "h1's entry: STALE → DELAY (61.3 s) → PROBE (66.6 s) → <b>REACHABLE</b>"], ["+", "1 unicast request + 1 reply, no broadcast"]] },
+    { kind: "case", title: "Case · the target is on another subnet: ARP for the gateway", short: "Case: off-subnet", reset: true,
+      show: ["gw", "net"], highlight: ["gw"], labels: { h1: "10.0.1.1" },
+      badge: { kind: "illustrative", text: "gateway 10.0.1.254 and its MAC are made up; the ④ bench has no router" },
+      text: "<p>Change <b>one</b> thing: h1 pings <code>8.8.8.8</code>. That isn't in 10.0.1.0/24, so h1 does <b>not</b> ask \"who has 8.8.8.8?\" (that machine isn't on this wire). Its routing table says <i>default via 10.0.1.254</i>, so it ARPs for the <b>gateway</b>.</p><p>The frame then goes to the gateway's MAC with <code>8.8.8.8</code> still in the IP header; the router forwards it in a new frame (L06 §7, L15).</p>",
+      censor: "the LAN sees \"who has 10.0.1.254?\". Beyond the gateway only the IP packet travels: ARP never crosses a router.",
+      packets: [
+        { from: "h1", to: "sw", type: "request", layers: [["to ff:ff:ff:ff:ff:ff", "l2"], ["who has 10.0.1.254?", "l7"]] },
+        { from: "sw", to: "gw", type: "request", layers: [["to ff:ff:ff:ff:ff:ff", "l2"], ["who has 10.0.1.254?", "l7"]] },
+        { from: "sw", to: "h2", type: "request", layers: [["to ff:ff:ff:ff:ff:ff", "l2"], ["who has 10.0.1.254?", "l7"]], parallel: true },
+        { from: "sw", to: "h3", type: "request", layers: [["to ff:ff:ff:ff:ff:ff", "l2"], ["who has 10.0.1.254?", "l7"]], parallel: true },
+        { from: "gw", to: "h1", type: "response", layers: [["to 2e:14:…:c7", "l2"], ["10.0.1.254 is at 02:…:fe", "l7"]] },
+        { from: "h1", to: "net", type: "request", layers: [["to 02:…:fe", "l2"], ["IP 10.0.1.1 → 8.8.8.8", "l3"]] },
+      ],
+      metrics: { entry: { value: "(not asked)", note: "8.8.8.8 is never in the table" }, frames: "ARP for 10.0.1.254" },
+      changed: [["~", "target: 10.0.1.2 → <b>8.8.8.8</b> (another subnet)"], ["+", "h1's table: 10.0.1.254 (the gateway) → 02:…:fe"], ["-", "no entry for 8.8.8.8, ever"]] },
+  ],
+});
+
+/* ══════════ ① Hex view: five real packets (captured 2026-11-15 on the star bench) ══════════ */
+function arpFields(p) {
+  return [
+    { name: "Ethernet destination MAC", start: 0, end: 6, cls: "a-dst", meaning: p.dst },
+    { name: "Ethernet source MAC", start: 6, end: 12, cls: "a-src", meaning: p.src },
+    { name: "EtherType", start: 12, end: 14, cls: "a-type", meaning: "<code>08 06</code> = ARP. The 28-byte ARP message starts right after." },
+    { name: "Hardware type (HTYPE)", start: 14, end: 16, cls: "a-hw", meaning: "<code>00 01</code> = Ethernet. Kept generic in 1982 so ARP could run on other hardware too (IANA list, RFC 5494)." },
+    { name: "Protocol type (PTYPE)", start: 16, end: 18, cls: "a-hw", meaning: "<code>08 00</code> = IPv4, the same number as IPv4's EtherType." },
+    { name: "Hardware size (HLEN)", start: 18, end: 19, cls: "a-hw", meaning: "<code>06</code>: a MAC is 6 bytes." },
+    { name: "Protocol size (PLEN)", start: 19, end: 20, cls: "a-hw", meaning: "<code>04</code>: an IPv4 address is 4 bytes. These two sizes tell the reader where the next fields end." },
+    { name: "Opcode", start: 20, end: 22, cls: "a-op", big: true, meaning: p.op },
+    { name: "Sender MAC (SHA)", start: 22, end: 28, cls: "a-mac", meaning: p.sha },
+    { name: "Sender IP (SPA)", start: 28, end: 32, cls: "a-ip", meaning: p.spa },
+    { name: "Target MAC (THA)", start: 32, end: 38, cls: "a-tmac", meaning: p.tha },
+    { name: "Target IP (TPA)", start: 38, end: 42, cls: "a-tip", meaning: p.tpa },
+  ];
+}
+const PACKETS = [
+  { label: "① Request", hex: "ffffffffffff2e14c16433c7080600010800060400012e14c16433c70a0001010000000000000a000102",
+    say: "h1 → everyone: <i>who has 10.0.1.2? tell 10.0.1.1</i> (frame 1 of <code>arp-h2.pcap</code>).",
+    dst: "<code>ff:ff:ff:ff:ff:ff</code> broadcast: h1 doesn't know whom to send to yet.",
+    src: "<code>2e:14:c1:64:33:c7</code> = h1.", op: "<code>00 01</code> = request.",
+    sha: "<code>2e:14:c1:64:33:c7</code>: h1 tells everyone its MAC, so the target can answer (and learn it).",
+    spa: "<code>0a 00 01 01</code> = 10.0.1.1.",
+    tha: "<code>00…00</code>: unknown, that's the question.", tpa: "<code>0a 00 01 02</code> = 10.0.1.2: \"who has this?\"" },
+  { label: "② Reply", hex: "2e14c16433c7866aa885271808060001080006040002866aa88527180a0001022e14c16433c70a000101",
+    say: "h2 → h1: <i>10.0.1.2 is at 86:6a:a8:85:27:18</i>, 20 µs later (frame 2).",
+    dst: "<code>2e:14:c1:64:33:c7</code>: unicast straight back to h1.",
+    src: "<code>86:6a:a8:85:27:18</code> = h2.", op: "<code>00 02</code> = reply.",
+    sha: "<code>86:6a:a8:85:27:18</code>: <b>the answer</b>. Notice nothing proves it's true: h1 just believes it.",
+    spa: "<code>0a 00 01 02</code> = 10.0.1.2.",
+    tha: "<code>2e:14:c1:64:33:c7</code>: h1, copied from the request (the fields were swapped).", tpa: "<code>0a 00 01 01</code> = 10.0.1.1." },
+  { label: "③ Unicast re-check", hex: "2e14c16433c7866aa885271808060001080006040001866aa88527180a0001020000000000000a000101",
+    say: "h2 re-checking its DELAY entry for h1 after 5 s (frame 3): a <b>request</b>, but sent <b>unicast</b> to the cached MAC.",
+    dst: "<code>2e:14:c1:64:33:c7</code>: unicast to the MAC it already has. PROBE state never broadcasts at first.",
+    src: "<code>86:6a:a8:85:27:18</code> = h2.", op: "<code>00 01</code> = request.",
+    sha: "<code>86:6a:a8:85:27:18</code> = h2.", spa: "<code>0a 00 01 02</code> = 10.0.1.2.",
+    tha: "<code>00…00</code>, as in any request.", tpa: "<code>0a 00 01 01</code> = 10.0.1.1: \"are you still there?\"" },
+  { label: "④ Announcement", hex: "ffffffffffff020000000202080600010800060400010200000002020a0001020000000000000a000102",
+    say: "h2 after its MAC changed (<code>arp_notify=1</code>): a gratuitous ARP. Wireshark: <i>ARP Announcement for 10.0.1.2</i>.",
+    dst: "<code>ff:ff:ff:ff:ff:ff</code>: tell everyone at once.",
+    src: "<code>02:00:00:00:02:02</code>: h2's <b>new</b> MAC.", op: "<code>00 01</code>: a request (RFC 5227 prefers requests for announcements).",
+    sha: "<code>02:00:00:00:02:02</code>: the new MAC everyone who knows 10.0.1.2 should now use.",
+    spa: "<code>0a 00 01 02</code> = 10.0.1.2 …", tha: "<code>00…00</code>.",
+    tpa: "… and <code>0a 00 01 02</code> again. <b>Sender IP = target IP</b> is what makes it an announcement: nobody is expected to reply." },
+  { label: "⑤ Probe (DAD)", hex: "ffffffffffff0200000002020806000108000604000102000000020200000000ffffffffffff0a000103",
+    say: "<code>arping -D</code> from h2: \"is 10.0.1.3 in use?\" h3 answered, so it is.",
+    dst: "<code>ff:ff:ff:ff:ff:ff</code> broadcast.",
+    src: "<code>02:00:00:00:02:02</code> = h2.", op: "<code>00 01</code> = request.",
+    sha: "<code>02:00:00:00:02:02</code> = h2.",
+    spa: "<code>00 00 00 00</code> = <b>0.0.0.0</b>: \"I don't claim any address\", so no receiver adds or changes a cache entry. That's an ARP Probe (RFC 5227).",
+    tha: "<code>ff…ff</code>: arping's choice (the kernel uses zeros). Receivers ignore this field in a request.", tpa: "<code>0a 00 01 03</code> = 10.0.1.3, the address being checked." },
+];
+const pick = document.getElementById("pkt-pick");
+function showPacket(index) {
+  const packet = PACKETS[index];
+  PacketLab.createHexView(document.getElementById("arp-hex"), document.getElementById("arp-info"), arpFields(packet), packet.hex, 14);
+  document.getElementById("arp-info").innerHTML = '<span class="muted">← hover or tap a byte</span>';
+  document.getElementById("arp-info").className = "hex-info";
+  document.getElementById("pkt-say").innerHTML = packet.say;
+  pick.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+}
+PACKETS.forEach((packet, index) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = packet.label;
+  button.addEventListener("click", () => showPacket(index));
+  pick.append(button);
+});
+showPacket(0);
+
+/* ══════════ ① Cache replay (real timestamps from ip -ts monitor neigh on h1) ══════════ */
+const MAC_H2 = "86:6a:a8:85:27:18";
+const cacheSteps = [
+  { title: "t = 0 s · empty", clock: "t = 0 s (17:59:10)", state: "none", rows: [],
+    html: "<p>Freshly flushed: <code>ip neigh show</code> prints nothing.</p>" },
+  { title: "t = 0 s · INCOMPLETE → REACHABLE", clock: "t = 0.03 s", state: "REACHABLE", fresh: "10.0.1.2",
+    rows: [["10.0.1.2", MAC_H2, "REACHABLE"]],
+    html: "<p>The ping triggers a broadcast request (INCOMPLETE for a split millisecond, no MAC yet); the reply arrives and the entry becomes <b>REACHABLE</b> for a random 15–45 s.</p>" },
+  { title: "t = 40.5 s · STALE", clock: "t = 40.5 s (17:59:50.53)", state: "STALE",
+    rows: [["10.0.1.2", MAC_H2, "STALE"]],
+    html: "<p>No confirmation for 40.5 s, so the entry becomes <b>STALE</b>: still kept, still usable, but no longer trusted without a check.</p>" },
+  { title: "t = 61.3 s · DELAY", clock: "t = 61.3 s (18:00:11.35)", state: "DELAY",
+    rows: [["10.0.1.2", MAC_H2, "DELAY"]],
+    html: "<p>A new ping. The frame goes out <b>immediately</b> to the STALE MAC, and the entry enters <b>DELAY</b>: \"wait 5 s for a hint from TCP that it's alive\". Ping gives no hint.</p>" },
+  { title: "t = 66.6 s · PROBE → REACHABLE", clock: "t = 66.6 s (18:00:16.64)", state: "REACHABLE",
+    rows: [["10.0.1.2", MAC_H2, "REACHABLE"]],
+    html: "<p>5.3 s later: <b>PROBE</b>, a <b>unicast</b> request to 86:6a:…:18; the reply came back 7 µs later and the entry is <b>REACHABLE</b> again. No broadcast at all.</p>" },
+  { title: "Someone who isn't there · INCOMPLETE", clock: "+0 s (ping 10.0.1.99)", state: "INCOMPLETE", fresh: "10.0.1.99",
+    rows: [["10.0.1.2", MAC_H2, "REACHABLE"], ["10.0.1.99", "(none)", "INCOMPLETE"]],
+    html: "<p>A ping to 10.0.1.99: broadcast request, no answer. The entry has no MAC yet: <b>INCOMPLETE</b>. Requests go out at 1 s intervals.</p>" },
+  { title: "· FAILED", clock: "+2.1 s (3rd broadcast sent at 18:00:40.20)", state: "FAILED",
+    rows: [["10.0.1.2", MAC_H2, "STALE"], ["10.0.1.99", "(none)", "FAILED"]],
+    html: "<p>After 3 unanswered broadcasts (<code>mcast_solicit 3</code>) the entry is <b>FAILED</b> and ping reports <i>Destination Host Unreachable</i> from h1's own IP. (By now the 10.0.1.2 entry has gone STALE again.)</p>" },
+  { title: "Pinned by hand · PERMANENT", clock: "after ip neigh flush + ip neigh add … nud permanent", state: "PERMANENT", fresh: "10.0.1.3",
+    rows: [["10.0.1.3", "72:14:62:2e:10:81", "PERMANENT"]],
+    html: "<p><code>flush</code> emptied the table; <code>ip neigh add 10.0.1.3 lladdr 72:14:62:2e:10:81 dev eth0 nud permanent</code> added an entry that never ages, never probes, ignores ARP about 10.0.1.3, and even survives the next flush.</p>" },
+];
+const cacheBody = document.getElementById("cache-body");
+const cacheClock = document.getElementById("cache-clock");
+const nudNodes = document.querySelectorAll("#nud-svg .node");
+function renderCache(step) {
+  cacheClock.textContent = step.clock;
+  cacheBody.innerHTML = step.rows.length
+    ? step.rows.map(([ip, mac, state]) =>
+        `<tr${ip === step.fresh ? ' class="new"' : ""}><td>${ip}</td><td>${mac}</td><td><span class="st st-${state}">${state}</span></td></tr>`).join("")
+    : '<tr><td colspan="3"><span class="st st-empty">empty</span></td></tr>';
+  nudNodes.forEach((node) => node.classList.toggle("on", node.dataset.state === step.state));
+}
+PacketLab.createStepper(document.getElementById("cache-stepper"), cacheSteps, (step) => renderCache(step));
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("arp-quiz"), [
+  { tag: "what",
+    prompt: "What does ARP actually do?",
+    options: [
+      { text: "Finds the MAC address that belongs to an IPv4 address on the local link", correct: true,
+        explain: "Right. IP says <i>who</i>, Ethernet needs <i>which card</i>; ARP translates, and only for neighbours on the same link." },
+      { text: "Finds the IP address of a website from its name",
+        explain: "That's DNS (L24). ARP works one level lower and knows nothing about names." },
+      { text: "Gives your computer an IP address when it joins a network",
+        explain: "That's DHCP (L12), and long ago RARP. ARP assumes you already have an IP." },
+      { text: "Finds the route to a far-away IP across the internet",
+        explain: "Routing tables do that (L15). ARP never crosses a router; for far-away IPs you ARP only for your gateway." },
+    ] },
+  { tag: "why",
+    prompt: "Why did David Plummer write ARP in 1982?",
+    options: [
+      { text: "To stop attackers from impersonating other machines",
+        explain: "The opposite: ARP has no security at all. Security wasn't a concern on 1982's small cooperative lab LANs." },
+      { text: "Ethernet needed 48-bit addresses, while the protocols on it (IP 32-bit, CHAOS 16-bit, PUP 8-bit…) had their own, unrelated addresses", correct: true,
+        explain: "Right. RFC 826's \"jungle\" of protocols each needed a mapping to the cable's 48-bit addresses, so ARP was made generic (hardware type + protocol type fields)." },
+      { text: "Because MAC addresses were running out",
+        explain: "48 bits = about 281 trillion addresses; they're not running out. IPv4 addresses are the scarce ones (L10)." },
+      { text: "To let routers forward Ethernet frames between buildings",
+        explain: "Routers forward IP packets and build new frames per hop (L06 §7). ARP is used by them, not a way to cross them." },
+    ] },
+  { tag: "how",
+    prompt: "Why is the ARP request broadcast, but the reply unicast?",
+    options: [
+      { text: "The asker doesn't know the target's MAC yet, so it must ask everyone; the target does know the asker's MAC (it's in the request), so it answers only the asker", correct: true,
+        explain: "Right. The request carries the sender's MAC and IP precisely so the reply can go straight back. That's what the capture shows: h3 got the request but not the reply." },
+      { text: "Replies are secret and must be hidden from other hosts",
+        explain: "Nothing in ARP is secret or encrypted. Unicast is just efficient: nobody else needs the answer." },
+      { text: "Switches can't forward broadcast replies",
+        explain: "Switches flood broadcasts happily. A reply could be broadcast (some old systems did); it's just wasteful." },
+      { text: "It isn't: both are always broadcast",
+        explain: "The real capture in ④: request to <code>ff:ff:ff:ff:ff:ff</code>, reply to <code>2e:14:c1:64:33:c7</code>." },
+    ] },
+  { tag: "how",
+    prompt: "In ④, h3 received h1's broadcast request, yet <code>ip neigh</code> on h3 stayed empty, while h2 added h1. Why?",
+    options: [
+      { text: "h3's capture was too slow",
+        explain: "h3's tcpdump saw the request fine. The difference is in what the kernel does with it." },
+      { text: "RFC 826's rule: everyone updates an entry they <i>already</i> have, but only the <i>target</i> adds a new one", correct: true,
+        explain: "Right. That keeps tables small on big LANs, and it's why the target can reply without asking again. It's also why announcements only change hosts that already know the IP." },
+      { text: "h3 is on a different subnet",
+        explain: "All three are in 10.0.1.0/24 on one bridge." },
+      { text: "Linux only caches replies, never requests",
+        explain: "h2 cached h1 from the request itself (it showed up as DELAY right after)." },
+    ] },
+  { tag: "how",
+    prompt: "<code>ip neigh</code> shows the gateway as <b>STALE</b>. What happens when you open a website now?",
+    options: [
+      { text: "Nothing works until a new broadcast ARP succeeds",
+        explain: "STALE entries are still used. Only INCOMPLETE/FAILED ones block traffic." },
+      { text: "The packet goes out at once to the cached MAC; Linux enters DELAY and, if TCP doesn't confirm within 5 s, sends a unicast probe", correct: true,
+        explain: "Right. With TCP, the ACKs coming back usually confirm the neighbour and no ARP is needed at all. With ping you'll see the PROBE after ~5 s, as in ④." },
+      { text: "The entry is deleted and the gateway is marked FAILED",
+        explain: "FAILED happens only when probes go unanswered. STALE just means \"not confirmed lately\"." },
+      { text: "Linux asks the DHCP server for the gateway's MAC",
+        explain: "DHCP gives you the gateway's IP, never its MAC. MACs come from ARP." },
+    ] },
+  { tag: "where",
+    prompt: "Where is gratuitous ARP used for a legitimate reason?",
+    options: [
+      { text: "When a backup router takes over a shared IP (VRRP / keepalived), so every host switches its cache at once", correct: true,
+        explain: "Right. Also after a MAC/NIC change or VM migration (announcements) and before using an address (probes, DHCP clients, NetworkManager)." },
+      { text: "To find the MAC of a website's server",
+        explain: "A website's server isn't on your LAN; you never learn its MAC." },
+      { text: "Every time a TCP connection opens",
+        explain: "TCP doesn't send ARP; the kernel ARPs only when it lacks a usable entry." },
+      { text: "By ISPs to filter traffic",
+        explain: "ARP never reaches the ISP's filters; it stays on your LAN." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your laptop (192.168.1.20/24, gateway 192.168.1.1) opens a connection to 8.8.8.8. Which ARP request does it send?",
+    options: [
+      { text: "who has 8.8.8.8?",
+        explain: "8.8.8.8 isn't on your link, so nobody here could answer. ARP is not for off-subnet addresses." },
+      { text: "who has 192.168.1.1?", correct: true,
+        explain: "Right (if the gateway isn't already cached). The frame goes to the router's MAC with 8.8.8.8 in the IP header; the router does its own ARP on its next link." },
+      { text: "None: the ISP's router tells the laptop the MAC of 8.8.8.8",
+        explain: "No device ever learns the MAC of a far-away host; MACs are replaced at every hop." },
+      { text: "who has 192.168.1.255?",
+        explain: "That's the subnet's broadcast address; it maps to <code>ff:ff:ff:ff:ff:ff</code> without asking." },
+    ] },
+  { tag: "notfor",
+    prompt: "Which statement about ARP and security is true?",
+    options: [
+      { text: "ARP replies are signed, so only the real owner can answer",
+        explain: "Nothing is signed. A reply is believed because it arrived." },
+      { text: "ARP has no authentication; switch features like DHCP snooping + Dynamic ARP Inspection, static entries, 802.1X and encryption above it are the defences", correct: true,
+        explain: "Right. Any device on the LAN can claim any IP (\"ARP spoofing\"). DAI drops ARP that contradicts the switch's DHCP bindings; HTTPS/VPN keep content safe even if frames are diverted." },
+      { text: "ARP spoofing can be done from anywhere on the internet",
+        explain: "ARP doesn't cross routers. The risk is inside one LAN: shared Wi-Fi, an office, a dorm." },
+      { text: "Static ARP entries make the whole LAN safe automatically",
+        explain: "A static entry only protects the host it's set on, for that one IP; it doesn't scale and does nothing for other hosts." },
+    ] },
+  { tag: "what",
+    prompt: "What replaces ARP in IPv6?",
+    options: [
+      { text: "RARP", explain: "RARP (1984) was the reverse question for IPv4 and is history." },
+      { text: "Neighbor Discovery (NDP): ICMPv6 Neighbor Solicitation to a solicited-node multicast group, answered by a Neighbor Advertisement", correct: true,
+        explain: "Right. The bench capture: <code>fe80::2c14… &gt; ff02::1:ff2e:1081: neighbor solicitation</code>. Same NUD states in <code>ip -6 neigh</code>." },
+      { text: "Nothing: IPv6 addresses contain the MAC, so no lookup is needed",
+        explain: "Some addresses are built from the MAC (EUI-64, L06), but many aren't (privacy addresses, DHCPv6, manual). NDP is always used." },
+      { text: "DHCPv6", explain: "DHCPv6 hands out addresses; it doesn't map addresses to MACs." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran sets up a small office server at 192.168.10.5. <code>ping 192.168.10.5</code> prints <i>From 192.168.10.20 icmp_seq=1 Destination Host Unreachable</i>, and <code>ip neigh</code> shows <code>192.168.10.5 dev eth0 FAILED</code>. What's the most likely meaning?",
+    options: [
+      { text: "The national filter is blocking the server",
+        explain: "Both machines are on the same LAN; this traffic never reaches the ISP. And .20 is your friend's own address." },
+      { text: "Nothing on that link answered ARP for 192.168.10.5: the server is off, has a different IP, is on another VLAN, or its cable is out", correct: true,
+        explain: "Right. The \"unreachable\" comes from your friend's own kernel after 3 unanswered ARP broadcasts. Next: check the server's <code>ip -br a</code>, the cable/port and the VLAN; <code>arping</code> confirms." },
+      { text: "The server's firewall blocks ping",
+        explain: "A firewall blocking ICMP would give silence or \"administratively prohibited\", but ARP would still succeed (REACHABLE entry). FAILED means ARP itself got no answer." },
+      { text: "The default gateway is down",
+        explain: "Same subnet: the gateway isn't involved at all." },
+    ] },
+  { tag: "scenario",
+    prompt: "In a café, a friend asks: \"Can the ISP's filter see my ARP traffic, and is ARP my main worry here?\" Best answer?",
+    options: [
+      { text: "\"Yes, the ISP sees every ARP packet and uses it to block sites.\"",
+        explain: "ARP never leaves the café's LAN; the ISP only sees IP traffic from the café's router." },
+      { text: "\"The ISP never sees ARP. But everyone on this Wi-Fi does, and ARP can't verify who answers, so on shared networks keep HTTPS/VPN on.\"", correct: true,
+        explain: "Right. The local risk is a stranger on the same network; encryption above ARP protects content regardless. A well-run network adds client isolation or DAI." },
+      { text: "\"ARP is encrypted by WPA2, so nobody can misuse it.\"",
+        explain: "WPA2/3 encrypts the radio link between you and the access point, but every client who knows the password is on the same LAN and gets the broadcasts." },
+      { text: "\"Turn off ARP and you're safe.\"",
+        explain: "Without ARP (or static entries for the gateway) IPv4 can't send a single frame." },
+    ] },
+  { tag: "why",
+    prompt: "In ④ the announcement h2 sent at link-up reached the switch port but never reached h3. Why do failover tools send several gratuitous ARPs instead of one?",
+    hint: "What might a switch port be doing in the first moments after a link comes up?",
+    reveal: "<p>A single frame can be lost, and right after a link change it often is: the switch port may not be forwarding yet (on a Linux bridge for a moment, with STP for up to ~30 s), or the receiver is busy. ARP has no acknowledgement for an announcement, so the sender can't know. Repeating it a few times, spaced out (keepalived, RFC 5227's two announcements 2 s apart), makes it very likely every neighbour hears at least one. In ④ the later <code>arping -U -c 2</code> arrived fine.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+PacketLab.markCurrentNav();
+</script>
+</body>
+</html>

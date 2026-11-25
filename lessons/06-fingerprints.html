@@ -1,0 +1,1671 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLS Fingerprints</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── Page-specific styles (L44) ── */
+    /* Fingerprints and hashes are long unbroken strings; let inline code wrap so phones don't scroll sideways. */
+    main :not(pre) > code { overflow-wrap: anywhere; }
+    .fp-mono { font: 13px/1.6 var(--mono); overflow-wrap: anywhere; }
+    .fp-string { font: 13px/1.7 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; word-break: break-all; }
+    .fp-string .seg { border-radius: 3px; padding: 0 1px; }
+    .fp-string .seg.hot { background: color-mix(in srgb, var(--l7) 35%, transparent); color: var(--text); }
+    .fp-big { font: 700 clamp(14px, 3.6vw, 22px)/1.4 var(--mono); overflow-wrap: anywhere; word-break: break-all;
+      background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+    .fp-big span { transition: background .3s, color .3s; border-radius: 4px; padding: 0 1px; color: var(--text-dim); }
+    .fp-big span.on { background: color-mix(in srgb, var(--l7) 30%, transparent); color: var(--text); }
+    .fp-big span.done { color: var(--text); }
+    .fp-label { font: 600 12px var(--mono); color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; margin: 12px 0 4px; }
+
+    .ext-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+    .ext-chip { font: 600 12px var(--mono); padding: 4px 9px; border-radius: 99px; cursor: pointer; user-select: none;
+      border: 1px solid var(--c, var(--l4)); color: var(--c, var(--l4)); --c: var(--l4);
+      background: color-mix(in srgb, var(--c) 12%, transparent); transition: opacity .2s; }
+    .ext-chip.grease { --c: var(--l7); }
+    .ext-chip.key { --c: var(--l3); }
+    .ext-chip.off { opacity: .35; text-decoration: line-through; }
+    .ext-chip.selected { outline: 2px solid var(--text); outline-offset: 1px; }
+    .ext-chip.moved { box-shadow: 0 0 0 2px var(--warn); }
+
+    .shuffle-box { position: relative; }
+    .order-grid { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) minmax(0, 1fr); gap: 2px 8px;
+      font: 12.5px/1.6 var(--mono); }
+    .order-grid > div { overflow-wrap: anywhere; }
+    .order-grid .head { color: var(--text-dim); font-weight: 700; }
+    .order-grid .moved { color: var(--warn); }
+    .order-grid .same { color: var(--ok); }
+    .order-grid .grease { color: var(--l7); }
+
+    .verdict-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); margin-top: 10px; }
+    .verdict-cell { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg-sunken); font-size: 14px; }
+    .verdict-cell b.match { color: var(--ok); } .verdict-cell b.miss { color: var(--warn); } .verdict-cell b.bad { color: var(--censor); }
+    .builder-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .builder-tools label { font-size: 13px; color: var(--text-dim); display: inline-flex; gap: 6px; align-items: center; }
+    .builder-tools select { width: auto; }
+
+    td.diff { color: var(--warn); font-weight: 600; }
+    td.mono, th.mono { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+    /* Lists like "x25519, secp256r1" wrap after a comma, never in the middle of a name. */
+    .fp-list { word-break: normal; overflow-wrap: normal; }
+    .fp-table td:first-child { color: var(--text-dim); white-space: nowrap; }
+    .fp-table { min-width: 620px; }
+
+    /* Below 560 px the 5-column table can't fit: one card per client instead. */
+    .fp-cards { display: none; gap: 10px; }
+    .fp-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg-raised); }
+    .fp-card h4 { margin: 0 0 2px; font-size: 15px; }
+    .fp-card .card-note { margin: 0 0 8px; font-size: 13px; color: var(--text-dim); }
+    .fp-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 13.5px; }
+    .fp-card dt { color: var(--text-dim); }
+    .fp-card dd { margin: 0; min-width: 0; }
+    .fp-card dd.mono { font: 12.5px var(--mono); overflow-wrap: anywhere; }
+    .fp-card dd.diff { color: var(--warn); font-weight: 600; }
+    .fp-card .ref { display: block; font-weight: 400; color: var(--text-dim); font-size: 12px; }
+    @media (max-width: 560px) {
+      .fp-table-wrap { display: none; }
+      .fp-cards { display: grid; }
+    }
+
+    .ingredients { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+    .ingredient { border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; padding: 10px 12px;
+      background: var(--bg-raised); font-size: 14px; }
+    .ingredient b { color: var(--c); font-family: var(--mono); font-size: 13px; }
+    .hello-tabs { margin-bottom: 8px; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .origin pre { margin: 6px 0 0; }
+    .origin dd { min-width: 0; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    .tbl code { font-size: 12.5px; overflow-wrap: anywhere; }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L44 · Ch 11 · Fingerprints · ~50 min (25 reading + 25 hands-on)</span>
+  <h1>Fingerprints: how a censor tells a tool from a browser</h1>
+  <p class="lede">Two programs connect to the same website and send the same SNI. A censor that reads only the
+    SNI can't tell them apart. But each program fills in the rest of its ClientHello in its own way, and that
+    <b>shape</b> gives it away, the way a person's handwriting does. In this lesson you compute fingerprints from real
+    ClientHellos (Python, Chrome and curl on this machine), see why Chrome's shuffling broke the old JA3 but not the newer JA4,
+    and then read JA4 straight out of a real capture with <code>tshark</code>. The question we keep asking:
+    <b>what does the first packet say about the software that sent it, even when the name in it is a lie?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> the ClientHello fields a fingerprint is built from (version, ciphers, extensions, groups, ALPN, signature algorithms) and why GREASE is skipped</li>
+        <li><b>compute</b> JA3 and JA4 by hand and <b>read</b> a JA4 like <code>t13d1517h2_…</code> without a lookup table</li>
+        <li><b>explain</b> why extension shuffling (Chrome 110, 2023) broke JA3 but not JA4</li>
+        <li><b>capture</b> your own curl and Chrome ClientHellos with no sudo and <b>show</b> their JA4 in <code>tshark</code>, next to <code>labs/04_fingerprint.py</code></li>
+        <li><b>judge</b> what a browser mask (uTLS) can and can't hide, and label the Iran and China cases as reported</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>tshark</code> / Wireshark 4.6.9: the built-in <code>tls.handshake.ja4</code>, <code>ja4_r</code>, <code>ja3</code> and <code>ja3s</code> fields</li>
+        <li><code>pasta</code> (capture with no sudo), <code>curl</code> 8.15 (OpenSSL 3.5.9), Google Chrome 156 headless</li>
+        <li><code>labs/04_fingerprint.py</code> (computes JA3/JA4 itself, all on 127.0.0.1)</li>
+        <li>optional: the FoxIO JA4+ Wireshark plugin (JA4S, JA4H, JA4X, JA4T…)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L23-tls-certificates.html">L23 TLS &amp; certificates</a> (the ClientHello, SNI, extensions)</li>
+        <li><a href="05-hands-on.html">L43 Diagnose a block</a> (measuring which technique blocks)</li>
+        <li>helpful: <a href="L04-wireshark-basics.html">L04 Wireshark basics</a> (pasta captures, display filters) and <a href="02-journey-to-youtube.html">L24 Journey to YouTube</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">the same name, a different handwriting</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>ClientHello</b>: the first TLS message a client sends; it travels in plain text because no keys exist yet (<a href="L23-tls-certificates.html">L23</a>).
+    <b>TLS library</b>: the code inside a program that speaks TLS (OpenSSL in curl and Python, BoringSSL in Chrome, <code>crypto/tls</code> in Go).
+    <b>Cipher suite</b>: one named recipe for encrypting; the client offers a list.
+    <b>Extension</b>: an optional numbered block in the hello (SNI is extension 0, ALPN is 16, …).
+    <b>Supported groups</b>: the key-exchange curves the client can use.
+    <b>ALPN</b>: which protocol it wants to speak after TLS (<code>h2</code> = HTTP/2).
+    <b>GREASE</b>: fake values a client adds on purpose so servers learn to ignore unknown values.
+    <b>Wire order</b>: the order in which items actually appear in the bytes.
+    <b>Hash</b>: a function that turns any text into a short fixed-size code (MD5, SHA-256); same input, same code.
+    <b>Fingerprint</b>: a short code computed from the hello's fields; it names the <i>software and its settings</i>, not the site.
+    <b>JA3</b> (2017) and <b>JA4</b> (2023): the two common fingerprint recipes.
+    <b>Passive</b> fingerprinting: just reading packets that pass by (no extra traffic).
+    <b>Mimicry / uTLS</b>: making a program's hello look like a chosen browser's.
+  </div>
+
+  <h3 id="form">1 · The ClientHello is a form, filled in by software</h3>
+  <p>In <a href="L23-tls-certificates.html">L23</a> you saw that the <b>ClientHello</b> travels in plain text, and in
+    <a href="02-journey-to-youtube.html">L24</a> and <a href="L42-build-a-censor.html">L42</a> that a censor reads the <b>SNI</b> in it. But the SNI is only one
+    line of a longer form. The rest of the form says what the client is able to do, and every TLS library answers it differently:</p>
+  <div class="ingredients">
+    <div class="ingredient l3"><b>TLS version</b><br>Which TLS versions the client speaks. Modern clients list 1.3 and 1.2 in the <code>supported_versions</code> extension.</div>
+    <div class="ingredient l3"><b>cipher suites</b><br>The encryption methods it offers, <i>in order of preference</i>. Chrome offers 15, Python offers 35.</div>
+    <div class="ingredient l4"><b>extensions</b><br>Optional features (SNI, ALPN, key_share, …), each a numbered block. Which ones, and in what order.</div>
+    <div class="ingredient l4"><b>supported groups</b><br>(= the key-exchange curves) The ones it can use, like <code>x25519</code> or <code>X25519MLKEM768</code>. Post-quantum = built to resist future quantum computers; it makes the key share ~1.2 KB.</div>
+    <div class="ingredient l7"><b>ALPN</b><br>"Application-Layer Protocol Negotiation": which protocol it wants to speak after TLS, e.g. <code>h2</code> (HTTP/2).</div>
+    <div class="ingredient l7"><b>GREASE</b><br>Random dummy values Chrome adds on purpose (explained below). Python and curl send none.</div>
+    <div class="ingredient secret"><b>padding</b><br>Some clients add a padding extension to reach a certain size. Its presence and size are clues too.</div>
+  </div>
+  <p>A <b>fingerprint</b> is a short string computed from these fields. Two connections made by the same
+    software produce the same fingerprint, even when they go to different websites. Two different programs
+    produce different fingerprints, <i>even when the SNI is identical</i>.</p>
+
+  <h3 id="bytes">2 · See it in the bytes</h3>
+  <p>These are two <b>real</b> ClientHellos captured by <code>labs/04_fingerprint.py</code> on this machine, both with
+    SNI <code>www.youtube.com</code>. Switch between them and hover over the bytes. The
+    <span class="chip l7">orange</span> blocks in Chrome's hello are <b>GREASE</b> extensions.</p>
+  <div class="tabs hello-tabs" id="hello-tabs"></div>
+  <div class="hex-legend">
+    <span class="chip l2">TLS record header</span><span class="chip l3">handshake header</span>
+    <span class="chip secret">hello fields (ciphers…)</span><span class="chip l4">extensions</span>
+    <span class="chip censor">SNI</span><span class="chip l7">GREASE</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="hello-hex"></div>
+    <div class="hex-info" id="hello-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <p class="muted" id="hello-summary"></p>
+  <div class="censor-view">all of these bytes, in the clear, in the first data packet of the connection.
+    It doesn't need to decrypt anything or wait for more packets. The SNI says <i>where</i>; everything else says <i>who wrote the hello</i>.</div>
+
+  <div class="callout why">
+    <strong>What is GREASE?</strong>
+    "Generate Random Extensions And Sustain Extensibility" (<a href="https://www.rfc-editor.org/rfc/rfc8701">RFC 8701</a>). Some badly written servers and middleboxes
+    crash when they see a value they don't know. That makes it hard to add new TLS features later. So Chrome sends a few
+    <i>fake</i> values (0x0A0A, 0x1A1A, … 0xFAFA, picked at random on each connection) to make sure everyone tolerates unknown values.
+    Because they change every time, JA3 and JA4 both <b>skip</b> them. Otherwise Chrome would never get the same fingerprint twice.
+  </div>
+
+  <h3 id="ja3">3 · JA3: the classic fingerprint (2017)</h3>
+  <p>JA3 was published by three Salesforce engineers (John Althouse, Jeff Atkinson, Josh Atkins) in 2017. The recipe:
+    write five fields as decimal numbers, join the numbers inside a field with <code>-</code>, join the fields with <code>,</code>,
+    then take the <b>MD5 hash</b> of the text. A hash turns any text into a short fixed-length code. The same input always gives the same code,
+    and a one-character change gives a completely different code.</p>
+<pre><code>TLSVersion , Ciphers , Extensions , SupportedGroups , PointFormats
+   771     , 4865-4866-4867-… , 0-23-65281-10-… , 29-23-24 , 0      → MD5 → 32 hex characters</code></pre>
+  <p>The important detail: JA3 keeps the extensions <b>in the order they were sent</b> ("wire order"). Here is the JA3 string of real
+    Chrome run 1, with the extension field highlighted:</p>
+  <div class="fp-string" id="ja3-example"></div>
+
+  <h3 id="shuffle">4 · 2023: Chrome starts shuffling</h3>
+  <p>In early 2023 (Chrome 110), Google made Chrome put its extensions in a <b>random order on every connection</b>.
+    The goal was to stop servers and middleboxes from depending on one fixed order (the same idea as GREASE). A side effect:
+    with 17 shuffled extensions, there are 17! ≈ 355 trillion possible orders, so Chrome stopped having <i>one</i> JA3.
+    It has a new one almost every time. Press the button to replay what really happened when the lab launched Chrome twice.</p>
+  <div class="card shuffle-box">
+    <div class="btn-row">
+      <button class="primary" id="shuffle-play">▶ Launch Chrome again (replay real run 2)</button>
+      <button id="shuffle-reset">↺ Back to run 1</button>
+      <span class="muted" id="shuffle-run">showing: Chrome run 1</span>
+    </div>
+    <div class="ext-chips" id="shuffle-chips"></div>
+    <div class="fp-label">JA3 (MD5 of the string, order matters)</div>
+    <div class="fp-mono" id="shuffle-ja3"></div>
+    <div class="fp-label">JA4 (sorted before hashing)</div>
+    <div class="fp-mono" id="shuffle-ja4"></div>
+    <div class="censor-view" id="shuffle-censor"></div>
+  </div>
+  <p>Notice that GREASE stays at the very start and the very end. Chrome shuffles only the real extensions between them.</p>
+
+  <h3 id="ja4">5 · JA4: a fingerprint that survives shuffling (2023)</h3>
+  <p>In September 2023 FoxIO (John Althouse again) published <b>JA4</b>. Two big changes: it <b>sorts</b> the cipher and
+    extension lists before hashing, so the order doesn't matter, and it starts with a <b>human-readable</b> part, so you can
+    read a lot from it without a lookup table. It uses SHA-256 (a stronger hash than MD5) and keeps only the first 12 hex characters. For fingerprints the choice of
+    hash hardly matters: a fingerprint isn't a secret, it only has to be short and change when the input changes.
+    Step through how Chrome's real JA4 is built:</p>
+  <div class="fp-big" id="ja4-build"></div>
+  <div id="ja4-stepper"></div>
+
+  <h3 id="compare">6 · The real comparison: four clients, one SNI</h3>
+  <p>All four connected to <code>www.youtube.com</code> (actually to a listener on 127.0.0.1). Cells that differ from Chrome run 1
+    are <span style="color:var(--warn)">yellow</span>.</p>
+  <div class="table-scroll fp-table-wrap"><table class="fp-table" id="fp-table"></table></div>
+  <div class="fp-cards" id="fp-cards"></div>
+  <div class="grid">
+    <div class="card">
+      <h3 style="margin-top:0">Same browser, two launches</h3>
+      <p class="muted" style="font-size:14px">Extension order, slot by slot. <span style="color:var(--warn)">Yellow</span> = moved.</p>
+      <div class="order-grid" id="order-grid"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">What gives Python away</h3>
+      <div id="giveaway"></div>
+    </div>
+  </div>
+  <div class="callout">
+    <strong>curl vs Python: same library, different fingerprint</strong>
+    curl and Python both use OpenSSL 3.5 here, yet their JA4 differs in the last part. Python sends <code>session_ticket</code>,
+    curl sends <code>post_handshake_auth</code> instead. A fingerprint identifies a <i>library plus its configuration</i>, not just the library.
+  </div>
+  <div class="callout real">
+    <strong>A real surprise from this capture</strong>
+    The JA4 spec's example Chrome-style fingerprint is <code>t13d1516h2_8daaf6152771_e5627efa2ab1</code>. Chrome 156 on this
+    machine gives <code>t13d15<b>17</b>h2_8daaf6152771_<b>cb7bf5808d99</b></code>. The cipher hash is identical (same 15 ciphers),
+    but the extension set moved on: one more extension, and a new hash. Browsers change, so fingerprints change. Keep this in
+    mind for the "masks rot" part below.
+    <details><summary>Exactly what changed (code points)</summary>
+      <p style="margin:.4em 0 0">No more <code>padding</code> (0x0015); new <code>encrypted_client_hello</code> (0xFE0D) and
+      <code>trust_anchors</code> (0xCA34); a newer ALPS code point (0x44CD instead of 0x4469); and three post-quantum ML-DSA
+      signature algorithms (0x0904–0x0906).</p></details>
+  </div>
+
+  <h3 id="builder">7 · Fingerprint builder: play censor and client</h3>
+  <p>Start from a real client, then change it. <b>Click</b> an extension to select it, then move it or switch it off.
+    Watch which fingerprint changes. The "censor" boxes at the bottom only know the four fingerprints captured by the lab.</p>
+  <div class="card">
+    <div class="builder-tools">
+      <label>Start from
+        <select id="builder-preset"></select></label>
+      <button id="builder-shuffle">🔀 Shuffle like Chrome</button>
+      <button id="builder-grease">🎲 New connection (new GREASE)</button>
+      <label>ALPN
+        <select id="builder-alpn">
+          <option value="h2">h2, http/1.1</option>
+          <option value="http/1.1">http/1.1 only</option>
+        </select></label>
+    </div>
+    <div class="ext-chips" id="builder-chips"></div>
+    <div class="builder-tools">
+      <button id="builder-left">◀ Move left</button>
+      <button id="builder-right">Move right ▶</button>
+      <button id="builder-toggle">Switch on / off</button>
+      <span class="muted" id="builder-selected"></span>
+    </div>
+    <div class="fp-label">JA3 string</div>
+    <div class="fp-string" id="builder-ja3-string"></div>
+    <div class="fp-label">JA3 = MD5(string)</div>
+    <div class="fp-mono" id="builder-ja3"></div>
+    <div class="fp-label">JA4</div>
+    <div class="fp-mono" id="builder-ja4"></div>
+    <div class="fp-label">JA4 raw (before hashing)</div>
+    <div class="fp-string" id="builder-ja4r"></div>
+    <div class="verdict-grid" id="builder-verdict"></div>
+  </div>
+  <p><b>Try:</b> start from Chrome and shuffle (JA3 breaks, JA4 holds). Then switch off <code>trust_anchors</code>: now both
+    change. Then start from Python and see how many changes you'd need to look like Chrome.</p>
+
+  <h3 id="suspects">8 · Why censors care: two suspects, one SNI</h3>
+  <p>Imagine a firewall that keeps a table of fingerprints. Every ClientHello for <code>www.microsoft.com</code> stops at it: it computes
+    the hello's JA3 and JA4 and looks them up. First real Chrome, twice (watch JA3 change and JA4 hold). Then a tunnel tool joins with the
+    identical SNI, first with its own fingerprint, then wearing a Chrome mask.</p>
+  <div id="suspect-scene"></div>
+
+  <h3 id="server-side">9 · The server has a fingerprint too</h3>
+  <p>Fingerprinting isn't only about the client. A censor can also check whether the <i>server</i> side looks like the website the SNI names:</p>
+  <ul>
+    <li><b>JA3S / JA4S</b>: the fingerprint of the <b>ServerHello</b> (version, chosen cipher, extensions). A real CDN server answers in its own typical way.
+      Wireshark computes JA3S itself; JA4S needs the FoxIO plugin (④).</li>
+    <li><b>The certificate</b> (JA4X fingerprints how it was built). In TLS 1.3 the certificate is encrypted, so a censor sees it only by connecting itself
+      (active probing, <a href="03-censor-toolbox.html">L41</a>).</li>
+    <li><b>HTTP/2 fingerprint</b> (Akamai, 2017). After TLS, an HTTP/2 client first sends a SETTINGS frame, a WINDOW_UPDATE and its headers in a
+      certain order. Akamai's format looks like <code>1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p</code> (a typical Chrome value).
+      This is visible only to whoever terminates TLS, such as a CDN or the server itself, not to a firewall in the middle.
+      <b>JA4H</b> is the similar idea for HTTP request headers.</li>
+  </ul>
+
+  <h3 id="hook">🧠 Memory hook: the address anyone can copy, the handwriting nobody notices</h3>
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 An envelope at the border post: the guard reads the address, then looks at the handwriting</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 230" role="img" aria-label="An envelope addressed to www.youtube.com. A guard with a magnifying glass ignores the address and studies the handwriting: the paper size, the vocabulary list, the order of the sections, and some random doodles at the start and end. Next to it, a second envelope with the same address in a forger's copy of a browser's handwriting, last year's style.">
+        <rect x="0" y="0" width="420" height="230" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11" fill="#e6edf3">
+          <rect x="20" y="30" width="230" height="140" rx="8" fill="#1b2129" stroke="#9aa7b4"/>
+          <polyline points="20,30 135,105 250,30" fill="none" stroke="#9aa7b4"/>
+          <text x="135" y="130" text-anchor="middle" font-size="13" font-weight="700" fill="#f85149">To: www.youtube.com</text>
+          <text x="135" y="150" text-anchor="middle" fill="#9aa7b4">(the SNI: anyone can write this)</text>
+          <text x="32" y="48" fill="#d2a8ff">✳</text><text x="232" y="162" fill="#d2a8ff">✳</text>
+          <text x="40" y="190" fill="#f0883e">✍ paper (TLS 1.3) · words (15 ciphers)</text>
+          <text x="40" y="206" fill="#3fb950">✍ sections (17 extensions) · their order</text>
+          <text x="40" y="222" fill="#d2a8ff">✳ random doodles = GREASE (ignored)</text>
+          <text x="300" y="40" font-size="28">🛂</text><text x="336" y="40" font-size="22">🔍</text>
+          <text x="282" y="62">guard compares the</text><text x="282" y="76">handwriting with a</text><text x="282" y="90">book of known hands</text>
+          <rect x="280" y="110" width="128" height="70" rx="6" fill="#1b2129" stroke="#d29922" stroke-dasharray="4 3"/>
+          <text x="344" y="134" text-anchor="middle" font-weight="700">forged hand</text>
+          <text x="344" y="150" text-anchor="middle" fill="#9aa7b4">"Chrome", last</text>
+          <text x="344" y="164" text-anchor="middle" fill="#9aa7b4">year's style (uTLS)</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>The address</b> = the SNI: anyone can write any name on the envelope</li>
+        <li><b>The handwriting</b> = the rest of the ClientHello; a library writes it the same way every time</li>
+        <li><b>Paper and vocabulary</b> = TLS version and cipher list (Chrome's 15 words vs OpenSSL's 35)</li>
+        <li><b>Which sections, in which order</b> = extensions; JA3 notes the order, JA4 sorts it first</li>
+        <li><b>Random doodles</b> = GREASE: they change every letter, so the guard ignores them</li>
+        <li><b>The book of known hands</b> = the censor's fingerprint table</li>
+        <li><b>The forger</b> = uTLS; good only if the copy is perfect <i>and</i> up to date, and the way the letter-writer then behaves matches too</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">built to catch malware, now used to sort browsers from tunnels</span></h2>
+  <p>TLS fingerprinting wasn't invented by censors. Security teams wanted to spot malware on their networks without decrypting anything;
+    browser makers wanted to keep TLS flexible; circumvention researchers then discovered that the same trick exposes tunnels. Every card
+    below says what each piece was built for, and where it leaks.</p>
+  <ul class="timeline">
+    <li class="censor">2011 Iran spots Tor's TLS (reported)</li>
+    <li class="censor">2013 "The Parrot is Dead"</li>
+    <li class="l7">2017 JA3 (Salesforce)</li>
+    <li class="l4">2019 uTLS (NDSS)</li>
+    <li class="l7">2020 GREASE (RFC 8701)</li>
+    <li class="censor">2022 China and Iran fingerprint reports</li>
+    <li class="l4">2023 Chrome 110 shuffles extensions</li>
+    <li class="l7">2023 JA4 (FoxIO)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-ja3">
+    <h3>📖 JA3 <span class="year">2017</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Malware talks TLS like everyone else, so its traffic is encrypted. Defenders needed a way to recognise a
+        <i>program</i> on the network without decrypting it, and to share that knowledge as a short code. The idea built on Lee Brotherston's 2015
+        research on fingerprinting TLS clients.</dd>
+      <dt>🔧 Fix</dt><dd>John Althouse, Jeff Atkinson and Josh Atkins at Salesforce open-sourced JA3 in 2017: five ClientHello fields, joined
+        as text, MD5-hashed. JA3S does the same for the ServerHello.</dd>
+      <dt>🌍 Used today</dt><dd>Threat-intelligence lists of "bad" hashes, IDS tools such as Zeek and Suricata, and Wireshark itself
+        (<code>tls.handshake.ja3</code>, used in ④).</dd>
+      <dt>🚫 NOT for</dt><dd>It identifies software, not people or sites, and many apps that share one library share one JA3 (false matches).
+        It was never meant to survive clients that change their order on purpose: Chrome's 2023 shuffling gave Chrome a new JA3 almost every
+        connection. Censors reuse it as a <b>classifier</b>: "this hello was written by Go/Python, not a browser".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://engineering.salesforce.com/open-sourcing-ja3-92c9e53c3c41/">Salesforce: Open Sourcing JA3</a> ·
+      <a href="https://github.com/salesforce/ja3">github.com/salesforce/ja3</a> ·
+      <a href="https://engineering.salesforce.com/tls-fingerprinting-with-ja3-and-ja3s/">TLS Fingerprinting with JA3 and JA3S</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-grease">
+    <h3>📖 GREASE <span class="year">2020 (RFC 8701)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>"Ossification": some servers and middleboxes break when they see a cipher, extension or version they don't know.
+        Every new TLS feature then risks breaking real sites, so the protocol becomes frozen in practice.</dd>
+      <dt>🔧 Fix</dt><dd>David Benjamin (Google) wrote RFC 8701 (January 2020): reserve 16 values of the form <code>0x?A?A</code> that mean nothing,
+        and have clients send random ones. A server that crashes on them is found and fixed early.</dd>
+      <dt>🌍 Used today</dt><dd>Chrome and other BoringSSL-based clients send GREASE ciphers, extensions, groups, versions and signature
+        algorithms (all visible in ④'s tshark output as "Reserved (GREASE)").</dd>
+      <dt>🚫 NOT for</dt><dd>It's not a privacy feature. Fingerprints just drop the values, and the <i>presence</i> of GREASE is itself a clue:
+        a "Chrome" hello with no GREASE is obviously not Chrome.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc8701">RFC 8701</a> (Benjamin, January 2020)</p>
+  </div>
+
+  <div class="card origin l4" id="why-shuffle">
+    <h3>📖 Extension shuffling <span class="year">2022 → 2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The same ossification, but for <i>order</i>: servers and middleboxes had started to depend on Chrome's exact
+        extension order.</dd>
+      <dt>🔧 Fix</dt><dd>Chrome's "Intent to Ship: TLS ClientHello extension permutation" (David Adrian, November 2022): randomly order the extensions
+        (keeping <code>pre_shared_key</code> last, as the RFC requires). On by default in Chrome 110, released February 2023; Firefox's NSS added the
+        same option.</dd>
+      <dt>🌍 Used today</dt><dd>Every Chrome and Chromium-based browser. You see it in ④: two Chrome connections 5 ms apart, two extension orders.</dd>
+      <dt>🚫 NOT for</dt><dd>It was not meant to defeat fingerprinting, and it doesn't: the <i>set</i> of extensions is unchanged, so a sorted
+        fingerprint (JA4) holds. It only broke order-sensitive ones (JA3).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://groups.google.com/a/chromium.org/g/blink-dev/c/bYZK81WxYBo">blink-dev: Intent to Ship, TLS ClientHello extension permutation</a> ·
+      <a href="https://bugzilla.mozilla.org/show_bug.cgi?id=1789436">Mozilla bug 1789436 (NSS)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-ja4">
+    <h3>📖 JA4 and JA4+ <span class="year">2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>JA3 broke on shuffled browsers, and an MD5 hash says nothing to a human reading a log.</dd>
+      <dt>🔧 Fix</dt><dd>FoxIO (John Althouse) published JA4 in September 2023: a readable first part (<code>t13d1517h2</code>), then SHA-256 of the
+        <b>sorted</b> ciphers and of the sorted extensions plus signature algorithms, 12 hex characters each. The "JA4+" family adds JA4S (ServerHello),
+        JA4H (HTTP), JA4X (certificates), JA4L (latency), JA4SSH, JA4T (TCP) and more.</dd>
+      <dt>🌍 Used today</dt><dd>Wireshark computes JA4 natively (4.6.9 here, field <code>tls.handshake.ja4</code>); Zeek has a JA4+ package;
+        Cloudflare exposes JA4 to its customers' bot rules.</dd>
+      <dt>🚫 NOT for</dt><dd>It still only reads the hello. A program that copies a browser's hello exactly gets the browser's JA4; what the
+        connection does <i>afterwards</i> (sizes, timing, TLS inside TLS) is outside it. And the same library with the same settings gives the
+        same JA4 for very different apps.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md">JA4 technical details (FoxIO)</a> ·
+      <a href="https://medium.com/foxio/ja4-network-fingerprinting-9376fe9ca637">FoxIO: JA4+ Network Fingerprinting (2023)</a> ·
+      <a href="https://blog.cloudflare.com/ja4-signals/">Cloudflare: JA4 signals</a> ·
+      <a href="https://packages.zeek.org/packages/view/65d88958-d5f0-11ee-8674-0a598146b5c6">Zeek package: JA4+</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-utls">
+    <h3>📖 uTLS: wearing a browser's mask <span class="year">2019</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Frolov &amp; Wustrow collected real ClientHellos at a university network and showed (NDSS 2019) that many circumvention tools
+        had rare, easy-to-spot fingerprints: they used their language's default TLS library, which no browser uses.</dd>
+      <dt>🔧 Fix</dt><dd>Their Go library <b>uTLS</b> lets a program write its ClientHello <i>byte for byte</i> like a chosen browser: same ciphers,
+        extensions, GREASE behaviour and shuffling. Their <a href="https://tlsfingerprint.io/">tlsfingerprint.io</a> shows how common each fingerprint is.</dd>
+      <dt>🌍 Used today</dt><dd>Xray, sing-box and many other tools. In Xray it's one setting in the TLS or REALITY settings:
+<pre><code>"tlsSettings": {
+  "serverName": "www.example.com",
+  "fingerprint": "chrome"        // also: firefox, safari, ios, android, edge, randomized …
+}</code></pre></dd>
+      <dt>🚫 NOT for</dt><dd>It disguises only the hello. See the limits below.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/refraction-networking/utls">github.com/refraction-networking/utls</a> ·
+      Frolov &amp; Wustrow, "The use of TLS in Censorship Circumvention" (NDSS 2019) · <a href="https://tlsfingerprint.io/">tlsfingerprint.io</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-parrot">
+    <h3>📖 "The Parrot is Dead": why imitation is hard <span class="year">2013</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Researchers had built "unobservable" tools that imitate another protocol (Skype, HTTP) so a censor would let them through.</dd>
+      <dt>🔧 Fix (a finding)</dt><dd>Houmansadr, Brubaker and Shmatikov (IEEE Symposium on Security &amp; Privacy 2013) showed that such "parrots" are easy
+        to detect: imitating <i>every</i> detail, error case and side behaviour of a real protocol is almost impossible, and a censor needs to find only
+        one mismatch.</dd>
+      <dt>🌍 Used today</dt><dd>It's the reason modern designs prefer to <b>run</b> the real protocol (real TLS through a real library) over pretending
+        to, and why a mask must cover more than the first packet.</dd>
+      <dt>🚫 NOT for</dt><dd>It doesn't say every disguise fails at once; it says imitation is a race the copier must keep winning.</dd>
+    </dl>
+    <p class="source">Source: Houmansadr, Brubaker, Shmatikov, "The Parrot is Dead: Observing Unobservable Network Communications", IEEE S&amp;P 2013</p>
+  </div>
+
+  <h3 id="limits">The limits of a mask</h3>
+  <div class="grid">
+    <div class="card"><b>It must be perfect.</b><br>One wrong extension, a missing GREASE value, or an extension Chrome stopped sending,
+      and the fingerprint becomes unique again. A <i>unique</i> fingerprint is worse than an honest one.</div>
+    <div class="card"><b>Behaviour must match too.</b><br>If the hello says "I'm Chrome and I speak HTTP/2", then what comes after should look like
+      Chrome: the server's answer, the HTTP/2 settings, packet sizes and timing. A tunnel that carries another TLS connection inside
+      ("TLS in TLS") has its own size pattern, which censors are <i>reported</i> to look for.</div>
+    <div class="card"><b>Masks rot.</b><br>Chrome updates every 4 weeks. When real Chrome adds an extension (like <code>trust_anchors</code> in this capture),
+      everyone still wearing last year's mask suddenly stands out. uTLS presets and your tool need updating as browsers change.</div>
+  </div>
+
+  <h3 id="cases">🇮🇷 🇨🇳 Reported cases</h3>
+  <div class="callout censor">
+    <strong>Fingerprinting by censors (reported)</strong>
+    <p style="margin:.3em 0">A connection whose SNI says "a big website" but whose fingerprint says "a Python or Go program" is a strong hint that it's a
+      tunnel pretending to be a website. Fingerprinting needs no decryption, works on the very first packet, and is cheap. These reports come from
+      users and researchers, not from the censors, so treat the details as <b>reported</b>:</p>
+    <ul style="margin:.3em 0">
+      <li><b>Iran, September 2011 (reported).</b> Iran's filter blocked Tor by a TLS quirk: Tor's certificates expired after about two hours, while normal
+        certificates last a year or more. Tor released a fix within days that made the lifetime look normal (Tor bug #4014, Tor 0.2.2.33).</li>
+      <li><b>Research, 2019.</b> Frolov &amp; Wustrow (NDSS 2019) showed that many circumvention tools had rare fingerprints. Their answer was uTLS.</li>
+      <li><b>China, October 2022 (reported).</b> Users reported large-scale blocking of TLS-based proxies (Trojan, Xray and others). In response,
+        the <a href="https://gfw.report/blog/updated_trojan_go/en">GFW Report fork of trojan-go</a> (v0.10.7) switched to uTLS to
+        mimic a browser's fingerprint.</li>
+      <li><b>Iran, November 2022 (reported).</b> A user reported that one Chrome version's TLS fingerprint was partly blocked on some Iranian ISPs
+        (<a href="https://github.com/net4people/bbs/issues/153">net4people #153</a>, opened 6 November 2022). The blocking was reported to have stopped about
+        six weeks later (around 16 December 2022). The danger runs both ways: blocking by fingerprint can also hit real browsers.</li>
+    </ul>
+    <p style="margin:.3em 0">The early V2Ray/Trojan clients were written in Go and used Go's standard <code>crypto/tls</code>. Its ClientHello looked like
+      no browser on earth, which made them easy to pick out.</p>
+    <p class="source">Sources: <a href="https://bugs.torproject.org/4014">Tor bug #4014 "Iran filters Tor by ssl handshake"</a> ·
+      <a href="https://lists.torproject.org/pipermail/tor-announce/2011-September/000081.html">tor-announce: Tor 0.2.2.33</a> ·
+      <a href="https://gfw.report/blog/updated_trojan_go/en">GFW Report</a> · <a href="https://github.com/net4people/bbs/issues/153">net4people #153</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions; every option explains itself</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">capture your own hellos and read their JA4 in tshark</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Capture only <b>your own</b> traffic on your own machine. The capture below is one <code>curl</code> and one headless Chrome page load to a big
+    public site (<code>www.wikipedia.org</code>), nothing else; the lab part stays on 127.0.0.1. No scanning, no probing of other people's servers.
+    From inside Iran keep real-network tests this small, and don't aim them at blocked sites. This lesson shows how fingerprints are <b>read</b>;
+    how a tool changes its own is only discussed as a concept (uTLS above), not as a recipe.
+    All output below was captured on this machine on 2026-11-16 (Fedora, Wireshark/tshark 4.6.9, curl 8.15.0 with OpenSSL 3.5.9, Google Chrome 156.0.8078.79).
+  </div>
+
+  <h3 id="perms">🔑 Permissions: capturing without the wireshark group</h3>
+  <p>Live capture goes through <code>dumpcap</code>, which only members of the <code>wireshark</code> group may run:</p>
+  <div class="term">
+    <pre class="cmd">groups; ls -l /usr/bin/dumpcap; getcap /usr/bin/dumpcap</pre>
+    <pre class="out">user wheel
+-rwxr-x---. 1 root wireshark 161464 Sep 23 20:00 /usr/bin/dumpcap
+/usr/bin/dumpcap cap_net_admin,cap_net_raw=ep</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>groups</code></td><td>the groups you're in: no <code>wireshark</code> here</td></tr>
+    <tr><td><code>ls -l</code></td><td><code>rwxr-x---</code> + group <code>wireshark</code>: only root and that group may run dumpcap</td></tr>
+    <tr><td><code>getcap</code></td><td>dumpcap holds the capture capabilities itself, so group members don't need sudo per capture</td></tr>
+  </table>
+  <p>The permanent fix is one root command, <code>sudo usermod -aG wireshark $USER</code>, then log out and in (<a href="L04-wireshark-basics.html">L04</a>).
+    <b>Plan B, no sudo</b> (used below): <code>pasta --config-net --pcap FILE -- CMD</code> runs CMD in a private copy of the network with internet
+    access and writes every packet it sends and receives to FILE. Reading a file with <code>tshark -r</code> needs no rights at all.</p>
+
+  <h3 id="tool-fields">🛠 Tool tour 1 · Does my Wireshark compute JA4 itself?</h3>
+  <div class="term">
+    <pre class="cmd">tshark --version | head -1; tshark -G fields | grep -i ja4</pre>
+    <pre class="out">TShark (Wireshark) 4.6.9 (Git commit 2d548b197c75).
+F	JA4	dtls.handshake.ja4	FT_STRING	dtls		0x0
+F	JA4_r	dtls.handshake.ja4_r	FT_STRING	dtls		0x0
+F	JA4 Fingerprint Part A	cflow.pie.ixia.ja4a	FT_STRING	cflow		0x0	First Part of a JA4 Fingerprint
+F	JA4 Fingerprint Part B	cflow.pie.ixia.ja4b	FT_STRING	cflow		0x0	Second Part of a JA4 Fingerprint
+F	JA4 Fingerprint Part C	cflow.pie.ixia.ja4c	FT_STRING	cflow		0x0	Third Part of a JA4 Fingerprint
+<mark>F	JA4	tls.handshake.ja4	FT_STRING	tls		0x0</mark>
+<mark>F	JA4_r	tls.handshake.ja4_r	FT_STRING	tls		0x0</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-G fields</code></td><td>"glossary": print every field name Wireshark knows (hundreds of thousands of lines), one per line</td></tr>
+    <tr><td><code>grep -i ja4</code></td><td>keep only lines containing "ja4", any case</td></tr>
+    <tr><td><code>F  JA4  tls.handshake.ja4  FT_STRING  tls</code></td><td>a <b>F</b>ield, its display name, the <b>filter name</b> you type, its type (text) and the protocol that fills it</td></tr>
+    <tr><td><code>dtls.…</code> / <code>cflow.pie.ixia.…</code></td><td>JA4 for DTLS (TLS over UDP), and JA4 values that an Ixia probe exports inside NetFlow/IPFIX records</td></tr>
+  </table>
+  <p><b>Yes:</b> this Wireshark's own TLS dissector computes <code>tls.handshake.ja4</code> and <code>tls.handshake.ja4_r</code> (the raw, unhashed form).
+    It already existed in the 4.2 branch (the <a href="https://wireshark.org/update/relnotes/wireshark-4.2.9.html">4.2.9 release notes</a> fix a JA4 bug).
+    The same search with <code>ja3</code> shows <code>tls.handshake.ja3</code>, <code>ja3_full</code>, <code>ja3s</code> and <code>ja3s_full</code>. What's <b>not</b> built in:</p>
+  <div class="term">
+    <pre class="cmd">tshark -G fields | grep -c 'ja4\.ja4s'; tshark -G plugins | grep -ci ja4</pre>
+    <pre class="out">0
+0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>grep -c</code></td><td>count matching lines instead of printing them</td></tr>
+    <tr><td><code>ja4\.ja4s</code></td><td>the JA4S field the FoxIO plugin would add (<code>\.</code> = a literal dot)</td></tr>
+    <tr><td><code>-G plugins</code></td><td>list the plugins this tshark loaded: none of them is JA4</td></tr>
+  </table>
+
+  <div class="callout">
+    <strong>🧩 Optional: the FoxIO JA4+ plugin (not installed or run here)</strong>
+    <p style="margin:.3em 0">Native Wireshark gives you JA4 for the client only. FoxIO's plugin adds the rest of the family as new fields:
+      <code>ja4.ja4s</code> (ServerHello), <code>ja4.ja4h</code> (HTTP), <code>ja4.ja4x</code> (certificate), <code>ja4.ja4l</code>/<code>ja4.ja4ls</code> (latency),
+      <code>ja4.ja4ssh</code>, <code>ja4.ja4t</code>/<code>ja4.ja4ts</code> (TCP SYN) and <code>ja4.ja4d</code> (DHCP). It needs Wireshark 4.4.0 or newer
+      (FoxIO says it is tested with 4.4.0 and 4.6.0). How it's installed, from FoxIO's README:</p>
+    <ol style="margin:.3em 0">
+      <li>On <a href="https://github.com/FoxIO-LLC/ja4/releases">github.com/FoxIO-LLC/ja4/releases</a>, open the latest <code>ja4-wireshark-plugins-…</code> release
+        and download <code>ja4.so.linux</code> (only from that official page: a plugin is compiled code that runs inside Wireshark).</li>
+      <li>Rename it to <code>ja4.so</code> and put it in a plugin folder whose version matches yours. Find the folders with <code>tshark -G folders</code>; here:
+        <code>Personal Plugins: ~/.local/lib/wireshark/plugins/4.6</code> (no sudo; put the file in its <code>epan/</code> subfolder, the folder for
+        dissectors) or <code>Global Plugins: /usr/lib64/wireshark/plugins/4.6</code> (needs sudo).</li>
+      <li>Restart Wireshark and check: <code>tshark -G plugins | grep ja4</code> should list it, and Help › About › Plugins shows it too.</li>
+    </ol>
+    <p style="margin:.3em 0">The plugin folder <code>~/.local/lib/wireshark/plugins/4.6</code> doesn't exist yet on this machine, so nothing above was
+      run; the steps are FoxIO's, the folder names are this machine's real <code>tshark -G folders</code> output.</p>
+  </div>
+
+  <h3 id="tool-capture">🛠 Tool tour 2 · Capture your own curl and Chrome hellos (no sudo)</h3>
+  <p>A small script makes exactly two visits to the same site: one with curl, one with headless Chrome. It's saved as <code>visit.sh</code>:</p>
+<pre><code>#!/bin/sh
+# One curl and one headless Chrome visit to the same public site.
+curl -sS -o /dev/null -w 'curl: %{http_code} %{remote_ip}\n' https://www.wikipedia.org/
+PROFILE=$(mktemp -d)
+timeout 25 google-chrome --headless=new --no-sandbox --user-data-dir="$PROFILE" --no-first-run \
+  --disable-background-networking --disable-component-update --disable-sync \
+  --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE www.wikipedia.org" \
+  --dump-dom https://www.wikipedia.org/ 2&gt;/dev/null | head -c 80; echo
+rm -rf "$PROFILE"</code></pre>
+  <table class="parts">
+    <tr><td><code>curl -sS -o /dev/null -w '…'</code></td><td>quiet but show errors (<code>-sS</code>), throw the page away (<code>-o /dev/null</code>), print the HTTP status and the server's IP (<code>-w</code>)</td></tr>
+    <tr><td><code>--headless=new</code></td><td>run Chrome with no window</td></tr>
+    <tr><td><code>--no-sandbox</code></td><td>inside pasta you are "root" of a private namespace, and Chrome refuses to start its sandbox as root (first try printed
+      <code>Running as root without --no-sandbox is not supported</code>). Only for this one-page test; never browse like this</td></tr>
+    <tr><td><code>--user-data-dir="$PROFILE"</code></td><td>a fresh empty profile in a temp folder: no saved sessions, so no resumed TLS sessions that would change the hello</td></tr>
+    <tr><td><code>--no-first-run --disable-background-networking --disable-component-update --disable-sync</code></td><td>stop Chrome's own background
+      connections (updates, sync, first-run pages), so the capture holds only our visit</td></tr>
+    <tr><td><code>--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE www.wikipedia.org"</code></td><td>every hostname fails to resolve, except the one we visit:
+      a second safety net against extra traffic</td></tr>
+    <tr><td><code>--dump-dom URL</code></td><td>load the page, print its HTML, quit</td></tr>
+    <tr><td><code>timeout 25</code></td><td>kill Chrome if it hangs</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">pasta --config-net --pcap hellos.pcap -- sh visit.sh</pre>
+    <pre class="out">No interfaces with usable IPv6 routes
+IPv6: no external interface as template, use local mode
+Saving packet capture to hellos.pcap
+curl: 200 185.15.59.224
+&lt;!DOCTYPE html&gt;
+&lt;html lang="en" class="js-enabled"&gt;&lt;head&gt;
+&lt;meta charset="utf-8"&gt;</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--config-net</code></td><td>give the private namespace a copy of your real address and routes, so it has internet</td></tr>
+    <tr><td><code>--pcap hellos.pcap</code></td><td>write every packet on the namespace's side to this file (226 packets here)</td></tr>
+    <tr><td><code>-- sh visit.sh</code></td><td><code>--</code> ends pasta's options; the rest is the command to run inside</td></tr>
+  </table>
+  <p>The IPv6 lines are pasta saying this network has no IPv6 route (normal here). curl got HTTP 200 from <code>185.15.59.224</code>, and Chrome printed
+    the start of Wikipedia's HTML.</p>
+
+  <h3 id="tool-ja4">🛠 Tool tour 3 · Read the JA4 of every ClientHello</h3>
+  <div class="term">
+    <pre class="cmd">tshark -r hellos.pcap -Y 'tls.handshake.type == 1' -o 'gui.column.format:"No.","%m","Destination","%d","SNI","%Cus:tls.handshake.extensions_server_name","JA4","%Cus:tls.handshake.ja4"'</pre>
+    <pre class="out">   13 185.15.59.224 www.wikipedia.org <mark>t13d3513h2_bfa337485184_8d7351bd871b</mark>
+  121 185.15.59.224 www.wikipedia.org <mark>t13d1517h2_8daaf6152771_cb7bf5808d99</mark>
+  125 185.15.59.224 www.wikipedia.org <mark>t13d1517h2_8daaf6152771_cb7bf5808d99</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-r hellos.pcap</code></td><td>read the file (no capture rights needed)</td></tr>
+    <tr><td><code>-Y 'tls.handshake.type == 1'</code></td><td>display filter: only TLS handshake messages of type 1 = ClientHello</td></tr>
+    <tr><td><code>-o 'gui.column.format:…'</code></td><td>set the column layout for this run, the same preference the Wireshark window uses: pairs of title + format.
+      <code>%m</code> = packet number, <code>%d</code> = destination, <code>%Cus:FIELD</code> = a custom column showing any field</td></tr>
+  </table>
+  <p>Three ClientHellos, all with SNI <code>www.wikipedia.org</code>. Packet 13 is curl (it came first in the script); 121 and 125 are Chrome, which opened
+    two connections to the site about 5 ms apart. Read the first part without any table: <code>3513</code> = 35 ciphers and 13 extensions (an
+    OpenSSL default), <code>1517</code> = 15 ciphers and 17 extensions (Chrome). Now the old fingerprint next to it:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r hellos.pcap -Y 'tls.handshake.type == 1' -T fields -e frame.number -e tls.handshake.ja3 -e tls.handshake.ja4</pre>
+    <pre class="out">13	42cb4ba4c818da3ce6424cb212377c24	t13d3513h2_bfa337485184_8d7351bd871b
+121	<mark class="leak">bc8a6f0d8b96e44086ed55550176b7d3</mark>	t13d1517h2_8daaf6152771_cb7bf5808d99
+125	<mark class="leak">7335a3bc037681969a5802e444230a84</mark>	t13d1517h2_8daaf6152771_cb7bf5808d99</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-T fields</code></td><td>print chosen fields only, tab-separated, one line per packet</td></tr>
+    <tr><td><code>-e FIELD</code></td><td>one column per <code>-e</code>, in this order</td></tr>
+  </table>
+  <p>The same browser, 5 ms apart, gave <b>two different JA3s</b> and <b>one JA4</b>: shuffling, live on your own machine. Why? Ask for the extension order:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r hellos.pcap -Y 'tls.handshake.type == 1' -T fields -E aggregator=, -e frame.number -e tls.handshake.extension.type</pre>
+    <pre class="out">13	65281,0,11,10,16,22,23,49,13,43,45,51,27
+121	47802,5,18,51,43,65281,0,13,11,23,51764,45,35,16,65037,27,17613,10,64250
+125	35466,0,23,27,13,16,35,18,65037,45,51764,10,43,5,11,51,17613,65281,39578</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-E aggregator=,</code></td><td>when a field occurs several times in one packet (one per extension), join the values with commas</td></tr>
+    <tr><td><code>tls.handshake.extension.type</code></td><td>the number of each extension, in wire order</td></tr>
+  </table>
+  <p>Both Chrome lines have the same 19 numbers in a different order. The first and last are GREASE (47802 = 0xBABA, 64250 = 0xFAFA, 35466 = 0x8A8A,
+    39578 = 0x9A9A): new random values each time, always at the ends. curl's order is the same every run.</p>
+  <div class="censor-view">three hellos to the same site. A JA3 list would call Chrome "two unknown clients"; a JA4 list says
+    "Chrome, Chrome" and "an OpenSSL tool" (curl). The name in the SNI plays no part in either decision.</div>
+
+  <h3 id="tool-detail">🛠 Tool tour 4 · One hello in detail</h3>
+  <div class="term">
+    <pre class="cmd">tshark -r hellos.pcap -Y 'frame.number == 121' -O tls | grep -E 'Handshake Type|Cipher Suites \(|Extension:|JA4|JA3:' | sed 's/^ *//' | cut -c1-120</pre>
+    <pre class="out">Handshake Type: Client Hello (1)
+Cipher Suites (16 suites)
+<mark>Extension: Reserved (GREASE) (len=0)</mark>
+Extension: status_request (len=5)
+Extension: signed_certificate_timestamp (len=0)
+Extension: key_share (len=1263) X25519MLKEM768, x25519
+Extension: supported_versions (len=7) TLS 1.3, TLS 1.2
+Extension: renegotiation_info (len=1)
+Extension: server_name (len=22) name=www.wikipedia.org
+Extension: signature_algorithms (len=26)
+Extension: ec_point_formats (len=2)
+Extension: extended_master_secret (len=0)
+<mark>Extension: Unknown type 51764 (len=186)</mark>
+Extension: psk_key_exchange_modes (len=2)
+Extension: session_ticket (len=0)
+Extension: application_layer_protocol_negotiation (len=14)
+Extension: encrypted_client_hello (len=282)
+Extension: compress_certificate (len=3)
+Extension: application_settings (len=5)
+Extension: supported_groups (len=12)
+<mark>Extension: Reserved (GREASE) (len=1)</mark>
+[JA4: t13d1517h2_8daaf6152771_cb7bf5808d99]
+[JA4_r: t13d1517h2_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0
+[JA3: bc8a6f0d8b96e44086ed55550176b7d3]</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-Y 'frame.number == 121'</code></td><td>only the first Chrome hello</td></tr>
+    <tr><td><code>-O tls</code></td><td>print the full detail tree, but only for the TLS layer</td></tr>
+    <tr><td><code>grep -E '…'</code></td><td>keep the lines we care about (the real tree is ~210 lines)</td></tr>
+    <tr><td><code>sed 's/^ *//'</code> · <code>cut -c1-120</code></td><td>remove indentation · cut long lines at 120 characters (the JA4_r line is longer)</td></tr>
+  </table>
+  <p>Three things to see. <b>16 suites</b> = 15 real ciphers + 1 GREASE (JA4 counts 15). The square brackets mean JA4, JA4_r and JA3 are
+    <b>computed by Wireshark</b>, not bytes in the packet. And <code>Unknown type 51764</code> is 0xCA34, Chrome's new <code>trust_anchors</code> extension:
+    Wireshark 4.6.9 doesn't have a name for it yet, but it still counts it (it's the <code>ca34</code> in the full JA4_r). Fingerprints don't need names, only numbers.</p>
+
+  <h3 id="tool-filter">🛠 Tool tour 5 · Filter by fingerprint</h3>
+  <div class="term">
+    <pre class="cmd">tshark -r hellos.pcap -Y 'tls.handshake.ja4 == "t13d1517h2_8daaf6152771_cb7bf5808d99"' -T fields -e frame.number -e tls.handshake.ja3</pre>
+    <pre class="out">121	bc8a6f0d8b96e44086ed55550176b7d3
+125	7335a3bc037681969a5802e444230a84</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">tshark -r hellos.pcap -Y 'tls.handshake.ja4 matches "^t13d35"' -T fields -e frame.number -e tls.handshake.ja4</pre>
+    <pre class="out">13	t13d3513h2_bfa337485184_8d7351bd871b</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tls.handshake.ja4 == "…"</code></td><td>exact match: "every Chrome 156 hello", whatever the extension order</td></tr>
+    <tr><td><code>matches "^t13d35"</code></td><td>a regular expression on the text: starts with TLS 1.3, SNI present, 35 ciphers (here: OpenSSL clients)</td></tr>
+  </table>
+  <p>This is exactly the kind of rule a fingerprinting censor runs, only on a live link instead of a file. In the Wireshark window: open
+    <code>hellos.pcap</code>, type <code>tls.handshake.type == 1</code> in the filter bar, expand a ClientHello, right-click the <code>[JA4: …]</code> line and choose
+    <b>Apply as Column</b>. (The GUI wasn't screenshotted here; the column is the same <code>%Cus:tls.handshake.ja4</code> used in tour 3.)</p>
+
+  <h3 id="lab">🛠 Tool tour 6 · <code>labs/04_fingerprint.py</code>: the same numbers, computed by our own code</h3>
+  <p>From <code>packet-lab/</code>. Everything stays on 127.0.0.1: Chrome is told that <code>www.youtube.com</code> lives on our local listener,
+    and every other hostname fails to resolve. Chrome and curl are optional and skipped if they aren't found.</p>
+<pre><code>python3 labs/04_fingerprint.py                      # Python + Chrome twice + curl
+python3 labs/04_fingerprint.py --chrome-runs 4      # more Chrome launches
+python3 labs/04_fingerprint.py --chrome /path/to/chromium
+python3 labs/04_fingerprint.py --no-chrome --json   # machine-readable
+python3 labs/04_fingerprint.py --save-json fp.json  # the report and its JSON from ONE capture
+python3 -m unittest discover -s labs/tests          # includes test_fingerprint.py</code></pre>
+  <p>What this machine printed on 2026-11-15 (Chrome 156, OpenSSL 3.5.9; long lines shortened with …). The widgets in ① use the JSON
+    saved by this same run (<code>--save-json</code>), so every number matches. <b>Yours will differ</b>; that's the point.</p>
+<pre><code>$ python3 labs/04_fingerprint.py --save-json fp.json
+event=captured client=Python/OpenSSL bytes=1579 sni=www.youtube.com ja4=t13d3513h2_bfa337485184_a141b6f9fa1c ms=6
+event=captured client='Chrome run 1' bytes=1987 sni=www.youtube.com ja4=t13d1517h2_8daaf6152771_cb7bf5808d99 ms=144
+event=captured client='Chrome run 2' bytes=1955 sni=www.youtube.com ja4=t13d1517h2_8daaf6152771_cb7bf5808d99 ms=146
+event=captured client=curl bytes=1579 sni=www.youtube.com ja4=t13d3513h2_bfa337485184_8d7351bd871b ms=5
+
+  Chrome run 1
+    bytes       1987
+    SNI         www.youtube.com
+    TLS max     0x0304
+    ciphers     15 (+GREASE)
+    extensions  19
+    groups      GREASE,X25519MLKEM768,x25519,secp256r1,secp384r1
+    ALPN        h2,http/1.1
+    JA3         0ad06e2587fa8223865d34d39aff07af
+    JA4         t13d1517h2_8daaf6152771_cb7bf5808d99
+    ext order   GREASE renegotiation_info supported_versions alpn supported_groups server_name (SNI) application_settings
+                encrypted_client_hello (ECH) signature_algorithms … psk_key_exchange_modes GREASE
+  …
+Extension order: Chrome run 1 vs Chrome run 2
+   0  GREASE                     GREASE
+   1  renegotiation_info         renegotiation_info
+   2  supported_versions         psk_key_exchange_modes     &lt;- moved
+   3  alpn                       compress_certificate       &lt;- moved
+  …
+  17  psk_key_exchange_modes     server_name (SNI)          &lt;- moved
+  18  GREASE                     GREASE
+  JA3  DIFFERENT   0ad06e2587fa8223865d34d39aff07af  vs  22fbccd302eb62f48eb95257b445b9de
+  JA4  SAME        t13d1517h2_8daaf6152771_cb7bf5808d99  vs  t13d1517h2_8daaf6152771_cb7bf5808d99
+
+What gives Python/OpenSSL away next to Chrome run 1
+  extensions only Python/OpenSSL: encrypt_then_mac
+  extensions only Chrome run 1: application_settings, encrypted_client_hello (ECH), signed_cert_timestamp, status_request, trust_anchors
+  ciphers only Python/OpenSSL: 20</code></pre>
+  <div class="callout">
+    <strong>Two things to notice in the output</strong>
+    Chrome's hello was <b>1987</b> bytes in run 1 and <b>1955</b> in run 2. Its fake ("GREASE") ECH extension has a random length, so even the
+    size varies. And Chrome needs about 150 ms because it's a real browser starting up, while Python's hello is generated in memory in a few milliseconds.
+    (Slot 1 stayed <code>renegotiation_info</code> in both runs by chance: with 17 extensions to shuffle, any one slot keeps its value about 1 time in 17.)
+  </div>
+  <p>Run again today, right after the tshark capture, keeping only the names and fingerprints:</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/04_fingerprint.py 2&gt;&amp;1 | grep -E '^  [A-Za-z]|^    JA[34] '</pre>
+    <pre class="out">  Python/OpenSSL
+    JA3         2ddc0e0604afb69ae11b1fd7920c44c8
+    JA4         t13d3513h2_bfa337485184_a141b6f9fa1c
+  Chrome run 1
+    JA3         59acbd082c7fc95c6a485e2b05dd1274
+    JA4         <mark>t13d1517h2_8daaf6152771_cb7bf5808d99</mark>
+  Chrome run 2
+    JA3         8faa9ae700600a072841d64c5125514b
+    JA4         <mark>t13d1517h2_8daaf6152771_cb7bf5808d99</mark>
+  curl
+    JA3         <mark>42cb4ba4c818da3ce6424cb212377c24</mark>
+    JA4         <mark>t13d3513h2_bfa337485184_8d7351bd871b</mark>
+  JA3  DIFFERENT   59acbd082c7fc95c6a485e2b05dd1274  vs  8faa9ae700600a072841d64c5125514b
+  JA4  SAME        t13d1517h2_8daaf6152771_cb7bf5808d99  vs  t13d1517h2_8daaf6152771_cb7bf5808d99
+  extensions only Python/OpenSSL: encrypt_then_mac
+  extensions only Chrome run 1: application_settings, encrypted_client_hello (ECH), signed_cert_timestamp, status_request, trust_anchors
+  ciphers only Python/OpenSSL: 20
+  ciphers only Chrome run 1: 0
+  GREASE values: Python/OpenSSL=0 Chrome run 1=2</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>2&gt;&amp;1</code></td><td>the lab writes its log lines to stderr; merge them into the pipe</td></tr>
+    <tr><td><code>grep -E '^  [A-Za-z]|^    JA[34] '</code></td><td>keep client names and summary lines (2 spaces in) and the JA3/JA4 lines (4 spaces in)</td></tr>
+  </table>
+
+  <h4 id="side-by-side">tshark (real site) vs lab 04 (127.0.0.1)</h4>
+  <table class="tbl">
+    <thead><tr><th>Client</th><th>tshark, SNI <code>www.wikipedia.org</code></th><th>lab 04, SNI <code>www.youtube.com</code></th><th>Same?</th></tr></thead>
+    <tbody>
+      <tr><td>curl JA4</td><td data-h="tshark"><code>t13d3513h2_bfa337485184_8d7351bd871b</code></td><td data-h="lab 04"><code>t13d3513h2_bfa337485184_8d7351bd871b</code></td><td data-h="Same?">✅ yes</td></tr>
+      <tr><td>curl JA3</td><td data-h="tshark"><code>42cb4ba4c818da3ce6424cb212377c24</code></td><td data-h="lab 04"><code>42cb4ba4c818da3ce6424cb212377c24</code></td><td data-h="Same?">✅ yes: curl doesn't shuffle</td></tr>
+      <tr><td>Chrome JA4</td><td data-h="tshark"><code>t13d1517h2_8daaf6152771_cb7bf5808d99</code> (×2)</td><td data-h="lab 04"><code>t13d1517h2_8daaf6152771_cb7bf5808d99</code> (×2)</td><td data-h="Same?">✅ yes</td></tr>
+      <tr><td>Chrome JA3</td><td data-h="tshark"><code>bc8a6f0d…</code>, <code>7335a3bc…</code></td><td data-h="lab 04"><code>59acbd08…</code>, <code>8faa9ae7…</code></td><td data-h="Same?">❌ four connections, four JA3s</td></tr>
+    </tbody>
+  </table>
+  <p>Two independent implementations (Wireshark's C code and our Python) agree on every JA4, for different sites and different SNIs. The
+    fingerprint doesn't contain the site at all: it describes the writer.</p>
+
+  <h3 id="build">🏗 Build scenario · "Whose hello is this?"</h3>
+  <ol>
+    <li>Run <code>python3 labs/04_fingerprint.py</code> and write down the JA4 of each client: this is your <b>reference table</b>, like a censor's.</li>
+    <li>Save <code>visit.sh</code> from tour 2 and capture: <code>pasta --config-net --pcap hellos.pcap -- sh visit.sh</code>
+      (with the <code>wireshark</code> group you could capture live instead; without it, pasta is the no-sudo route).</li>
+    <li>List the hellos with their JA4 (tour 3) and label each one from your reference table only, <i>without</i> looking at which command ran first.</li>
+    <li>Prove the shuffling: print JA3 and the extension order (tour 3). Count how many Chrome connections share a JA3 (here: none).</li>
+    <li>Write one display filter that matches every Chrome hello and nothing else (tour 5), and one that matches every OpenSSL-default client.</li>
+    <li>Optional: open the file in Wireshark and add JA4 as a column (Apply as Column).</li>
+  </ol>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><code>tshark -G fields | grep -i ja4</code> lists <b><code>tls.handshake.ja4</code></b> and <b><code>ja4_r</code></b> (Wireshark 4.6.9)</span></label></li>
+    <li><label><input type="checkbox"> <span>capture holds <b>3 ClientHellos</b> (frames 13, 121, 125), all SNI <code>www.wikipedia.org</code>, 226 packets in total</span></label></li>
+    <li><label><input type="checkbox"> <span>curl: <b><code>t13d3513h2_bfa337485184_8d7351bd871b</code></b>, identical in tshark and lab 04</span></label></li>
+    <li><label><input type="checkbox"> <span>Chrome: <b><code>t13d1517h2_8daaf6152771_cb7bf5808d99</code></b> on both connections, identical in tshark and lab 04</span></label></li>
+    <li><label><input type="checkbox"> <span>Chrome's two JA3s differ (<code>bc8a6f0d…</code> vs <code>7335a3bc…</code>); curl's JA3 <code>42cb4ba4…</code> is the same everywhere</span></label></li>
+    <li><label><input type="checkbox"> <span><code>tls.handshake.ja4 matches "^t13d35"</code> → only frame 13 (curl)</span></label></li>
+    <li><label><input type="checkbox"> <span>Chrome's hello shows 2 GREASE extensions and <code>Unknown type 51764</code> (trust_anchors)</span></label></li>
+  </ul>
+  <div class="if-then">
+    <div class="card"><strong>No ClientHello in the capture, only QUIC (UDP 443)</strong>
+      Chrome tried HTTP/3 first (<a href="09-quic-and-udp.html">L48</a>). Its hello is then inside an encrypted QUIC Initial, and the JA4 starts with
+      <code>q</code> instead of <code>t</code>. Wireshark decodes QUIC Initial packets, so tour 3's filter still finds that hello; a fresh profile
+      (as in <code>visit.sh</code>) started with TCP here.</div>
+    <div class="card"><strong>Chrome exits at once with "Running as root without --no-sandbox"</strong>
+      Inside pasta you're root of a namespace. Add <code>--no-sandbox</code> for this test only.</div>
+    <div class="card"><strong>More hellos than you expected</strong>
+      Chrome opens a spare connection, or a background service slipped through. Look at the SNI column: our resolver rule should leave only the one
+      site. Two Chrome connections to the same site is normal (we saw 121 and 125).</div>
+    <div class="card"><strong>Your Chrome JA4 differs from this page</strong>
+      Your Chrome is a different version. Browsers change extensions every few releases (<code>1516</code> → <code>1517</code> happened). Compare against your
+      <i>own</i> lab 04 run, not against this page.</div>
+    <div class="card"><strong>Chrome's JA4 ends in a different hash on a second visit</strong>
+      A resumed session adds <code>pre_shared_key</code> (0x0029) and maybe <code>early_data</code>: a new extension set, so a new third part. The fresh
+      <code>--user-data-dir</code> prevents that.</div>
+    <div class="card"><strong><code>tls.handshake.ja4</code> is "not a valid field"</strong>
+      Your Wireshark is too old. Check <code>tshark --version</code>; update, or compute JA4 with lab 04 from the same traffic.</div>
+    <div class="card"><strong><code>ja4.ja4s</code> is "not a valid field"</strong>
+      That one needs the FoxIO plugin. Built in: <code>tls.handshake.ja3s</code> (here every ServerHello from Wikipedia had JA3S <code>f4febc55ea12b31ae17cfb7e614afda8</code>).</div>
+    <div class="card"><strong>"Permission denied" when you try <code>tshark -i …</code></strong>
+      You aren't in the <code>wireshark</code> group (see 🔑). Use pasta, or <code>sudo usermod -aG wireshark $USER</code> and log in again.</div>
+  </div>
+
+  <h3 id="tests">🧪 Optional: the lab's own tests</h3>
+  <div class="term">
+    <pre class="cmd">python3 -m unittest labs.tests.test_fingerprint 2&gt;&amp;1 | tail -3</pre>
+    <pre class="out">Ran 14 tests in 0.007s
+
+OK</pre>
+  </div>
+  <p>These check the JA3/JA4 code against known values (GREASE skipped, lists sorted, the readable first part). The page's own JavaScript repeats
+    the same math and checks itself against the lab's numbers every time it loads.</p>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: TLS fingerprints</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The idea</h3>
+        <ul>
+          <li>SNI = the address (anyone can write any name). Fingerprint = the <b>handwriting</b>: version, ciphers, extensions, groups, ALPN, sig-algs</li>
+          <li>Same software + settings → same fingerprint, whatever the site</li>
+          <li>GREASE (<code>0x?A?A</code>, RFC 8701) is skipped by both JA3 and JA4</li>
+          <li>Passive, first packet, no decryption: cheap for a censor</li>
+        </ul>
+      </div>
+      <div>
+        <h3>JA3 vs JA4</h3>
+        <ul>
+          <li>JA3 (2017): <code>ver,ciphers,exts,groups,points</code> in <b>wire order</b> → MD5. Broken by Chrome 110's shuffling (2023)</li>
+          <li>JA4 (2023): <code>t13d1517h2</code> = TCP, TLS 1.3, SNI, 15 ciphers, 17 exts, ALPN h2; then SHA-256[:12] of <b>sorted</b> ciphers, and of sorted exts (no SNI/ALPN) + sig-algs</li>
+          <li>Here: Chrome 156 <code>t13d1517h2_8daaf6152771_cb7bf5808d99</code> · curl <code>t13d3513h2_bfa337485184_8d7351bd871b</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>tshark</h3>
+        <ul>
+          <li>fields: <code>tls.handshake.ja4</code>, <code>ja4_r</code>, <code>ja3</code>, <code>ja3_full</code>, <code>ja3s</code> (4.6.9, built in)</li>
+          <li><code>tshark -r f.pcap -Y 'tls.handshake.type == 1' -T fields -e tls.handshake.ja4</code></li>
+          <li>order: <code>-E aggregator=, -e tls.handshake.extension.type</code></li>
+          <li>filter: <code>tls.handshake.ja4 == "…"</code> · <code>tls.handshake.ja4 matches "^t13d35"</code></li>
+          <li>JA4S/H/X/T: FoxIO plugin <code>ja4.so</code> → <code>~/.local/lib/wireshark/plugins/4.6/epan/</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Capture and lab</h3>
+        <ul>
+          <li>no sudo: <code>pasta --config-net --pcap f.pcap -- sh visit.sh</code></li>
+          <li>Chrome in pasta: <code>--headless=new --no-sandbox --user-data-dir=TMP</code></li>
+          <li>with sudo once: <code>sudo usermod -aG wireshark $USER</code></li>
+          <li><code>python3 labs/04_fingerprint.py</code> (all on 127.0.0.1)</li>
+          <li>Masks (uTLS) must be perfect, behave right after the hello, and stay up to date</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more</strong>
+    <a href="https://github.com/salesforce/ja3">JA3 (Salesforce)</a> ·
+    <a href="https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md">JA4 technical details (FoxIO)</a> ·
+    <a href="https://github.com/FoxIO-LLC/ja4">FoxIO JA4+ repository (incl. the Wireshark plugin)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc8701">RFC 8701: GREASE</a> ·
+    <a href="https://github.com/refraction-networking/utls">uTLS</a> and the paper
+    "The use of TLS in Censorship Circumvention" (Frolov &amp; Wustrow, NDSS 2019) ·
+    <a href="https://tlsfingerprint.io/">tlsfingerprint.io</a> (their database of real fingerprints) ·
+    "The Parrot is Dead: Observing Unobservable Network Communications" (Houmansadr et al., IEEE S&amp;P 2013) ·
+    Akamai, "Passive Fingerprinting of HTTP/2 Clients" (Black Hat EU 2017) ·
+    <a href="https://github.com/net4people/bbs/issues/153">net4people #153</a> (Iran fingerprint report) ·
+    <code>man tshark</code>, <code>man wireshark-filter</code>. Next: <a href="04-evasion-ideas.html">L46 Evasion map</a> puts fingerprints next to the other
+    ways tools try to get through; <a href="09-quic-and-udp.html">L48</a> shows the QUIC version of the hello.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="05-hands-on.html"><small>← previous</small>L43 · Diagnose a block</a>
+    <a class="next" href="04-evasion-ideas.html"><small>next →</small>L46 · Evasion map</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+
+  /* ── Real data captured by: python3 labs/04_fingerprint.py --json (this machine) ── */
+  const FP = {"captured_at":"2026-11-15","chrome_version":"Google Chrome 156.0.8078.79","python_openssl":"OpenSSL 3.5.9 29 Sep 2026","clients":[{"label":"Python/OpenSSL","bytes":1579,"hex":"1603010626010006220303177ce67dc4e805a97c0b4a774bf2886b395d1b0fba0602af36a3233208a5c18420e00bda84fc9ecf7268e031183cc8b8e072fa2b12108a70c5747b285c6110157c00461302130313011304c02cc030cca9cca8c0adc02bc02fc0acc023c027c00ac014c009c013009dc09d009cc09c003d003c0035002f009fccaac09f009ec09e006b00670039003301000593ff0100010000000014001200000f7777772e796f75747562652e636f6d000b000403000102000a001c001a11ec11eb11ed001d0017001e0019001801000101010201030104002300000010000e000c02683208687474702f312e310016000000170000000d00280026090409050906040305030603080708080809080a080b08040805080604010501060103030301002b00050403040303002d00020101003304ea04e811ec04c0de696bc801a09d46ce8e56903b340736e9580f432850d6b3b12472265b08d657be72b753dc2aaa736b009e5131e141c2160a50e244947bf94df015ce631cc69691ac41f4886a42b6f30c56ec174990296f28d9016cf69a46f693f494b617307cf031615747001b3540a4b6319c226d45d675b2639819ec998b5c7c2a99aa5b836bf46520ff1469587b0777f5b39893aac8cc70b5055558e523a766111751ac23284753554f062221084332fab774f2099b0c9b17591569cb160101ab2a845b888cb28e70bab071ebb4b53b7abb6bc1f9e438b891b5f7a979cd9b64ce0956ab3188e6c690c2012c99774ab12c7775c9a1265c1bc1035d54828d98c049d5920264845ef73a1f870b414cc93bc3158dd7ba9016748c1290c768702e256b25f117acafd0bbfac00d37e58d1821b946137d505313f9c1bd2da797d7c84c384c3bc5715584a2624c702e788267419965ccbc6a25749dfd9218e3e307d7c591613545279a0b96e26a3b0b0d90689643392efee1552dfa81e797134a39a04fdcb15aa994cf262aa5ea3f1b8c08373b7726403dfdb76cea606133f347cd563a58879c7ef7aa546cb0f9a4bfccc201f0c851037a07243a5a544a3d467c1634654d38591f4d268f4d9538dd93150dab9e1987963d7c8eb3fc472afb293d61cf94792cdae9912686accd60ba8fc6880b39be21f0a84c762f0c4478ea12437bd6c8a49237d5d253eb4b8be8c980c90c8ed1ba25760918ef5cb7ff62c7b6222520d8bc01d11317ba4d47b9472c98788b730976b57f256a81fdb5968daa1605c99d4f54cdd427a12355bd335713ec56c3e38118fb299afb154e307b9269cb5b8f710f1bc383234756f6f1289456101a56b7f9a15f0c6a42b90c17dcac89c8b61aa47c0075666504c8658c0509b20273910187ae165613b63c4a5ab439986b11b867c631b55b125a99cc13798c7dc29049f59292ab7b488d53afb4b6cba6947dbea215472323dbb044c599c4fdc32da9cc0f3a0578a219b282d6c1cdc74bf9f13dfa65b244140a6059c286ca6e86fc392d1cb772a32f6b05494ca65899aac51ffc34c4983d42232513aacdec72b348f87efd20c4c8a410e17719054a269e0349b0311d28e14b61b9ca02c23584c34ed31bcda7174fb3d645ad6c8e2e132350285821b28053ba9fc2c99e5cb3bbf4b63c89d3ad71f035f19343126aa0efb612e927624b809b4883a02e693c3f16840126b3acf476e39c4de1519b157227df96506f0b58a7a58fc6940bf8c0c0f6c0b52752319f04a0f8594632dc58f06499f598ba8b6aa2e46c506e0c85a8d158c3dc2e76d148bca7c38af6b7ed070f32845f43534bfdd37ba038c17588a7e2f95d4f695223673312f1afa293609430cbed571ba6d152bf04894fc711e5d11f1d76b4e3655b7c66caa79120c7630e17abc72c12268acc621468a137eabcd1dc201af00524aaa8f8b59eb2d396acd5505266b35719991806241bf8ac2f900d49217db21298c77a1c8ba331d3c20c76aca19610caecfb48453c1ee182c3de60773074869a83bbadacc906f39aca8a422e162221093698c2b1cee0c4286830f7d4b65fb3aed43b4bb67a1208b34766255f6746bc1fb5c3bdda49320118f8cfdac3e06f3cb428d856e4557c8547e25179ce3e363fc698c7b4704b28204b324e1fb647ed1bc6a19aa8fad447a15c10f39317c39164723a2924d50ae71440001d00201b3073a56579430955d06de18bd846764331c0f7f104b174993979be15700247001b0003020001","sni":"www.youtube.com","legacy_version":771,"supported_versions":["0x0304","0x0303"],"ciphers":[4866,4867,4865,4868,49196,49200,52393,52392,49325,49195,49199,49324,49187,49191,49162,49172,49161,49171,157,49309,156,49308,61,60,53,47,159,52394,49311,158,49310,107,103,57,51],"extensions":[65281,0,11,10,35,16,22,23,13,43,45,51,27],"extension_names":["renegotiation_info","server_name (SNI)","ec_point_formats","supported_groups","session_ticket","alpn","encrypt_then_mac","extended_master_secret","signature_algorithms","supported_versions","psk_key_exchange_modes","key_share","compress_certificate"],"groups":["X25519MLKEM768","SecP256r1MLKEM768","SecP384r1MLKEM1024","x25519","secp256r1","x448","secp521r1","secp384r1","ffdhe2048","ffdhe3072","ffdhe4096","ffdhe6144","ffdhe8192"],"alpn":["h2","http/1.1"],"signature_algorithms":[2308,2309,2310,1027,1283,1539,2055,2056,2057,2058,2059,2052,2053,2054,1025,1281,1537,771,769],"grease_count":0,"ja3_string":"771,4866-4867-4865-4868-49196-49200-52393-52392-49325-49195-49199-49324-49187-49191-49162-49172-49161-49171-157-49309-156-49308-61-60-53-47-159-52394-49311-158-49310-107-103-57-51,65281-0-11-10-35-16-22-23-13-43-45-51-27,4588-4587-4589-29-23-30-25-24-256-257-258-259-260,0-1-2","ja3":"2ddc0e0604afb69ae11b1fd7920c44c8","ja4":"t13d3513h2_bfa337485184_a141b6f9fa1c","ja4_r":"t13d3513h2_002f,0033,0035,0039,003c,003d,0067,006b,009c,009d,009e,009f,1301,1302,1303,1304,c009,c00a,c013,c014,c023,c027,c02b,c02c,c02f,c030,c09c,c09d,c09e,c09f,c0ac,c0ad,cca8,cca9,ccaa_000a,000b,000d,0016,0017,001b,0023,002b,002d,0033,ff01_0904,0905,0906,0403,0503,0603,0807,0808,0809,080a,080b,0804,0805,0806,0401,0501,0601,0303,0301","fields":[{"name":"content_type","start":0,"end":1,"meaning":"0x16 = Handshake. DPI boxes look for this byte first.","group":"record"},{"name":"record_version","start":1,"end":3,"meaning":"Legacy version 0x0301 (kept for old middleboxes).","group":"record"},{"name":"record_length","start":3,"end":5,"meaning":"1574 bytes of handshake data follow.","group":"record"},{"name":"handshake_type","start":5,"end":6,"meaning":"0x01 = ClientHello.","group":"handshake"},{"name":"handshake_length","start":6,"end":9,"meaning":"Length of the ClientHello body.","group":"handshake"},{"name":"client_version","start":9,"end":11,"meaning":"0x0303 (TLS 1.2 label; real version is in supported_versions).","group":"hello"},{"name":"random","start":11,"end":43,"meaning":"32 random bytes. Different on every connection.","group":"hello"},{"name":"session_id","start":43,"end":76,"meaning":"Length + legacy session id (random-looking in TLS 1.3).","group":"hello"},{"name":"cipher_suites","start":76,"end":148,"meaning":"35 encryption algorithms the client supports. The list ORDER is part of the client's fingerprint (JA3/JA4).","group":"hello"},{"name":"compression","start":148,"end":150,"meaning":"Always 'null' today.","group":"hello"},{"name":"extensions_length","start":150,"end":152,"meaning":"1427 bytes of extensions follow.","group":"hello"},{"name":"ext:renegotiation_info","start":152,"end":157,"meaning":"Extension 'renegotiation_info' (1 bytes).","group":"extension"},{"name":"ext:server_name header","start":157,"end":161,"meaning":"Extension type 0x0000 = server_name, then its length.","group":"sni"},{"name":"sni list/type","start":161,"end":164,"meaning":"List length + name type 0 (= hostname).","group":"sni"},{"name":"sni length","start":164,"end":166,"meaning":"Hostname is 15 bytes long.","group":"sni"},{"name":"SNI hostname","start":166,"end":181,"meaning":"'www.youtube.com' in PLAIN TEXT. This is what SNI filtering reads.","group":"sni"},{"name":"ext:ec_point_formats","start":181,"end":189,"meaning":"Extension 'ec_point_formats' (4 bytes).","group":"extension"},{"name":"ext:supported_groups","start":189,"end":221,"meaning":"Extension 'supported_groups' (28 bytes).","group":"extension"},{"name":"ext:session_ticket","start":221,"end":225,"meaning":"Extension 'session_ticket' (0 bytes).","group":"extension"},{"name":"ext:alpn","start":225,"end":243,"meaning":"Extension 'alpn' (14 bytes).","group":"extension"},{"name":"ext:encrypt_then_mac","start":243,"end":247,"meaning":"Extension 'encrypt_then_mac' (0 bytes).","group":"extension"},{"name":"ext:extended_master_secret","start":247,"end":251,"meaning":"Extension 'extended_master_secret' (0 bytes).","group":"extension"},{"name":"ext:signature_algorithms","start":251,"end":295,"meaning":"Extension 'signature_algorithms' (40 bytes).","group":"extension"},{"name":"ext:supported_versions","start":295,"end":304,"meaning":"Extension 'supported_versions' (5 bytes).","group":"extension"},{"name":"ext:psk_key_exchange_modes","start":304,"end":310,"meaning":"Extension 'psk_key_exchange_modes' (2 bytes).","group":"extension"},{"name":"ext:key_share","start":310,"end":1572,"meaning":"Extension 'key_share' (1258 bytes).","group":"extension"},{"name":"ext:compress_certificate","start":1572,"end":1579,"meaning":"Extension 'compress_certificate' (3 bytes).","group":"extension"}]},{"label":"Chrome run 1","bytes":1987,"hex":"16030107be010007ba030354afcb1b77824ef54eafabfd0770b4cb432916650011c4278b4cd925c8b7549820f7575c3985a20f6a9572d81d8cd5e7a2e0f0b7a4aace79143cb43c7e0728195d0020eaea130113021303c02bc02fc02cc030cca9cca8c013c014009c009d002f0035010007510a0a0000ff01000100002b000706dada030403030010000e000c02683208687474702f312e31000a000c000a3a3a11ec001d0017001800000014001200000f7777772e796f75747562652e636f6d44cd00050003026832fe0d00fa00000100014700200599608b8311d17de48ad452ac1f2a0408f21c9e0161400c150164436616162100d0e05c403d2da301b2e8a3bc4cd7a25ab07e48ccc67c84c7f86f92d669e00de2980b6553c8fbf572787de3bf091610363be19532f65729146a4e417db380260c982d48bab9c9804617e7720af9b7a3b6c175c62661a0d2cb95072a7cb1ffdec940cf4d39c32bba6eba3499fd207a3474e00020558851fd0b538377d7757a77fa347c121d913de3c8d69977fb7ed3a4904097839f805af2539d20a4fa58b82480a4716f65b593f14d33051247645eb5dc142a50edf6dbb21bcd22d1d29230b8ff0aeb4e6a1e61a682c0df697114457378bd000d001a00180a0a09040905090604030804040105030805050108060601000b0002010000230000001b0003020002000500050100000000ca3400ba00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f003304ef04ed3a3a00010011ec04c019446adcd33d386169db3c0f775a8909d949bb051fb266698ef46cdba9c28311b7d76b4cb69a09df09ad01098999c6c602c81d367c4754dcbba3375064d2065644a4d10084210175627a7fa62193238333ef2904394437d40b81717a08ef222e9d7510885092f7b6bbeb0acadb9681506aa729390d942baba37ac86e85a9bbf1a99df583091044845a841cac8ea19c6fb4a2b0e3e67981038903c374f7bbc492eba7fbd6041af13872f4cb60825b619411c88a1b84d0a2cf1a5553a8031db62785272800770b11828320c7215899b38761b86c0b9fe25404429b1bc7a707f3c153d2fb0093c067f173ad22113306022c9085a3928c30c9237ba9e1038a11a8b2748022194f096b005ee8224af768d226c775052269793705d36b0eea08bf45c13a32178c59b39574778c972aa14a8b415026f233c1b75503198c31487830b9116677b07c3f2cbc7bfa4c93ecb52fcb94df330c558b5a1182776c504546d8ad3cea8286e180bdd9469a91a01913601f8a5f77792a378cce3155cb12322dc643bb1d6411f1f02fcc345ef7ab20db0c2d3f239f058472e95057dbf23234d92e53878575c86cb2f0ad88e6c002733f44503888b098567c7155013dcfc64690872c912396c9b68fcdfb33f5f28421a66523ccae8252bc35cac3c81aa628bc02dde79ae8e316ff24affd3023fbc8035408759b84903666c097820a62802f3418c06009a019c0aea283b10a2b1d5d411267c864fea4ca4e118059bb21089c93402b1d33d68d3de91f12e2282114a15e6453e7488dadeca10878bb50c6bca57238bbc432d8693d2ee54a7d2958005d181455054b37325c5143abc8880fd65238445b1e0197ff7576b856795ab157b2d9125158be90c6b2a83a22ea24177b7c45409c380c143aa84082de8c07c0707a3226b777c6c6d68a5072f24c9eb9be89972fb90749ea8915d8b604bdca3645f5692fd44db8e5b71b324dba993eaedaae0b4a21c30b6059ec40e67c6b5396936b65165fcb1859370319b71ce7502e18f778b8423b3a7b0e8520a42af1ca3229ce07237387e00f6fb9c2f8e80069aa449dd520b1e9cc70b86ea7e6abeba4403459402d4679b745453314c7bb918e1d43ac45748ef7306518501d2cb8b156ea71143252c4b2b41f9861c3ac0f4ba15e8acbb2171b7aa4cb3dd255cb61787ffb65104a949ad1d28653ba51b2c6b9b33c5920d3b0fcfc5571c2c1c73833d0828bcd08622b0550ccfa1eee554a73a4b53a0b1e08e56a739691b54788e9ab1eb43a16d7650e38ba0067525d0dd54c0452142ae46f37ba86463303f5139231d74d8e927090c245ea74758deca934646c031c77c75bc659659b83773274991e54d9b838fac002dbc92450aad655cfd006abeba836ab162fe7789f9cbc5369077ed3371ae0db91bc0ba525d767d441266847ce27a87ea02c533e78188bd9ad5b279050085e2efc49e9499071bc3c4b317839713a64f5b8fba47b4b4791a2241a314444ce894d4c22ab57f775281958321ba57d994cca10cd336524f3305e6bc2c60fa04940b6cbb52190ff049618dab3940703fce971628c7c357779771a0f4ac4cf6ab96781445500128c559cb9dfeca0d3e79f537c1a236288b8d9b28cb53b656e9c213d53cc6e3410967f41eabf6955be76d896f98a74589796a9adf5be74a8ed2a29914de7ad09681cd3a7d624b2cb4e3d45eb97901f9144001d00205fa3af0f2dd95a046d30509a2ccb0c95d7f12df94e31fc7d03eac45c6c66695f0017000000120000002d000201016a6a000100","sni":"www.youtube.com","legacy_version":771,"supported_versions":["0xdada","0x0304","0x0303"],"ciphers":[60138,4865,4866,4867,49195,49199,49196,49200,52393,52392,49171,49172,156,157,47,53],"extensions":[2570,65281,43,16,10,0,17613,65037,13,11,35,27,5,51764,51,23,18,45,27242],"extension_names":["GREASE","renegotiation_info","supported_versions","alpn","supported_groups","server_name (SNI)","application_settings","encrypted_client_hello (ECH)","signature_algorithms","ec_point_formats","session_ticket","compress_certificate","status_request","trust_anchors","key_share","extended_master_secret","signed_cert_timestamp","psk_key_exchange_modes","GREASE"],"groups":["GREASE","X25519MLKEM768","x25519","secp256r1","secp384r1"],"alpn":["h2","http/1.1"],"signature_algorithms":[2570,2308,2309,2310,1027,2052,1025,1283,2053,1281,2054,1537],"grease_count":4,"ja3_string":"771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49171-49172-156-157-47-53,65281-43-16-10-0-17613-65037-13-11-35-27-5-51764-51-23-18-45,4588-29-23-24,0","ja3":"0ad06e2587fa8223865d34d39aff07af","ja4":"t13d1517h2_8daaf6152771_cb7bf5808d99","ja4_r":"t13d1517h2_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,001b,0023,002b,002d,0033,44cd,ca34,fe0d,ff01_0904,0905,0906,0403,0804,0401,0503,0805,0501,0806,0601","fields":[{"name":"content_type","start":0,"end":1,"meaning":"0x16 = Handshake. DPI boxes look for this byte first.","group":"record"},{"name":"record_version","start":1,"end":3,"meaning":"Legacy version 0x0301 (kept for old middleboxes).","group":"record"},{"name":"record_length","start":3,"end":5,"meaning":"1982 bytes of handshake data follow.","group":"record"},{"name":"handshake_type","start":5,"end":6,"meaning":"0x01 = ClientHello.","group":"handshake"},{"name":"handshake_length","start":6,"end":9,"meaning":"Length of the ClientHello body.","group":"handshake"},{"name":"client_version","start":9,"end":11,"meaning":"0x0303 (TLS 1.2 label; real version is in supported_versions).","group":"hello"},{"name":"random","start":11,"end":43,"meaning":"32 random bytes. Different on every connection.","group":"hello"},{"name":"session_id","start":43,"end":76,"meaning":"Length + legacy session id (random-looking in TLS 1.3).","group":"hello"},{"name":"cipher_suites","start":76,"end":110,"meaning":"16 encryption algorithms the client supports. The list ORDER is part of the client's fingerprint (JA3/JA4).","group":"hello"},{"name":"compression","start":110,"end":112,"meaning":"Always 'null' today.","group":"hello"},{"name":"extensions_length","start":112,"end":114,"meaning":"1873 bytes of extensions follow.","group":"hello"},{"name":"ext:GREASE","start":114,"end":118,"meaning":"GREASE extension 0x0a0a: a random dummy value. Changes on every connection; JA3 and JA4 ignore it.","group":"grease"},{"name":"ext:renegotiation_info","start":118,"end":123,"meaning":"Extension 'renegotiation_info' (1 bytes).","group":"extension"},{"name":"ext:supported_versions","start":123,"end":134,"meaning":"Extension 'supported_versions' (7 bytes).","group":"extension"},{"name":"ext:alpn","start":134,"end":152,"meaning":"Extension 'alpn' (14 bytes).","group":"extension"},{"name":"ext:supported_groups","start":152,"end":168,"meaning":"Extension 'supported_groups' (12 bytes).","group":"extension"},{"name":"ext:server_name header","start":168,"end":172,"meaning":"Extension type 0x0000 = server_name, then its length.","group":"sni"},{"name":"sni list/type","start":172,"end":175,"meaning":"List length + name type 0 (= hostname).","group":"sni"},{"name":"sni length","start":175,"end":177,"meaning":"Hostname is 15 bytes long.","group":"sni"},{"name":"SNI hostname","start":177,"end":192,"meaning":"'www.youtube.com' in PLAIN TEXT. This is what SNI filtering reads.","group":"sni"},{"name":"ext:application_settings","start":192,"end":201,"meaning":"Extension 'application_settings' (5 bytes).","group":"extension"},{"name":"ext:encrypted_client_hello (ECH)","start":201,"end":455,"meaning":"Extension 'encrypted_client_hello (ECH)' (250 bytes).","group":"extension"},{"name":"ext:signature_algorithms","start":455,"end":485,"meaning":"Extension 'signature_algorithms' (26 bytes).","group":"extension"},{"name":"ext:ec_point_formats","start":485,"end":491,"meaning":"Extension 'ec_point_formats' (2 bytes).","group":"extension"},{"name":"ext:session_ticket","start":491,"end":495,"meaning":"Extension 'session_ticket' (0 bytes).","group":"extension"},{"name":"ext:compress_certificate","start":495,"end":502,"meaning":"Extension 'compress_certificate' (3 bytes).","group":"extension"},{"name":"ext:status_request","start":502,"end":511,"meaning":"Extension 'status_request' (5 bytes).","group":"extension"},{"name":"ext:trust_anchors","start":511,"end":701,"meaning":"Extension 'trust_anchors' (186 bytes).","group":"extension"},{"name":"ext:key_share","start":701,"end":1968,"meaning":"Extension 'key_share' (1263 bytes).","group":"extension"},{"name":"ext:extended_master_secret","start":1968,"end":1972,"meaning":"Extension 'extended_master_secret' (0 bytes).","group":"extension"},{"name":"ext:signed_cert_timestamp","start":1972,"end":1976,"meaning":"Extension 'signed_cert_timestamp' (0 bytes).","group":"extension"},{"name":"ext:psk_key_exchange_modes","start":1976,"end":1982,"meaning":"Extension 'psk_key_exchange_modes' (2 bytes).","group":"extension"},{"name":"ext:GREASE","start":1982,"end":1987,"meaning":"GREASE extension 0x6a6a: a random dummy value. Changes on every connection; JA3 and JA4 ignore it.","group":"grease"}]},{"label":"Chrome run 2","bytes":1955,"hex":"160301079e0100079a0303018fbfa0201f739dee1a1d521094797ab64f0a6a77f7ce3ec451a80fb6d4865720c05d86720876e38e1eac6f6b204be10e693e403a604c8e7c983e0a98772ec34b0020aaaa130113021303c02bc02fc02cc030cca9cca8c013c014009c009d002f003501000731caca0000ff01000100002d00020101001b0003020002ca3400ba00b80582df1302010582df1302060582df13020d0582df13020e0582df13020f0582df1302120582df1302130582df13021408839a648c9b2d010708839a648c9b2d010808839a648c9b2d010908839a648c9b2d010a08839a648c9b2d010b08839a648c9b2d010c08839a648c9b2d010d08839a648c9b2d011208839a648c9b2d011304d679090104d679090404d679090504d679090604d679090704d679090804d679090a04d679090b04d679090c04d679090d04d679090f00230000000a000c000a0a0a11ec001d0017001844cd000500030268320010000e000c02683208687474702f312e31002b0007068a8a03040303000d001a00184a4a09040905090604030804040105030805050108060601fe0d00da00000100012d0020595be55d1c3a850f147266a7bc9e2a38e3a4623977fd49a20d66ddd9bd1ba03d00b078c1aed36d1668359329645fc980685b10406e3a2d199dc898d281f8513110ab4a82d59395e067a7613f99e0f7cf7e06e1bcfaca8b8d9c57f5d8b5020224e8b3bd4f557bacce7ff76165e5070bb2e4e77150f00c223697bcbe77dbdaaf7567b2c99113df7ea5f7b9c5f913dc5047be4d9b8072d0fedf95ad034496fd0499a0304e4e3ddeb4bad1b21d41d860c247924976fd211cf1c1c0c8b57aec556f45bdbcff537fa276e64ea625fd54c27eee893700170000000500050100000000000b00020100003304ef04ed0a0a00010011ec04c0b7757ec4db346c53828f679d9eeb8416c71e21648a2744a4715ca9c3339a90d0ab3a1ab552f6234738aba18ca2b9c6006b4008919ac67d293b2262a785725e4a60c4e3890d9ed324f12487d8b5ae519898a9101493f499d74a48524c152a145f326a8b77f8b4c974ce82d55bd5fb499b2b4ed8e797ebccbe3d876d306a11f1988398085dfae89e17709487d028ea53059c6b2ba325c79b179790332b19e18a6c27ae795467921a8d61ec1a27482675a5b751c0ad24e198cb9b19b5d56d4203bed9391520da70894ba0b463a4c747c96bc70db81338df50605b0ca8053b0c97c18148c913b0b733bb054627f3702b151115b5cf272a92adbc95b00461f6f038607a50d21ba05cb54155c5732e542d24532f320712460262053ac0f0f2b98677b12c82ad5cb55dacc00cf987861539c0de5075eee6b2eef0221d423231f653afd10e6fe210a6332cb534a10b7430868b084120cc4f793d30e1a845913f3f97a444c712d4611988924fde8677b800221f7bcb78dcbdcda99d1bf25498e759bae22fc3f687d14638265bb02af28e75155f24b1348ab966ba220e66a0c060060ddbfc10d9b611dec34290fb7fa676cf9e6713c842608e844bf63c22551215f39609a2e10a198c90f40126859ab70e7194d67375c34335a74a66f1401b72971e039942913787b23a07ccd244f55ab48d195b8675a8085855b7479189e700623472f29398cb677485b24351439693d63b8255caa1b30d20b0b227ab659792ccc3721ea6c1b28236832240878f52331db12e4b298e2f6c4c43caa571d00280eb811148c02e31887e7b7db1e2c9f687bc50987c597ba4b4b2970844ae345a9da1192a595cce9522375589a0545334e1d609663b0facac4f7f4a9cbaea900f228e8ae0914de889f4148722bc70dec3783a9235769492aa035079fc6952c1a46829085c0824558619ee60b0fe0c80432c3f1d124bae081ba4c66560e86688492293cb7fd310350ed0c85a35168644acaec55e9567363d76b5f062bb780536c724047d0128d2400c2e7c7b8b4264aa0b6829c61ed79acd4fd3780d2ccdd4420e93d47fd8d1999513af870829a17288bcf4646ea31753c47ff50207da289590e89bb0f00b96e6af885c94026a53da7a5fd01278a6b77d4a3cb80153b37cc39efb0a510f091f273412704233da1289a735af123b7910b39c8f139905c43ed24a96fce208a6554c997941166694811280b2d55a849455802514c1c1c2941b086decc30a30c3c4b2ae1435848b517dcda43adc1b0769f5aa0a65167433038790c725342f4e751bef66b9cfa1b7be5452c5cc42a713117cd599dc81419cf562e9401aa7780d97336d0ba75dcbb30028e11bd96b519ea460236844138c9e3198cd8bec402d163c371100f510b8dd83c79007bce99c2816f48214cb740a312d6571577f0271be429ca13bbb221781eadcc6fa12180b47331b7047a0098815179e70f31fb964b62d8c9cbde2ca35ccc4cebb047a16b431e39a5e09408be11ada327c459a6800b4057e4372d874c3ce4048af6651a10cb48dc6516ec27bf5dc90718b34a2b3bfb40bc8a635ce2b0219e902261c051dbd04130c41274a06003562819601201145a501554b0fdc882e1c687b591cce722bb0a51b70540515b5c3b0fa93f987420c9f268fdae90de131a4217dc5a3f620e9a06cd65345e5efe4be0de5abd7a5c6edc22c2d3e001d0020c6ac781a452fab1b46c542830553dd7095bdbcfb0fab7d71ff376c24a51cd65b0012000000000014001200000f7777772e796f75747562652e636f6d1a1a000100","sni":"www.youtube.com","legacy_version":771,"supported_versions":["0x8a8a","0x0304","0x0303"],"ciphers":[43690,4865,4866,4867,49195,49199,49196,49200,52393,52392,49171,49172,156,157,47,53],"extensions":[51914,65281,45,27,51764,35,10,17613,16,43,13,65037,23,5,11,51,18,0,6682],"extension_names":["GREASE","renegotiation_info","psk_key_exchange_modes","compress_certificate","trust_anchors","session_ticket","supported_groups","application_settings","alpn","supported_versions","signature_algorithms","encrypted_client_hello (ECH)","extended_master_secret","status_request","ec_point_formats","key_share","signed_cert_timestamp","server_name (SNI)","GREASE"],"groups":["GREASE","X25519MLKEM768","x25519","secp256r1","secp384r1"],"alpn":["h2","http/1.1"],"signature_algorithms":[19018,2308,2309,2310,1027,2052,1025,1283,2053,1281,2054,1537],"grease_count":4,"ja3_string":"771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49171-49172-156-157-47-53,65281-45-27-51764-35-10-17613-16-43-13-65037-23-5-11-51-18-0,4588-29-23-24,0","ja3":"22fbccd302eb62f48eb95257b445b9de","ja4":"t13d1517h2_8daaf6152771_cb7bf5808d99","ja4_r":"t13d1517h2_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,001b,0023,002b,002d,0033,44cd,ca34,fe0d,ff01_0904,0905,0906,0403,0804,0401,0503,0805,0501,0806,0601","fields":[{"name":"content_type","start":0,"end":1,"meaning":"0x16 = Handshake. DPI boxes look for this byte first.","group":"record"},{"name":"record_version","start":1,"end":3,"meaning":"Legacy version 0x0301 (kept for old middleboxes).","group":"record"},{"name":"record_length","start":3,"end":5,"meaning":"1950 bytes of handshake data follow.","group":"record"},{"name":"handshake_type","start":5,"end":6,"meaning":"0x01 = ClientHello.","group":"handshake"},{"name":"handshake_length","start":6,"end":9,"meaning":"Length of the ClientHello body.","group":"handshake"},{"name":"client_version","start":9,"end":11,"meaning":"0x0303 (TLS 1.2 label; real version is in supported_versions).","group":"hello"},{"name":"random","start":11,"end":43,"meaning":"32 random bytes. Different on every connection.","group":"hello"},{"name":"session_id","start":43,"end":76,"meaning":"Length + legacy session id (random-looking in TLS 1.3).","group":"hello"},{"name":"cipher_suites","start":76,"end":110,"meaning":"16 encryption algorithms the client supports. The list ORDER is part of the client's fingerprint (JA3/JA4).","group":"hello"},{"name":"compression","start":110,"end":112,"meaning":"Always 'null' today.","group":"hello"},{"name":"extensions_length","start":112,"end":114,"meaning":"1841 bytes of extensions follow.","group":"hello"},{"name":"ext:GREASE","start":114,"end":118,"meaning":"GREASE extension 0xcaca: a random dummy value. Changes on every connection; JA3 and JA4 ignore it.","group":"grease"},{"name":"ext:renegotiation_info","start":118,"end":123,"meaning":"Extension 'renegotiation_info' (1 bytes).","group":"extension"},{"name":"ext:psk_key_exchange_modes","start":123,"end":129,"meaning":"Extension 'psk_key_exchange_modes' (2 bytes).","group":"extension"},{"name":"ext:compress_certificate","start":129,"end":136,"meaning":"Extension 'compress_certificate' (3 bytes).","group":"extension"},{"name":"ext:trust_anchors","start":136,"end":326,"meaning":"Extension 'trust_anchors' (186 bytes).","group":"extension"},{"name":"ext:session_ticket","start":326,"end":330,"meaning":"Extension 'session_ticket' (0 bytes).","group":"extension"},{"name":"ext:supported_groups","start":330,"end":346,"meaning":"Extension 'supported_groups' (12 bytes).","group":"extension"},{"name":"ext:application_settings","start":346,"end":355,"meaning":"Extension 'application_settings' (5 bytes).","group":"extension"},{"name":"ext:alpn","start":355,"end":373,"meaning":"Extension 'alpn' (14 bytes).","group":"extension"},{"name":"ext:supported_versions","start":373,"end":384,"meaning":"Extension 'supported_versions' (7 bytes).","group":"extension"},{"name":"ext:signature_algorithms","start":384,"end":414,"meaning":"Extension 'signature_algorithms' (26 bytes).","group":"extension"},{"name":"ext:encrypted_client_hello (ECH)","start":414,"end":636,"meaning":"Extension 'encrypted_client_hello (ECH)' (218 bytes).","group":"extension"},{"name":"ext:extended_master_secret","start":636,"end":640,"meaning":"Extension 'extended_master_secret' (0 bytes).","group":"extension"},{"name":"ext:status_request","start":640,"end":649,"meaning":"Extension 'status_request' (5 bytes).","group":"extension"},{"name":"ext:ec_point_formats","start":649,"end":655,"meaning":"Extension 'ec_point_formats' (2 bytes).","group":"extension"},{"name":"ext:key_share","start":655,"end":1922,"meaning":"Extension 'key_share' (1263 bytes).","group":"extension"},{"name":"ext:signed_cert_timestamp","start":1922,"end":1926,"meaning":"Extension 'signed_cert_timestamp' (0 bytes).","group":"extension"},{"name":"ext:server_name header","start":1926,"end":1930,"meaning":"Extension type 0x0000 = server_name, then its length.","group":"sni"},{"name":"sni list/type","start":1930,"end":1933,"meaning":"List length + name type 0 (= hostname).","group":"sni"},{"name":"sni length","start":1933,"end":1935,"meaning":"Hostname is 15 bytes long.","group":"sni"},{"name":"SNI hostname","start":1935,"end":1950,"meaning":"'www.youtube.com' in PLAIN TEXT. This is what SNI filtering reads.","group":"sni"},{"name":"ext:GREASE","start":1950,"end":1955,"meaning":"GREASE extension 0x1a1a: a random dummy value. Changes on every connection; JA3 and JA4 ignore it.","group":"grease"}]},{"label":"curl","bytes":1579,"hex":"1603010626010006220303880ecd42edd81ec0e9abbc2e34a9b42098819e789c92b75e2141fb88828faa5c205b90eff71c667f8f36d331bfc02c01834cac92f082e4728c0f18c08a9bd2871700461302130313011304c02cc030cca9cca8c0adc02bc02fc0acc023c027c00ac014c009c013009dc09d009cc09c003d003c0035002f009fccaac09f009ec09e006b00670039003301000593ff0100010000000014001200000f7777772e796f75747562652e636f6d000b000403000102000a001c001a11ec11eb11ed001d0017001e00190018010001010102010301040010000e000c02683208687474702f312e31001600000017000000310000000d00280026090409050906040305030603080708080809080a080b08040805080604010501060103030301002b00050403040303002d00020101003304ea04e811ec04c0dd08affd97bc28fb0e7215726750902f504793c560ff865818a36d5c77abd39593b7b544bfb6af7f7b8fe9313354316271681d3d2182330718e2641378722beafb17c27b165062b9efa0909dd33741f242b2811750585c0784a95a93bf4866684fd86f3b3a292ae8c8b77a8c771585d3d6730e6c3e83ec0f13868c8fa30152dc39cb76b6464858f174cefb47777e3a6aa4fa6e5472919fa408ed81369511cee3e4305be1bff724556b64168e3ac77f1953a1728e09ac9ff58b4f32971a7bcc42a12246fa3984c2c7178d5623fb97648b606167b239a2a24e0fe8cbc41894f5c58f6598939fa1132ec235b7bc06fb717c974c877f1c6c6c9940c8c0af0d6a5622e4c42d8a5ed04953d0460c7625cccf414bd3686af64a31a6a942e6e6c4f024977ca8b7f0a60cdb1c1a0e2091eee81896b5293f97a769b62ac4756671f8aff87cbab28ba91b67647524293c926dba74b5a9858a890a2277f934fa9c2ebb696b0fda535ae884191ba006b3376b1167a7f28415d337aa12a7af53a6d25611add01a7dd4636a112ed4bbbf041172c8081361349925b568e78655f4aba5e735050c62717ef0891fe3569d430108699ec8f2a1cbaa7024389f5ef7cee41222773021c3b37d66ca1c22f198152b909c6830109280f5ab12a3b7a61aa3875ff56cc1c135a5e4975a782899a69c17ac0eb224be450c5f92541b89f3479dca3621aa9932c39a5c60ac462a9d0227b838904a8d5357878c54de906cd771a227d7a71d624302cb8896d098a1f31fa9757fd44177c967cc1b66c25e548adf2a05086a88ed882e4d1217e10bb86c4a0cc5427c94323b7a9057402b8f8356ae667221a45489287583e49530bf95c1e7836e36e526722b433515338f357d26d72e277bc24e7ca82ce7314fe6067f815481db7508973a1d9c44e8355e7b3b80678b190b55642a535b93c62c331100999b0809e2b2cf283d1fdb863620127e4218e0f0c6dc605f1a993d90c63d5f5145ce95c7cbc73fb0f85b2ae88658862272ca1c00d463c7e453163469ae31369ee83553c4c569a45da68b740694118da4ce7b675a138a4c241a9fd294a4448cccecb11b9e1925661678eba1190a793d3b4654e6b6a5fce34e1ed5bac2ec181fcc899ae40df6fcbb9326cb8df0315214babb647521478ac3096bbb282fe68a9391d95be97c3e8e481106a9aee057728fa8378705a3cc2ba9f0172cbabb057a80a517115ce6e5568d5acbe5e1a322f571a5a6936da1a16986a5a84b537ef20d8e8411372aa65396b465f322f0a3abd3c8a8154948789495f39a4e671340126338162a6e53b69f77f211965aac01bc1a39e4b2aea5c2a2c97606f07daa43568ccc7a1c95067eb77a707496c7c0459579b2842490ca81494a61ac08d157af46360983c501b0a5300b5a00c82d8b54752b819c6d13b545492fbc8030a918bad34353e7d958ad210eafd3bd109cafbf23191dec70f3e78457da1fbf782696834205fa1f1606806c5b0587eb3f24a32c8838a7341219f67c6c85e65072a76d6ebc80e1bc64383473db8172eff12b230809125b6173cb9890e33d7bb65391b790bce0ccdd464b81c614014b50a636337bfc151df128d2e33076156507136f14e2dc3452352146c502a8106b8f00523e9a9b7c57a9dfa8991d318584860c2af6de9c8f5a765839776af795bd604c429e5403ad3d77785ea46a396946d4cf20001d0020b8fa37271feefaf4a25d1fce7f3684f47f4a99fc29f3467454962e8539406447001b0003020001","sni":"www.youtube.com","legacy_version":771,"supported_versions":["0x0304","0x0303"],"ciphers":[4866,4867,4865,4868,49196,49200,52393,52392,49325,49195,49199,49324,49187,49191,49162,49172,49161,49171,157,49309,156,49308,61,60,53,47,159,52394,49311,158,49310,107,103,57,51],"extensions":[65281,0,11,10,16,22,23,49,13,43,45,51,27],"extension_names":["renegotiation_info","server_name (SNI)","ec_point_formats","supported_groups","alpn","encrypt_then_mac","extended_master_secret","post_handshake_auth","signature_algorithms","supported_versions","psk_key_exchange_modes","key_share","compress_certificate"],"groups":["X25519MLKEM768","SecP256r1MLKEM768","SecP384r1MLKEM1024","x25519","secp256r1","x448","secp521r1","secp384r1","ffdhe2048","ffdhe3072","ffdhe4096","ffdhe6144","ffdhe8192"],"alpn":["h2","http/1.1"],"signature_algorithms":[2308,2309,2310,1027,1283,1539,2055,2056,2057,2058,2059,2052,2053,2054,1025,1281,1537,771,769],"grease_count":0,"ja3_string":"771,4866-4867-4865-4868-49196-49200-52393-52392-49325-49195-49199-49324-49187-49191-49162-49172-49161-49171-157-49309-156-49308-61-60-53-47-159-52394-49311-158-49310-107-103-57-51,65281-0-11-10-16-22-23-49-13-43-45-51-27,4588-4587-4589-29-23-30-25-24-256-257-258-259-260,0-1-2","ja3":"42cb4ba4c818da3ce6424cb212377c24","ja4":"t13d3513h2_bfa337485184_8d7351bd871b","ja4_r":"t13d3513h2_002f,0033,0035,0039,003c,003d,0067,006b,009c,009d,009e,009f,1301,1302,1303,1304,c009,c00a,c013,c014,c023,c027,c02b,c02c,c02f,c030,c09c,c09d,c09e,c09f,c0ac,c0ad,cca8,cca9,ccaa_000a,000b,000d,0016,0017,001b,002b,002d,0031,0033,ff01_0904,0905,0906,0403,0503,0603,0807,0808,0809,080a,080b,0804,0805,0806,0401,0501,0601,0303,0301","fields":[{"name":"content_type","start":0,"end":1,"meaning":"0x16 = Handshake. DPI boxes look for this byte first.","group":"record"},{"name":"record_version","start":1,"end":3,"meaning":"Legacy version 0x0301 (kept for old middleboxes).","group":"record"},{"name":"record_length","start":3,"end":5,"meaning":"1574 bytes of handshake data follow.","group":"record"},{"name":"handshake_type","start":5,"end":6,"meaning":"0x01 = ClientHello.","group":"handshake"},{"name":"handshake_length","start":6,"end":9,"meaning":"Length of the ClientHello body.","group":"handshake"},{"name":"client_version","start":9,"end":11,"meaning":"0x0303 (TLS 1.2 label; real version is in supported_versions).","group":"hello"},{"name":"random","start":11,"end":43,"meaning":"32 random bytes. Different on every connection.","group":"hello"},{"name":"session_id","start":43,"end":76,"meaning":"Length + legacy session id (random-looking in TLS 1.3).","group":"hello"},{"name":"cipher_suites","start":76,"end":148,"meaning":"35 encryption algorithms the client supports. The list ORDER is part of the client's fingerprint (JA3/JA4).","group":"hello"},{"name":"compression","start":148,"end":150,"meaning":"Always 'null' today.","group":"hello"},{"name":"extensions_length","start":150,"end":152,"meaning":"1427 bytes of extensions follow.","group":"hello"},{"name":"ext:renegotiation_info","start":152,"end":157,"meaning":"Extension 'renegotiation_info' (1 bytes).","group":"extension"},{"name":"ext:server_name header","start":157,"end":161,"meaning":"Extension type 0x0000 = server_name, then its length.","group":"sni"},{"name":"sni list/type","start":161,"end":164,"meaning":"List length + name type 0 (= hostname).","group":"sni"},{"name":"sni length","start":164,"end":166,"meaning":"Hostname is 15 bytes long.","group":"sni"},{"name":"SNI hostname","start":166,"end":181,"meaning":"'www.youtube.com' in PLAIN TEXT. This is what SNI filtering reads.","group":"sni"},{"name":"ext:ec_point_formats","start":181,"end":189,"meaning":"Extension 'ec_point_formats' (4 bytes).","group":"extension"},{"name":"ext:supported_groups","start":189,"end":221,"meaning":"Extension 'supported_groups' (28 bytes).","group":"extension"},{"name":"ext:alpn","start":221,"end":239,"meaning":"Extension 'alpn' (14 bytes).","group":"extension"},{"name":"ext:encrypt_then_mac","start":239,"end":243,"meaning":"Extension 'encrypt_then_mac' (0 bytes).","group":"extension"},{"name":"ext:extended_master_secret","start":243,"end":247,"meaning":"Extension 'extended_master_secret' (0 bytes).","group":"extension"},{"name":"ext:post_handshake_auth","start":247,"end":251,"meaning":"Extension 'post_handshake_auth' (0 bytes).","group":"extension"},{"name":"ext:signature_algorithms","start":251,"end":295,"meaning":"Extension 'signature_algorithms' (40 bytes).","group":"extension"},{"name":"ext:supported_versions","start":295,"end":304,"meaning":"Extension 'supported_versions' (5 bytes).","group":"extension"},{"name":"ext:psk_key_exchange_modes","start":304,"end":310,"meaning":"Extension 'psk_key_exchange_modes' (2 bytes).","group":"extension"},{"name":"ext:key_share","start":310,"end":1572,"meaning":"Extension 'key_share' (1258 bytes).","group":"extension"},{"name":"ext:compress_certificate","start":1572,"end":1579,"meaning":"Extension 'compress_certificate' (3 bytes).","group":"extension"}]}]};
+
+  /* ── Tiny hash functions. SubtleCrypto has no MD5 and is async, so both are inline and synchronous. ── */
+  const md5 = (() => {
+    const shifts = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+    const constants = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) >>> 0);
+    return (text) => {
+      const bytes = new TextEncoder().encode(text);
+      const blockCount = ((bytes.length + 8) >> 6) + 1;
+      const words = new Uint32Array(blockCount * 16);
+      bytes.forEach((byte, i) => { words[i >> 2] |= byte << ((i % 4) * 8); });
+      words[bytes.length >> 2] |= 0x80 << ((bytes.length % 4) * 8);
+      words[blockCount * 16 - 2] = (bytes.length * 8) >>> 0;
+      words[blockCount * 16 - 1] = Math.floor((bytes.length * 8) / 2 ** 32);
+      let state = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+      for (let block = 0; block < blockCount; block += 1) {
+        let [a, b, c, d] = state;
+        for (let i = 0; i < 64; i += 1) {
+          const round = i >> 4;
+          let mixed, index;
+          if (round === 0) { mixed = (b & c) | (~b & d); index = i; }
+          else if (round === 1) { mixed = (d & b) | (~d & c); index = (5 * i + 1) % 16; }
+          else if (round === 2) { mixed = b ^ c ^ d; index = (3 * i + 5) % 16; }
+          else { mixed = c ^ (b | ~d); index = (7 * i) % 16; }
+          const shift = shifts[round * 4 + (i % 4)];
+          const sum = (mixed + a + constants[i] + words[block * 16 + index]) >>> 0;
+          a = d; d = c; c = b;
+          b = (b + ((sum << shift) | (sum >>> (32 - shift)))) >>> 0;
+        }
+        state = state.map((value, i) => (value + [a, b, c, d][i]) >>> 0);
+      }
+      return state.map((value) => Array.from({ length: 4 }, (_, i) =>
+        ((value >>> (i * 8)) & 0xff).toString(16).padStart(2, "0")).join("")).join("");
+    };
+  })();
+
+  const sha256 = (() => {
+    const primes = [];
+    for (let candidate = 2; primes.length < 64; candidate += 1) {
+      if (primes.every((p) => candidate % p !== 0)) primes.push(candidate);
+    }
+    const fraction = (x) => ((x - Math.floor(x)) * 2 ** 32) >>> 0;
+    const roundConstants = primes.map((p) => fraction(Math.cbrt(p)));
+    const initialHash = primes.slice(0, 8).map((p) => fraction(Math.sqrt(p)));
+    const rotate = (value, bits) => (value >>> bits) | (value << (32 - bits));
+    return (text) => {
+      const bytes = new TextEncoder().encode(text);
+      const blockCount = ((bytes.length + 8) >> 6) + 1;
+      const words = new Uint32Array(blockCount * 16);
+      bytes.forEach((byte, i) => { words[i >> 2] |= byte << (24 - (i % 4) * 8); });
+      words[bytes.length >> 2] |= 0x80 << (24 - (bytes.length % 4) * 8);
+      words[blockCount * 16 - 1] = (bytes.length * 8) >>> 0;
+      words[blockCount * 16 - 2] = Math.floor((bytes.length * 8) / 2 ** 32);
+      const hash = initialHash.slice();
+      const schedule = new Uint32Array(64);
+      for (let block = 0; block < blockCount; block += 1) {
+        for (let i = 0; i < 64; i += 1) {
+          if (i < 16) { schedule[i] = words[block * 16 + i]; continue; }
+          const s0 = rotate(schedule[i - 15], 7) ^ rotate(schedule[i - 15], 18) ^ (schedule[i - 15] >>> 3);
+          const s1 = rotate(schedule[i - 2], 17) ^ rotate(schedule[i - 2], 19) ^ (schedule[i - 2] >>> 10);
+          schedule[i] = (schedule[i - 16] + s0 + schedule[i - 7] + s1) >>> 0;
+        }
+        let [a, b, c, d, e, f, g, h] = hash;
+        for (let i = 0; i < 64; i += 1) {
+          const t1 = (h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) +
+                      roundConstants[i] + schedule[i]) >>> 0;
+          const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+          h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+        }
+        [a, b, c, d, e, f, g, h].forEach((value, i) => { hash[i] = (hash[i] + value) >>> 0; });
+      }
+      return hash.map((value) => value.toString(16).padStart(8, "0")).join("");
+    };
+  })();
+
+  /* ── JA3 / JA4 in JS: the same rules as labs/packet_tools/fingerprint.py ── */
+  const EXT = { SNI: 0x0000, GROUPS: 0x000a, POINTS: 0x000b, SIGALGS: 0x000d, ALPN: 0x0010, VERSIONS: 0x002b };
+  const isGrease = (v) => (v >> 8) === (v & 0xff) && (v & 0x0f) === 0x0a;
+  const noGrease = (list) => list.filter((v) => !isGrease(v));
+  const hex4 = (v) => v.toString(16).padStart(4, "0");
+  const pad2 = (n) => String(Math.min(n, 99)).padStart(2, "0");
+  const EXT_NAMES = {};
+  FP.clients.forEach((client) => client.extensions.forEach((id, i) => { EXT_NAMES[id] = client.extension_names[i]; }));
+  const extName = (id) => (isGrease(id) ? "GREASE" : (EXT_NAMES[id] || `0x${hex4(id)}`));
+
+  /* hello = { ciphers, extensions (wire order), groups, pointFormats, sigalgs, alpnFirst, tls13 } */
+  function ja3String(hello) {
+    return [hello.legacyVersion, noGrease(hello.ciphers).join("-"), noGrease(hello.extensions).join("-"),
+      noGrease(hello.groups).join("-"), hello.pointFormats.join("-")].join(",");
+  }
+  function ja4Parts(hello) {
+    const hasExt = (id) => hello.extensions.includes(id);
+    const version = hello.tls13 ? "13" : "12";
+    let alpn = "00";
+    if (hasExt(EXT.ALPN) && hello.alpnFirst) alpn = hello.alpnFirst[0] + hello.alpnFirst[hello.alpnFirst.length - 1];
+    const a = `t${version}${hasExt(EXT.SNI) ? "d" : "i"}${pad2(noGrease(hello.ciphers).length)}` +
+              `${pad2(noGrease(hello.extensions).length)}${alpn}`;
+    const bRaw = noGrease(hello.ciphers).slice().sort((x, y) => x - y).map(hex4).join(",");
+    const extIds = noGrease(hello.extensions).filter((id) => id !== EXT.SNI && id !== EXT.ALPN).sort((x, y) => x - y);
+    let cRaw = extIds.map(hex4).join(",");
+    const sigalgs = hasExt(EXT.SIGALGS) ? noGrease(hello.sigalgs) : [];
+    if (sigalgs.length) cRaw += "_" + sigalgs.map(hex4).join(",");
+    const b = bRaw ? sha256(bRaw).slice(0, 12) : "000000000000";
+    const c = extIds.length ? sha256(cRaw).slice(0, 12) : "000000000000";
+    return { a, b, c, bRaw, cRaw, full: `${a}_${b}_${c}`, raw: `${a}_${bRaw}_${cRaw}` };
+  }
+  function helloFromClient(client) {
+    return {
+      legacyVersion: client.legacy_version, ciphers: client.ciphers.slice(), extensions: client.extensions.slice(),
+      groups: client.groups_raw || [], pointFormats: client.point_formats_raw || [],
+      sigalgs: client.signature_algorithms.slice(), alpnFirst: client.alpn[0] || "",
+      tls13: client.supported_versions.includes("0x0304"),
+    };
+  }
+  /* The lab stores group NAMES for display; JA3 needs the numbers, so read them back from ja3_string. */
+  FP.clients.forEach((client) => {
+    const ja3Fields = client.ja3_string.split(",");
+    client.groups_raw = ja3Fields[3].split("-").filter(Boolean).map(Number);
+    client.point_formats_raw = ja3Fields[4].split("-").filter(Boolean).map(Number);
+  });
+  const byLabel = Object.fromEntries(FP.clients.map((client) => [client.label, client]));
+  const chrome1 = byLabel["Chrome run 1"], chrome2 = byLabel["Chrome run 2"], python = byLabel["Python/OpenSSL"];
+
+  /* Self-check: the JS must reproduce the Python lab's numbers exactly. */
+  FP.clients.forEach((client) => {
+    const hello = helloFromClient(client);
+    if (md5(ja3String(hello)) !== client.ja3 || ja4Parts(hello).full !== client.ja4) {
+      console.warn("fingerprint mismatch for", client.label);
+    }
+  });
+
+  /* ── Real hello hex view, with a tab per client ── */
+  (function helloHexView() {
+    const tabs = document.getElementById("hello-tabs");
+    const groupClass = { record: "l2", handshake: "l3", hello: "secret", extension: "l4", sni: "censor", grease: "l7" };
+    const clients = FP.clients.filter((client) => client.hex);
+    function show(index) {
+      const client = clients[index];
+      tabs.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-selected", String(i === index)));
+      // Re-creating the hex view in the same container replaces the old one (rows and listeners).
+      const hexContainer = document.getElementById("hello-hex");
+      const fields = client.fields.map((field) => ({ ...field, cls: groupClass[field.group], big: field.name === "SNI hostname" }));
+      const view = PacketLab.createHexView(hexContainer, document.getElementById("hello-info"), fields, client.hex);
+      const greaseIndex = fields.findIndex((field) => field.group === "grease");
+      view.select(greaseIndex >= 0 ? greaseIndex : fields.findIndex((field) => field.name === "SNI hostname"));
+      document.getElementById("hello-summary").textContent =
+        `${client.label}: ${client.bytes} bytes, ${noGrease(client.ciphers).length} ciphers, ` +
+        `${client.extensions.length} extensions (${client.extensions.filter(isGrease).length} GREASE).`;
+    }
+    clients.forEach((client, index) => {
+      const button = document.createElement("button");
+      button.textContent = client.label === "Chrome run 1" ? `Chrome ${FP.chrome_version.split(" ").pop()}` : client.label;
+      button.addEventListener("click", () => show(index));
+      tabs.append(button);
+    });
+    show(clients.indexOf(chrome1));
+  })();
+
+  /* ── JA3 example string with the extension field highlighted ── */
+  (function ja3Example() {
+    const parts = chrome1.ja3_string.split(",");
+    document.getElementById("ja3-example").innerHTML = parts.map((part, i) =>
+      `<span class="seg${i === 2 ? " hot" : ""}">${part}</span>`).join(",") +
+      `<div class="muted" style="margin-top:6px">MD5 → <b style="color:var(--text)">${chrome1.ja3}</b></div>`;
+  })();
+
+  /* ── Shuffle replay: FLIP animation of the real run-1 order into the real run-2 order ── */
+  (function shuffleReplay() {
+    const box = document.getElementById("shuffle-chips");
+    const runLabel = document.getElementById("shuffle-run");
+    const chipById = {};
+    function chipKey(client, position) {
+      const id = client.extensions[position];
+      // GREASE ids differ between runs, so key GREASE chips by their slot (first/last) instead.
+      return isGrease(id) ? `grease-${position === 0 ? "first" : "last"}` : `ext-${id}`;
+    }
+    chrome1.extensions.forEach((id, position) => {
+      const chip = document.createElement("span");
+      chip.className = `ext-chip${isGrease(id) ? " grease" : ""}`;
+      chip.textContent = extName(id);
+      chipById[chipKey(chrome1, position)] = chip;
+      box.append(chip);
+    });
+    function render(client, animate) {
+      const before = new Map(Object.values(chipById).map((chip) => [chip, chip.getBoundingClientRect()]));
+      client.extensions.forEach((id, position) => {
+        const chip = chipById[chipKey(client, position)];
+        chip.title = isGrease(id) ? `GREASE 0x${hex4(id)}` : `0x${hex4(id)}`;
+        chip.classList.toggle("moved", client !== chrome1 && chrome1.extensions[position] !== id && !isGrease(id));
+        box.append(chip);
+      });
+      if (animate) {
+        before.forEach((rect, chip) => {
+          const after = chip.getBoundingClientRect();
+          chip.animate([{ transform: `translate(${rect.left - after.left}px, ${rect.top - after.top}px)` },
+                        { transform: "none" }], { duration: 900 / PacketLab.settings.speed, easing: "ease-in-out" });
+        });
+      }
+      runLabel.textContent = `showing: ${client.label}`;
+      document.getElementById("shuffle-ja3").innerHTML = client === chrome1 ? chrome1.ja3
+        : `${chrome2.ja3} <b style="color:var(--warn)">← different from run 1 (${chrome1.ja3})</b>`;
+      document.getElementById("shuffle-ja4").innerHTML = client === chrome1 ? chrome1.ja4
+        : `${chrome2.ja4} <b style="color:var(--ok)">← same as run 1</b>`;
+      document.getElementById("shuffle-censor").innerHTML = client === chrome1
+        ? "one Chrome connection with JA3 <code>" + chrome1.ja3.slice(0, 8) + "…</code>. A JA3 allowlist that saved this hash…"
+        : "the next real Chrome connection has a new JA3, so a list that saved run 1's hash doesn't recognise it. JA3 can no longer say \"this is Chrome\". JA4 still can.";
+    }
+    document.getElementById("shuffle-play").addEventListener("click", () => render(chrome2, true));
+    document.getElementById("shuffle-reset").addEventListener("click", () => render(chrome1, true));
+    render(chrome1, false);
+  })();
+
+  /* ── JA4 build stepper, driven by Chrome's real data ── */
+  (function ja4Stepper() {
+    const parts = ja4Parts(helloFromClient(chrome1));
+    const pieces = [
+      { key: "proto", text: "t" }, { key: "version", text: "13" }, { key: "sni", text: "d" },
+      { key: "ciphers", text: parts.a.slice(4, 6) }, { key: "exts", text: parts.a.slice(6, 8) },
+      { key: "alpn", text: parts.a.slice(8, 10) }, { key: "sep1", text: "_" },
+      { key: "b", text: parts.b }, { key: "sep2", text: "_" }, { key: "c", text: parts.c },
+    ];
+    const target = document.getElementById("ja4-build");
+    target.innerHTML = pieces.map((piece) => `<span data-key="${piece.key}">${piece.text}</span>`).join("");
+    const cipherTotal = chrome1.ciphers.length, cipherReal = noGrease(chrome1.ciphers).length;
+    const extTotal = chrome1.extensions.length, extReal = noGrease(chrome1.extensions).length;
+    const shortList = (raw, count) => raw.split(",").slice(0, count).join(",") + ",…";
+    const steps = [
+      { title: "1 · t = transport", keys: ["proto"],
+        html: "<p><code>t</code> = TLS over TCP. It would be <code>q</code> for QUIC (L48) or <code>d</code> for DTLS.</p>",
+        censor: "a TCP connection to port 443. Nothing special yet." },
+      { title: "2 · 13 = highest TLS version offered", keys: ["version"],
+        html: "<p>The old version field at the top of the hello always says 0x0303 (TLS 1.2), kept for old middleboxes. JA4 reads the real answer from the <code>supported_versions</code> extension: the highest non-GREASE value, 0x0304 = TLS <b>1.3</b>.</p>",
+        censor: "a modern TLS 1.3 client. Old malware and old tools often show 12 or 10 here." },
+      { title: "3 · d = there is an SNI (a domain name)", keys: ["sni"],
+        html: "<p><code>d</code> if the hello contains a server name, <code>i</code> if it doesn't (connecting straight to an IP). Browsers almost always send a name.</p>",
+        censor: "the client named a domain. A client with no SNI at all is itself unusual." },
+      { title: `4 · ${pieces[3].text} = number of cipher suites`, keys: ["ciphers"],
+        html: `<p>Chrome sent ${cipherTotal} cipher values. One is GREASE, so it doesn't count: <b>${cipherReal}</b>. Python sends ${noGrease(python.ciphers).length}.</p>`,
+        censor: `already a strong clue: ${cipherReal} ciphers is a Chrome-sized list, ${noGrease(python.ciphers).length} is an OpenSSL-sized one.` },
+      { title: `5 · ${pieces[4].text} = number of extensions`, keys: ["exts"],
+        html: `<p>${extTotal} extensions on the wire, minus ${extTotal - extReal} GREASE = <b>${extReal}</b>. SNI and ALPN are counted here.</p>`,
+        censor: "how many features the client advertises. Counts don't care about order, so shuffling changes nothing here." },
+      { title: "6 · h2 = first ALPN value", keys: ["alpn"],
+        html: "<p>The first and last character of the first ALPN protocol: <code>h2</code> → <code>h2</code>, <code>http/1.1</code> → <code>h1</code>, no ALPN → <code>00</code>.</p>",
+        censor: "the client wants HTTP/2, like every browser. That's the readable part done: <code>" + parts.a + "</code>." },
+      { title: "7 · cipher hash", keys: ["sep1", "b"],
+        html: `<p>Take the ciphers (no GREASE), write each as 4 hex digits, <b>sort</b> them, join with commas, SHA-256, keep 12 characters:</p><div class="fp-string">${shortList(parts.bRaw, 6)} → <b>${parts.b}</b></div>`,
+        censor: "a compact code for the exact cipher set. Sorted, so the order the client chose no longer matters." },
+      { title: "8 · extension hash", keys: ["sep2", "c"],
+        html: `<p>Extensions (no GREASE, and without SNI and ALPN since part one already covers them), <b>sorted</b>, then <code>_</code>, then the signature algorithms <i>in their original order</i>. SHA-256, keep 12:</p><div class="fp-string">${shortList(parts.cRaw, 6)} → <b>${parts.c}</b></div>`,
+        censor: "the exact feature set. This is the part that changes when a browser adds a new extension." },
+      { title: "9 · Done: compare with Python", keys: [],
+        html: `<p>Chrome: <code>${chrome1.ja4}</code><br>Python: <code>${python.ja4}</code></p><p>Every one of the three parts differs. One glance at the first part (<code>1517</code> vs <code>3513</code>) is enough to tell them apart.</p>`,
+        censor: "two different programs, even though both said <code>www.youtube.com</code>." },
+    ];
+    const order = pieces.map((piece) => piece.key);
+    PacketLab.createStepper(document.getElementById("ja4-stepper"), steps, async (step, index) => {
+      const builtUpTo = Math.max(-1, ...steps.slice(0, index + 1).flatMap((s) => s.keys.map((key) => order.indexOf(key))));
+      target.querySelectorAll("span").forEach((span, i) => {
+        span.classList.toggle("on", step.keys.includes(span.dataset.key));
+        span.classList.toggle("done", i <= builtUpTo || index === steps.length - 1);
+      });
+    });
+  })();
+
+  /* ── Real comparison table + run1/run2 order + giveaways ── */
+  (function comparison() {
+    const rows = [
+      ["Bytes", (c) => c.bytes],
+      ["TLS version (max)", (c) => (c.supported_versions.includes("0x0304") ? "1.3" : "1.2")],
+      ["Ciphers (no GREASE)", (c) => noGrease(c.ciphers).length],
+      ["Extensions (incl. GREASE)", (c) => c.extensions.length],
+      ["GREASE values", (c) => c.grease_count],
+      ["Groups", (c) => c.groups.filter((g) => g !== "GREASE").join(", ")],
+      ["ALPN", (c) => c.alpn.join(", ")],
+      ["JA3", (c) => c.ja3],
+      ["JA4", (c) => c.ja4],
+    ];
+    const reference = chrome1;
+    const isLongCode = (name) => name.startsWith("JA");
+    const isList = (name) => name === "Groups" || name === "ALPN";
+    const cellClass = (name, differs) =>
+      [differs ? "diff" : "", isLongCode(name) ? "mono" : "", isList(name) ? "fp-list" : ""].filter(Boolean).join(" ");
+    let html = `<tr><th></th>${FP.clients.map((c) => `<th>${c.label}</th>`).join("")}</tr>`;
+    rows.forEach(([name, value]) => {
+      html += `<tr><td>${name}</td>${FP.clients.map((c) => {
+        const text = String(value(c));
+        return `<td class="${cellClass(name, text !== String(value(reference)))}">${text}</td>`;
+      }).join("")}</tr>`;
+    });
+    document.getElementById("fp-table").innerHTML = html;
+
+    /* Phone layout: one card per client; each differing value also shows Chrome run 1's value. */
+    const referenceFirst = [reference, ...FP.clients.filter((client) => client !== reference)];
+    document.getElementById("fp-cards").innerHTML = referenceFirst.map((client) => {
+      const differences = rows.filter(([, value]) => String(value(client)) !== String(value(reference))).length;
+      const note = client === reference ? "the reference: other cards compare against this one"
+        : `${differences} of ${rows.length} rows differ from Chrome run 1 (yellow)`;
+      const items = rows.map(([name, value]) => {
+        const text = String(value(client)), referenceText = String(value(reference));
+        const differs = text !== referenceText;
+        const hint = differs ? `<span class="ref">Chrome run 1: ${referenceText}</span>` : "";
+        return `<dt>${name}</dt><dd class="${cellClass(name, differs)}">${text}${hint}</dd>`;
+      }).join("");
+      return `<div class="fp-card"><h4>${client.label}</h4><p class="card-note">${note}</p><dl>${items}</dl></div>`;
+    }).join("");
+
+    const grid = document.getElementById("order-grid");
+    let gridHtml = `<div class="head">#</div><div class="head">run 1</div><div class="head">run 2</div>`;
+    chrome1.extensions.forEach((id, i) => {
+      const other = chrome2.extensions[i];
+      const cls = isGrease(id) ? "grease" : (id === other ? "same" : "moved");
+      gridHtml += `<div class="muted">${i}</div><div class="${cls}">${extName(id)}</div><div class="${cls}">${extName(other)}</div>`;
+    });
+    grid.innerHTML = gridHtml;
+
+    const names = (client) => new Set(noGrease(client.extensions).map(extName));
+    const onlyIn = (a, b) => [...names(a)].filter((name) => !names(b).has(name));
+    const chips = (list, cls) => list.map((name) => `<span class="chip ${cls}">${name}</span>`).join(" ") || "none";
+    const cipherSet = (c) => new Set(noGrease(c.ciphers));
+    const extraCiphers = [...cipherSet(python)].filter((v) => !cipherSet(chrome1).has(v)).length;
+    document.getElementById("giveaway").innerHTML = `
+      <p style="margin:.2em 0">Extensions only Chrome sends:</p><p style="margin:.2em 0">${chips(onlyIn(chrome1, python), "l4")}</p>
+      <p style="margin:.6em 0 .2em">Extensions only Python sends:</p><p style="margin:.2em 0">${chips(onlyIn(python, chrome1), "l7")}</p>
+      <p style="margin:.6em 0 .2em">Python offers <b>${extraCiphers}</b> ciphers Chrome never offers, and <b>no GREASE</b> at all.
+        Chrome offers ${chrome1.groups.filter((g) => g !== "GREASE").length} groups, Python ${python.groups.length}.</p>`;
+  })();
+
+  /* ── Fingerprint builder ── */
+  (function builder() {
+    const presetSelect = document.getElementById("builder-preset");
+    const alpnSelect = document.getElementById("builder-alpn");
+    const chipsBox = document.getElementById("builder-chips");
+    const presets = FP.clients.filter((c) => c.label !== "Chrome run 2");
+    presets.forEach((client, i) => presetSelect.add(new Option(client.label === "Chrome run 1" ? "Chrome (captured)" : `${client.label} (captured)`, i)));
+    let hello, extensionsAll, enabled, selected = null;
+
+    const knownJa4 = Object.fromEntries(FP.clients.map((c) => [c.ja4, c.label.replace(/ run \d/, "")]));
+    const knownJa3 = Object.fromEntries(FP.clients.map((c) => [c.ja3, c.label]));
+    const randomGrease = () => { const nibble = Math.floor(Math.random() * 16); return (nibble << 12) | 0x0a00 | (nibble << 4) | 0x0a; };
+
+    function load(client) {
+      hello = helloFromClient(client);
+      extensionsAll = client.extensions.slice();
+      enabled = new Set(extensionsAll);
+      selected = null;
+      presetSelect.value = String(presets.indexOf(client));
+      alpnSelect.value = (client.alpn[0] || "h2") === "h2" ? "h2" : "http/1.1";
+      render();
+    }
+    function currentHello() {
+      return { ...hello, extensions: extensionsAll.filter((id) => enabled.has(id)), alpnFirst: alpnSelect.value,
+               tls13: hello.tls13 && enabled.has(EXT.VERSIONS),
+               pointFormats: enabled.has(EXT.POINTS) ? hello.pointFormats : [],
+               groups: enabled.has(EXT.GROUPS) ? hello.groups : [] };
+    }
+    function render() {
+      chipsBox.innerHTML = "";
+      extensionsAll.forEach((id, i) => {
+        const chip = document.createElement("span");
+        const isKey = [EXT.SNI, EXT.ALPN].includes(id);
+        chip.className = `ext-chip${isGrease(id) ? " grease" : ""}${isKey ? " key" : ""}${enabled.has(id) ? "" : " off"}${selected === i ? " selected" : ""}`;
+        chip.textContent = extName(id);
+        chip.title = `0x${hex4(id)}`;
+        chip.addEventListener("click", () => { selected = i; render(); });
+        chipsBox.append(chip);
+      });
+      document.getElementById("builder-selected").textContent =
+        selected === null ? "nothing selected" : `selected: ${extName(extensionsAll[selected])}`;
+      const now = currentHello();
+      const ja3Text = ja3String(now);
+      const ja3 = md5(ja3Text);
+      const ja4 = ja4Parts(now);
+      document.getElementById("builder-ja3-string").textContent = ja3Text;
+      document.getElementById("builder-ja3").textContent = ja3;
+      document.getElementById("builder-ja4").innerHTML =
+        `<span style="color:var(--l7)">${ja4.a}</span>_<span style="color:var(--l3)">${ja4.b}</span>_<span style="color:var(--l4)">${ja4.c}</span>`;
+      document.getElementById("builder-ja4r").textContent = ja4.raw;
+      const ja3Match = knownJa3[ja3], ja4Match = knownJa4[ja4.full];
+      const looksBrowser = ja4Match && ja4Match.startsWith("Chrome");
+      document.getElementById("builder-verdict").innerHTML = `
+        <div class="verdict-cell">JA3 censor (hash list):<br>${ja3Match ? `<b class="match">known: ${ja3Match}</b>` : `<b class="miss">never seen this hash</b>`}</div>
+        <div class="verdict-cell">JA4 censor:<br>${ja4Match ? `<b class="match">known: ${ja4Match}</b>` : `<b class="miss">unknown client</b>`}</div>
+        <div class="verdict-cell">Verdict for SNI <code>www.youtube.com</code>:<br>${looksBrowser
+          ? `<b class="match">looks like a real browser → pass</b>`
+          : ja4Match ? `<b class="bad">a ${ja4Match} program, not a browser → suspicious</b>`
+          : `<b class="bad">matches no common client → stands out</b>`}</div>`;
+    }
+    presetSelect.addEventListener("change", () => load(presets[Number(presetSelect.value)]));
+    alpnSelect.addEventListener("change", render);
+    document.getElementById("builder-shuffle").addEventListener("click", () => {
+      // Chrome keeps GREASE first and last and shuffles everything between (Fisher-Yates).
+      const ends = isGrease(extensionsAll[0]) && isGrease(extensionsAll[extensionsAll.length - 1]);
+      const middle = ends ? extensionsAll.slice(1, -1) : extensionsAll.slice();
+      for (let i = middle.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [middle[i], middle[j]] = [middle[j], middle[i]];
+      }
+      extensionsAll = ends ? [extensionsAll[0], ...middle, extensionsAll[extensionsAll.length - 1]] : middle;
+      selected = null;
+      render();
+    });
+    document.getElementById("builder-grease").addEventListener("click", () => {
+      // A new connection = new random GREASE values (distinct ones, like Chrome). Real values stay.
+      const used = new Set();
+      const swap = (id) => {
+        if (!isGrease(id)) return id;
+        let next;
+        do { next = randomGrease(); } while (used.has(next));
+        used.add(next);
+        return next;
+      };
+      const renamed = extensionsAll.map(swap);
+      enabled = new Set(renamed.filter((id, i) => enabled.has(extensionsAll[i])));
+      extensionsAll = renamed;
+      used.clear();
+      hello.ciphers = hello.ciphers.map(swap);
+      used.clear();
+      hello.groups = hello.groups.map(swap);
+      render();
+    });
+    function move(delta) {
+      if (selected === null) return;
+      const target = selected + delta;
+      if (target < 0 || target >= extensionsAll.length) return;
+      [extensionsAll[selected], extensionsAll[target]] = [extensionsAll[target], extensionsAll[selected]];
+      selected = target;
+      render();
+    }
+    document.getElementById("builder-left").addEventListener("click", () => move(-1));
+    document.getElementById("builder-right").addEventListener("click", () => move(1));
+    document.getElementById("builder-toggle").addEventListener("click", () => {
+      if (selected === null) return;
+      const id = extensionsAll[selected];
+      if (enabled.has(id)) enabled.delete(id); else enabled.add(id);
+      render();
+    });
+    load(presets[presets.indexOf(chrome1)]);
+  })();
+
+  /* ── Two suspects: one scene. The censor computes JA3/JA4 from each hello and looks it up in its table. ── */
+  (function twoSuspects() {
+    const curl = byLabel["curl"];
+    const IP = ["IP", "l3"], TCP = ["TCP", "l4"], SNI = ["SNI www.microsoft.com", "l7"];
+    const short = (ja4) => ja4.slice(0, 10) + "…";
+    const shortJa3 = (ja3) => ja3.slice(0, 8) + "…";
+    const helloLayers = (ja4) => [IP, TCP, SNI, [`JA4 ${short(ja4)}`, "censor"]];
+    /* A hello that the firewall holds, looks up, then forwards (or drops). */
+    const hello = (from, ja4, extra = {}) => ({ from, to: "srv", type: "handshake", layers: helloLayers(ja4), ...extra });
+    const lookup = (ja4, answer) => [
+      { from: "fw", to: "table", type: "request", label: `${short(ja4)} ?` },
+      { from: "table", to: "fw", type: "response", label: answer },
+    ];
+    const MEASURED = { kind: "measured", text: "real JA3/JA4: Chrome 156, lab 04 + tshark, 2026-11-15/16" };
+    const MIXED = { kind: "illustrative", text: "real JA4s (lab 04); the blocking policy is illustrative" };
+    PacketLab.createScene(document.getElementById("suspect-scene"), {
+      title: "Real Chrome and a tunnel tool send ClientHellos with the same SNI through a DPI firewall that looks up their JA3/JA4 in a fingerprint table",
+      nodes: [
+        { id: "chrome", kind: "laptop", label: "Real Chrome", sub: "Chrome 156", x: 60, y: 170, compact: { x: 40, y: 120 } },
+        { id: "tool", kind: "laptop", label: "Tunnel tool", sub: "Python/OpenSSL", x: 60, y: 430, compact: { x: 40, y: 400 } },
+        { id: "fw", kind: "censor", label: "Firewall", sub: "DPI", x: 320, y: 300, compact: { x: 190, y: 260 } },
+        { id: "table", kind: "db", label: "Fingerprint table", sub: "JA3 / JA4 → name", x: 320, y: 70, compact: { x: 190, y: 40 } },
+        { id: "srv", kind: "server", label: "Server abroad", x: 580, y: 300, compact: { x: 340, y: 260 } },
+      ],
+      links: [["chrome", "fw"], ["tool", "fw"], ["fw", "srv"], ["fw", "table"]],
+      metrics: [
+        { id: "ja3", label: "JA3 (MD5)" }, { id: "ja4", label: "JA4" }, { id: "table", label: "Table says" },
+      ],
+      steps: [
+        { title: "The censor's table", short: "Table", highlight: ["fw", "table"],
+          badge: { kind: "illustrative", text: "a model firewall; the fingerprints are real" },
+          text: `<p>The firewall keeps a list of fingerprints it has seen. Most traffic comes from a handful of browsers, so it knows those well: <code>${chrome1.ja4}</code> = Chrome.</p>
+            <p>For every ClientHello it computes the hello's JA3 and JA4 (sections 3 and 5) and looks them up. The SNI is a separate question.</p>`,
+          censor: "nothing yet. It's waiting for ClientHellos.",
+          metrics: { ja3: "–", ja4: "–", table: "–" },
+          keyIdea: "The SNI says <b>where</b> you go. The fingerprint says <b>what software</b> is asking.",
+          changed: [["+", "a table: fingerprint → software name"]] },
+        { title: "Chrome's hello: compute, look up, pass", short: "Chrome", highlight: ["chrome", "fw"], badge: MEASURED,
+          labels: { chrome: "Chrome 156" },
+          text: `<p>Chrome sends its ClientHello for <code>www.microsoft.com</code>. The firewall holds it, computes JA3 <code>${shortJa3(chrome1.ja3)}</code> and JA4 <code>${chrome1.ja4}</code>, and asks its table.</p><p>The table knows that JA4: Chrome. The hello goes on to the server.</p>`,
+          censor: `SNI <code>www.microsoft.com</code>, JA4 <code>${short(chrome1.ja4)}</code> = Chrome → pass.`,
+          packets: [hello("chrome", chrome1.ja4, { to: "fw" }), ...lookup(chrome1.ja4, "Chrome ✓"), hello("fw", chrome1.ja4)],
+          notes: { fw: "JA4 = Chrome → pass" },
+          metrics: { ja3: { value: shortJa3(chrome1.ja3), note: "Chrome run 1" }, ja4: short(chrome1.ja4), table: "Chrome → pass" },
+          changed: [["~", `JA3: – → <code>${shortJa3(chrome1.ja3)}</code>`], ["~", `JA4: – → <code>${short(chrome1.ja4)}</code>`], ["~", "table: → Chrome, pass"]] },
+        { kind: "case", title: "Case · Chrome again: shuffled extensions", short: "Case: shuffle", reset: true, highlight: ["fw", "table"], badge: MEASURED,
+          labels: { chrome: "Chrome 156, run 2" },
+          text: `<p>The lab launched Chrome a second time. Since Chrome 110 it puts its extensions in a <b>new random order</b> on every connection (section 4).</p>
+            <p>JA3 hashes the extensions <i>in wire order</i>, so it changed completely: <code>${shortJa3(chrome1.ja3)}</code> → <code>${shortJa3(chrome2.ja3)}</code>. JA4 <b>sorts</b> them first, so it is identical.</p>`,
+          censor: `JA3 <code>${shortJa3(chrome2.ja3)}</code>: never seen (a JA3-only table would miss Chrome now). JA4 <code>${short(chrome2.ja4)}</code>: Chrome → pass.`,
+          packets: [hello("chrome", chrome2.ja4, { to: "fw" }), ...lookup(chrome2.ja4, "Chrome ✓"), hello("fw", chrome2.ja4)],
+          notes: { table: "JA3: unknown · JA4: Chrome" },
+          metrics: { ja3: { value: shortJa3(chrome2.ja3), note: "Chrome run 2: new" }, ja4: { value: short(chrome2.ja4), note: "same" }, table: "Chrome (by JA4) → pass" },
+          keyIdea: "Same browser, two launches: <b>two JA3s, one JA4</b>. That is why JA4 sorts before hashing.",
+          changed: [["~", `JA3: <code>${shortJa3(chrome1.ja3)}</code> → <code>${shortJa3(chrome2.ja3)}</code> (order changed)`], ["~", "JA4: unchanged"]] },
+        { kind: "case", title: "Case · Two hellos, the same SNI: Chrome and a tunnel tool", short: "Case: tool", reset: true, show: ["tool"], highlight: ["tool", "fw"], badge: MIXED,
+          labels: { chrome: "Chrome 156", tool: "Python/OpenSSL" },
+          text: `<p>Both clients send a ClientHello for <code>www.microsoft.com</code>. The top one is Chrome. The bottom one is a tool built on a default TLS library (here, the real Python/OpenSSL fingerprint from the lab).</p>
+            <p>Its JA4 starts <code>t13d3513h2</code>: 35 ciphers, 13 extensions. curl (also OpenSSL) gives <code>${curl.ja4}</code>: the same first two parts, only the extension hash differs.</p>`,
+          censor: `SNI identical. Fingerprints: <code>${short(chrome1.ja4)}</code> (Chrome) and <code>${short(python.ja4)}</code> (a script, not a browser). A firewall that targets non-browser clients resets the second one.`,
+          packets: [
+            hello("chrome", chrome1.ja4),
+            hello("tool", python.ja4, { fate: "drop", until: "fw", parallel: true }),
+            ...lookup(python.ja4, "script, not a browser"),
+            { from: "fw", to: "tool", type: "forged", label: "RST" },
+          ],
+          notes: { fw: "tool: not a browser → RST" },
+          metrics: { ja3: { value: shortJa3(python.ja3), note: "tool" }, ja4: { value: short(python.ja4), note: "tool" }, table: { value: "script → reset", tone: "censor" } },
+          keyIdea: "Same SNI, different <b>handwriting</b>. Hiding the name doesn't hide the software.",
+          changed: [["+", "a second client: the tunnel tool"], ["~", `tool's JA4: <code>${short(python.ja4)}</code>, not a browser's`], ["-", "the tool's connection: reset"]] },
+        { kind: "case", title: "Case · The tool puts on a Chrome mask (uTLS)", short: "Case: mask", reset: true, highlight: ["tool", "fw"],
+          badge: { kind: "illustrative", text: "a mask copies Chrome's real JA4" },
+          labels: { chrome: "Chrome 156", tool: "uTLS: Chrome mask" },
+          text: "<p>The tool now uses uTLS with <code>fingerprint: chrome</code>. Its ClientHello is built byte for byte like Chrome's, GREASE and shuffling included.</p>",
+          censor: `two identical-looking browsers. <code>${short(chrome1.ja4)}</code> twice. From the hello alone, it can't tell which is the tunnel.`,
+          packets: [hello("chrome", chrome1.ja4), hello("tool", chrome1.ja4, { parallel: true })],
+          notes: { fw: "Chrome + Chrome → pass both" },
+          metrics: { ja3: { value: "new every time", note: "tool, shuffled" }, ja4: { value: short(chrome1.ja4), note: "tool = Chrome" }, table: "Chrome → pass" },
+          changed: [["~", `tool's JA4: <code>${short(python.ja4)}</code> → <code>${short(chrome1.ja4)}</code>`], ["~", "table: script → Chrome, pass"]] },
+        { title: "…but the mask has to cover everything", short: "Inside", highlight: ["fw"],
+          badge: { kind: "reported", text: "Xue et al., USENIX Security 2024 (L54)" },
+          text: "<p>The hello passed. Now the tunnel sends what it carries: often <i>another</i> TLS handshake, inside the first (TLS in TLS). Those inner packets have sizes and timing a normal page load doesn't have.</p>",
+          censor: "a flow whose first packets look like a browser, but whose later sizes and timing look like a handshake inside a handshake. Censors are <i>reported</i> to look for such patterns (and to probe the server, L41).",
+          packets: [
+            { from: "srv", to: "chrome", type: "handshake", layers: [IP, TCP, ["ServerHello", "l7"], ["🔒", "secret"]] },
+            { from: "srv", to: "tool", type: "handshake", layers: [IP, TCP, ["ServerHello", "l7"], ["🔒", "secret"]], parallel: true },
+            { from: "chrome", to: "srv", type: "encrypted", layers: [IP, TCP, ["🔒 GET /", "secret"]] },
+            { from: "tool", to: "srv", type: "encrypted", fate: "drop", until: "fw", layers: [IP, TCP, ["🔒 inner TLS hello (sizes!)", "secret"]], parallel: true },
+          ],
+          notes: { fw: "tool: handshake-shaped sizes → drop" },
+          metrics: { table: { value: "pass, then flagged by shape", tone: "censor" } },
+          keyIdea: "A fingerprint is only the <b>first</b> check. Sizes and timing come next (L54).",
+          changed: [["+", "Chrome: a normal page load"], ["-", "tool: the inner handshake's odd sizes → flagged, dropped"]] },
+        { kind: "case", title: "Case · Masks rot", short: "Case: rot", reset: true, highlight: ["tool", "table"],
+          badge: { kind: "illustrative", text: "1516 = the JA4 spec's older Chrome example; 1517 = Chrome 156 here" },
+          labels: { chrome: "Chrome 156", tool: "old Chrome mask" },
+          text: "<p>Chrome's extension set changed over the years (new ECH, a new ALPS code point, <code>trust_anchors</code>, no more padding), so its JA4 moved from <code>t13d1516h2_…</code> (the JA4 spec's older Chrome-style example) to <code>t13d1517h2_…</code>. The tool still wears the old mask.</p>",
+          censor: "almost every real Chrome now says 1517. A rare 1516 \"Chrome\" is suspicious, and stands out more each week.",
+          packets: [
+            hello("chrome", chrome1.ja4),
+            hello("tool", "t13d1516h2_8daaf6152771_e5627efa2ab1", { fate: "drop", until: "fw", parallel: true }),
+            ...lookup("t13d1516h2_8daaf6152771_e5627efa2ab1", "old Chrome: rare now"),
+          ],
+          notes: { fw: "1516: rare → drop" },
+          metrics: { ja3: { value: "–", note: "not needed" }, ja4: { value: "t13d1516h2…", note: "tool's old mask" }, table: { value: "rare → dropped", tone: "censor" } },
+          keyIdea: "A mask must be <b>updated as often as the browser it copies</b>, or it becomes a fingerprint of its own.",
+          changed: [["~", "tool's JA4: <code>t13d1517h2…</code> → <code>t13d1516h2…</code> (last year's Chrome)"], ["-", "the tool's hello: dropped"]] },
+      ],
+    });
+  })();
+
+  /* ── ③ Questions ── */
+  PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+    { tag: "what",
+      prompt: "What does a TLS fingerprint such as a JA4 actually identify?",
+      options: [
+        { text: "The website the user is visiting",
+          explain: "That's the SNI's job. JA4 leaves the server name out completely: curl got the same JA4 for <code>www.wikipedia.org</code> and <code>www.youtube.com</code> in ④." },
+        { text: "The software (TLS library plus its settings) that wrote the ClientHello", correct: true,
+          explain: "Right. It's computed from the version, ciphers, extensions and signature algorithms, which depend on the library and how the program configured it. That's why curl and Python, both OpenSSL, differ only in the last part." },
+        { text: "The person using the computer",
+          explain: "Millions of people run the same Chrome version and share one JA4. A fingerprint names a kind of program, not a user." },
+        { text: "The encryption key of the session",
+          explain: "No key exists yet when the ClientHello is sent, and a fingerprint is no secret: it's a public summary of the hello's fields." },
+      ] },
+    { tag: "why",
+      prompt: "Why did Salesforce engineers build JA3 in 2017?",
+      options: [
+        { text: "To help national firewalls block circumvention tools",
+          explain: "Censors later reused the idea, but that wasn't the goal. JA3 came from network defence." },
+        { text: "To make TLS faster",
+          explain: "A fingerprint changes nothing in the connection; it's computed by an observer from packets that already passed." },
+        { text: "To replace certificates",
+          explain: "Certificates prove a server's identity (L23). JA3 only describes how a client wrote its hello." },
+        { text: "To recognise programs, such as malware, from their encrypted TLS traffic without decrypting it, and to share them as a short code", correct: true,
+          explain: "Right. A fingerprint list lets defenders say \"this TLS connection was made by that malware family\" from the first packet, and share it as a 32-character hash." },
+      ] },
+    { tag: "why",
+      prompt: "Why does Chrome put random GREASE values like <code>0x1A1A</code> into its ClientHello?",
+      options: [
+        { text: "To confuse fingerprinting tools",
+          explain: "It doesn't: JA3 and JA4 simply skip GREASE values. And their presence even makes a hello look more Chrome-like." },
+        { text: "To pad the hello to a fixed size",
+          explain: "That's what the separate padding extension did. GREASE values are tiny." },
+        { text: "So servers and middleboxes learn to ignore values they don't know, keeping TLS open to new features (RFC 8701)", correct: true,
+          explain: "Right. A box that crashes on an unknown value gets found and fixed while it's still harmless, instead of breaking the day a real new extension ships. The problem is called ossification." },
+        { text: "To carry an encrypted copy of the SNI",
+          explain: "That's ECH (<code>encrypted_client_hello</code>), a different extension. Chrome's ECH extension can itself be a GREASE-style fake when the site has no ECH key." },
+      ] },
+    { tag: "how",
+      prompt: "Chrome sends its extensions in a different order on every connection. Why does that break JA3 but not JA4?",
+      options: [
+        { text: "JA3 hashes the extensions in wire order; JA4 sorts them before hashing, so any order of the same set gives the same JA4", correct: true,
+          explain: "Right. That's exactly what tshark showed: frames 121 and 125, 5 ms apart, two JA3s, one JA4." },
+        { text: "JA4 ignores extensions completely",
+          explain: "No: the third part of JA4 is a hash of the sorted extensions (plus signature algorithms). Switch one off in the builder and JA4 changes." },
+        { text: "JA3 uses MD5, which is random",
+          explain: "MD5 is deterministic: the same text always gives the same hash. The text itself changes, because the order is part of it." },
+        { text: "Chrome only shuffles when JA3 is used",
+          explain: "Chrome doesn't know who is watching. It shuffles every connection." },
+      ] },
+    { tag: "how",
+      prompt: "Read this JA4's first part without a table: <code>t13d1517h2</code>. What does <code>15</code> mean?",
+      options: [
+        { text: "TLS version 1.5",
+          explain: "The version is <code>13</code> (TLS 1.3), right after the <code>t</code>." },
+        { text: "15 cipher suites offered, not counting GREASE", correct: true,
+          explain: "Right. tshark printed \"Cipher Suites (16 suites)\" for Chrome: 15 real plus one GREASE. Then <code>17</code> = extensions, <code>h2</code> = first ALPN value." },
+        { text: "15 extensions",
+          explain: "The extension count comes next: <code>17</code>." },
+        { text: "The 15th connection of the session",
+          explain: "JA4 says nothing about connection numbers; every Chrome connection shows <code>1517</code>." },
+      ] },
+    { tag: "how",
+      prompt: "tshark lists Chrome's extension <code>Unknown type 51764</code>. Does that make the JA4 wrong?",
+      options: [
+        { text: "No: 51764 is 0xCA34 (trust_anchors), new in Chrome; Wireshark 4.6.9 lacks a name for it but fingerprints use numbers, so it still counts (it's the <code>ca34</code> in JA4_r)", correct: true,
+          explain: "Right. A name is only for humans. That's also why a censor's fingerprint table keeps working with brand-new extensions it has never heard of." },
+        { text: "Yes: Wireshark skips unknown extensions, so the count is too low",
+          explain: "It doesn't skip them. The count is still 17, and the JA4 matched lab 04 exactly." },
+        { text: "It means the packet is damaged",
+          explain: "A damaged packet would show a malformed-packet error. \"Unknown type\" only means \"no name for this number yet\"." },
+        { text: "It's a GREASE value",
+          explain: "GREASE values look like 0x?A?A (0x0A0A … 0xFAFA), and Wireshark labels them \"Reserved (GREASE)\". 0xCA34 isn't one." },
+      ] },
+    { tag: "where",
+      prompt: "Where can you see JA4 fingerprints in use today?",
+      options: [
+        { text: "Only inside the Great Firewall of China",
+          explain: "We can't see what any national firewall runs internally. JA4 is public and widely used elsewhere." },
+        { text: "Inside every TLS certificate",
+          explain: "Certificates don't carry a client's fingerprint. (JA4X is a separate fingerprint <i>of</i> certificates.)" },
+        { text: "In Wireshark (built in, <code>tls.handshake.ja4</code>), in a Zeek package, and in Cloudflare's bot rules", correct: true,
+          explain: "Right. You used the Wireshark field yourself in ④. Defenders and CDNs use the same thing a censor would: a cheap first-packet label." },
+        { text: "Nowhere yet: it's still a draft",
+          explain: "FoxIO published it in September 2023 and Wireshark 4.6.9 on this machine computes it." },
+      ] },
+    { tag: "notfor",
+      prompt: "A firewall sees a hello with Chrome's exact JA4. What can it NOT conclude from that alone?",
+      options: [
+        { text: "That the hello was written the way Chrome 156 writes it",
+          explain: "That it can conclude: that's exactly what a JA4 match means." },
+        { text: "That it is TLS 1.3",
+          explain: "It can: <code>t13</code> is in the first part." },
+        { text: "That the client sent an SNI",
+          explain: "It can: the <code>d</code> means a domain name was present." },
+        { text: "That the program behind it really is Chrome and the connection is an ordinary page load", correct: true,
+          explain: "Right. A uTLS-based tool can produce the same hello. JA4 says nothing about what follows: packet sizes, timing, TLS inside TLS, the server's answer. That's where the next checks happen." },
+      ] },
+    { tag: "notfor",
+      prompt: "You set <code>\"fingerprint\": \"chrome\"</code> in a uTLS-based tool. Which statement is true?",
+      options: [
+        { text: "Now nothing can tell your connection from a browser's",
+          explain: "Only the hello is covered. \"The Parrot is Dead\" (2013) is the classic warning: a censor needs to find only one mismatch." },
+        { text: "It also hides the SNI",
+          explain: "No: the SNI is still in plain text. Only ECH (encrypted ClientHello) hides it, and that needs server support." },
+        { text: "The mask can be out of date, and what happens after the hello can still differ from a browser", correct: true,
+          explain: "Right. Chrome changes its extensions every few releases (<code>1516</code> → <code>1517</code>), so last year's mask becomes rare; and the server's reply, sizes and timing (e.g. TLS-in-TLS patterns) are outside the mask." },
+        { text: "It changes the encryption strength",
+          explain: "It changes which ciphers and extensions are <i>offered</i> to look like Chrome; the security of the session is still TLS 1.3's." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran says: \"My tunnel uses the SNI of a huge website and everything is encrypted, so the censor can't pick it out from the first packet.\" Best reply?",
+      options: [
+        { text: "\"The rest of your ClientHello is a fingerprint of the software. If it doesn't match a common browser, the 'huge website' story doesn't add up.\"", correct: true,
+          explain: "Right. A Go or Python default hello next to the SNI of a site people visit with browsers is a strong hint, and it costs the censor nothing. This was reported in China in 2022 and is why tools adopted uTLS." },
+        { text: "\"Right: without decrypting, the first packet only shows the SNI.\"",
+          explain: "The whole ClientHello is in clear text: cipher list, extensions, groups, GREASE or not. That's the fingerprint." },
+        { text: "\"Only if the censor has your password.\"",
+          explain: "Fingerprinting needs no keys or passwords: it's passive, on the first packet." },
+        { text: "\"Only if you use port 443.\"",
+          explain: "The port doesn't change what the hello contains; any TLS on any port has a fingerprint." },
+      ] },
+    { tag: "scenario",
+      prompt: "Your tshark shows two hellos from one browser, 5 ms apart: <code>JA3 bc8a6f0d…</code> / <code>7335a3bc…</code> and the same <code>JA4 t13d1517h2_8daaf6152771_cb7bf5808d99</code>. What happened?",
+      options: [
+        { text: "Two different browsers were running",
+          explain: "Two browsers would almost certainly differ in JA4 too. Here the sorted sets are identical." },
+        { text: "One hello was damaged",
+          explain: "Both decoded cleanly, and both match lab 04's Chrome JA4." },
+        { text: "Chrome shuffled its extensions: same set, new order. JA3 changed, JA4 didn't", correct: true,
+          explain: "Right. <code>-e tls.handshake.extension.type</code> showed the same 19 numbers in two orders, with fresh GREASE at both ends." },
+        { text: "The second connection resumed a session",
+          explain: "A resumed session adds <code>pre_shared_key</code>, which changes the extension set and so JA4's last part. Here JA4 is identical, and the fresh profile had no session to resume." },
+      ] },
+    { tag: "scenario",
+      prompt: "You want tshark to show only hellos written by OpenSSL-default clients like curl (35 ciphers, TLS 1.3, with SNI). Which display filter?",
+      options: [
+        { text: "<code>tls.handshake.extensions_server_name == \"curl\"</code>",
+          explain: "The SNI is the site's name, not the program's. Any program can send any name." },
+        { text: "<code>tls.handshake.ja3 == \"t13d35\"</code>",
+          explain: "JA3 is an MD5 hash with no readable part; only JA4 starts with <code>t13d…</code>." },
+        { text: "<code>tcp.port == 35</code>",
+          explain: "35 is the cipher count inside the hello, not a port." },
+        { text: "<code>tls.handshake.ja4 matches \"^t13d35\"</code>", correct: true,
+          explain: "Right. A regular expression on the readable first part. On this capture it matched only frame 13, curl." },
+      ] },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

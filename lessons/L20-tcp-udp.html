@@ -1,0 +1,1988 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TCP &amp; UDP in depth</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .fig .scroll { overflow-x: auto; }
+    @media (max-width: 600px) { .fig .scroll svg { min-width: 620px; } }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .widget .controls label { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; max-width: 100%; }
+    .widget button { min-height: 40px; }
+    .widget select { width: auto; max-width: 100%; }
+    /* seq/ack readout under the handshake lane */
+    .seqtable { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin: 8px 0; }
+    .seqtable th, .seqtable td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+    .seqtable th { font-family: var(--sans); font-size: 12.5px; color: var(--text-dim); }
+    .seqtable td.hot { color: var(--warn); font-weight: 700; }
+    @media (max-width: 600px) { .seqtable { font-size: 12px; } .seqtable .raw { display: none; } }
+    /* sliding window */
+    .sw-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
+    .sw-seg { width: 34px; height: 34px; border-radius: 6px; display: grid; place-items: center; font: 700 12px var(--mono);
+      border: 2px solid var(--line); background: var(--bg-sunken); color: var(--text-dim); transition: background .2s, border-color .2s; }
+    .sw-seg.acked { background: color-mix(in srgb, var(--ok) 35%, transparent); border-color: var(--ok); color: var(--text); }
+    .sw-seg.flight { background: color-mix(in srgb, var(--warn) 35%, transparent); border-color: var(--warn); color: var(--text); }
+    .sw-seg.usable { border-color: var(--accent); border-style: dashed; color: var(--accent); }
+    .sw-seg.inwin { box-shadow: 0 -4px 0 var(--accent) inset; }
+    .sw-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--text-dim); }
+    .sw-legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; border: 2px solid var(--line); }
+    .sw-legend .k-acked::before { background: color-mix(in srgb, var(--ok) 35%, transparent); border-color: var(--ok); }
+    .sw-legend .k-flight::before { background: color-mix(in srgb, var(--warn) 35%, transparent); border-color: var(--warn); }
+    .sw-legend .k-usable::before { border-color: var(--accent); border-style: dashed; }
+    .sw-read { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; font: 13px var(--mono); }
+    .sw-read div { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+    .sw-read b { color: var(--accent); }
+    .sw-buf { height: 14px; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--bg-sunken); margin: 4px 0; }
+    .sw-buf i { display: block; height: 100%; background: var(--l2); width: 0; transition: width .2s; }
+    .sw-msg { min-height: 1.6em; font-weight: 600; margin-top: 6px; }
+    /* state machine */
+    .fsm svg text { font-family: var(--mono); }
+    .fsm .st rect { fill: #1c2128; stroke: #30363d; stroke-width: 1.5; }
+    .fsm .st text { fill: #e6edf3; font-size: 13px; }
+    .fsm .st.now rect { fill: #11301b; stroke: #3fb950; stroke-width: 3; }
+    .fsm .st.now text { fill: #3fb950; font-weight: 700; }
+    .fsm .tr { stroke: #3a4552; stroke-width: 1.3; fill: none; marker-end: url(#fsm-arrow); }
+    .fsm .tr.last { stroke: #d29922; stroke-width: 3; marker-end: url(#fsm-arrow-hot); }
+    .fsm-events { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    .fsm-events button { text-align: left; }
+    .fsm-now { font: 700 15px var(--mono); color: var(--ok); }
+    .fsm-log { font: 12.5px/1.6 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px;
+      padding: 6px 10px; max-height: 160px; overflow-y: auto; margin: 0; list-style: none; }
+    .fsm-log li { overflow-wrap: anywhere; }
+    /* charts */
+    .chart .gl { stroke: #2a3441; stroke-width: 1; }
+    .chart .ax { fill: #9aa7b4; font: 11px var(--sans); }
+    .chart .ackline { fill: none; stroke: #3fb950; stroke-width: 1.5; }
+    .chart .segdots { stroke: #58a6ff; stroke-width: 3.2; stroke-linecap: round; fill: none; }
+    .chart .rtx { fill: #f85149; stroke: #0a0e12; stroke-width: 1.5; }
+    .chart .cw { fill: none; stroke: #f0883e; stroke-width: 2; }
+    .chart .cwdot { fill: #f0883e; stroke: #0a0e12; stroke-width: 2; }
+    .chart .bar { rx: 4; }
+    .chart .lbl { fill: #e6edf3; font: 12px var(--sans); }
+    .chart .val { fill: #e6edf3; font: 700 12px var(--mono); }
+    .key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--text-dim); margin-top: 6px; }
+    .key i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .flags { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .flags td, .flags th { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .flags td:first-child { font: 700 13px var(--mono); color: var(--l7); white-space: nowrap; }
+    details.data summary { cursor: pointer; color: var(--text-dim); font-size: 13.5px; }
+    details.data table { font: 12.5px var(--mono); border-collapse: collapse; margin-top: 6px; }
+    details.data td, details.data th { padding: 2px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+    @media (prefers-reduced-motion: reduce) { .sw-seg, .sw-buf i { transition: none; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L20 · Ch 5 · TCP &amp; UDP in depth · ~120 min (50 reading + 70 hands-on)</span>
+  <h1>TCP &amp; UDP in depth</h1>
+  <p class="lede">IP (L10, L15) moves packets with no promises: they can be lost, duplicated or arrive in the wrong order. Almost
+    everything you use sits on one of two answers to that. <b>TCP</b> numbers every byte, confirms what arrived, resends what didn't,
+    and slows down when the network is full: a reliable <i>stream</i>. <b>UDP</b> adds only port numbers and a checksum and gets out of
+    the way: you get speed and control, and reliability is your problem. We open a real TCP header byte by byte, count sequence and
+    acknowledgement numbers through a handshake, play with the window and the state machine, then build it in namespaces: add 200 ms
+    and 5% loss and watch throughput fall from 943 MB/s to about 50 KB/s, and make connections end with RST. The question we keep
+    asking: <b>which byte is the sender on, which byte does the receiver want next, and how much is allowed in flight?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>read</b> every field of a TCP and a UDP header from a real capture, including the TCP options (MSS, window scale, SACK, timestamps)</li>
+        <li><b>compute</b> sequence and acknowledgement numbers through a handshake, data and a FIN teardown</li>
+        <li><b>walk</b> the TCP state machine (LISTEN … ESTABLISHED … TIME-WAIT) and find each state in <code>ss</code></li>
+        <li><b>explain</b> flow control (the receive window), retransmission (RTO, fast retransmit, SACK) and congestion control (slow start, cwnd, CUBIC, BBR)</li>
+        <li><b>measure</b> retransmits, cwnd and RTT with <code>ss -tanpi</code>, <code>tc netem</code> and <code>tshark</code>; recognise a RST and know why censors forge them</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ss</code> (iproute2 6.14), <code>tc</code> + <code>netem</code>, <code>nstat</code>, <code>ethtool</code>, <code>sysctl</code></li>
+        <li><code>ncat</code> 7.92, <code>socat</code>, <code>dd</code>, a few lines of <code>python3</code> (for <code>SO_LINGER</code>)</li>
+        <li><code>tcpdump</code>, <code>tshark</code> 4.6 (<code>-z io,stat</code>, <code>-z expert</code>, <code>tcp.analysis.*</code>), Wireshark's TCP stream graphs</li>
+        <li><code>iperf3</code> (not installed here: <code>sudo dnf install iperf3</code>; we use <code>ncat</code> + <code>dd</code> instead)</li>
+        <li>the rootless bench <code>labs/bench/two-hosts.sh</code> (no sudo)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="01-packets-and-layers.html">L03 Packets &amp; layers</a>: what a port and a layer are (this lesson goes much deeper)</li>
+        <li><a href="L15-routing.html">L15 How a router decides</a> · <a href="L10-ipv4.html">L10 IPv4</a>: the IP header TCP rides in</li>
+        <li><a href="L04-wireshark-basics.html">L04 Wireshark basics</a> · <a href="L00-lab-bench.html">L00 Lab bench</a>: the holder pattern</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">number the bytes, confirm them, keep room, brake on loss</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Transport layer</b> (layer 4): the layer that gets data from a program on one machine to a program on another. TCP and UDP live here. ·
+    <b>Port</b>: a 16-bit number (0–65535) naming which program on a machine the data is for. ·
+    <b>Socket</b>: one end of a conversation as the OS sees it: protocol + IP + port. A TCP connection is identified by its <b>5-tuple</b>
+    (protocol, source IP, source port, destination IP, destination port). ·
+    <b>Ephemeral port</b>: a temporary source port the OS picks for an outgoing connection. ·
+    <b>Segment</b>: one TCP packet (header + some data). <b>Datagram</b>: one UDP packet. ·
+    <b>Sequence number (seq)</b>: the number of the first data byte in this segment. Every byte of a TCP stream has a number. ·
+    <b>Acknowledgement number (ack)</b>: "I have every byte before this one; send me this one next". ·
+    <b>Window</b>: how many bytes the receiver can still take (flow control). ·
+    <b>cwnd</b> (congestion window): how many bytes the sender <i>allows itself</i> in flight, so it doesn't overload the network. ·
+    <b>RTT</b> (round-trip time): time from sending a segment to getting its ACK. <b>RTO</b> (retransmission timeout): how long to wait
+    for an ACK before resending. ·
+    <b>MSS</b> (maximum segment size): the most data bytes one segment may carry (1460 on Ethernet with IPv4: 1500 − 20 IP − 20 TCP). ·
+    <b>Flags</b>: one-bit switches in the TCP header: SYN (start), ACK (the ack field is valid), FIN (I'm done sending), RST (abort now), PSH, URG, ECE, CWR. ·
+    <b>RST</b> (reset): a segment that kills a connection at once, with no goodbye.
+  </div>
+
+  <h3 id="ports">1 · Ports and sockets: which program, on which machine</h3>
+  <div class="side">
+    <figure class="fig">
+      <svg viewBox="0 0 440 210" role="img" aria-label="Two machines. hostA 10.0.0.1 has ncat using ephemeral port 56574. hostB 10.0.0.2 has a listening socket on port 8080 and an established socket for the conversation. The 5-tuple TCP, 10.0.0.1, 56574, 10.0.0.2, 8080 names the connection.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="10" y="20" width="150" height="150" rx="10" fill="#171e26" stroke="#58a6ff"/>
+          <text x="85" y="40" text-anchor="middle" font-weight="700">hostA 10.0.0.1</text>
+          <rect x="25" y="60" width="120" height="34" rx="6" fill="#0a0e12" stroke="#30363d"/><text x="85" y="82" text-anchor="middle">ncat (client)</text>
+          <rect x="105" y="110" width="70" height="30" rx="6" fill="#11301b" stroke="#3fb950"/><text x="140" y="130" text-anchor="middle" font-family="monospace">:56574</text>
+          <text x="85" y="160" text-anchor="middle" fill="#9aa7b4" font-size="11">port picked by the OS</text>
+          <rect x="280" y="20" width="150" height="150" rx="10" fill="#171e26" stroke="#58a6ff"/>
+          <text x="355" y="40" text-anchor="middle" font-weight="700">hostB 10.0.0.2</text>
+          <rect x="295" y="60" width="120" height="34" rx="6" fill="#0a0e12" stroke="#30363d"/><text x="355" y="82" text-anchor="middle">ncat -l (server)</text>
+          <rect x="265" y="110" width="70" height="30" rx="6" fill="#11301b" stroke="#3fb950"/><text x="300" y="130" text-anchor="middle" font-family="monospace">:8080</text>
+          <text x="355" y="160" text-anchor="middle" fill="#9aa7b4" font-size="11">well-known / chosen port</text>
+          <line x1="175" y1="125" x2="265" y2="125" stroke="#3fb950" stroke-width="3"/>
+          <text x="220" y="196" text-anchor="middle" fill="#d29922" font-family="monospace" font-size="11.5">TCP 10.0.0.1:56574 ⇄ 10.0.0.2:8080</text>
+        </g>
+      </svg>
+      <figcaption>The 5-tuple from the real capture in tour 2. Change any one of the five values and it's a different connection.</figcaption>
+    </figure>
+    <div>
+      <p>An IP address gets a packet to a <b>machine</b>; a port gets it to a <b>program</b>. A server program <b>listens</b> on a known port
+        (HTTPS 443, SSH 22, DNS 53; L21 covers the list). A client doesn't care which port it uses, so the OS lends it an
+        <b>ephemeral</b> one. On this machine the range is <code>32768–60999</code> (<code>sysctl net.ipv4.ip_local_port_range</code>);
+        Windows uses 49152–65535, the range the IANA rules (RFC 6335) set aside for this.</p>
+      <p>Port ranges (RFC 6335): <b>0–1023</b> system ("well-known", root needed to listen on Linux), <b>1024–49151</b> user
+        ("registered"), <b>49152–65535</b> dynamic/private.</p>
+      <p>One listening socket can carry thousands of connections: each <code>accept()</code> makes a new socket for one 5-tuple. That's why
+        <code>ss</code> shows <code>LISTEN 0.0.0.0:8080</code> <i>and</i> separate <code>ESTAB</code> lines on the same port.</p>
+    </div>
+  </div>
+  <div class="censor-view">all five values of the 5-tuple, in clear, on every packet. The destination port is the first hint of the protocol
+    (443 = probably TLS), but only a hint: anything can run on any port (L21).</div>
+
+  <h3 id="header">2 · The TCP header, field by field (a real SYN)</h3>
+  <p>This is the first packet of the connection above, captured on the bench in tour 2: 20 bytes of IPv4 header, then 40 bytes of TCP
+    header (20 fixed + 20 of options). It carries no data. <b>Hover or tap a byte.</b></p>
+  <div class="hex-wrap">
+    <div class="hex" id="syn-hex"></div>
+    <div class="hex-info" id="syn-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <figure class="fig">
+    <div class="scroll">
+    <svg viewBox="0 0 640 250" role="img" aria-label="TCP header layout, 32 bits per row: source port and destination port (16 bits each); sequence number (32); acknowledgement number (32); data offset (4), reserved (3), AE, CWR, ECE, URG, ACK, PSH, RST, SYN, FIN, window (16); checksum (16), urgent pointer (16); options (0 to 40 bytes).">
+      <g font-family="monospace" font-size="12" fill="#e6edf3" text-anchor="middle">
+        <text x="20" y="18" fill="#9aa7b4" font-size="10">bit 0</text><text x="620" y="18" fill="#9aa7b4" font-size="10">31</text>
+        <rect x="10" y="24" width="310" height="32" fill="#12301b" stroke="#3fb950"/><text x="165" y="45">source port (16)</text>
+        <rect x="320" y="24" width="310" height="32" fill="#12301b" stroke="#3fb950"/><text x="475" y="45">destination port (16)</text>
+        <rect x="10" y="56" width="620" height="32" fill="#231a33" stroke="#b083f0"/><text x="320" y="77">sequence number (32): number of the first data byte</text>
+        <rect x="10" y="88" width="620" height="32" fill="#231a33" stroke="#b083f0"/><text x="320" y="109">acknowledgement number (32): next byte I expect</text>
+        <rect x="10" y="120" width="78" height="32" fill="#33220f" stroke="#f0883e"/><text x="49" y="141">offset 4</text>
+        <rect x="88" y="120" width="58" height="32" fill="#1c2128" stroke="#30363d"/><text x="117" y="141">rsv 3</text>
+        <rect x="146" y="120" width="174" height="32" fill="#33220f" stroke="#f0883e"/><text x="233" y="141" font-size="10.5">AE CWR ECE URG ACK PSH RST SYN FIN</text>
+        <rect x="320" y="120" width="310" height="32" fill="#12301b" stroke="#3fb950"/><text x="475" y="141">window (16): bytes I can take</text>
+        <rect x="10" y="152" width="310" height="32" fill="#1c2128" stroke="#6e7681"/><text x="165" y="173">checksum (16)</text>
+        <rect x="320" y="152" width="310" height="32" fill="#1c2128" stroke="#6e7681"/><text x="475" y="173">urgent pointer (16)</text>
+        <rect x="10" y="184" width="620" height="32" fill="#33220f" stroke="#f0883e" stroke-dasharray="5 3"/><text x="320" y="205">options (0–40 bytes): MSS · window scale · SACK · timestamps · NOP padding</text>
+        <text x="320" y="240" fill="#9aa7b4" font-family="sans-serif" font-size="12">20 bytes fixed + options; "offset" counts 4-byte words, so the header is 20–60 bytes. Data follows.</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>One row = 32 bits = 4 bytes. Colors match the hex view above.</figcaption>
+  </figure>
+  <table class="flags">
+    <tr><th>Flag</th><th>Meaning when set</th></tr>
+    <tr><td>SYN</td><td>"Synchronise": I'm starting a connection; my first sequence number is in the seq field. Only in the first packet from each side.</td></tr>
+    <tr><td>ACK</td><td>The acknowledgement field is valid. Set on every segment after the very first SYN.</td></tr>
+    <tr><td>FIN</td><td>I have no more data to send (a polite, one-direction close). The other side can keep sending (a "half-close").</td></tr>
+    <tr><td>RST</td><td>Abort. Forget this connection now; no reply, no retransmission. Sent to a closed port, by a crashed or impatient program, or forged by a censor.</td></tr>
+    <tr><td>PSH</td><td>"Push": hand this data to the application now, don't wait to collect more. Linux sets it on the last segment of each write.</td></tr>
+    <tr><td>URG</td><td>The urgent pointer is valid (out-of-band data, from Telnet days; RFC 6093 says new programs shouldn't use it).</td></tr>
+    <tr><td>ECE · CWR</td><td>ECN (RFC 3168): a router marked a packet "congestion experienced" instead of dropping it; the receiver echoes it (ECE), the sender says it slowed down (CWR).</td></tr>
+    <tr><td>AE</td><td>A former reserved bit, now used by Accurate ECN (Wireshark 4.6 shows it as "Accurate ECN"). Not set by default on this machine.</td></tr>
+  </table>
+  <p><b>The four options in every Linux SYN</b> (only allowed in the SYN, except SACK blocks and timestamps):</p>
+  <ul>
+    <li><b>MSS 1460</b>: "don't send me segments bigger than 1460 data bytes". Each side announces its own (L16: MSS clamping fixes MTU problems).</li>
+    <li><b>Window scale 10</b> (RFC 7323): the 16-bit window field can only say 65,535 bytes. The scale says "multiply my window by
+      2<sup>10</sup> = 1024", so the later <code>Win=63</code> means 63 × 1024 = <b>64,512 bytes</b>. The maximum shift is 14 (about 1 GiB).</li>
+    <li><b>SACK permitted</b> (RFC 2018): "I can tell you exactly which blocks arrived" (selective acknowledgement; see section 7).</li>
+    <li><b>Timestamps</b> (RFC 7323): TSval = my clock, TSecr = your clock echoed back. Used to measure RTT on every ACK and to reject
+      very old segments when the 32-bit sequence number wraps (PAWS).</li>
+  </ul>
+  <div class="callout real">
+    <strong>Why does Wireshark say the checksum is "partial"?</strong>
+    The TCP checksum covers a <b>pseudo-header</b> (source IP, destination IP, protocol, length) plus the whole segment. Linux leaves the
+    final sum to the network card ("checksum offload"), so a capture taken on the <i>sending</i> machine shows only the pseudo-header part:
+    <code>tshark -o tcp.check_checksum:TRUE</code> prints <code>0x1431 [correct] (matches partial checksum … likely caused by "TCP checksum
+    offload")</code>. On the wire, the real sum is filled in. Seeing "bad checksum" on your own outgoing packets is normal.
+  </div>
+
+  <h3 id="handshake">3 · Handshake, data, teardown: watch the numbers count</h3>
+  <p>The real conversation from tour 2: the client connects, sends <code>hello\n</code> (6 bytes), the server echoes it, the client
+    closes. Each side starts at a random <b>initial sequence number</b> (ISN); Wireshark shows them as 0 ("relative"). Step through and
+    watch the rule: <b>ack = the other side's seq + bytes received</b>, and <b>SYN and FIN each count as one byte</b>.</p>
+  <div id="hs-scene"></div>
+  <p class="muted" style="font-size:13px">Every number is from the tour 2 capture (<code>tcpdump</code> + <code>tshark</code>, 16 November 2026).
+    The table below grows one row per step: relative numbers first, then the raw 32-bit values on the wire.</p>
+  <table class="seqtable" id="hs-table" aria-live="polite"></table>
+
+  <h3 id="arith">4 · Sequence and ack arithmetic in one rule</h3>
+  <div class="side">
+    <div>
+      <p><b>Next seq = seq + data length (+1 if SYN, +1 if FIN).</b> The receiver's ack is exactly that number.</p>
+      <ul>
+        <li>The client's SYN has seq 1041642255 and no data, but SYN counts as 1, so the server acks <b>1041642256</b>.</li>
+        <li>The client then sends 6 bytes at seq …256 (relative 1); the server acks <b>…262</b> (relative 7 = 1 + 6).</li>
+        <li>The client's FIN at relative seq 7 is acked with <b>8</b>.</li>
+        <li>An ACK with no data and no SYN/FIN doesn't move the seq: frames 3 and 4 both have relative seq 1.</li>
+        <li>Acks are <b>cumulative</b>: <code>ack=7</code> means "everything up to byte 6". One ACK can confirm many segments.</li>
+      </ul>
+    </div>
+    <div>
+      <p><b>Why random ISNs?</b> If ISNs were predictable, anyone could forge a packet that fits into your connection (the 1985 Morris
+        attack; RFC 6528 says to derive the ISN from a secret hash plus a clock). A random 32-bit start also keeps old, delayed segments of
+        a previous connection on the same 5-tuple from being mistaken for new ones.</p>
+      <p><b>The numbers wrap.</b> 32 bits = 4 GiB of sequence space. At 10 Gbit/s that wraps every ~3.4 s; timestamps (PAWS) tell an old
+        segment from a new one with the same number.</p>
+    </div>
+  </div>
+
+  <h3 id="fsm">5 · The TCP state machine (interactive)</h3>
+  <p>Every TCP socket is in exactly one of 11 states (RFC 9293 §3.3.2). Pick events to drive one socket around the diagram. The orange arrow
+    is the last move. <code>ss</code> prints the state names a little shorter (shown in brackets).</p>
+  <div class="widget fsm">
+    <p style="margin:0">Now: <span class="fsm-now" id="fsm-now">CLOSED</span> <span class="muted" id="fsm-ss"></span></p>
+    <figure class="fig" style="margin:8px 0"><div class="scroll"><svg id="fsm-svg" viewBox="0 0 720 520" role="img" aria-label="TCP state machine diagram; the current state is highlighted."></svg></div></figure>
+    <div class="fsm-events" id="fsm-events"></div>
+    <div class="controls"><button type="button" id="fsm-reset">↺ Back to CLOSED</button></div>
+    <ul class="fsm-log" id="fsm-log" aria-live="polite"></ul>
+    <p class="muted" id="fsm-note" style="margin:8px 0 0"></p>
+  </div>
+  <p>Seen on this machine (tour 1 and build step 9): <code>LISTEN</code>, <code>ESTAB</code>, <code>SYN-SENT</code> (with <code>timer:(on,…)</code>
+    counting to the next SYN retry), <code>FIN-WAIT-2</code> and <code>CLOSE-WAIT</code> (a half-closed pair) and <code>TIME-WAIT</code>
+    (<code>timer:(timewait,59sec,0)</code>). <b>TIME-WAIT</b> is on the side that closes first; it waits 2 × MSL (maximum segment
+    lifetime) so a late duplicate can't confuse a new connection on the same 5-tuple and so the last ACK can be resent if lost. Linux fixes
+    it at 60 s (RFC 9293's MSL is 2 minutes). <b>CLOSE-WAIT</b> that never goes away means a program got the FIN but never called
+    <code>close()</code>: a bug in that program, not the network.</p>
+
+  <h3 id="window">6 · The sliding window and flow control (interactive)</h3>
+  <p>The sender may have at most <b>window</b> bytes sent but not yet acknowledged. Each ACK slides the window right. The receiver sets the
+    window from how much free buffer it has: if its program stops reading, the buffer fills and the window shrinks to <b>0</b> ("zero
+    window"), and the sender must stop. That's <b>flow control</b>: protecting the <i>receiver</i>. (Protecting the <i>network</i> is
+    congestion control, section 8.) Below, one box = one segment of 1 MSS.</p>
+  <div class="widget" id="sw">
+    <div class="sw-legend"><span class="k-acked">acked</span><span class="k-flight">sent, waiting for ACK (in flight)</span><span class="k-usable">usable: may send now</span><span>gray: outside the window</span></div>
+    <div class="sw-row" id="sw-row" aria-label="Segments of the stream"></div>
+    <div class="sw-read" id="sw-read"></div>
+    <p style="margin:8px 0 0;font-size:13.5px">Receiver buffer (not yet read by the program): <span id="sw-bufnum"></span></p>
+    <div class="sw-buf"><i id="sw-buf"></i></div>
+    <div class="controls">
+      <button type="button" id="sw-send">Send one segment</button>
+      <button type="button" id="sw-ack">ACK arrives</button>
+      <button type="button" class="primary" id="sw-play">▶ Play to the end</button>
+      <button type="button" id="sw-reset">↺ Reset</button>
+      <label>Receiver buffer <select id="sw-size"><option>2</option><option>4</option><option selected>6</option><option>8</option></select> segments</label>
+      <label class="toggle"><input type="checkbox" id="sw-stall"> Receiving program stops reading</label>
+    </div>
+    <div class="sw-msg" id="sw-msg" aria-live="polite"></div>
+  </div>
+  <div class="censor-view">the window field of every packet, in clear. A box in the path can see when your app stalls (Win=0) and can even
+    rewrite the window to slow you down: some "traffic shapers" do exactly that.</div>
+  <p>What build step 7 measured when a program never read: the receiver's <code>Recv-Q 120976</code> (bytes waiting), packets marked
+    <code>[TCP ZeroWindow] … Win=0</code>, and on the sender <code>timer:(persist,…)</code> (the <b>persist timer</b>: it keeps sending tiny
+    "zero-window probes" so it notices when the window opens) and <code>rwnd_limited:2901ms(97.2%)</code>: 97% of the time the sender was
+    held back by the <i>receiver's</i> window, not by the network.</p>
+
+  <h3 id="retrans">7 · When a segment is lost: retransmission</h3>
+  <p>TCP notices loss in two ways. <b>Timeout</b>: no ACK before the <b>RTO</b> fires, so resend and double the RTO (exponential backoff).
+    <b>Fast retransmit</b>: segments after the hole keep arriving, the receiver keeps repeating the same ack ("duplicate ACKs"), and after 3
+    duplicates the sender resends at once without waiting. With <b>SACK</b>, the duplicate ACKs also list the blocks that did arrive
+    (<code>SLE/SRE</code> = left/right edge), so only the hole is resent. The numbers below are from the lossy run in the build.</p>
+  <div id="rt-scene"></div>
+  <p><b>How is the RTO chosen?</b> RFC 6298: keep a smoothed RTT (SRTT) and its variation (RTTVAR), RTO = SRTT + 4 × RTTVAR, at least
+    1 s, starting at 1 s. Linux uses a 200 ms floor instead (<code>net.ipv4.tcp_rto_min_us = 200000</code> here) plus the RTT, which is
+    why <code>ss</code> showed <code>rto:201</code> on the 0.01 ms bench and <code>rto:401</code> with 200 ms of delay. Karn's rule (1987):
+    never measure RTT from a retransmitted segment (you can't tell which copy was ACKed); timestamps solve that.</p>
+
+  <h3 id="cc">8 · Congestion control: cwnd, slow start, CUBIC, BBR</h3>
+  <p>The receive window protects the receiver. Nothing in it says how much the <b>network</b> between can carry. So the sender keeps a second,
+    private limit, the <b>congestion window (cwnd)</b>, and sends at most min(cwnd, receive window) per round trip.</p>
+  <figure class="fig chart">
+    <div class="scroll">
+    <svg viewBox="0 0 640 240" role="img" aria-label="Drawing of cwnd over time: slow start doubles cwnd each round trip from 10 up to ssthresh, then congestion avoidance grows it slowly; at a loss detected by duplicate ACKs cwnd drops to 70 percent (CUBIC) and grows again; at a timeout cwnd falls to 1 and slow start begins again.">
+      <g font-family="sans-serif" font-size="12">
+        <line x1="50" y1="200" x2="630" y2="200" stroke="#2a3441"/><line x1="50" y1="20" x2="50" y2="200" stroke="#2a3441"/>
+        <text x="340" y="228" fill="#9aa7b4" text-anchor="middle">time (round trips)</text>
+        <text x="14" y="110" fill="#9aa7b4" text-anchor="middle" transform="rotate(-90 14 110)">cwnd</text>
+        <line x1="50" y1="70" x2="250" y2="70" stroke="#d29922" stroke-dasharray="5 4"/><text x="56" y="64" fill="#d29922">ssthresh</text>
+        <polyline class="cw" points="50,190 80,186 110,178 140,160 170,124 190,70 230,58 270,48 300,42 300,84 330,70 360,62 390,56 410,52 430,50 430,85 460,72 490,64 510,60 510,196 540,192 560,186 580,174 600,150 620,126"/>
+        <text x="96" y="150" fill="#e6edf3">slow start</text><text x="96" y="164" fill="#9aa7b4" font-size="11">×2 per RTT</text>
+        <text x="214" y="40" fill="#e6edf3">congestion avoidance</text>
+        <text x="306" y="100" fill="#f85149">loss (3 dup ACKs) → ×0.7</text>
+        <text x="472" y="150" fill="#f85149" text-anchor="middle">timeout</text><text x="472" y="164" fill="#f85149" text-anchor="middle">→ cwnd = 1</text>
+        <text x="572" y="120" fill="#e6edf3" text-anchor="middle">slow start again</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>A drawing of the idea, not a measurement. CUBIC cuts to 0.7 × cwnd on loss (RFC 9438); classic Reno cuts to 0.5.</figcaption>
+  </figure>
+  <ul>
+    <li><b>Slow start</b> (Jacobson, 1988): begin small (Linux: 10 segments, RFC 6928; <code>ss</code> shows <code>cwnd:10</code>) and add one
+      segment per ACK, which <i>doubles</i> cwnd every RTT. "Slow" only compared to blasting everything at once.</li>
+    <li><b>ssthresh</b> (slow-start threshold): above it, grow carefully (<b>congestion avoidance</b>: about +1 segment per RTT in Reno).</li>
+    <li><b>On loss</b>: loss is read as "the network is full". Fast retransmit → cut cwnd (multiplicative decrease). Timeout → cwnd back to 1 and slow start again.</li>
+    <li><b>CUBIC</b> (RFC 9438, default in Linux, Windows and Apple systems): grows cwnd as a cubic function of time since the last loss, so
+      it climbs back to the old level quickly on long, fast paths. <code>ss</code> prints <code>cubic</code> on every line here.</li>
+    <li><b>BBR</b> (Google, 2016; in Linux since 4.9): instead of waiting for loss, it measures the bottleneck bandwidth and the minimum RTT
+      and paces packets to match. It doesn't treat random loss as congestion, so it keeps going on lossy links where CUBIC collapses. Not
+      loaded on this machine (<code>tcp_available_congestion_control = reno cubic</code>); <code>sudo modprobe tcp_bbr</code> adds it.</li>
+  </ul>
+  <p><b>Measured on the bench (build, steps 4–5):</b> cwnd sampled once a second by <code>ss</code> on the sender, with 200 ms of delay and
+    5% random loss. Without loss, cwnd shot from 72 to 3,475 segments in two seconds and stayed there.</p>
+  <figure class="fig chart">
+    <svg id="cwnd-chart" viewBox="0 0 640 220" role="img" aria-label="Line chart of cwnd in segments over 19 seconds with 200 ms delay and 5 percent loss: 28, 9, 8, 5, 3, 3, 5, 7, 10, 6, 7, 5, 9, 5, 3, 4, 7, 6, 7."></svg>
+    <figcaption>cwnd never gets above 10 segments after the first second: every few round trips another loss cuts it again.</figcaption>
+  </figure>
+  <figure class="fig chart">
+    <svg id="tput-chart" viewBox="0 0 640 170" role="img" aria-label="Bar chart of throughput on a log scale: no impairment 943 MB/s; 200 ms delay 11.2 MB/s; 200 ms delay and 5 percent loss about 0.05 MB/s."></svg>
+    <figcaption>Throughput of one TCP connection, same bench, three link conditions. Log scale: each grid line is 10× more.</figcaption>
+  </figure>
+  <details class="data"><summary>Show the numbers as a table</summary>
+    <table>
+      <tr><th>link</th><th>bytes moved</th><th>time</th><th>rate</th><th>source</th></tr>
+      <tr><td>none (veth, ~0.01 ms)</td><td>9,906,659,328</td><td>10.5 s</td><td>943 MB/s</td><td>dd on the receiver</td></tr>
+      <tr><td>200 ms delay</td><td>231,489,536</td><td>20.7 s</td><td>11.2 MB/s</td><td>dd on the receiver</td></tr>
+      <tr><td>200 ms + 5% loss</td><td>960,977</td><td>19 s</td><td>≈ 0.05 MB/s</td><td>ss bytes_acked at t = 19 s</td></tr>
+    </table></details>
+  <p>Two lessons hide in these bars. <b>Delay alone</b> costs a lot: one connection can never move more than <i>window ÷ RTT</i> (the
+    bandwidth-delay product). With about 2.5 MB in flight (<code>Send-Q 2507744</code>) and 0.2 s RTT, that's ~12.5 MB/s, exactly the
+    plateau we saw. <b>Loss on top</b> is catastrophic for loss-based congestion control: a classic estimate (Mathis et al., 1997) is
+    rate ≈ (MSS / RTT) × 1.22 / √loss = (1448 B / 0.2 s) × 1.22 / √0.05 ≈ 40 KB/s, close to the ~50 KB/s measured.</p>
+  <div class="censor-view">a censor doesn't need to block you: dropping a few percent of your packets or adding delay (both reported in Iran
+    as "throttling", L37) makes TCP slow itself down. To you it looks like a bad network.</div>
+
+  <h3 id="udp">9 · UDP: eight bytes and done</h3>
+  <p>A real datagram from build step 10: <code>printf 'hi\n' | ncat -u 10.0.0.2 7000</code>. The whole UDP header is 8 bytes: source port,
+    destination port, length (header + data) and checksum. No handshake, no sequence numbers, no ACKs, no window, no state.</p>
+  <div class="hex-wrap">
+    <div class="hex" id="udp-hex"></div>
+    <div class="hex-info" id="udp-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <div class="side">
+    <div class="card" style="margin:0">
+      <h3>UDP gives you</h3>
+      <ul>
+        <li>ports (which program) and a checksum (optional in IPv4: 0 = none; required in IPv6)</li>
+        <li>message boundaries: one <code>send()</code> = one datagram (TCP is a byte stream with no boundaries)</li>
+        <li>no setup delay: the first packet already carries data</li>
+        <li>nothing else: lost, duplicated, reordered datagrams are the program's problem</li>
+      </ul>
+    </div>
+    <div class="card" style="margin:0">
+      <h3>Who uses it, and why</h3>
+      <ul>
+        <li><b>DNS</b> (one question, one answer: a handshake would double the time), <b>DHCP</b>, <b>NTP</b>, <b>SNMP</b>, syslog</li>
+        <li><b>Voice and video calls, games</b>: a late packet is useless, resending it only adds delay</li>
+        <li><b>QUIC</b> (HTTP/3) and <b>WireGuard</b>: they build their own reliability and encryption on top (section 12)</li>
+      </ul>
+    </div>
+  </div>
+  <p><b>A closed UDP port</b> has no RST to send: the kernel answers with an ICMP "port unreachable" instead (build step 10:
+    <code>ICMP 73 Destination unreachable (Port unreachable)</code>, and <code>ncat -u</code> prints <code>Connection refused</code>). Many
+    firewalls drop that ICMP, so on the internet a closed UDP port usually just looks silent.</p>
+
+  <h3 id="rst">10 · RST: how a connection ends without goodbye, and why censors love it</h3>
+  <div class="side">
+    <div>
+      <p>A normal close is two FINs, each acknowledged (four packets, or three when FIN and ACK share one). A <b>RST</b> ends it in one packet.
+        The kernel sends one when:</p>
+      <ul>
+        <li>a SYN arrives for a port where nobody listens (build step 8: <code>[RST, ACK] Seq=1 Ack=1 Win=0</code>; ncat: <code>Connection refused</code>)</li>
+        <li>a program closes with unread data, or with <code>SO_LINGER</code> on and a timeout of 0 (build step 8: <code>Connection reset by peer</code>)</li>
+        <li>a segment arrives for a connection the machine doesn't know (it rebooted, or a NAT/firewall forgot it)</li>
+      </ul>
+      <p>The receiver of a RST tears down at once and tells the program <code>ECONNRESET</code>. No reply is sent to a RST.</p>
+    </div>
+    <div>
+      <p><b>Why censors forge RSTs.</b> A RST needs no key and no handshake: anyone on the path who sees your packets knows the 5-tuple and
+        the current sequence numbers, so they can build a RST that fits. Off-path attackers have to guess; since RFC 5961 (2010) a RST must
+        hit the exact next expected sequence number or the receiver only answers with a "challenge ACK". A censor <i>is</i> on the path, so that
+        doesn't stop it. China's Great Firewall is the best-documented case (Clayton, Murdoch &amp; Watson, 2006, who showed that ignoring
+        the forged RSTs at both ends kept connections alive). For Iran, injected block pages followed by forged RSTs were reported in 2013
+        (Aryan, Aryan &amp; Halderman); today most reports describe silent dropping and throttling. Details and detection tricks:
+        <a href="03-censor-toolbox.html">L41 The censor's toolbox</a>.</p>
+    </div>
+  </div>
+  <p>The scene below puts the three RST senders side by side: the server's kernel, a program, and a censor on the path. Your program
+    can't tell the last two apart; the capture can.</p>
+  <div id="rst-scene"></div>
+  <p class="muted" style="font-size:13px">Cases 1–2: build step 8 on the bench (<code>ncat</code> + <code>tshark -r rst.pcap</code>, 16 November 2026).
+    Case 3: a real line in Iran, measured in <a href="03-censor-toolbox.html">L41</a> (curl + a <code>pasta</code> capture, 16 November 2026).</p>
+  <div class="censor-view">a RST is just a TCP header with one bit set. A forged one is often given away by details: an IP TTL or IP ID that
+    doesn't match the server's other packets, arriving faster than the server could answer, or several RSTs in a burst.</div>
+
+  <h3 id="extras">11 · Keepalives, Nagle and delayed ACKs</h3>
+  <div class="if-then">
+    <div class="card"><strong>Keepalive</strong>An idle TCP connection sends nothing at all, so neither side can tell a quiet peer from a dead
+      one, and NAT boxes and firewalls forget idle flows. With <code>SO_KEEPALIVE</code> the kernel sends an empty ACK with seq − 1 after
+      <code>tcp_keepalive_time</code> of silence (7200 s by default here, the RFC 1122 minimum of two hours), then every
+      <code>tcp_keepalive_intvl</code> (75 s), and gives up after <code>tcp_keepalive_probes</code> (9) unanswered. Build step 9 uses 3 s:
+      Wireshark marks <code>[TCP Keep-Alive]</code> and <code>[TCP Keep-Alive ACK]</code>, and <code>ss -o</code> shows
+      <code>timer:(keepalive,843ms,0)</code>. VPN and proxy apps send their own pings at the application layer for the same reason.</div>
+    <div class="card"><strong>Nagle's algorithm</strong>(RFC 896, 1984) Telnet sent one 41-byte packet per keystroke (1 byte of data). Nagle:
+      while some data is unacknowledged, collect small writes into one segment. Great for bandwidth, bad for latency together with…</div>
+    <div class="card"><strong>Delayed ACK</strong>The receiver waits a little (up to 500 ms allowed by RFC 1122; Linux starts at 40 ms,
+      <code>ato:40</code> in <code>ss</code>) hoping to piggy-back the ACK on a reply. Nagle waits for the ACK, the receiver waits for more
+      data: a 40 ms stall. Interactive programs (SSH, games, many proxies) set <code>TCP_NODELAY</code> to switch Nagle off.</div>
+  </div>
+
+  <h3 id="quic">12 · QUIC: rebuilding TCP's ideas on top of UDP</h3>
+  <p>Changing TCP is hard: it lives in every operating system kernel, and middleboxes (firewalls, NATs, "accelerators") drop segments with
+    options or flags they don't understand. QUIC (RFC 9000, 2021) moves the transport into the application, on top of UDP port 443. It
+    keeps the ideas from this lesson (packet numbers, ACKs with ranges like SACK, loss detection and congestion control in RFC 9002, flow
+    control) and adds: TLS 1.3 built in, many independent streams (one lost packet stalls only its stream, not all of them: no
+    head-of-line blocking), a 1-RTT (or 0-RTT) start, and connection IDs that survive an IP change. Almost the whole header is encrypted,
+    so a middlebox can't read or forge ACKs or resets. The cost: middleboxes can't help (or hurt) either, and some networks simply block or
+    throttle UDP, which is reported in Iran at times. Next stop: <a href="09-quic-and-udp.html">L48 QUIC &amp; UDP</a>.</p>
+
+  <h3 id="hook">🧠 Memory hook: the numbered conveyor belt</h3>
+  <div class="memory-hook">
+    <strong>Number · Confirm · Room · Brake · (Tear)</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 200" role="img" aria-label="A conveyor belt carrying numbered boxes from a sender to a receiver. The receiver holds up a card 'next: 7'. A shelf at the receiver shows free room. The sender has a brake lever labelled cwnd. A torn ticket labelled RST lies beside the belt. Off to the side, postcards labelled UDP fly without numbers.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <rect x="20" y="90" width="400" height="14" rx="7" fill="#30363d"/>
+          <g font-family="monospace" font-weight="700">
+            <rect x="80" y="62" width="30" height="28" rx="4" fill="#d29922"/><text x="95" y="81" text-anchor="middle" fill="#0d1117">7</text>
+            <rect x="140" y="62" width="30" height="28" rx="4" fill="#d29922"/><text x="155" y="81" text-anchor="middle" fill="#0d1117">8</text>
+            <rect x="200" y="62" width="30" height="28" rx="4" fill="#d29922"/><text x="215" y="81" text-anchor="middle" fill="#0d1117">9</text>
+          </g>
+          <text x="40" y="60" text-anchor="middle" font-size="22">🧑‍🏭</text><text x="40" y="128" text-anchor="middle" fill="#f0883e">brake: cwnd</text>
+          <text x="400" y="60" text-anchor="middle" font-size="22">🧑</text>
+          <rect x="330" y="20" width="82" height="24" rx="5" fill="#11301b" stroke="#3fb950"/><text x="371" y="37" text-anchor="middle" fill="#3fb950">ack: next 7</text>
+          <rect x="300" y="120" width="120" height="16" rx="3" fill="#231a33" stroke="#b083f0"/><text x="360" y="156" text-anchor="middle" fill="#b083f0">shelf room = window</text>
+          <text x="210" y="180" text-anchor="middle" fill="#f85149">✂ RST: belt stops, no goodbye</text>
+          <text x="120" y="24" fill="#9aa7b4" font-size="11.5">✉ ✉ ✉ UDP postcards: no numbers, no receipts</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Number</b>: every byte on the belt has a number (seq). SYN and FIN take one number each.</li>
+        <li><b>Confirm</b>: the receiver holds up "next one I want" (ack). Same card three times = a gap: resend it (fast retransmit). No card for too long = resend anyway (RTO).</li>
+        <li><b>Room</b>: the receiver says how much shelf space is left (window). Shelf full = stop (zero window).</li>
+        <li><b>Brake</b>: the sender brakes itself when boxes fall off the belt (cwnd: slow start, cut on loss).</li>
+        <li><b>Tear</b>: a RST tears the ticket and the belt stops. Anyone standing next to the belt can tear it, which is why censors do.</li>
+        <li>UDP is postcards: a stamp with a door number (port), nothing more.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">reliable streams over a network that promises nothing</span></h2>
+  <ul class="timeline">
+    <li class="l4">1974 Cerf &amp; Kahn, "TCP" paper</li>
+    <li class="l4">1980 UDP (RFC 768)</li>
+    <li class="l4">1981 TCP (RFC 793)</li>
+    <li class="l4">1984 Nagle (RFC 896)</li>
+    <li class="censor">1986 congestion collapse</li>
+    <li class="l4">1988 Jacobson: slow start</li>
+    <li class="l4">1989 host requirements (RFC 1122)</li>
+    <li class="l4">1992 window scale, timestamps (RFC 1323)</li>
+    <li class="l4">1996 SACK (RFC 2018)</li>
+    <li class="censor">2006 GFW RST study</li>
+    <li class="l4">2011 RTO (RFC 6298) · ports (RFC 6335)</li>
+    <li class="l4">2016 BBR</li>
+    <li class="l7">2021 QUIC (RFC 9000)</li>
+    <li class="l4">2022 TCP rewritten (RFC 9293)</li>
+    <li class="l4">2023 CUBIC (RFC 9438)</li>
+  </ul>
+
+  <div class="card origin l4" id="why-tcp">
+    <h3>🔗 TCP <span class="year">1974 → 1981 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Packet networks (ARPANET, radio and satellite nets) lose, duplicate and reorder packets, and each network was
+        different. Programs need a simple, reliable pipe between two hosts, across any number of networks.</dd>
+      <dt>🔧 Fix</dt><dd>Vint Cerf and Bob Kahn, "A Protocol for Packet Network Intercommunication" (IEEE Transactions on Communications,
+        May 1974): sequence numbers per byte, acknowledgements, retransmission, a window, and gateways between networks. It was later split
+        into IP (best-effort packets) and TCP (the reliable stream): RFC 791 and RFC 793 (September 1981). RFC 9293 (August 2022) replaced
+        RFC 793 and gathered 40 years of fixes into one document.</dd>
+      <dt>🌍 Used today</dt><dd>HTTPS over HTTP/1.1 and HTTP/2, SSH, email (SMTP, IMAP), databases, most VPN-over-TLS tools (e.g. VLESS and
+        Trojan over TCP + TLS).</dd>
+      <dt>🚫 NOT for</dt><dd>Timing: TCP guarantees order and completeness, not when data arrives. One lost segment stalls everything behind
+        it (head-of-line blocking), which hurts calls and games. It doesn't encrypt or authenticate anything: headers and data are in clear,
+        and a forged RST from anyone on the path is believed (that's why TLS and later QUIC exist). Running TCP inside a TCP tunnel stacks two
+        sets of timers and can make loss much worse ("TCP meltdown").</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc793">RFC 793</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9293">RFC 9293</a> ·
+      <a href="https://doi.org/10.1109/TCOM.1974.1092259">Cerf &amp; Kahn 1974 (IEEE)</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-udp">
+    <h3>✉ UDP <span class="year">1980</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Not everything wants a reliable stream. Speech packets that arrive late are useless; a single name lookup doesn't
+        need a connection. TCP's guarantees cost a handshake and delays.</dd>
+      <dt>🔧 Fix</dt><dd>Jon Postel, RFC 768 (August 1980), three pages: ports, a length and a checksum on top of IP. "The protocol is
+        transaction oriented, and delivery and duplicate protection are not guaranteed."</dd>
+      <dt>🌍 Used today</dt><dd>DNS, DHCP, NTP, VoIP/RTP, games, QUIC/HTTP/3, WireGuard, many VPN protocols (Hysteria, TUIC, OpenVPN-UDP).</dd>
+      <dt>🚫 NOT for</dt><dd>Reliability or ordering: that's the application's job. UDP isn't "unsafe" or "insecure", just unchecked:
+        neither TCP nor UDP encrypts; security comes from what runs on top (DTLS, QUIC, WireGuard). Because there's no handshake, source
+        addresses can be spoofed easily, which makes UDP services (DNS, NTP, memcached) popular for reflection DDoS attacks.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc768">RFC 768</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8085">RFC 8085</a> (UDP usage guidelines)</p>
+  </div>
+
+  <div class="card origin l4" id="why-ports">
+    <h3>🚪 Ports, sockets and ephemeral ranges <span class="year">1981 → 2011</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>One host runs many programs and has many conversations at once. An IP address alone can't say which.</dd>
+      <dt>🔧 Fix</dt><dd>16-bit source and destination ports in both TCP and UDP (RFC 793, RFC 768); a connection is the pair of sockets.
+        RFC 6335 (August 2011) set the IANA ranges: 0–1023 system, 1024–49151 user, 49152–65535 dynamic. RFC 6056 (2011) asks OSes to
+        pick ephemeral ports unpredictably, to make blind injection harder.</dd>
+      <dt>🌍 Used today</dt><dd>Every connection. NAT (L14) rewrites source ports so a whole house shares one IP. Linux uses 32768–60999 by
+        default; Windows 49152–65535.</dd>
+      <dt>🚫 NOT for</dt><dd>Identifying the protocol: port 443 only means "probably TLS". Censors that block by port alone are easy to dodge,
+        so modern DPI looks at the bytes (L41, L44).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6335">RFC 6335</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc6056">RFC 6056</a> ·
+      <a href="https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/default-dynamic-port-range-tcpip-chang">Microsoft: dynamic port range</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-options">
+    <h3>📐 Window scale, timestamps, SACK <span class="year">1992 · 1996 · 2014</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A 64 KB window was plenty in 1981. On a fast, long path it caps one connection at 64 KB per RTT (≈ 2.6 Mbit/s at
+        200 ms). And with only cumulative ACKs, one loss in a big window means guessing what else was lost.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 1323 (May 1992; updated by RFC 7323, September 2014): the window-scale option (shift up to 14) and timestamps
+        (RTT measurement, PAWS). RFC 2018 (October 1996): selective acknowledgements.</dd>
+      <dt>🌍 Used today</dt><dd>On by default in Linux, Windows, macOS, Android, iOS: every SYN on this machine carries all three (see the hex view).</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding anything. Option order and values differ per OS, so the SYN alone tells an observer "this is Linux" or
+        "this is Windows" (passive OS fingerprinting, used by p0f and by DPI: <a href="06-fingerprints.html">L44</a>). A Windows client whose
+        traffic leaves a server with Linux SYN options looks odd.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc7323">RFC 7323</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1323">RFC 1323</a> · <a href="https://www.rfc-editor.org/rfc/rfc2018">RFC 2018</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-rto">
+    <h3>⏱ Retransmission timer <span class="year">1987 → 2011</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Wait too little and you resend packets that weren't lost (wasting the network); wait too long and every loss
+        freezes the connection. RTTs range from microseconds to seconds.</dd>
+      <dt>🔧 Fix</dt><dd>Karn &amp; Partridge (SIGCOMM 1987): don't sample RTT from retransmissions, back off exponentially. Jacobson (1988):
+        track the RTT variance too. RFC 6298 (June 2011): RTO = SRTT + 4·RTTVAR, minimum 1 s, initial 1 s. Linux's SYN retries now start
+        with a few 1-second timeouts before doubling (<code>tcp_syn_linear_timeouts = 4</code>, added in Linux 6.5): build step 9 measured
+        SYNs at 0, 1, 2, 3, 4, 5 and 7 s.</dd>
+      <dt>🌍 Used today</dt><dd>Every TCP stack; QUIC uses the same ideas (RFC 9002).</dd>
+      <dt>🚫 NOT for</dt><dd>Telling congestion from a censor's dropping or from radio noise: all look like "no ACK". A path that drops your
+        SYNs makes a connect hang for a long time (<code>tcp_syn_retries = 6</code>) before failing, which is what "it just spins" in a blocked
+        app often is.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6298">RFC 6298</a> ·
+      <a href="https://doi.org/10.1145/55482.55484">Karn &amp; Partridge 1987</a> ·
+      <a href="https://patchwork.kernel.org/project/netdevbpf/patch/20230509180558.2541885-1-morleyd.kernel@gmail.com">Linux patch: linear SYN timeouts</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-cc">
+    <h3>🚦 Congestion control <span class="year">1986 → 2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Jacobson: "In October of '86, the Internet had the first of what became a series of 'congestion collapses'.
+        During this period, the data throughput from LBL to UC Berkeley (sites separated by 400 yards and three IMP hops) dropped from 32
+        Kbps to 40 bps." Senders resent into full queues, making them fuller.</dd>
+      <dt>🔧 Fix</dt><dd>Van Jacobson, "Congestion Avoidance and Control" (SIGCOMM, August 1988): slow start, congestion avoidance, fast
+        retransmit; standardised in RFC 5681 (September 2009). CUBIC (2008 paper; Linux default since 2006; RFC 9438, August 2023). BBR
+        (Cardwell et al., ACM Queue, 2016), model-based instead of loss-based.</dd>
+      <dt>🌍 Used today</dt><dd>CUBIC on most hosts, BBR on many Google and CDN servers, and in proxy/VPN servers whose users sit behind lossy
+        links (a common tuning for servers that serve Iranian users, reported in community guides).</dd>
+      <dt>🚫 NOT for</dt><dd>Fairness against someone who doesn't play along: a sender that ignores loss (or a UDP tool that blasts) takes the
+        bandwidth. Loss-based algorithms read <i>every</i> loss as congestion, so a few percent of deliberate dropping (throttling) cuts a
+        connection to almost nothing, as the bench shows.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ee.lbl.gov/papers/congavoid.pdf">Jacobson 1988 (PDF)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5681">RFC 5681</a> · <a href="https://www.rfc-editor.org/rfc/rfc9438">RFC 9438</a> ·
+      <a href="https://queue.acm.org/detail.cfm?id=3022184">BBR, ACM Queue 2016</a> · <a href="https://www.rfc-editor.org/rfc/rfc6928">RFC 6928</a> (initial window 10)</p>
+  </div>
+
+  <div class="card origin censor" id="why-rst">
+    <h3>✂ RST, and RST as a weapon <span class="year">1981 → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A host must be able to say "I know nothing about this connection" (after a crash, to a closed port) so the other
+        side stops at once instead of retrying for minutes.</dd>
+      <dt>🔧 Fix</dt><dd>The RST flag (RFC 793, 1981; RFC 9293 §3.5.2). RFC 5961 (August 2010) hardened it against blind, off-path forgery:
+        a RST is accepted only at the exact expected sequence number; one merely "in the window" triggers a challenge ACK.</dd>
+      <dt>🌍 Used today</dt><dd>"Connection refused", "Connection reset by peer", load balancers and firewalls rejecting connections, servers
+        dropping clients fast.</dd>
+      <dt>🚫 NOT for</dt><dd>Proving who sent it: there's no authentication. On-path censors forge them (GFW, documented 2006; Iran, reported
+        2013). TLS can't help because the RST is below TLS. QUIC's equivalent ("stateless reset") needs a token only the real server knows.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5961">RFC 5961</a> ·
+      <a href="https://www.cl.cam.ac.uk/~rnc1/ignoring.pdf">Clayton, Murdoch &amp; Watson 2006 (PDF)</a> ·
+      <a href="https://www.usenix.org/conference/foci13/workshop-program/presentation/aryan">Aryan, Aryan &amp; Halderman, FOCI 2013</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-nagle">
+    <h3>⌨ Nagle and keepalive <span class="year">1984 · 1989</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Tiny packets (one keystroke, 40 bytes of headers) clogged 1980s links. And idle connections can die silently.</dd>
+      <dt>🔧 Fix</dt><dd>John Nagle, RFC 896 (January 1984): hold small writes while data is unacknowledged. RFC 1122 (October 1989): keepalives
+        are optional, off by default, and if used, not more often than every two hours by default.</dd>
+      <dt>🌍 Used today</dt><dd>Nagle is on by default for every TCP socket; latency-sensitive programs turn it off with <code>TCP_NODELAY</code>.
+        Keepalives in SSH (<code>ServerAliveInterval</code>, which works at the SSH layer), databases, VPN apps.</dd>
+      <dt>🚫 NOT for</dt><dd>Keeping a connection alive through a hostile middlebox: a censor can still drop or reset it, and regular keepalives of
+        a fixed size are a pattern DPI can spot.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc896">RFC 896</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1122">RFC 1122</a> §4.2.3.6 (keepalive), §4.2.3.4 (Nagle), §4.2.3.2 (delayed ACK)</p>
+  </div>
+
+  <div class="card origin l7" id="why-quic">
+    <h3>⚡ QUIC on UDP <span class="year">2012 → 2021</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>TCP + TLS needs 2–3 round trips before the first byte, stalls all streams on one loss, and can't be changed because
+        it lives in kernels and middleboxes "ossify" around it.</dd>
+      <dt>🔧 Fix</dt><dd>Google's QUIC experiment (from 2012), standardised by the IETF as RFC 9000 (May 2021), with RFC 9001 (TLS) and RFC 9002
+        (loss detection and congestion control). HTTP/3 (RFC 9114, 2022) runs on it.</dd>
+      <dt>🌍 Used today</dt><dd>YouTube, Google, Cloudflare, Meta, most browsers; VPN protocols like Hysteria2 and TUIC.</dd>
+      <dt>🚫 NOT for</dt><dd>Networks that block UDP: QUIC falls back to TCP, and a censor can force that fallback just by dropping UDP 443.
+        The first packet's SNI is protected only by keys anyone can derive (<a href="09-quic-and-udp.html">L48</a>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9000">RFC 9000</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9002">RFC 9002</a> · <a href="https://www.rfc-editor.org/rfc/rfc9114">RFC 9114</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every answer explained</span></h2>
+  <p class="muted">Click an answer: every option then explains itself. Nothing is saved or scored.</p>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">two namespaces, a bad link, and a pile of resets</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs in the rootless two-host bench (two network namespaces joined by one virtual cable, no internet): the delay, loss
+    and resets can't touch your real network or anyone else's. The RSTs are sent by our own kernel and our own program; nothing is injected
+    into anybody's connection. Nothing needs <code>sudo</code>. All output was captured on this machine (Fedora 43, kernel 7.3, iproute2 6.14,
+    tshark 4.6.9, ncat 7.92) on 2026-11-16; long outputs are trimmed where marked.
+  </div>
+
+  <h3 id="setup">🛠 Setup · the bench and one shortcut</h3>
+  <div class="term">
+    <pre class="cmd">cd packet-lab
+B=labs/bench/two-hosts.sh
+$B up</pre>
+    <pre class="out">[bench] starting holder: unshare -rnm (user + network + mount namespaces)
+[bench] holder ready (pid 336171)
+[bench] namespace hostA: ip netns add hostA
+[bench] namespace hostB: ip netns add hostB
+[bench] cable: ip link add vethA type veth peer name vethB
+[bench] plug vethA into hostA, vethB into hostB
+[bench] hostA/vethA: ip addr add 10.0.0.1/24
+[bench] hostB/vethB: ip addr add 10.0.0.2/24
+[bench] bench is up: hostA 10.0.0.1/24 &lt;-&gt; hostB 10.0.0.2/24</pre>
+    <pre class="cmd">$B exec hostA sysctl net.ipv4.ip_local_port_range net.ipv4.tcp_congestion_control</pre>
+    <pre class="out">net.ipv4.ip_local_port_range = 32768	60999
+net.ipv4.tcp_congestion_control = cubic</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>B=labs/bench/two-hosts.sh</code></td><td>a shell variable, so <code>$B exec hostA …</code> is short for "run this inside hostA"</td></tr>
+    <tr><td><code>$B up</code></td><td>builds hostA (10.0.0.1) and hostB (10.0.0.2) with no sudo (L00 explains the holder trick)</td></tr>
+    <tr><td><code>ip_local_port_range</code></td><td>the ephemeral port range: client ports in every capture below fall inside it</td></tr>
+    <tr><td><code>tcp_congestion_control</code></td><td>the algorithm new connections use (each namespace has its own copy of most TCP sysctls)</td></tr>
+  </table>
+  <p class="muted">In the agent's run, <code>BENCH_STATE_DIR</code> pointed at a private folder so it couldn't collide with other benches; you don't need that.</p>
+
+  <h3 id="tool-ss">🛠 Tool tour 1 · <code>ss -tanpi</code>: every socket, its state and TCP's insides</h3>
+  <p>Start an echo server in hostB, connect from hostA, and look while the connection is open.</p>
+  <div class="term">
+    <pre class="cmd">$B exec hostB ncat -l 8080 -e /bin/cat &amp;
+$B exec hostB ss -tanp state listening</pre>
+    <pre class="out">Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+0      10           0.0.0.0:8080      0.0.0.0:*    users:(("ncat",pid=356075,fd=4))
+0      10              [::]:8080         [::]:*    users:(("ncat",pid=356075,fd=3))</pre>
+    <pre class="cmd">(printf 'hello\n'; sleep 1.5) | $B exec hostA ncat 10.0.0.2 8080 &amp;
+$B exec hostA ss -tanpio dst 10.0.0.2</pre>
+    <pre class="out">State     Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess
+<mark>ESTAB</mark>     0      0           10.0.0.1:34358     10.0.0.2:8080 users:(("ncat",pid=356127,fd=3))
+	 ts sack <mark>cubic wscale:10,10 rto:201 rtt:0.018/0.01</mark> ato:40 <mark>mss:1448</mark> pmtu:1500 rcvmss:536 advmss:1448 <mark>cwnd:10</mark> bytes_sent:6 bytes_acked:7 bytes_received:6 segs_out:4 segs_in:3 data_segs_out:1 data_segs_in:1 send 6435555556bps lastsnd:513 lastrcv:513 lastack:513 pacing_rate 12871111104bps delivery_rate 2896000000bps delivered:2 app_limited rcv_space:14480 rcv_ssthresh:64088 minrtt:0.004 snd_wnd:65536 rcv_wnd:64512</pre>
+    <pre class="cmd">$B exec hostA ss -tano      # after the client closed</pre>
+    <pre class="out">State     Recv-Q Send-Q Local Address:Port  Peer Address:Port
+<mark>TIME-WAIT</mark> 0      0           10.0.0.1:34358     10.0.0.2:8080 timer:(timewait,59sec,0)</pre>
+    <pre class="cmd">$B exec hostA tc qdisc add dev vethA root netem loss 100%      # swallow everything A sends
+timeout 4 $B exec hostA ncat 10.0.0.2 8080 &lt;/dev/null &amp;
+sleep 3.5; $B exec hostA ss -tano state syn-sent
+$B exec hostA tc qdisc del dev vethA root</pre>
+    <pre class="out">Recv-Q Send-Q Local Address:Port  Peer Address:Port
+0      1           10.0.0.1:34364     10.0.0.2:8080 <mark>timer:(on,598ms,3)</mark></pre>
+  </div>
+  <p class="muted">Trimmed: one older TIME-WAIT line from a previous test is removed from the last two outputs.</p>
+  <table class="parts">
+    <tr><td><code>-t</code> / <code>-u</code></td><td>TCP sockets / UDP sockets</td></tr>
+    <tr><td><code>-a</code></td><td>all states, including LISTEN and TIME-WAIT (without it: only established-ish)</td></tr>
+    <tr><td><code>-n</code></td><td>numbers, don't turn ports into names (<code>8080</code> not <code>webcache</code>)</td></tr>
+    <tr><td><code>-p</code></td><td>which process owns the socket (<code>users:(("ncat",pid=…,fd=3))</code>)</td></tr>
+    <tr><td><code>-i</code></td><td>internal TCP info: the indented second line (algorithm, rtt, cwnd, retransmits…)</td></tr>
+    <tr><td><code>-o</code></td><td>timers: <code>on</code> (retransmit), <code>keepalive</code>, <code>timewait</code>, <code>persist</code> (zero-window probe)</td></tr>
+    <tr><td><code>timer:(on,598ms,3)</code></td><td>SYN-SENT: retransmit timer running, fires in 598 ms, 3 retries so far; <code>Send-Q 1</code> is the unacknowledged SYN (it counts as one byte). ss's state filter hides the State column</td></tr>
+    <tr><td><code>state listening</code> / <code>state syn-sent</code> / <code>dst 10.0.0.2</code></td><td>filters: by state, by peer address (also <code>sport = :8080</code>, <code>dport = :443</code>)</td></tr>
+    <tr><td><code>Recv-Q</code> / <code>Send-Q</code></td><td>ESTAB: bytes received but not yet read by the program / sent but not yet ACKed. LISTEN: queue of finished handshakes / backlog size (10)</td></tr>
+    <tr><td><code>wscale:10,10</code></td><td>window scale: what the peer sent, what we sent</td></tr>
+    <tr><td><code>rto:201 rtt:0.018/0.01</code></td><td>current RTO in ms; smoothed RTT / its variation in ms</td></tr>
+    <tr><td><code>mss:1448</code></td><td>1460 minus 12 bytes for the timestamp option on every segment</td></tr>
+    <tr><td><code>cwnd:10</code> · <code>ssthresh</code></td><td>congestion window in segments (initial 10) · slow-start threshold (shown once set)</td></tr>
+    <tr><td><code>bytes_acked:7</code></td><td>6 data bytes + 1 for the SYN</td></tr>
+    <tr><td><code>retrans:0/41</code></td><td>(in later outputs) segments being retransmitted now / total retransmitted</td></tr>
+    <tr><td><code>snd_wnd</code> / <code>rcv_wnd</code></td><td>the peer's advertised window (scaled) / ours</td></tr>
+    <tr><td><code>rwnd_limited</code> · <code>app_limited</code></td><td>time held back by the receiver's window · the program had nothing more to send</td></tr>
+  </table>
+
+  <h3 id="tool-capture">🛠 Tool tour 2 · <code>tcpdump</code> + <code>tshark</code>: the handshake with real numbers</h3>
+  <div class="term">
+    <pre class="cmd">$B exec hostB timeout 6 tcpdump -i vethB -w hs.pcap -U -Z root 'tcp port 8080' &amp;
+$B exec hostB timeout 5 ncat -l 8080 -e /bin/cat &amp;
+(printf 'hello\n'; sleep 0.3) | $B exec hostA ncat 10.0.0.2 8080</pre>
+    <pre class="out">hello</pre>
+    <pre class="cmd">tshark -r hs.pcap</pre>
+    <pre class="out">    1   0.000000     10.0.0.1 → 10.0.0.2     TCP 74 56574 → 8080 [SYN] Seq=0 Win=64240 Len=0 MSS=1460 SACK_PERM TSval=439763231 TSecr=0 WS=1024
+    2   0.000013     10.0.0.2 → 10.0.0.1     TCP 74 8080 → 56574 [SYN, ACK] Seq=0 Ack=1 Win=65160 Len=0 MSS=1460 SACK_PERM TSval=51252754 TSecr=439763231 WS=1024
+    3   0.000023     10.0.0.1 → 10.0.0.2     TCP 66 56574 → 8080 [ACK] Seq=1 Ack=1 Win=64512 Len=0 TSval=439763231 TSecr=51252754
+    4   0.000054     10.0.0.1 → 10.0.0.2     TCP 72 56574 → 8080 [PSH, ACK] Seq=1 Ack=1 Win=64512 Len=6 TSval=439763231 TSecr=51252754
+    5   0.000056     10.0.0.2 → 10.0.0.1     TCP 66 8080 → 56574 [ACK] Seq=1 Ack=7 Win=65536 Len=0 TSval=51252754 TSecr=439763231
+    6   0.001068     10.0.0.2 → 10.0.0.1     TCP 72 8080 → 56574 [PSH, ACK] Seq=1 Ack=7 Win=65536 Len=6 TSval=51252755 TSecr=439763231
+    7   0.001080     10.0.0.1 → 10.0.0.2     TCP 66 56574 → 8080 [ACK] Seq=7 Ack=7 Win=64512 Len=0 TSval=439763232 TSecr=51252755
+    8   0.236273     10.0.0.1 → 10.0.0.2     TCP 66 56574 → 8080 [FIN, ACK] Seq=7 Ack=7 Win=64512 Len=0 TSval=439763467 TSecr=51252755
+    9   0.237366     10.0.0.2 → 10.0.0.1     TCP 66 8080 → 56574 [FIN, ACK] Seq=7 Ack=8 Win=65536 Len=0 TSval=51252991 TSecr=439763467
+   10   0.237403     10.0.0.1 → 10.0.0.2     TCP 66 56574 → 8080 [ACK] Seq=8 Ack=8 Win=64512 Len=0 TSval=439763468 TSecr=51252991</pre>
+    <pre class="cmd">tshark -r hs.pcap -T fields -e frame.number -e tcp.flags.str -e tcp.seq_raw -e tcp.ack_raw -e tcp.len -e tcp.window_size_value -e tcp.window_size</pre>
+    <pre class="out">1	··········S·	1041642255	0	0	64240	64240
+2	·······A··S·	622671023	1041642256	0	65160	65160
+3	·······A····	1041642256	622671024	0	63	64512
+4	·······AP···	1041642256	622671024	6	63	64512
+5	·······A····	622671024	1041642262	0	64	65536
+6	·······AP···	622671024	1041642262	6	64	65536
+7	·······A····	1041642262	622671030	0	63	64512
+8	·······A···F	1041642262	622671030	0	63	64512
+9	·······A···F	622671030	1041642263	0	64	65536
+10	·······A····	1041642263	622671031	0	63	64512</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>timeout 6 tcpdump</code></td><td>capture for 6 s, then stop by itself (no need to kill anything)</td></tr>
+    <tr><td><code>-i vethB -w hs.pcap -U</code></td><td>interface · write to a file · flush every packet (so the file is complete when it stops)</td></tr>
+    <tr><td><code>-Z root</code></td><td>inside a user namespace, tcpdump can't switch to its <code>tcpdump</code> user: stay "root" (only inside the namespace)</td></tr>
+    <tr><td><code>'tcp port 8080'</code></td><td>capture filter (BPF): only this conversation</td></tr>
+    <tr><td><code>ncat -l 8080 -e /bin/cat</code></td><td>listen on 8080 and connect the client to <code>cat</code>: an echo server</td></tr>
+    <tr><td><code>(printf …; sleep 0.3) |</code></td><td>send one line, then keep stdin open 0.3 s so the echo can come back before ncat closes</td></tr>
+    <tr><td><code>-T fields -e …</code></td><td>print only these fields: <code>tcp.seq_raw</code>/<code>tcp.ack_raw</code> are the real numbers on the wire; <code>tcp.window_size_value</code> is the raw field, <code>tcp.window_size</code> the value after scaling (63 × 1024 = 64512)</td></tr>
+  </table>
+  <p><b>Read it:</b> the SYN carries <code>Win=64240</code> unscaled (scaling never applies to SYNs); from frame 3 on, the raw field is 63 or 64
+    and the real window 64,512 or 65,536. Frames 8–10 are a 3-packet close: the server's FIN and its ACK of the client's FIN travel together.
+    Wireshark's <i>Statistics → Flow Graph</i> draws the same ladder.</p>
+
+  <h3 id="tool-netem">🛠 Tool tour 3 · <code>tc netem</code>: make the cable bad on purpose</h3>
+  <div class="term">
+    <pre class="cmd">$B exec hostA tc qdisc add dev vethA root netem delay 200ms loss 5%
+$B exec hostA tc qdisc show dev vethA</pre>
+    <pre class="out">qdisc netem 8001: root refcnt 17 limit 1000 delay 200ms loss 5% seed 9399016545403352801</pre>
+    <pre class="cmd">$B exec hostA ping -c 3 -i 0.3 10.0.0.2 | tail -2</pre>
+    <pre class="out">3 packets transmitted, 3 received, 0% packet loss, time 601ms
+rtt min/avg/max/mdev = 200.048/200.090/200.113/0.029 ms</pre>
+    <pre class="cmd">$B exec hostA tc qdisc del dev vethA root</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tc qdisc add dev vethA root</code></td><td>attach a queueing discipline (the code that decides when each outgoing packet leaves) to hostA's end of the cable</td></tr>
+    <tr><td><code>netem</code></td><td>the "network emulator" qdisc (module <code>sch_netem</code>, loaded on this machine)</td></tr>
+    <tr><td><code>delay 200ms</code></td><td>hold every packet 200 ms. Only hostA → hostB, but the RTT includes it once, so RTT ≈ 200 ms</td></tr>
+    <tr><td><code>loss 5%</code></td><td>drop each packet with 5% probability (random, independent). 3 pings is too few to see it</td></tr>
+    <tr><td><code>limit 1000</code></td><td>the queue holds 1000 packets. At 200 ms that caps throughput (1000 × 1514 B / 0.2 s ≈ 7.5 MB/s), so the build uses <code>limit 10000</code></td></tr>
+    <tr><td><code>tc qdisc del … root</code></td><td>remove it: the cable is perfect again</td></tr>
+  </table>
+  <p>Other netem knobs worth knowing: <code>delay 100ms 20ms</code> (jitter), <code>loss 5% 25%</code> (bursty loss), <code>duplicate 1%</code>,
+    <code>reorder 10%</code>, <code>corrupt 0.1%</code>, <code>rate 1mbit</code>. L28 uses them to fake satellite and LTE links.</p>
+
+  <h3 id="tool-iperf">🛠 Tool tour 4 · a traffic generator: <code>iperf3</code>, or <code>ncat</code> + <code>dd</code></h3>
+  <div class="term">
+    <pre class="cmd">command -v iperf3 || echo MISSING</pre>
+    <pre class="out">MISSING</pre>
+  </div>
+  <p><code>iperf3</code> isn't installed here. To add it: <code>sudo dnf install iperf3</code>. Then <code>$B exec hostB iperf3 -s</code> and
+    <code>$B exec hostA iperf3 -c 10.0.0.2 -t 20</code> print one line per second with <b>Bitrate</b>, <b>Retr</b> (retransmits) and <b>Cwnd</b>
+    (not run here, so no output is shown). Without it, any program that pushes bytes works:</p>
+  <div class="term">
+    <pre class="cmd">$B exec hostB sh -c 'sleep 13 | ncat -l 5001 | dd of=/dev/null bs=64k' &amp;
+$B exec hostA timeout 10 sh -c 'dd if=/dev/zero bs=64k 2&gt;/dev/null | ncat --send-only 10.0.0.2 5001'</pre>
+    <pre class="out">219+1911011 records in
+219+1911011 records out
+9906659328 bytes (9.9 GB, 9.2 GiB) copied, 10.5026 s, <mark>943 MB/s</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>sleep 13 | ncat -l 5001</code></td><td>receiver: keep ncat's stdin open (if stdin ends, ncat sends a FIN and the sender's socket goes to CLOSE-WAIT)</td></tr>
+    <tr><td><code>| dd of=/dev/null bs=64k</code></td><td>throw the bytes away; when the stream ends, dd prints bytes, time and rate (the "records" count reads)</td></tr>
+    <tr><td><code>dd if=/dev/zero</code></td><td>an endless stream of zero bytes</td></tr>
+    <tr><td><code>ncat --send-only</code></td><td>only send; don't wait for anything back</td></tr>
+    <tr><td><code>timeout 10</code></td><td>stop the sender after 10 s</td></tr>
+  </table>
+  <p>943 MB/s (about 7.5 Gbit/s) is the speed of copying memory between two namespaces: no real cable is involved.</p>
+
+  <h3 id="tool-tshark">🛠 Tool tour 5 · <code>tshark</code> statistics and <code>tcp.analysis.*</code> filters</h3>
+  <p>Wireshark marks each TCP packet it finds odd. The filters <code>tcp.analysis.retransmission</code>, <code>.fast_retransmission</code>,
+    <code>.duplicate_ack</code>, <code>.lost_segment</code>, <code>.out_of_order</code>, <code>.zero_window</code>, <code>.window_full</code>,
+    <code>.keep_alive</code> and the catch-all <code>tcp.analysis.flags</code> select them. Counted on the lossy capture from the build:</p>
+  <div class="term">
+    <pre class="cmd">for f in retransmission fast_retransmission duplicate_ack lost_segment out_of_order spurious_retransmission zero_window window_full; do
+  printf "%-26s %s\n" tcp.analysis.$f "$(tshark -r lossy.pcap -Y tcp.analysis.$f | wc -l)"; done</pre>
+    <pre class="out">tcp.analysis.retransmission 5
+tcp.analysis.fast_retransmission 5
+tcp.analysis.duplicate_ack 136
+tcp.analysis.lost_segment  24
+tcp.analysis.out_of_order  36
+tcp.analysis.spurious_retransmission 0
+tcp.analysis.zero_window   0
+tcp.analysis.window_full   0</pre>
+    <pre class="cmd">tshark -r lossy.pcap -q -z io,stat,2,"tcp.srcport==45870","tcp.analysis.retransmission"</pre>
+    <pre class="out">===============================================
+| IO Statistics                               |
+|                                             |
+| Duration: 21.251299 secs                    |
+| Interval:  2 secs                           |
+|                                             |
+| Col  1: tcp.srcport==45870                  |
+|      2: tcp.analysis.retransmission         |
+|---------------------------------------------|
+|          |1                |2               |
+| Interval | Frames |  Bytes | Frames | Bytes |
+|---------------------------------------------|
+|  0 &lt;&gt; 2  |    164 | 244912 |      2 |  3028 |
+|  2 &lt;&gt; 4  |     68 | 102952 |      0 |     0 |
+|  4 &lt;&gt; 6  |     31 |  46934 |      1 |  1514 |
+|  6 &lt;&gt; 8  |     48 |  72672 |      0 |     0 |
+|  8 &lt;&gt; 10 |     84 | 127176 |      0 |     0 |
+| 10 &lt;&gt; 12 |     64 |  96896 |      1 |  1514 |
+| 12 &lt;&gt; 14 |     61 |  92354 |      0 |     0 |
+| 14 &lt;&gt; 16 |     44 |  66616 |      1 |  1514 |
+| 16 &lt;&gt; 18 |     57 |  86298 |      0 |     0 |
+| 18 &lt;&gt; 20 |     56 |  84784 |      0 |     0 |
+| 20 &lt;&gt; Dur|     33 |  49962 |      0 |     0 |
+===============================================</pre>
+    <pre class="cmd">tshark -r lossy.pcap -q -z expert</pre>
+    <pre class="out">Warns (60)
+=============
+   Frequency      Group           Protocol  Summary
+          24   Sequence                TCP  Previous segment(s) not captured (common at capture start)
+          36   Sequence                TCP  This frame is a (suspected) out-of-order segment
+
+Notes (147)
+=============
+   Frequency      Group           Protocol  Summary
+          29   Sequence                TCP  Duplicate ACK (#1)
+          27   Sequence                TCP  Duplicate ACK (#2)
+          23   Sequence                TCP  Duplicate ACK (#3)
+          …
+           5   Sequence                TCP  This frame is a (suspected) fast retransmission
+           5   Sequence                TCP  This frame is a (suspected) retransmission
+           1   Sequence                TCP  Ambiguous ACK following Karn's definition</pre>
+  </div>
+  <p class="muted">Trimmed: the expert list continues with "Duplicate ACK (#4)" … "(#26)", one line each.</p>
+  <table class="parts">
+    <tr><td><code>-Y tcp.analysis.X</code></td><td>display filter: only packets Wireshark flagged with X</td></tr>
+    <tr><td><code>-q</code></td><td>quiet: don't list packets, only print the statistics at the end</td></tr>
+    <tr><td><code>-z io,stat,2,F1,F2</code></td><td>a table per 2-second interval: frames and bytes matching each filter (the same as <i>Statistics → I/O Graphs</i>)</td></tr>
+    <tr><td><code>-z expert</code></td><td>the Expert Information summary (<i>Analyze → Expert Information</i>)</td></tr>
+    <tr><td><code>-z conv,tcp</code></td><td>(also try) one line per TCP conversation with bytes each way</td></tr>
+  </table>
+  <div class="callout real">
+    <strong>Why only 5 "retransmissions" when the sender did 41?</strong>
+    <code>ss</code> on the sender said <code>retrans:0/41</code>. The capture was taken on vethA, and tcpdump sees outgoing packets <i>after</i>
+    the qdisc: the packets netem dropped never reach the capture. Wireshark can only call a packet a "retransmission" if it saw the original,
+    so most resends show up as <b>"out-of-order"</b> (36) right after a <b>"previous segment not captured"</b> (24). 36 + 5 = 41, exactly the
+    sender's count. Lesson: <b>where</b> you capture changes what Wireshark concludes; the sender's own counters (<code>ss -i</code>,
+    <code>nstat</code>) are the ground truth.
+  </div>
+  <p><b>Wireshark TCP stream graphs.</b> Open the file (<code>wireshark lossy.pcap</code>), click a data packet, then <i>Statistics → TCP
+    Stream Graphs</i>: <b>Time Sequence (tcptrace)</b> (sequence number against time, with the receive window and SACK blocks drawn), <b>Throughput</b>,
+    <b>Round Trip Time</b> and <b>Window Scaling</b>. These are GUI windows and weren't screenshotted here; the time-sequence graph in step 6
+    of the build is drawn from the same capture with <code>tshark -T fields</code>.</p>
+
+  <h3 id="build">🏗 Build scenario · a bad link, retransmits, and five ways to end a connection</h3>
+  <ol>
+    <li><b>Bench up and offloads off.</b> <code>$B up</code>, then <code>$B exec hostA ethtool -K vethA tso off gso off</code>. With
+      segmentation offload on, the kernel hands 64 KB "super-packets" to the qdisc and netem would drop 45 segments at a time. Off, every packet
+      is one real 1514-byte frame (<code>ethtool -k vethA</code> → <code>tcp-segmentation-offload: off</code>).</li>
+    <li><b>Baseline</b> (tour 4): <code>943 MB/s</code>.</li>
+    <li><b>Watch the sender once a second</b> during each run:
+      <code>for t in $(seq 1 19); do sleep 1; echo "== t=${t}s"; $B exec hostA ss -tni dst 10.0.0.2:5001; done &gt; run.ss</code>.
+      Capture headers only on the sender: <code>$B exec hostA timeout 24 tcpdump -i vethA -s 96 -w lossy.pcap -U -Z root 'tcp port 5001' &amp;</code>
+      (<code>-s 96</code> = keep the first 96 bytes of each frame: all headers, no payload, small files).</li>
+    <li><b>Delay only:</b> <code>$B exec hostA tc qdisc add dev vethA root netem delay 200ms limit 10000</code>, then the same receiver
+      (<code>sleep 23 | ncat -l 5001 | dd …</code>) and a 20 s sender (<code>timeout 20</code>):
+      <div class="term"><pre class="out">231489536 bytes (231 MB, 221 MiB) copied, 20.735 s, <mark>11.2 MB/s</mark></pre></div>
+      <div class="term"><pre class="out">== t=1s   ESTAB 0 206208 …  cubic wscale:10,10 rto:518 rtt:200.039/0.037 … cwnd:72 … bytes_acked:88705
+== t=2s   ESTAB 0 2507744 … rto:424 rtt:202.229/0.204 … cwnd:3146 … bytes_acked:5880865
+== t=10s  ESTAB 0 2506920 … rto:401 rtt:200.077/0.068 … cwnd:3475 … bytes_acked:108658521</pre></div>
+      <p class="muted">Trimmed: each sample is shown on one line with only the fields that matter; t=3…19 s look like t=10 s.</p>
+      Slow start took cwnd from 10 to 3,146 segments in two seconds (about 10 RTTs). Then the limit was the send buffer, not cwnd:
+      <code>Send-Q</code> stuck at ~2.5 MB, and 2.5 MB per 0.2 s is the 11–13 MB/s we got. More delay = less speed, even with zero loss.</li>
+    <li><b>Delay + 5% loss:</b> <code>$B exec hostA tc qdisc replace dev vethA root netem delay 200ms loss 5% limit 10000</code> and run again. This time dd
+      printed nothing: <code>timeout</code> killed the receiver while the sender's buffered data was still trickling in at this speed. The
+      sender's own counters tell the story:
+      <div class="term"><pre class="out">t=1s   rto:518 rtt:200.267/0.292 cwnd:28 ssthresh:28 bytes_retrans:5792  bytes_acked:48737  retrans:4/4  lost:4
+t=2s   rto:438 rtt:200.336/0.365 cwnd:9  ssthresh:9  bytes_retrans:18824 bytes_acked:223945 retrans:2/13 lost:2
+t=5s   rto:406 rtt:204.569/7.41  cwnd:3  ssthresh:2  bytes_retrans:28960 bytes_acked:354265 retrans:0/20
+t=9s   rto:404 rtt:203.038/5.757 cwnd:10 ssthresh:3  bytes_retrans:31856 bytes_acked:520785 retrans:0/22
+t=14s  rto:401 rtt:200.32/0.466  cwnd:5  ssthresh:4  bytes_retrans:49232 bytes_acked:762601 retrans:0/34
+t=19s  rto:404 rtt:203.169/5.801 cwnd:7  ssthresh:4  bytes_retrans:59368 bytes_acked:960977 retrans:0/41</pre></div>
+      <p class="muted">Trimmed: fields picked from the <code>ss -tni</code> lines with grep; all 19 samples are in the cwnd chart in ① section 8.</p>
+      <b>960,977 bytes in 19 s ≈ 50 KB/s</b>: about 230× slower than delay alone, and 19,000× slower than the clean cable. cwnd never
+      recovered past 10 segments; ssthresh fell to 2–4.</li>
+    <li><b>Read the loss in the capture</b> (on the sender, after netem): one hole and its repair, as the lossy run recorded it.
+      <div class="term">
+        <pre class="cmd">tshark -r lossy.pcap -Y 'frame.number&gt;=376 &amp;&amp; frame.number&lt;=386'</pre>
+        <pre class="out">  376   4.404417     10.0.0.1 → 10.0.0.2     TCP 1514 45870 → 5001 [ACK] Seq=344129 Ack=1 Win=64512 Len=1448
+  377   4.404441     10.0.0.2 → 10.0.0.1     TCP 66 5001 → 45870 [ACK] Seq=1 Ack=344129 Win=211968 Len=0
+  378   4.445131     10.0.0.2 → 10.0.0.1     TCP 66 5001 → 45870 [ACK] Seq=1 Ack=<mark>345577</mark> Win=217088 Len=0
+  379   4.459224     10.0.0.1 → 10.0.0.2     TCP 1514 <mark class="leak">[TCP Previous segment not captured]</mark> 45870 → 5001 [ACK] Seq=347025 Ack=1 Win=64512 Len=1448
+  380   4.459240     10.0.0.2 → 10.0.0.1     TCP 78 [TCP Dup ACK 378#1] 5001 → 45870 [ACK] Seq=1 Ack=345577 Win=217088 Len=0 SLE=347025 SRE=348473
+  381   4.604465     10.0.0.1 → 10.0.0.2     TCP 1514 45870 → 5001 [ACK] Seq=348473 Ack=1 Win=64512 Len=1448
+  382   4.604505     10.0.0.2 → 10.0.0.1     TCP 78 [TCP Dup ACK 378#2] 5001 → 45870 [ACK] Seq=1 Ack=345577 Win=217088 Len=0 SLE=347025 SRE=349921
+  383   4.645166     10.0.0.1 → 10.0.0.2     TCP 1514 45870 → 5001 [ACK] Seq=349921 Ack=1 Win=64512 Len=1448
+  384   4.645198     10.0.0.2 → 10.0.0.1     TCP 78 [TCP Dup ACK 378#3] 5001 → 45870 [ACK] Seq=1 Ack=345577 Win=217088 Len=0 SLE=347025 SRE=351369
+  385   4.659256     10.0.0.1 → 10.0.0.2     TCP 1514 <mark>[TCP Fast Retransmission]</mark> 45870 → 5001 [ACK] Seq=345577 Ack=1 Win=64512 Len=1448
+  386   4.659289     10.0.0.2 → 10.0.0.1     TCP 66 5001 → 45870 [ACK] Seq=1 Ack=<mark>351369</mark> Win=212992 Len=0</pre>
+      </div>
+      <p class="muted">Trimmed: the TSval/TSecr columns at the end of each line are removed.</p>
+      Segment 345577 was dropped by netem. Three duplicate ACKs say "still waiting for 345577", and their SACK block grows
+      (<code>SRE</code> 348473 → 349921 → 351369) to show what did arrive. The sender resends just that one segment, and the next ACK jumps
+      over everything: <code>Ack=351369</code>. (The data and its ACK look simultaneous here because the capture sits after the 200 ms delay.)
+      <figure class="fig chart">
+        <div class="scroll"><svg viewBox="0 0 640 250" role="img" aria-labelledby="seqfig-t">
+<title id="seqfig-t">Time-sequence graph of the lossy run: sequence number in KB against time in seconds. The data dots climb in small steps of one round trip; red dots are retransmissions.</title>
+<line x1="58" x2="626" y1="216.0" y2="216.0" class="gl"/><text x="52" y="220.0" class="ax" text-anchor="end">0</text>
+<line x1="58" x2="626" y1="179.3" y2="179.3" class="gl"/><text x="52" y="183.3" class="ax" text-anchor="end">200</text>
+<line x1="58" x2="626" y1="142.5" y2="142.5" class="gl"/><text x="52" y="146.5" class="ax" text-anchor="end">400</text>
+<line x1="58" x2="626" y1="105.8" y2="105.8" class="gl"/><text x="52" y="109.8" class="ax" text-anchor="end">600</text>
+<line x1="58" x2="626" y1="69.1" y2="69.1" class="gl"/><text x="52" y="73.1" class="ax" text-anchor="end">800</text>
+<line x1="58" x2="626" y1="32.4" y2="32.4" class="gl"/><text x="52" y="36.4" class="ax" text-anchor="end">1000</text>
+<text x="58.0" y="232" class="ax" text-anchor="middle">0</text>
+<text x="110.8" y="232" class="ax" text-anchor="middle">2</text>
+<text x="163.7" y="232" class="ax" text-anchor="middle">4</text>
+<text x="216.5" y="232" class="ax" text-anchor="middle">6</text>
+<text x="269.3" y="232" class="ax" text-anchor="middle">8</text>
+<text x="322.2" y="232" class="ax" text-anchor="middle">10</text>
+<text x="375.0" y="232" class="ax" text-anchor="middle">12</text>
+<text x="427.9" y="232" class="ax" text-anchor="middle">14</text>
+<text x="480.7" y="232" class="ax" text-anchor="middle">16</text>
+<text x="533.5" y="232" class="ax" text-anchor="middle">18</text>
+<text x="586.4" y="232" class="ax" text-anchor="middle">20</text>
+<text x="342.0" y="246" class="ax" text-anchor="middle">seconds since the first packet</text>
+<text x="12" y="115.0" class="ax" text-anchor="middle" transform="rotate(-90 12 115.0)">sequence number (KB)</text>
+<polyline class="ackline" points="58.0,216.0 63.3,216.0 63.3,215.7 63.3,215.7 63.3,213.4 68.6,213.4 68.6,213.2 68.6,213.2 68.6,208.1 68.6,208.1 68.6,212.9 68.6,212.9 68.6,212.6 73.9,212.6 73.9,207.8 73.9,207.8 73.9,207.1 73.9,207.1 73.9,207.6 73.9,207.6 73.9,207.3 73.9,207.3 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 73.9,207.1 79.2,207.1 79.2,206.8 79.2,206.8 79.2,200.1 79.2,200.1 79.2,200.1 79.2,200.1 79.2,196.9 79.2,196.9 79.2,200.1 79.2,200.1 79.2,200.1 79.2,200.1 79.2,200.1 79.2,200.1 79.2,196.9 79.2,196.9 79.2,200.1 79.2,200.1 79.2,200.1 79.2,200.1 79.2,199.9 79.2,199.9 79.2,196.9 79.2,196.9 79.2,196.9 79.2,196.9 79.2,196.9 84.4,196.9 84.4,194.0 84.4,194.0 84.4,194.0 84.4,194.0 84.4,194.0 84.4,194.0 84.4,192.4 84.4,192.4 84.4,192.4 84.4,192.4 84.4,192.4 84.4,192.4 84.4,192.4 84.5,192.4 84.5,192.2 84.5,192.2 84.5,187.9 84.5,187.9 84.5,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 89.7,187.1 95.0,187.1 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 95.0,186.8 100.3,186.8 100.3,186.8 100.3,186.8 100.3,186.8 100.3,186.8 100.3,186.8 100.3,186.8 100.3,178.3 100.3,178.3 100.3,178.1 100.3,178.1 100.3,177.8 100.3,177.8 100.3,177.5 100.3,177.5 100.3,177.3 100.3,177.3 100.3,177.0 100.3,177.0 100.3,176.7 100.3,176.7 100.3,176.5 100.3,176.5 100.3,176.2 100.3,176.2 100.3,175.9 105.6,175.9 105.6,175.7 105.6,175.7 105.6,175.4 105.6,175.4 105.6,175.1 105.6,175.1 105.6,174.9 105.6,174.9 105.6,174.9 105.6,174.9 105.6,174.9 105.6,174.9 105.6,174.9 105.6,174.9 105.6,174.9 110.9,174.9 110.9,174.6 110.9,174.6 110.9,170.9 112.0,170.9 112.0,170.6 116.2,170.6 116.2,168.5 118.4,168.5 118.4,168.2 121.5,168.2 121.5,165.6 126.8,165.6 126.8,165.6 126.8,165.6 126.8,165.6 126.8,165.6 126.8,165.6 126.8,165.6 126.8,165.6 126.8,165.6 126.8,165.6 132.0,165.6 132.0,162.6 132.0,162.6 132.0,162.1 132.1,162.1 132.1,161.6 132.1,161.6 132.1,161.0 137.3,161.0 137.3,160.3 137.4,160.3 137.4,160.3 137.4,160.3 137.4,160.3 137.4,160.3 137.4,160.3 137.4,160.3 137.4,160.3 142.6,160.3 142.6,157.9 147.9,157.9 147.9,157.9 147.9,157.9 147.9,157.9 147.9,157.9 147.9,157.9 148.0,157.9 148.0,157.9 153.2,157.9 153.2,157.6 153.2,157.6 153.2,156.0 158.5,156.0 158.5,155.5 158.5,155.5 158.5,154.9 163.8,154.9 163.8,154.4 163.8,154.4 163.8,154.4 169.1,154.4 169.1,154.4 169.1,154.4 169.1,154.4 169.1,154.4 169.1,154.4 170.5,154.4 170.5,154.1 174.4,154.1 174.4,152.8 175.4,152.8 175.4,152.5 175.8,152.5 175.8,152.5 179.6,152.5 179.6,152.5 180.7,152.5 180.7,152.5 181.1,152.5 181.1,151.5 186.4,151.5 186.4,150.9 191.7,150.9 191.7,150.1 197.0,150.1 197.0,149.3 202.2,149.3 202.2,148.6 207.5,148.6 207.5,148.0 212.8,148.0 212.8,148.0 212.8,148.0 212.8,148.0 212.8,148.0 212.8,148.0 214.2,148.0 214.2,147.8 218.1,147.8 218.1,146.4 219.2,146.4 219.2,146.2 222.0,146.2 222.0,145.9 224.5,145.9 224.5,145.4 227.3,145.4 227.3,144.8 229.8,144.8 229.8,144.3 232.6,144.3 232.6,143.5 235.1,143.5 235.1,143.0 237.9,143.0 237.9,142.2 240.4,142.2 240.4,141.6 243.2,141.6 243.2,140.8 245.7,140.8 245.7,140.3 248.4,140.3 248.4,139.5 251.0,139.5 251.0,139.0 253.7,139.0 253.7,138.2 256.2,138.2 256.2,137.4 259.0,137.4 259.0,136.6 261.5,136.6 261.5,135.8 264.3,135.8 264.3,135.0 266.8,135.0 266.8,133.9 269.6,133.9 269.6,133.1 272.1,133.1 272.1,132.1 274.9,132.1 274.9,131.3 277.4,131.3 277.4,129.9 280.2,129.9 280.2,129.1 282.7,129.1 282.7,127.8 285.5,127.8 285.5,127.0 288.0,127.0 288.0,125.4 290.7,125.4 290.7,124.9 291.8,124.9 291.8,124.6 293.3,124.6 293.3,123.0 296.0,123.0 296.0,122.5 297.1,122.5 297.1,122.0 298.5,122.0 298.5,121.4 298.5,121.4 298.5,120.4 301.3,120.4 301.3,119.8 302.4,119.8 302.4,119.3 303.8,119.3 303.8,118.8 303.8,118.8 303.8,118.2 303.8,118.2 303.8,117.7 306.6,117.7 306.6,116.9 307.7,116.9 307.7,116.4 309.1,116.4 309.1,116.4 309.1,116.4 309.1,116.4 309.1,116.4 309.1,116.4 309.1,116.4 309.1,116.4 311.9,116.4 311.9,116.4 313.0,116.4 313.0,116.4 314.4,116.4 314.4,116.1 317.2,116.1 317.2,113.2 317.2,113.2 317.2,112.7 318.3,112.7 318.3,112.1 319.7,112.1 319.7,111.6 322.5,111.6 322.5,111.1 322.5,111.1 322.5,110.8 323.5,110.8 323.5,110.8 323.5,110.8 323.5,110.8 325.0,110.8 325.0,110.8 325.0,110.8 325.0,110.8 327.8,110.8 327.8,110.8 328.9,110.8 328.9,110.8 329.2,110.8 329.2,108.4 331.3,108.4 331.3,108.1 334.1,108.1 334.1,107.3 335.8,107.3 335.8,107.1 339.4,107.1 339.4,106.5 339.4,106.5 339.4,105.7 342.6,105.7 342.6,105.5 344.7,105.5 344.7,104.1 349.1,104.1 349.1,103.9 350.0,103.9 350.0,102.5 355.3,102.5 355.3,102.0 355.3,102.0 355.3,100.7 360.6,100.7 360.6,100.2 360.6,100.2 360.6,99.6 360.6,99.6 360.6,98.8 365.9,98.8 365.9,97.0 371.1,97.0 371.1,96.4 371.2,96.4 371.2,94.6 376.4,94.6 376.4,94.6 376.4,94.6 376.4,94.6 376.4,94.6 376.4,94.6 376.5,94.6 376.5,94.6 381.7,94.6 381.7,94.3 381.7,94.3 381.7,93.5 381.7,93.5 381.7,93.2 387.0,93.2 387.0,93.2 387.0,93.2 387.0,93.2 387.0,93.2 387.0,93.2 392.3,93.2 392.3,90.3 392.3,90.3 392.3,89.8 392.3,89.8 392.3,89.3 397.6,89.3 397.6,88.7 397.6,88.7 397.6,87.7 402.9,87.7 402.9,86.9 402.9,86.9 402.9,86.1 402.9,86.1 402.9,85.8 408.2,85.8 408.2,84.5 408.2,84.5 408.2,83.4 413.4,83.4 413.4,82.1 413.5,82.1 413.5,81.5 418.7,81.5 418.7,81.5 418.7,81.5 418.7,81.5 418.7,81.5 418.7,81.5 418.7,81.5 418.7,81.5 424.0,81.5 424.0,81.3 424.0,81.3 424.0,81.3 424.0,81.3 424.0,81.3 424.1,81.3 424.1,81.3 429.3,81.3 429.3,78.1 429.3,78.1 429.3,78.1 429.3,78.1 429.3,78.1 429.3,78.1 429.3,78.1 429.4,78.1 429.4,78.1 434.6,78.1 434.6,76.0 439.9,76.0 439.9,75.4 439.9,75.4 439.9,74.6 445.2,74.6 445.2,73.3 450.5,73.3 450.5,72.0 455.8,72.0 455.8,72.0 455.8,72.0 455.8,72.0 455.8,72.0 455.8,72.0 455.8,72.0 455.8,72.0 461.1,72.0 461.1,71.7 461.1,71.7 461.1,71.7 466.3,71.7 466.3,71.7 466.4,71.7 466.4,69.0 471.7,69.0 471.7,68.5 471.7,68.5 471.7,68.0 476.9,68.0 476.9,66.9 482.2,66.9 482.2,66.9 482.2,66.9 482.2,66.9 482.3,66.9 482.3,66.9 483.6,66.9 483.6,66.7 487.5,66.7 487.5,65.1 487.5,65.1 487.5,64.5 490.0,64.5 490.0,64.3 492.8,64.3 492.8,63.5 495.3,63.5 495.3,62.9 498.1,62.9 498.1,62.1 500.6,62.1 500.6,61.3 503.4,61.3 503.4,60.5 505.9,60.5 505.9,59.5 508.7,59.5 508.7,58.7 511.2,58.7 511.2,57.6 514.0,57.6 514.0,56.8 516.5,56.8 516.5,55.7 519.3,55.7 519.3,55.0 521.8,55.0 521.8,53.9 524.5,53.9 524.5,53.1 527.0,53.1 527.0,53.1 527.0,53.1 527.0,53.1 529.8,53.1 529.8,53.1 529.9,53.1 529.9,53.1 532.4,53.1 532.4,53.1 533.7,53.1 533.7,52.8 535.1,52.8 535.1,51.0 536.2,51.0 536.2,50.7 539.0,50.7 539.0,50.2 541.5,50.2 541.5,49.6 544.3,49.6 544.3,48.6 546.8,48.6 546.8,48.0 549.6,48.0 549.6,47.0 552.1,47.0 552.1,46.2 554.8,46.2 554.8,45.1 557.4,45.1 557.4,44.3 560.1,44.3 560.1,43.3 562.7,43.3 562.7,42.5 565.4,42.5 565.4,41.4 568.0,41.4 568.0,40.6 570.7,40.6 570.7,39.5 573.2,39.5 573.2,39.5 576.0,39.5 576.0,39.5 576.0,39.5 576.0,39.5 576.0,39.5 576.0,39.5 578.6,39.5 578.6,39.5 579.9,39.5 579.9,39.3 581.3,39.3 581.3,37.4 582.4,37.4 582.4,37.1 585.2,37.1 585.2,36.6 587.7,36.6 587.7,36.1 590.5,36.1 590.5,35.0 593.0,35.0 593.0,34.5 595.8,34.5 595.8,33.4 598.3,33.4 598.3,32.6 601.1,32.6 601.1,32.1 603.6,32.1 603.6,32.1 603.6,32.1 603.6,32.1 603.6,32.1 603.6,32.1 606.4,32.1 606.4,32.1 608.9,32.1 608.9,31.8 608.9,31.8 608.9,30.2 611.7,30.2 611.7,29.7 614.1,29.7 614.1,29.2 617.0,29.2 617.0,28.6 618.1,28.6 618.1,28.4 619.4,28.4 619.4,27.8"/>
+<path class="segdots" d="M63.3 216.0h0.01M63.3 215.7h0.01M63.3 215.5h0.01M63.3 215.2h0.01M63.3 214.9h0.01M63.3 214.7h0.01M63.3 214.5h0.01M63.3 214.2h0.01M63.3 214.0h0.01M63.3 213.7h0.01M68.6 213.4h0.01M68.6 213.2h0.01M68.6 212.9h0.01M68.6 212.6h0.01M68.6 212.4h0.01M68.6 212.1h0.01M68.6 211.8h0.01M68.6 211.6h0.01M68.6 211.3h0.01M68.6 211.0h0.01M68.6 210.8h0.01M68.6 210.5h0.01M68.6 210.2h0.01M68.6 210.0h0.01M68.6 209.7h0.01M68.6 209.4h0.01M68.6 209.2h0.01M68.6 208.9h0.01M68.6 208.6h0.01M68.6 208.4h0.01M73.9 208.1h0.01M73.9 207.8h0.01M73.9 207.6h0.01M73.9 207.3h0.01M73.9 206.5h0.01M73.9 206.3h0.01M73.9 206.0h0.01M73.9 205.7h0.01M73.9 205.5h0.01M73.9 205.2h0.01M73.9 204.9h0.01M73.9 204.7h0.01M73.9 204.4h0.01M73.9 204.1h0.01M73.9 203.9h0.01M73.9 203.6h0.01M73.9 203.3h0.01M73.9 203.1h0.01M73.9 202.8h0.01M73.9 202.5h0.01M73.9 202.3h0.01M73.9 202.0h0.01M73.9 201.7h0.01M73.9 201.5h0.01M73.9 201.2h0.01M73.9 200.9h0.01M73.9 200.7h0.01M73.9 200.4h0.01M73.9 199.6h0.01M73.9 199.3h0.01M73.9 199.1h0.01M73.9 198.8h0.01M73.9 198.5h0.01M73.9 198.3h0.01M73.9 198.0h0.01M73.9 197.7h0.01M79.1 197.5h0.01M79.1 197.2h0.01M79.2 196.7h0.01M79.2 196.4h0.01M79.2 196.1h0.01M79.2 195.9h0.01M79.2 195.6h0.01M79.2 195.4h0.01M79.2 195.1h0.01M79.2 194.8h0.01M79.2 194.6h0.01M79.2 194.3h0.01M79.2 193.8h0.01M79.2 193.5h0.01M79.2 193.2h0.01M79.2 193.0h0.01M79.2 192.7h0.01M79.2 191.9h0.01M79.2 191.6h0.01M79.2 191.4h0.01M84.4 191.1h0.01M84.4 190.8h0.01M84.4 190.6h0.01M84.4 190.3h0.01M84.4 190.0h0.01M84.4 189.8h0.01M84.4 189.5h0.01M84.4 189.2h0.01M84.4 189.0h0.01M84.4 188.7h0.01M84.4 188.4h0.01M84.4 188.2h0.01M84.5 187.9h0.01M84.5 187.6h0.01M84.5 187.4h0.01M89.7 186.6h0.01M89.7 186.3h0.01M89.7 186.0h0.01M89.7 185.8h0.01M89.7 185.5h0.01M89.7 185.2h0.01M89.7 185.0h0.01M89.7 184.7h0.01M89.7 184.4h0.01M89.7 184.2h0.01M89.7 183.9h0.01M89.7 183.7h0.01M89.7 183.4h0.01M89.7 183.1h0.01M89.7 182.9h0.01M89.7 182.6h0.01M89.7 182.3h0.01M95.0 182.1h0.01M95.0 181.8h0.01M95.0 181.5h0.01M95.0 181.3h0.01M95.0 181.0h0.01M95.0 180.7h0.01M95.0 180.5h0.01M95.0 180.2h0.01M95.0 179.9h0.01M95.0 179.7h0.01M95.0 179.4h0.01M100.3 179.1h0.01M100.3 178.9h0.01M100.3 178.6h0.01M100.3 178.3h0.01M100.3 178.1h0.01M100.3 177.8h0.01M100.3 177.5h0.01M100.3 177.3h0.01M100.3 177.0h0.01M100.3 176.7h0.01M100.3 176.5h0.01M100.3 176.2h0.01M105.6 175.9h0.01M105.6 175.7h0.01M105.6 175.4h0.01M105.6 175.1h0.01M105.6 174.3h0.01M105.6 174.1h0.01M105.6 173.8h0.01M105.6 173.5h0.01M105.6 173.3h0.01M105.6 173.0h0.01M105.6 172.7h0.01M110.9 172.5h0.01M110.9 172.2h0.01M110.9 172.0h0.01M110.9 171.7h0.01M110.9 171.4h0.01M110.9 171.2h0.01M110.9 170.9h0.01M116.2 170.6h0.01M116.2 170.4h0.01M116.2 170.1h0.01M116.2 169.8h0.01M116.2 169.6h0.01M116.2 169.3h0.01M116.2 169.0h0.01M116.2 168.8h0.01M117.3 168.5h0.01M121.5 168.2h0.01M121.5 168.0h0.01M121.5 167.7h0.01M121.5 167.4h0.01M121.5 167.2h0.01M121.5 166.9h0.01M121.5 166.6h0.01M121.5 166.4h0.01M121.5 166.1h0.01M121.5 165.8h0.01M126.8 165.3h0.01M126.8 165.0h0.01M126.8 164.8h0.01M126.8 164.5h0.01M126.8 164.2h0.01M126.8 164.0h0.01M126.8 163.7h0.01M126.8 163.4h0.01M126.8 163.2h0.01M126.8 162.9h0.01M132.0 162.6h0.01M132.0 162.4h0.01M132.1 162.1h0.01M132.1 161.8h0.01M132.1 161.6h0.01M132.1 161.3h0.01M137.3 161.0h0.01M137.3 160.8h0.01M137.3 160.5h0.01M137.4 160.0h0.01M137.4 159.7h0.01M137.4 159.5h0.01M137.4 159.2h0.01M142.6 158.9h0.01M142.6 158.7h0.01M142.6 158.4h0.01M142.6 158.1h0.01M147.9 157.3h0.01M147.9 157.1h0.01M147.9 156.8h0.01M147.9 156.5h0.01M153.2 156.3h0.01M158.5 156.0h0.01M158.5 155.7h0.01M158.5 155.5h0.01M158.5 155.2h0.01M163.8 154.9h0.01M163.8 154.7h0.01M163.8 153.9h0.01M169.1 153.6h0.01M169.1 153.3h0.01M169.1 153.1h0.01M174.4 152.8h0.01M175.8 152.3h0.01M179.6 152.0h0.01M180.7 151.7h0.01M186.0 151.5h0.01M186.4 151.2h0.01M191.7 150.9h0.01M191.7 150.7h0.01M191.7 150.4h0.01M197.0 150.1h0.01M197.0 149.9h0.01M197.0 149.6h0.01M202.2 149.3h0.01M202.2 149.1h0.01M202.2 148.8h0.01M207.5 148.6h0.01M207.5 148.3h0.01M207.5 147.5h0.01M212.8 147.2h0.01M212.8 147.0h0.01M212.8 146.7h0.01M218.1 146.4h0.01M219.5 146.2h0.01M223.4 145.9h0.01M224.5 145.6h0.01M227.3 145.4h0.01M227.3 145.1h0.01M229.8 144.8h0.01M229.8 144.6h0.01M232.6 144.3h0.01M232.6 144.0h0.01M232.6 143.8h0.01M235.1 143.5h0.01M235.1 143.2h0.01M237.9 143.0h0.01M237.9 142.7h0.01M237.9 142.4h0.01M240.4 142.2h0.01M240.4 141.9h0.01M243.2 141.6h0.01M243.2 141.4h0.01M243.2 141.1h0.01M245.7 140.8h0.01M245.7 140.6h0.01M248.4 140.3h0.01M248.4 140.0h0.01M248.4 139.8h0.01M251.0 139.5h0.01M251.0 139.2h0.01M253.7 139.0h0.01M253.7 138.7h0.01M253.7 138.4h0.01M256.2 138.2h0.01M256.2 137.9h0.01M256.2 137.6h0.01M259.0 137.4h0.01M259.0 137.1h0.01M259.0 136.9h0.01M261.5 136.6h0.01M261.5 136.3h0.01M261.5 136.1h0.01M264.3 135.8h0.01M264.3 135.5h0.01M264.3 135.3h0.01M266.8 135.0h0.01M266.8 134.7h0.01M266.8 134.5h0.01M266.8 134.2h0.01M269.6 133.9h0.01M269.6 133.7h0.01M269.6 133.4h0.01M272.1 133.1h0.01M272.1 132.9h0.01M272.1 132.6h0.01M272.1 132.3h0.01M274.9 132.1h0.01M274.9 131.8h0.01M274.9 131.5h0.01M277.4 131.3h0.01M277.4 131.0h0.01M277.4 130.7h0.01M277.4 130.5h0.01M277.4 130.2h0.01M280.2 129.9h0.01M280.2 129.7h0.01M280.2 129.4h0.01M282.7 129.1h0.01M282.7 128.9h0.01M282.7 128.6h0.01M282.7 128.3h0.01M282.7 128.1h0.01M285.5 127.8h0.01M285.5 127.5h0.01M285.5 127.3h0.01M288.0 127.0h0.01M288.0 126.7h0.01M288.0 126.5h0.01M288.0 126.2h0.01M288.0 125.9h0.01M288.0 125.7h0.01M290.7 125.4h0.01M290.7 125.2h0.01M290.7 124.9h0.01M293.3 124.6h0.01M293.3 124.4h0.01M293.3 124.1h0.01M293.3 123.8h0.01M293.3 123.6h0.01M293.3 123.3h0.01M296.0 123.0h0.01M296.0 122.8h0.01M297.1 122.5h0.01M297.1 122.2h0.01M298.5 122.0h0.01M298.5 121.7h0.01M298.5 121.4h0.01M298.5 121.2h0.01M298.5 120.9h0.01M298.5 120.6h0.01M301.3 120.4h0.01M301.3 120.1h0.01M302.4 119.8h0.01M302.4 119.6h0.01M303.8 119.3h0.01M303.8 119.0h0.01M303.8 118.8h0.01M303.8 118.5h0.01M303.8 118.2h0.01M303.8 118.0h0.01M306.6 117.7h0.01M306.6 117.4h0.01M306.6 117.2h0.01M307.7 116.9h0.01M307.7 116.6h0.01M309.1 115.8h0.01M309.1 115.6h0.01M309.1 115.3h0.01M309.1 115.0h0.01M311.9 114.8h0.01M311.9 114.5h0.01M311.9 114.2h0.01M312.9 114.0h0.01M312.9 113.7h0.01M314.4 113.5h0.01M317.2 113.2h0.01M317.2 112.9h0.01M318.3 112.7h0.01M318.3 112.4h0.01M319.7 112.1h0.01M319.7 111.9h0.01M322.5 111.6h0.01M322.5 111.3h0.01M322.5 111.1h0.01M323.5 110.5h0.01M323.5 110.3h0.01M325.0 110.0h0.01M325.0 109.7h0.01M327.8 109.5h0.01M327.8 109.2h0.01M328.8 108.9h0.01M328.8 108.7h0.01M330.3 108.4h0.01M333.1 108.1h0.01M334.1 107.9h0.01M334.1 107.6h0.01M334.4 107.3h0.01M336.6 107.1h0.01M339.4 106.8h0.01M339.4 106.5h0.01M339.4 106.3h0.01M339.4 106.0h0.01M341.1 105.7h0.01M344.7 105.5h0.01M344.7 105.2h0.01M344.7 104.9h0.01M344.7 104.7h0.01M344.7 104.4h0.01M347.9 104.1h0.01M350.0 103.9h0.01M350.0 103.6h0.01M350.0 103.3h0.01M350.0 103.1h0.01M350.0 102.8h0.01M354.3 102.5h0.01M355.3 102.3h0.01M355.3 102.0h0.01M355.3 101.8h0.01M355.3 101.5h0.01M355.3 101.2h0.01M355.3 101.0h0.01M360.6 100.7h0.01M360.6 100.4h0.01M360.6 100.2h0.01M360.6 99.9h0.01M360.6 99.6h0.01M360.6 99.4h0.01M360.6 99.1h0.01M365.9 98.8h0.01M365.9 98.6h0.01M365.9 98.3h0.01M365.9 98.0h0.01M365.9 97.8h0.01M365.9 97.5h0.01M365.9 97.2h0.01M371.1 97.0h0.01M371.1 96.7h0.01M371.1 96.4h0.01M371.1 96.2h0.01M371.1 95.9h0.01M371.1 95.6h0.01M371.1 95.4h0.01M371.1 95.1h0.01M371.1 94.8h0.01M376.4 94.0h0.01M376.4 93.8h0.01M376.4 93.0h0.01M376.4 92.7h0.01M376.4 92.4h0.01M381.7 92.2h0.01M381.7 91.9h0.01M387.0 91.6h0.01M387.0 91.4h0.01M387.0 91.1h0.01M387.0 90.8h0.01M387.0 90.6h0.01M392.3 90.3h0.01M392.3 90.1h0.01M392.3 89.8h0.01M392.3 89.5h0.01M397.6 89.3h0.01M397.6 89.0h0.01M397.6 88.7h0.01M397.6 88.5h0.01M397.6 88.2h0.01M397.6 87.9h0.01M402.9 87.7h0.01M402.9 87.4h0.01M402.9 87.1h0.01M402.9 86.9h0.01M402.9 86.6h0.01M402.9 86.3h0.01M402.9 86.1h0.01M408.2 85.8h0.01M408.2 85.5h0.01M408.2 85.3h0.01M408.2 85.0h0.01M408.2 84.7h0.01M408.2 84.5h0.01M408.2 84.2h0.01M408.2 83.9h0.01M408.2 83.7h0.01M413.4 83.4h0.01M413.4 83.1h0.01M413.4 82.9h0.01M413.4 82.6h0.01M413.4 82.3h0.01M413.5 82.1h0.01M413.5 81.8h0.01M418.7 81.0h0.01M418.7 80.7h0.01M418.7 80.5h0.01M418.7 80.2h0.01M418.7 79.9h0.01M418.7 79.7h0.01M418.7 79.4h0.01M424.0 79.1h0.01M424.0 78.9h0.01M424.0 78.6h0.01M424.0 78.4h0.01M429.3 77.8h0.01M429.3 77.6h0.01M429.3 77.3h0.01M429.3 77.0h0.01M434.6 76.8h0.01M434.6 76.5h0.01M434.6 76.2h0.01M439.9 76.0h0.01M439.9 75.7h0.01M439.9 75.4h0.01M439.9 75.2h0.01M439.9 74.9h0.01M445.2 74.6h0.01M445.2 74.4h0.01M445.2 74.1h0.01M445.2 73.8h0.01M445.2 73.6h0.01M450.5 73.3h0.01M450.5 73.0h0.01M450.5 72.8h0.01M450.5 72.5h0.01M450.5 72.2h0.01M455.8 71.4h0.01M455.8 71.2h0.01M455.8 70.9h0.01M455.8 70.6h0.01M455.8 70.4h0.01M461.1 70.1h0.01M461.1 69.8h0.01M466.3 69.6h0.01M466.3 69.3h0.01M471.6 69.0h0.01M471.7 68.8h0.01M471.7 68.5h0.01M471.7 68.2h0.01M476.9 68.0h0.01M476.9 67.7h0.01M476.9 67.4h0.01M476.9 67.2h0.01M476.9 66.4h0.01M482.2 66.1h0.01M482.2 65.9h0.01M482.2 65.6h0.01M482.2 65.3h0.01M487.5 65.1h0.01M487.5 64.8h0.01M488.9 64.5h0.01M492.8 64.3h0.01M492.8 64.0h0.01M492.8 63.7h0.01M495.3 63.5h0.01M495.3 63.2h0.01M498.1 62.9h0.01M498.1 62.7h0.01M498.1 62.4h0.01M500.6 62.1h0.01M500.6 61.9h0.01M500.6 61.6h0.01M503.4 61.3h0.01M503.4 61.1h0.01M503.4 60.8h0.01M505.9 60.5h0.01M505.9 60.3h0.01M505.9 60.0h0.01M505.9 59.7h0.01M508.7 59.5h0.01M508.7 59.2h0.01M508.7 58.9h0.01M511.2 58.7h0.01M511.2 58.4h0.01M511.2 58.1h0.01M511.2 57.9h0.01M514.0 57.6h0.01M514.0 57.3h0.01M514.0 57.1h0.01M516.5 56.8h0.01M516.5 56.5h0.01M516.5 56.3h0.01M516.5 56.0h0.01M519.3 55.7h0.01M519.3 55.5h0.01M519.3 55.2h0.01M521.7 55.0h0.01M521.7 54.7h0.01M521.7 54.4h0.01M521.7 54.2h0.01M524.5 53.9h0.01M524.5 53.6h0.01M524.5 53.4h0.01M527.0 52.6h0.01M527.0 52.3h0.01M529.8 52.0h0.01M529.8 51.8h0.01M529.8 51.5h0.01M532.3 51.2h0.01M535.1 51.0h0.01M537.6 50.7h0.01M539.0 50.4h0.01M540.4 50.2h0.01M541.5 49.9h0.01M544.3 49.6h0.01M544.3 49.4h0.01M544.3 49.1h0.01M544.3 48.8h0.01M546.8 48.6h0.01M546.8 48.3h0.01M549.6 48.0h0.01M549.6 47.8h0.01M549.6 47.5h0.01M549.6 47.2h0.01M552.1 47.0h0.01M552.1 46.7h0.01M552.1 46.4h0.01M554.8 46.2h0.01M554.8 45.9h0.01M554.8 45.6h0.01M554.8 45.4h0.01M557.4 45.1h0.01M557.4 44.8h0.01M557.4 44.6h0.01M560.1 44.3h0.01M560.1 44.1h0.01M560.1 43.8h0.01M560.1 43.5h0.01M562.7 43.3h0.01M562.7 43.0h0.01M562.7 42.7h0.01M565.4 42.5h0.01M565.4 42.2h0.01M565.4 41.9h0.01M565.4 41.7h0.01M568.0 41.4h0.01M568.0 41.1h0.01M568.0 40.9h0.01M570.7 40.6h0.01M570.7 40.3h0.01M570.7 40.1h0.01M570.7 39.8h0.01M573.2 39.0h0.01M576.0 38.7h0.01M576.0 38.5h0.01M576.0 38.2h0.01M576.0 37.9h0.01M578.5 37.7h0.01M581.3 37.4h0.01M583.8 37.1h0.01M585.2 36.9h0.01M586.6 36.6h0.01M587.7 36.3h0.01M590.5 36.1h0.01M590.5 35.8h0.01M590.5 35.5h0.01M590.5 35.3h0.01M593.0 35.0h0.01M593.0 34.7h0.01M595.8 34.5h0.01M595.8 34.2h0.01M595.8 33.9h0.01M595.8 33.7h0.01M598.3 33.4h0.01M598.3 33.1h0.01M598.3 32.9h0.01M601.1 32.6h0.01M601.1 32.4h0.01M603.6 31.6h0.01M603.6 31.3h0.01M603.6 31.0h0.01M606.4 30.8h0.01M606.4 30.5h0.01M611.7 30.2h0.01M611.7 30.0h0.01M614.1 29.7h0.01M614.1 29.4h0.01M617.0 29.2h0.01M617.0 28.9h0.01M617.0 28.6h0.01M619.4 28.4h0.01M619.4 28.1h0.01"/>
+<circle class="rtx" cx="79.1" cy="207.1" r="4"><title>retransmitted segment: seq 48737 at 0.80 s</title></circle>
+<circle class="rtx" cx="79.1" cy="206.8" r="4"><title>retransmitted segment: seq 50185 at 0.80 s</title></circle>
+<circle class="rtx" cx="79.2" cy="200.1" r="4"><title>retransmitted segment: seq 86385 at 0.80 s</title></circle>
+<circle class="rtx" cx="79.2" cy="199.9" r="4"><title>retransmitted segment: seq 87833 at 0.80 s</title></circle>
+<circle class="rtx" cx="84.4" cy="196.9" r="4"><title>retransmitted segment: seq 103761 at 1.00 s</title></circle>
+<circle class="rtx" cx="84.4" cy="194.0" r="4"><title>retransmitted segment: seq 119689 at 1.00 s</title></circle>
+<circle class="rtx" cx="84.5" cy="192.4" r="4"><title>retransmitted segment: seq 128377 at 1.00 s</title></circle>
+<circle class="rtx" cx="84.5" cy="192.2" r="4"><title>retransmitted segment: seq 129825 at 1.00 s</title></circle>
+<circle class="rtx" cx="95.0" cy="187.1" r="4"><title>retransmitted segment: seq 157337 at 1.40 s</title></circle>
+<circle class="rtx" cx="100.3" cy="186.8" r="4"><title>retransmitted segment: seq 158785 at 1.60 s</title></circle>
+<circle class="rtx" cx="110.9" cy="174.9" r="4"><title>retransmitted segment: seq 223945 at 2.00 s</title></circle>
+<circle class="rtx" cx="110.9" cy="174.6" r="4"><title>retransmitted segment: seq 225393 at 2.00 s</title></circle>
+<circle class="rtx" cx="132.0" cy="165.6" r="4"><title>retransmitted segment: seq 274625 at 2.80 s</title></circle>
+<circle class="rtx" cx="142.6" cy="160.3" r="4"><title>retransmitted segment: seq 303585 at 3.20 s</title></circle>
+<circle class="rtx" cx="153.2" cy="157.9" r="4"><title>retransmitted segment: seq 316617 at 3.60 s</title></circle>
+<circle class="rtx" cx="153.2" cy="157.6" r="4"><title>retransmitted segment: seq 318065 at 3.61 s</title></circle>
+<circle class="rtx" cx="170.5" cy="154.4" r="4"><title>retransmitted segment: seq 335441 at 4.26 s</title></circle>
+<circle class="rtx" cx="174.4" cy="154.1" r="4"><title>retransmitted segment: seq 336889 at 4.40 s</title></circle>
+<circle class="rtx" cx="181.1" cy="152.5" r="4"><title>retransmitted segment: seq 345577 at 4.66 s</title></circle>
+<circle class="rtx" cx="214.2" cy="148.0" r="4"><title>retransmitted segment: seq 370193 at 5.91 s</title></circle>
+<circle class="rtx" cx="218.1" cy="147.8" r="4"><title>retransmitted segment: seq 371641 at 6.06 s</title></circle>
+<circle class="rtx" cx="314.4" cy="116.4" r="4"><title>retransmitted segment: seq 542505 at 9.71 s</title></circle>
+<circle class="rtx" cx="317.2" cy="116.1" r="4"><title>retransmitted segment: seq 543953 at 9.81 s</title></circle>
+<circle class="rtx" cx="329.2" cy="110.8" r="4"><title>retransmitted segment: seq 572913 at 10.26 s</title></circle>
+<circle class="rtx" cx="381.7" cy="94.6" r="4"><title>retransmitted segment: seq 661241 at 12.25 s</title></circle>
+<circle class="rtx" cx="381.7" cy="94.3" r="4"><title>retransmitted segment: seq 662689 at 12.25 s</title></circle>
+<circle class="rtx" cx="381.7" cy="93.5" r="4"><title>retransmitted segment: seq 667033 at 12.25 s</title></circle>
+<circle class="rtx" cx="392.3" cy="93.2" r="4"><title>retransmitted segment: seq 668481 at 12.65 s</title></circle>
+<circle class="rtx" cx="424.0" cy="81.5" r="4"><title>retransmitted segment: seq 732193 at 13.85 s</title></circle>
+<circle class="rtx" cx="429.3" cy="81.3" r="4"><title>retransmitted segment: seq 733641 at 14.06 s</title></circle>
+<circle class="rtx" cx="434.6" cy="78.1" r="4"><title>retransmitted segment: seq 751017 at 14.26 s</title></circle>
+<circle class="rtx" cx="461.1" cy="72.0" r="4"><title>retransmitted segment: seq 784321 at 15.26 s</title></circle>
+<circle class="rtx" cx="466.4" cy="71.7" r="4"><title>retransmitted segment: seq 785769 at 15.46 s</title></circle>
+<circle class="rtx" cx="483.6" cy="66.9" r="4"><title>retransmitted segment: seq 811833 at 16.11 s</title></circle>
+<circle class="rtx" cx="487.5" cy="66.7" r="4"><title>retransmitted segment: seq 813281 at 16.26 s</title></circle>
+<circle class="rtx" cx="533.7" cy="53.1" r="4"><title>retransmitted segment: seq 887129 at 18.01 s</title></circle>
+<circle class="rtx" cx="535.1" cy="52.8" r="4"><title>retransmitted segment: seq 888577 at 18.06 s</title></circle>
+<circle class="rtx" cx="579.9" cy="39.5" r="4"><title>retransmitted segment: seq 960977 at 19.76 s</title></circle>
+<circle class="rtx" cx="581.3" cy="39.3" r="4"><title>retransmitted segment: seq 962425 at 19.81 s</title></circle>
+<circle class="rtx" cx="608.9" cy="32.1" r="4"><title>retransmitted segment: seq 1001521 at 20.85 s</title></circle>
+<circle class="rtx" cx="608.9" cy="31.8" r="4"><title>retransmitted segment: seq 1002969 at 20.85 s</title></circle>
+</svg></div>
+        <div class="key"><span><i style="background:#58a6ff"></i>data segment (blue dots)</span><span><i style="background:#f85149"></i>retransmission (41)</span><span><i style="background:#3fb950"></i>cumulative ACK</span></div>
+        <figcaption>Time-sequence graph of the whole lossy run, from <code>tshark -r lossy.pcap -T fields -e frame.time_relative -e tcp.seq …</code>.
+          Each little vertical stack is one cwnd's worth of segments per 200 ms round trip; the slope is the throughput. Wireshark's
+          "Time Sequence (tcptrace)" graph shows the same picture.</figcaption>
+      </figure></li>
+    <li><b>Flow control: a receiver that never reads.</b>
+      <div class="term">
+        <pre class="cmd">$B exec hostB timeout 7 python3 -c '
+import socket,time
+s=socket.create_server(("0.0.0.0",8083)); c,_=s.accept(); time.sleep(6)' &amp;
+$B exec hostA timeout 5 sh -c 'dd if=/dev/zero bs=64k 2&gt;/dev/null | ncat --send-only 10.0.0.2 8083' &amp;
+sleep 3; $B exec hostB ss -tni sport = :8083; $B exec hostA ss -tnio dport = :8083</pre>
+        <pre class="out">State Recv-Q Send-Q Local Address:Port Peer Address:Port
+ESTAB <mark>120976</mark> 0           10.0.0.2:8083     10.0.0.1:50940
+	 cubic wscale:10,10 rto:459 rtt:0.019/0.009 ato:40 mss:1448 … bytes_received:120976 …
+State Recv-Q Send-Q Local Address:Port  Peer Address:Port
+ESTAB 0      370544      10.0.0.1:50940     10.0.0.2:8083 <mark>timer:(persist,470ms,0)</mark>
+	 ts sack cubic wscale:10,10 rto:216 backoff:3 … cwnd:65 bytes_sent:123832 … <mark>rwnd_limited:2901ms(97.2%)</mark> … notsent:370544 …</pre>
+        <pre class="cmd">tshark -r zwin.pcap -Y 'tcp.analysis.zero_window'</pre>
+        <pre class="out">  116   0.154572     10.0.0.2 → 10.0.0.1     TCP 78 [TCP ZeroWindow] 8083 → 50940 [ACK] Seq=1 Ack=120977 Win=0 Len=0 …
+  118   0.372564     10.0.0.2 → 10.0.0.1     TCP 66 [TCP ZeroWindow] 8083 → 50940 [ACK] Seq=1 Ack=120977 Win=0 Len=0 …
+  121   1.725559     10.0.0.2 → 10.0.0.1     TCP 66 [TCP ZeroWindow] 8083 → 50940 [ACK] Seq=1 Ack=120977 Win=0 Len=0 …
+  123   3.516568     10.0.0.2 → 10.0.0.1     TCP 66 [TCP ZeroWindow] 8083 → 50940 [ACK] Seq=1 Ack=120977 Win=0 Len=0 …</pre>
+      </div>
+      <p class="muted">Trimmed: long <code>ss -i</code> lines shortened with "…"; timestamps and SACK fields cut from the tshark lines. zwin.pcap was
+        captured on vethB with <code>tcpdump -s 96</code> like above.</p>
+      About 118 KB sit in the receiver's buffer (its window was ~64 KB plus what the kernel let it grow to), the window is 0, the sender holds
+      370 KB it isn't allowed to send, and its persist timer probes with growing gaps (0.2 s, 1.4 s, 1.8 s: <code>backoff:3</code>).</li>
+    <li><b>RST #1: connect to a closed port.</b> <b>RST #2: a program that closes with <code>SO_LINGER</code> = 0</b> (the same trick lab 03's toy
+      censor uses).
+      <div class="term">
+        <pre class="cmd">$B exec hostB timeout 8 tcpdump -i vethB -w rst.pcap -U -Z root 'tcp port 9999 or tcp port 8081' &amp;
+$B exec hostA ncat -v 10.0.0.2 9999 &lt;/dev/null</pre>
+        <pre class="out">Ncat: Version 7.92 ( https://nmap.org/ncat )
+Ncat: <mark>Connection refused.</mark></pre>
+        <pre class="cmd">$B exec hostB timeout 5 python3 -c '
+import socket, struct, time
+srv = socket.create_server(("0.0.0.0", 8081))
+conn, peer = srv.accept()
+conn.sendall(b"bye\n"); time.sleep(0.2)
+conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+conn.close()' &amp;
+(sleep 1) | $B exec hostA ncat -v 10.0.0.2 8081</pre>
+        <pre class="out">Ncat: Version 7.92 ( https://nmap.org/ncat )
+Ncat: Connected to 10.0.0.2:8081.
+bye
+Ncat: <mark>Connection reset by peer.</mark></pre>
+        <pre class="cmd">tshark -r rst.pcap</pre>
+        <pre class="out">    1   0.000000     10.0.0.1 → 10.0.0.2     TCP 74 47156 → 9999 [SYN] Seq=0 Win=64240 Len=0 MSS=1460 SACK_PERM TSval=4252257918 TSecr=0 WS=1024
+    2   0.000009     10.0.0.2 → 10.0.0.1     TCP 54 9999 → 47156 <mark>[RST, ACK]</mark> Seq=1 Ack=1 Win=0 Len=0
+    3   0.556745     10.0.0.1 → 10.0.0.2     TCP 74 53568 → 8081 [SYN] Seq=0 Win=64240 Len=0 MSS=1460 SACK_PERM TSval=2151195350 TSecr=0 WS=1024
+    4   0.556759     10.0.0.2 → 10.0.0.1     TCP 74 8081 → 53568 [SYN, ACK] Seq=0 Ack=1 Win=65160 Len=0 MSS=1460 SACK_PERM TSval=3368074013 TSecr=2151195350 WS=1024
+    5   0.556769     10.0.0.1 → 10.0.0.2     TCP 66 53568 → 8081 [ACK] Seq=1 Ack=1 Win=64512 Len=0 TSval=2151195350 TSecr=3368074013
+    6   0.556852     10.0.0.2 → 10.0.0.1     TCP 70 8081 → 53568 [PSH, ACK] Seq=1 Ack=1 Win=65536 Len=4 TSval=3368074014 TSecr=2151195350
+    7   0.556864     10.0.0.1 → 10.0.0.2     TCP 66 53568 → 8081 [ACK] Seq=1 Ack=5 Win=64512 Len=0 TSval=2151195351 TSecr=3368074014
+    8   0.757043     10.0.0.2 → 10.0.0.1     TCP 66 8081 → 53568 <mark>[RST, ACK]</mark> Seq=5 Ack=1 Win=65536 Len=0 TSval=3368074214 TSecr=2151195351</pre>
+      </div>
+      <p class="muted">The capture listing is from the first run of these two commands (that run used the same Python code saved in a file); a
+        second run with <code>python3 -c</code> gave the same ncat output and the same <code>[RST, ACK] Seq=5 Ack=1</code>.</p>
+      <table class="parts">
+        <tr><td><code>ncat -v … &lt;/dev/null</code></td><td>verbose (prints "Connected"/"refused"); empty stdin so it doesn't wait for typing</td></tr>
+        <tr><td><code>SO_LINGER</code>, <code>struct.pack("ii", 1, 0)</code></td><td>linger on, timeout 0 seconds: <code>close()</code> discards unsent data and sends RST instead of FIN</td></tr>
+        <tr><td><code>(sleep 1) |</code></td><td>keep the client's stdin open 1 s so it's still there when the RST arrives</td></tr>
+      </table>
+      Frame 2: the closed-port RST has <code>Win=0</code> and its raw seq is 0 (the SYN had no ACK to answer, so RFC 9293 says seq 0, ack = their seq
+      + 1). Frame 8: one packet instead of FIN/ACK/FIN/ACK; its seq 5 is exactly the next byte the server would have sent (1 + 4 bytes of
+      "bye\n"), which is why the client accepts it. A censor's forged RST must get that number right too, and it can, because it sees your packets.</li>
+    <li><b>RST #3, the half-close and TIME-WAIT, SYN timeouts and keepalives</b> (states for the state machine):
+      <div class="term">
+        <pre class="cmd">$B exec hostB timeout 4 python3 -c '
+import socket,time
+s=socket.create_server(("0.0.0.0",8082)); c,_=s.accept(); time.sleep(3)' &amp;
+$B exec hostA python3 -c '
+import socket,time
+c=socket.create_connection(("10.0.0.2",8082)); c.close(); time.sleep(2)' &amp;
+sleep 1; $B exec hostA ss -tano sport = :8082 or dport = :8082; $B exec hostB ss -tano sport = :8082 or dport = :8082</pre>
+        <pre class="out">State      Recv-Q Send-Q Local Address:Port  Peer Address:Port
+<mark>FIN-WAIT-2</mark> 0      0           10.0.0.1:58534     10.0.0.2:8082 timer:(timewait,58sec,0)
+State      Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN     0      128          0.0.0.0:8082      0.0.0.0:*
+<mark>CLOSE-WAIT</mark> 1      0           10.0.0.2:8082     10.0.0.1:58534</pre>
+        <pre class="cmd">$B exec hostB nft add table inet lab '{ chain in { type filter hook input priority 0; tcp dport 8080 drop; }; }'
+$B exec hostB timeout 35 tcpdump -i vethB -w syn.pcap -U -Z root 'tcp port 8080' &amp;
+time (timeout 32 $B exec hostA ncat 10.0.0.2 8080 &lt;/dev/null)
+tshark -r syn.pcap</pre>
+        <pre class="out">Ncat: TIMEOUT.
+( timeout 32 $B exec hostA ncat 10.0.0.2 8080 &lt; /dev/null; )  0.01s user 0.02s system 0% cpu 10.043 total
+    1   0.000000     10.0.0.1 → 10.0.0.2     TCP 74 53254 → 8080 [SYN] Seq=0 Win=64240 Len=0 MSS=1460 …
+    2   <mark>1.019183</mark>     10.0.0.1 → 10.0.0.2     TCP 74 [TCP Retransmission] 53254 → 8080 [SYN] Seq=0 …
+    3   <mark>2.044162</mark>     10.0.0.1 → 10.0.0.2     TCP 74 [TCP Retransmission] 53254 → 8080 [SYN] Seq=0 …
+    4   3.068164     10.0.0.1 → 10.0.0.2     TCP 74 [TCP Retransmission] 53254 → 8080 [SYN] Seq=0 …
+    5   4.091157     10.0.0.1 → 10.0.0.2     TCP 74 [TCP Retransmission] 53254 → 8080 [SYN] Seq=0 …
+    6   5.115166     10.0.0.1 → 10.0.0.2     TCP 74 [TCP Retransmission] 53254 → 8080 [SYN] Seq=0 …
+    7   <mark>7.163216</mark>     10.0.0.1 → 10.0.0.2     TCP 74 [TCP Retransmission] 53254 → 8080 [SYN] Seq=0 …</pre>
+        <pre class="cmd">$B exec hostB nft delete table inet lab</pre>
+      </div>
+      <p class="muted">Trimmed: SYN options cut with "…". The "time" line is zsh's format.</p>
+      The client closed first: it sits in FIN-WAIT-2 (its FIN was ACKed, it waits for the server's FIN), and the server sits in CLOSE-WAIT with
+      <code>Recv-Q 1</code> (the FIN, counted as one byte) because its program never calls <code>close()</code>. A dropped SYN: Linux 7.3 retried
+      after 1, 1, 1, 1, 1 and then 2 s (<code>tcp_syn_linear_timeouts = 4</code>), and ncat gave up at its own 10 s connect timeout
+      (<code>-w</code> changes it). Without ncat's limit, the kernel would try <code>tcp_syn_retries = 6</code> times.
+      <div class="term">
+        <pre class="cmd">$B exec hostB timeout 12 sh -c 'sleep 12 | ncat -l 8084 &gt;/dev/null' &amp;
+(sleep 10) | $B exec hostA timeout 11 socat - TCP:10.0.0.2:8084,keepalive,keepidle=3,keepintvl=2,keepcnt=3 &amp;
+sleep 4.2; $B exec hostA ss -tno dport = :8084</pre>
+        <pre class="out">State Recv-Q Send-Q Local Address:Port  Peer Address:Port
+ESTAB 0      0           10.0.0.1:59048     10.0.0.2:8084 <mark>timer:(keepalive,843ms,0)</mark></pre>
+        <pre class="cmd">tshark -r ka.pcap -Y 'tcp.port==8084'</pre>
+        <pre class="out">    3   0.000032     10.0.0.1 → 10.0.0.2     TCP 66 59048 → 8084 [ACK] Seq=1 Ack=1 Win=64512 Len=0 …
+    4   3.041662     10.0.0.1 → 10.0.0.2     TCP 66 <mark>[TCP Keep-Alive]</mark> 59048 → 8084 [ACK] Seq=0 Ack=1 Win=64512 Len=0 …
+    5   3.041670     10.0.0.2 → 10.0.0.1     TCP 66 [TCP Window Update] 8084 → 59048 [ACK] Seq=1 Ack=1 Win=65536 Len=0 …
+    6   6.049658     10.0.0.1 → 10.0.0.2     TCP 66 [TCP Keep-Alive] 59048 → 8084 [ACK] Seq=0 Ack=1 Win=64512 Len=0 …
+    7   6.049664     10.0.0.2 → 10.0.0.1     TCP 66 [TCP Keep-Alive ACK] 8084 → 59048 [ACK] Seq=1 Ack=1 Win=65536 Len=0 …
+    8   9.057680     10.0.0.1 → 10.0.0.2     TCP 66 [TCP Keep-Alive] 59048 → 8084 [ACK] Seq=0 Ack=1 Win=64512 Len=0 …</pre>
+      </div>
+      <p class="muted">Trimmed: handshake (frames 1–2), the final close and the TSval columns are cut. ka.pcap was captured on vethB.</p>
+      <table class="parts">
+        <tr><td><code>socat - TCP:host:port,keepalive,…</code></td><td>connect stdin/stdout to a TCP socket with <code>SO_KEEPALIVE</code> on</td></tr>
+        <tr><td><code>keepidle=3</code> · <code>keepintvl=2</code> · <code>keepcnt=3</code></td><td>first probe after 3 s idle · then every 2 s if unanswered · give up after 3 (per-socket versions of the sysctls)</td></tr>
+        <tr><td><code>nft add table inet lab '{ … tcp dport 8080 drop; }'</code></td><td>a firewall rule in hostB that silently drops SYNs (tcpdump still sees them: it taps before the firewall)</td></tr>
+      </table>
+      The probe is an empty ACK with <code>Seq=0</code>, one less than the next byte (relative 1), so the peer must answer with an ACK. The answer
+      came, so the idle timer restarted: probes every 3 s, <code>keepintvl</code> never kicked in.</li>
+    <li><b>UDP, for comparison.</b>
+      <div class="term">
+        <pre class="cmd">$B exec hostB timeout 5 tcpdump -i vethB -w udp.pcap -U -Z root 'udp or icmp' &amp;
+$B exec hostB timeout 2 ncat -u -l 7000 &amp;
+printf 'hi\n' | $B exec hostA timeout 1 ncat -u 10.0.0.2 7000
+printf 'hi\n' | $B exec hostA timeout 1 ncat -u 10.0.0.2 7001</pre>
+        <pre class="out">hi
+Ncat: Connection refused.</pre>
+        <pre class="cmd">tshark -r udp.pcap</pre>
+        <pre class="out">    1   0.000000     10.0.0.1 → 10.0.0.2     UDP 45 32803 → 7000 Len=3
+    2   1.700493     10.0.0.1 → 10.0.0.2     UDP 45 40988 → 7001 Len=3
+    3   1.700510     10.0.0.2 → 10.0.0.1     ICMP 73 <mark>Destination unreachable (Port unreachable)</mark></pre>
+      </div>
+      One packet carries the data, no handshake, no ACK. To the closed port, the answer is ICMP, not RST. (The "hi" line is the server
+      printing what it received.)</li>
+    <li><b>Clean up:</b> <code>$B down</code> (the kernel frees both namespaces, the cable and the qdisc).</li>
+  </ol>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Ephemeral range <code>32768 60999</code>; client ports seen: 56574, 34358, 45870, 53568 (all inside it)</span></label></li>
+    <li><label><input type="checkbox"> <span>SYN options: <code>MSS=1460 SACK_PERM TSval=… WS=1024</code>; header length 40 bytes; <code>ss</code>: <code>wscale:10,10 mss:1448 cwnd:10</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Raw ISNs 1041642255 (client) and 622671023 (server); ack after 6 bytes = …262; FIN acked with relative 8</span></label></li>
+    <li><label><input type="checkbox"> <span>Window field <code>63</code> × 1024 = <code>64512</code> (<code>tcp.window_size_value</code> vs <code>tcp.window_size</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>States seen with <code>ss</code>: LISTEN, ESTAB, SYN-SENT, FIN-WAIT-2, CLOSE-WAIT, TIME-WAIT <code>timer:(timewait,59sec,0)</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Throughput: 943 MB/s clean · 11.2 MB/s at 200 ms · ≈ 50 KB/s at 200 ms + 5% loss</span></label></li>
+    <li><label><input type="checkbox"> <span>Lossy run: <code>retrans:0/41</code>, cwnd 3–10, <code>rto:401–438</code>; Wireshark: 5 retransmissions + 36 out-of-order, 136 dup ACKs</span></label></li>
+    <li><label><input type="checkbox"> <span>Fast retransmit: 3 × <code>Dup ACK … Ack=345577</code> with growing SACK, then <code>Seq=345577</code>, then <code>Ack=351369</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Zero window: receiver <code>Recv-Q 120976</code>, <code>Win=0</code>, sender <code>timer:(persist,…)</code>, <code>rwnd_limited … 97.2%</code></span></label></li>
+    <li><label><input type="checkbox"> <span>RSTs: <code>Connection refused</code> (RST, ACK Win=0) and <code>Connection reset by peer</code> (RST, ACK Seq=5) </span></label></li>
+    <li><label><input type="checkbox"> <span>SYN retries at 1, 2, 3, 4, 5, 7 s; keepalive probes every 3 s with <code>Seq=0</code></span></label></li>
+    <li><label><input type="checkbox"> <span>UDP: 8-byte header, <code>Length: 11</code>; closed UDP port → ICMP port unreachable</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>Connection refused</code></strong>A RST (TCP) or ICMP port unreachable (UDP) came back: the host is up and reachable,
+      nothing listens on that port (or a firewall rejects with RST). Check the server with <code>ss -tlnp</code>.</div>
+    <div class="card"><strong>Connect hangs, then <code>TIMEOUT</code> / "Connection timed out"</strong>The SYNs got no answer at all: a firewall drops
+      them, the route is broken, or a censor drops them. A capture shows SYN retransmissions at 1, 2, 3… s. Different from "refused".</div>
+    <div class="card"><strong><code>Connection reset by peer</code> mid-connection</strong>A RST arrived. From the server (crash, <code>SO_LINGER</code> 0,
+      unread data on close, a proxy/load balancer giving up) or forged on the path. Compare the RST's IP TTL and ID with the server's other
+      packets, and check how fast it came (L41).</div>
+    <div class="card"><strong>Many <code>TIME-WAIT</code> sockets</strong>Normal on the side that closes first, gone after 60 s. Only a problem when one client
+      opens thousands of short connections to one server and runs out of ephemeral ports: reuse connections (keep-alive in HTTP).</div>
+    <div class="card"><strong><code>CLOSE-WAIT</code> that stays forever</strong>The peer closed, your program never called <code>close()</code>: a bug
+      (file-descriptor leak) in the program shown by <code>ss -p</code>.</div>
+    <div class="card"><strong><code>[TCP ZeroWindow]</code> / <code>rwnd_limited</code> high</strong>The receiving <i>program</i> is too slow (or stuck), not the
+      network. <code>Recv-Q</code> on the receiver is large.</div>
+    <div class="card"><strong><code>[TCP Retransmission]</code>, <code>Dup ACK</code>, <code>retrans:</code> rising</strong>Packets are being lost. A few per
+      thousand is normal on the internet; percent-level loss makes TCP crawl. Find where: run <code>mtr</code> (L16), capture at both ends.</div>
+    <div class="card"><strong>Wireshark shows "out-of-order" and "previous segment not captured" but few "retransmissions"</strong>You captured after the
+      point of loss (or the capture itself dropped packets). Trust the sender's <code>ss -i</code> / <code>nstat</code>; capture closer to the sender.</div>
+    <div class="card"><strong>Bad TCP checksums on your own outgoing packets</strong>Checksum offload: the NIC fills them in later. Not an error (Wireshark: "partial checksum").</div>
+    <div class="card"><strong>Huge packets (Len=65160…) in a capture</strong>Segmentation offload (TSO/GSO/GRO): the kernel handles big chunks and the card splits them. Turn it off
+      with <code>ethtool -K DEV tso off gso off gro off</code> to see real segments.</div>
+    <div class="card"><strong>Fast link, slow single download, no loss</strong>Window ÷ RTT is the limit (bandwidth-delay product): check <code>wscale</code> is
+      present and <code>tcp_rmem</code>/<code>tcp_wmem</code> maxima (<code>4096 131072 33554432</code> / <code>4096 16384 4194304</code> here). Several parallel connections help.</div>
+    <div class="card"><strong><code>socat</code> with <code>so-linger=0</code> sends FIN and then RST</strong>(tried while building this lesson) socat calls
+      <code>shutdown()</code> before <code>close()</code>, so a FIN goes first; the RST then only kills what's left. Use the Python snippet for a pure RST.</div>
+    <div class="card"><strong>The sender's socket is in <code>CLOSE-WAIT</code> during a bulk send</strong>The receiver's stdin ended, so ncat on the receiver sent
+      a FIN (half-close). Keep its stdin open (<code>sleep N | ncat -l</code>) or use <code>--recv-only</code> knowingly.</div>
+    <div class="card"><strong><code>tcpdump: Couldn't change ownership of savefile</code></strong>tcpdump in a user namespace: add <code>-Z root</code>.</div>
+    <div class="card"><strong>The capture shows nothing although netem is on</strong>netem with <code>loss 100%</code> drops before tcpdump's tap on that interface. Capture on the
+      other end, or drop with <code>nft</code> on the receiver (tcpdump taps before the firewall).</div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: TCP &amp; UDP</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>TCP header (20–60 B)</h3>
+        <ul>
+          <li>src port · dst port · seq · ack · offset · flags · window · checksum · urgent · options</li>
+          <li>flags: SYN start · ACK ack valid · FIN done sending · RST abort · PSH · URG · ECE/CWR (ECN)</li>
+          <li>options in SYN: MSS 1460 · WS (×2<sup>n</sup>, n ≤ 14) · SACK_PERM · TS (RTT, PAWS)</li>
+          <li>UDP (8 B): src port · dst port · length · checksum (0 = none, IPv4 only)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Numbers</h3>
+        <ul>
+          <li>next seq = seq + len (+1 SYN, +1 FIN) = the receiver's ack</li>
+          <li>ack = next byte wanted; cumulative · ISN random · 32-bit wrap</li>
+          <li>in flight ≤ min(cwnd, receive window) · rate ≤ window ÷ RTT</li>
+          <li>3 dup ACKs → fast retransmit · no ACK for RTO → resend, RTO × 2</li>
+          <li>RTO = SRTT + 4·RTTVAR (RFC ≥ 1 s; Linux ≥ 200 ms)</li>
+          <li>slow start ×2/RTT to ssthresh · loss → CUBIC ×0.7, Reno ×0.5 · timeout → cwnd 1</li>
+          <li>ports: 0–1023 system · 1024–49151 user · 49152–65535 dynamic · Linux ephemeral 32768–60999</li>
+        </ul>
+      </div>
+      <div>
+        <h3>States</h3>
+        <ul>
+          <li>client: CLOSED → SYN-SENT → ESTAB → FIN-WAIT-1 → FIN-WAIT-2 → TIME-WAIT (60 s) → CLOSED</li>
+          <li>server: LISTEN → SYN-RECV → ESTAB → CLOSE-WAIT → LAST-ACK → CLOSED</li>
+          <li>both close at once: FIN-WAIT-1 → CLOSING → TIME-WAIT</li>
+          <li>RST in any state → CLOSED at once</li>
+          <li>closed port: TCP RST · UDP ICMP port unreachable</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ss -tanpio</code> · <code>ss -tni dst IP</code> · <code>ss -tan state time-wait</code></li>
+          <li><code>tc qdisc add dev D root netem delay 200ms loss 5% limit 10000</code> · <code>… del dev D root</code></li>
+          <li><code>tshark -Y tcp.analysis.retransmission</code> (· <code>.duplicate_ack</code> · <code>.zero_window</code> · <code>.flags</code>)</li>
+          <li><code>tshark -q -z io,stat,1,"FILTER"</code> · <code>-z expert</code> · <code>-z conv,tcp</code></li>
+          <li><code>ncat -l P</code> / <code>ncat H P</code> / <code>-u</code> · <code>iperf3 -s</code> / <code>-c H</code></li>
+          <li><code>sysctl net.ipv4.tcp_congestion_control</code> · <code>ip_local_port_range</code> · <code>tcp_keepalive_time</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc9293">RFC 9293</a> (TCP, with the state diagram in §3.3.2) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc768">RFC 768</a> (UDP) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc7323">RFC 7323</a> · <a href="https://www.rfc-editor.org/rfc/rfc2018">RFC 2018</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc6298">RFC 6298</a> · <a href="https://www.rfc-editor.org/rfc/rfc5681">RFC 5681</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9438">RFC 9438</a> ·
+    <a href="https://ee.lbl.gov/papers/congavoid.pdf">Jacobson 1988</a> ·
+    <code>man 7 tcp</code>, <code>man 7 udp</code>, <code>man ss</code>, <code>man tc-netem</code> ·
+    Wireshark User's Guide: "TCP Analysis" and "TCP Stream Graphs"
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L15-routing.html"><small>← previous</small>L15 · How a router decides</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① section 2 and 9: real bytes in hex views ══════════ */
+const SYN_HEX = "4500003c289940004006fe200a0000010a000002dcfe1f903e16330f00000000a002faf014310000020405b40402080a1a36411f000000000103030a";
+const SYN_FIELDS = [
+  { name: "IPv4 header (20 bytes)", start: 0, end: 20, cls: "l3",
+    meaning: "Version 4, length 60, TTL 64, <b>protocol 6 = TCP</b> (byte 9), 10.0.0.1 → 10.0.0.2. L10 takes it apart." },
+  { name: "Source port", start: 20, end: 22, cls: "l4", meaning: "0xdcfe = <b>56574</b>: the ephemeral port the OS picked for ncat." },
+  { name: "Destination port", start: 22, end: 24, cls: "l4", meaning: "0x1f90 = <b>8080</b>: the server's listening port." },
+  { name: "Sequence number", start: 24, end: 28, cls: "l2", meaning: "0x3e16330f = <b>1041642255</b>: the client's random ISN. Wireshark shows it as 0 (relative)." },
+  { name: "Acknowledgement number", start: 28, end: 32, cls: "l2", meaning: "0: the ACK flag is off in the first SYN, so this field means nothing yet." },
+  { name: "Data offset + reserved", start: 32, end: 33, cls: "l7", meaning: "0xa0: top 4 bits = <b>10</b> words × 4 = <b>40-byte header</b> (20 fixed + 20 options). The low bits are reserved/AE (0)." },
+  { name: "Flags", start: 33, end: 34, cls: "l7", meaning: "0x02 = binary 0000 0010: only <b>SYN</b> is set. (SYN+ACK would be 0x12, RST+ACK 0x14, FIN+ACK 0x11, PSH+ACK 0x18.)" },
+  { name: "Window", start: 34, end: 36, cls: "l4", meaning: "0xfaf0 = <b>64240</b> bytes. In a SYN the window is never scaled." },
+  { name: "Checksum", start: 36, end: 38, cls: "secret", meaning: "0x1431: only the pseudo-header part, because of checksum offload (the card finishes it)." },
+  { name: "Urgent pointer", start: 38, end: 40, cls: "secret", meaning: "0: URG isn't set." },
+  { name: "Option: MSS", start: 40, end: 44, cls: "l7", meaning: "kind 2, length 4, value 0x05b4 = <b>1460</b>: the largest segment I accept." },
+  { name: "Option: SACK permitted", start: 44, end: 46, cls: "l7", meaning: "kind 4, length 2: I understand selective ACKs." },
+  { name: "Option: Timestamps", start: 46, end: 56, cls: "l7", meaning: "kind 8, length 10: TSval 0x1a36411f = <b>439763231</b>, TSecr 0 (nothing to echo yet)." },
+  { name: "Option: NOP", start: 56, end: 57, cls: "secret", meaning: "kind 1: one byte of padding so the next option lines up." },
+  { name: "Option: Window scale", start: 57, end: 60, cls: "l7", meaning: "kind 3, length 3, shift <b>10</b>: multiply my later window values by 2<sup>10</sup> = 1024." },
+];
+PacketLab.createHexView(document.getElementById("syn-hex"), document.getElementById("syn-info"), SYN_FIELDS, SYN_HEX, 12);
+
+const UDP_HEX = "4500001fca90400040115c3b0a0000010a00000280231b58000b141f68690a";
+const UDP_FIELDS = [
+  { name: "IPv4 header (20 bytes)", start: 0, end: 20, cls: "l3", meaning: "Same as for TCP, but byte 9 is <b>0x11 = 17 = UDP</b>. Total length 31." },
+  { name: "Source port", start: 20, end: 22, cls: "l4", meaning: "0x8023 = <b>32803</b>: an ephemeral port." },
+  { name: "Destination port", start: 22, end: 24, cls: "l4", meaning: "0x1b58 = <b>7000</b>." },
+  { name: "Length", start: 24, end: 26, cls: "l7", meaning: "0x000b = <b>11</b> bytes: 8 header + 3 data." },
+  { name: "Checksum", start: 26, end: 28, cls: "secret", meaning: "0x141f: partial (offload again). In IPv4 a 0 here would mean \"no checksum\"." },
+  { name: "Data", start: 28, end: 31, cls: "l2", meaning: "\"hi\\n\": the whole message. No seq, no ack, no window: that's all of UDP." },
+];
+PacketLab.createHexView(document.getElementById("udp-hex"), document.getElementById("udp-info"), UDP_FIELDS, UDP_HEX, 12);
+
+/* ══════════ ① section 3: handshake + data + teardown, real numbers ══════════ */
+const ISN_C = 1041642255, ISN_S = 622671023;
+/* one row per real frame: who sent it, flags, relative seq/ack, data length, states after it is received */
+const HS_FRAMES = [
+  { n: 1, from: "c", flags: "SYN", seq: 0, ack: null, len: 0, cs: "SYN-SENT", ss: "SYN-RECEIVED",
+    title: "1 · SYN: \"let's talk; my bytes start at 1041642255\"",
+    text: "The client picks a random ISN and sends SYN with its options (MSS, SACK, timestamps, window scale). SYN uses up one sequence number.",
+    censor: "a new connection to 10.0.0.2:8080, the options (an OS fingerprint) and the time. A censor that wants to block this IP:port drops this one packet and the connect just hangs." },
+  { n: 2, from: "s", flags: "SYN, ACK", seq: 0, ack: 1, len: 0, cs: "ESTABLISHED", ss: "SYN-RECEIVED",
+    title: "2 · SYN-ACK: \"got your byte 0; mine start at 622671023\"",
+    text: "The server acks ISN+1 (1041642256 = relative 1) and sends its own random ISN. The client is now ESTABLISHED.",
+    censor: "the server is alive and accepting. Port scanners (and censors probing suspected proxies) only need this answer." },
+  { n: 3, from: "c", flags: "ACK", seq: 1, ack: 1, len: 0, cs: "ESTABLISHED", ss: "ESTABLISHED",
+    title: "3 · ACK: handshake done (1 RTT)",
+    text: "The client acks the server's SYN (ack 622671024 = relative 1). No data, so the client's seq stays at 1.",
+    censor: "a complete handshake: from now on a stateful censor tracks this flow and its sequence numbers." },
+  { n: 4, from: "c", flags: "PSH, ACK", seq: 1, ack: 1, len: 6, cs: "ESTABLISHED", ss: "ESTABLISHED",
+    title: "4 · data: 6 bytes \"hello\\n\" at seq 1",
+    text: "Bytes 1–6 of the client's stream. Next client seq will be 1 + 6 = 7.",
+    censor: "the payload in clear (here \"hello\\n\"). With TLS it would be a ClientHello, with its SNI readable (L23, L24)." },
+  { n: 5, from: "s", flags: "ACK", seq: 1, ack: 7, len: 0, cs: "ESTABLISHED", ss: "ESTABLISHED",
+    title: "5 · ACK 7: \"I have bytes 1–6, send 7 next\"",
+    text: "ack = 1 + 6 = 7 (raw 1041642262).",
+    censor: "the ACK confirms delivery, and the timing gives the RTT between the server and the observer." },
+  { n: 6, from: "s", flags: "PSH, ACK", seq: 1, ack: 7, len: 6, cs: "ESTABLISHED", ss: "ESTABLISHED",
+    title: "6 · server data: the echo",
+    text: "The server sends its own bytes 1–6. Each direction has its own, independent numbering.",
+    censor: "the reply's size and timing: enough for traffic analysis even when encrypted." },
+  { n: 7, from: "c", flags: "ACK", seq: 7, ack: 7, len: 0, cs: "ESTABLISHED", ss: "ESTABLISHED",
+    title: "7 · ACK 7 from the client",
+    text: "Client seq is now 7 (it sent 6 bytes); it acks the server's 6 bytes with 7.",
+    censor: "the exact numbers needed to forge a RST that both sides will accept: seq 7 from the client, seq 7 from the server." },
+  { n: 8, from: "c", flags: "FIN, ACK", seq: 7, ack: 7, len: 0, cs: "FIN-WAIT-1", ss: "CLOSE-WAIT",
+    title: "8 · FIN: \"I'm done sending\"",
+    text: "FIN takes sequence number 7, so the client's next seq would be 8. The server is now CLOSE-WAIT: its app is told \"end of file\".",
+    censor: "the flow is ending normally; total bytes and duration are now known." },
+  { n: 9, from: "s", flags: "FIN, ACK", seq: 7, ack: 8, len: 0, cs: "TIME-WAIT", ss: "LAST-ACK",
+    title: "9 · FIN+ACK: \"got your FIN (ack 8), and I'm done too\"",
+    text: "The server's app closed immediately, so its FIN rides with the ACK of the client's FIN. The client goes straight to TIME-WAIT.",
+    censor: "the server closed too." },
+  { n: 10, from: "c", flags: "ACK", seq: 8, ack: 8, len: 0, cs: "TIME-WAIT (60 s)", ss: "CLOSED",
+    title: "10 · last ACK: the server forgets the connection",
+    text: "The client acks the server's FIN with 8. The server is CLOSED; the client waits 60 s in TIME-WAIT in case this ACK is lost and the FIN comes again.",
+    censor: "nothing more: 10 packets, 12 bytes of data." },
+];
+function hsRaw(frame, field) {
+  const value = frame[field];
+  if (value === null) return "–";
+  const base = field === "seq" ? (frame.from === "c" ? ISN_C : ISN_S) : (frame.from === "c" ? ISN_S : ISN_C);
+  return String(base + value);
+}
+function renderHsTable(upto) {
+  const rows = HS_FRAMES.slice(0, upto + 1).map((frame, index) => {
+    const hot = index === upto ? " class=\"hot\"" : "";
+    const dir = frame.from === "c" ? "C → S" : "S → C";
+    const ack = frame.ack === null ? "–" : frame.ack;
+    return `<tr><td${hot}>${frame.n}</td><td${hot}>${dir}</td><td${hot}>${frame.flags}</td><td${hot}>${frame.seq}</td>` +
+      `<td${hot}>${ack}</td><td${hot}>${frame.len}</td><td class="raw">${hsRaw(frame, "seq")}</td><td class="raw">${hsRaw(frame, "ack")}</td></tr>`;
+  }).join("");
+  document.getElementById("hs-table").innerHTML = "<tr><th>#</th><th>dir</th><th>flags</th><th>seq</th><th>ack</th><th>len</th>" +
+    "<th class=\"raw\">seq (raw)</th><th class=\"raw\">ack (raw)</th></tr>" + rows;
+}
+/* one window value per frame: the sender's calculated window (tshark tcp.window_size, tour 2) */
+const HS_WINDOWS = [64240, 65160, 64512, 64512, 65536, 65536, 64512, 64512, 65536, 64512];
+const HS_SHORT = ["SYN", "SYN-ACK", "ACK", "Data", "ACK 7", "Echo", "ACK echo", "FIN", "FIN-ACK", "Last ACK"];
+const HS_MEASURED = { kind: "measured", text: "tcpdump + tshark, tour 2, 16 Nov 2026" };
+function hsLayers(frame) {
+  const layers = [[frame.flags, "l7"], [`seq ${frame.seq}`, "l2"]];
+  if (frame.ack !== null) layers.push([`ack ${frame.ack}`, "l4"]);
+  if (frame.len) layers.push(["“hello\\n”", "l3"]);
+  return layers;
+}
+/* next sequence number the sender will use: data length, +1 for SYN or FIN */
+const hsNextSeq = (frame) => frame.seq + frame.len + (/SYN|FIN/.test(frame.flags) ? 1 : 0);
+function hsChanged(frame, index) {
+  const before = index > 0 ? HS_FRAMES[index - 1] : { cs: "CLOSED", ss: "LISTEN" };
+  const who = frame.from === "c" ? "client" : "server";
+  const changed = [];
+  if (hsNextSeq(frame) !== frame.seq) changed.push(["~", `${who}'s next seq: ${frame.seq} → <b>${hsNextSeq(frame)}</b>`]);
+  if (frame.cs !== before.cs) changed.push(["~", `client: ${before.cs} → <b>${frame.cs}</b>`]);
+  if (frame.ss !== before.ss) changed.push(["~", `server: ${before.ss} → <b>${frame.ss}</b>`]);
+  return changed;
+}
+const hsSteps = HS_FRAMES.map((frame, index) => ({
+  title: frame.title, short: HS_SHORT[index], badge: HS_MEASURED, highlight: [frame.from],
+  text: `<p>${frame.text}</p>`, censor: frame.censor, changed: hsChanged(frame, index),
+  packets: [{ from: frame.from, to: frame.from === "c" ? "s" : "c",
+    type: frame.len ? (frame.from === "c" ? "request" : "response") : "handshake", layers: hsLayers(frame) }],
+  metrics: {
+    cs: frame.cs, ss: frame.ss,
+    seq: { value: String(frame.seq), note: `raw ${hsRaw(frame, "seq")}` },
+    ack: { value: frame.ack === null ? "–" : String(frame.ack), note: frame.ack === null ? "no ACK flag" : `raw ${hsRaw(frame, "ack")}` },
+    win: { value: `${HS_WINDOWS[index]} B`, note: `${frame.from === "c" ? "client" : "server"}'s window` },
+  },
+}));
+hsSteps.push({ kind: "recap", title: "Recap: 10 packets, 12 bytes of data", short: "Recap", badge: HS_MEASURED,
+  text: "<p>Three packets to open (1 RTT), four for the data and its ACKs, three to close. Each side numbered its own bytes from its own random ISN, and every ACK named the <b>next</b> byte it wanted.</p>",
+  keyIdea: "<b>ack = the other side's seq + bytes received</b>; SYN and FIN each count as one byte.",
+  changed: [["+", "client sent 6 bytes (seq 1–6) + SYN + FIN → final seq 8"], ["+", "server sent 6 bytes (seq 1–6) + SYN + FIN → final seq 8"]] });
+PacketLab.createScene(document.getElementById("hs-scene"), {
+  title: "A TCP client 10.0.0.1:56574 and a server 10.0.0.2:8080: handshake, 6 bytes each way, and teardown, with real sequence numbers",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Client", sub: "10.0.0.1:56574", x: 60, y: 300, compact: { x: 60, y: 300 } },
+    { id: "s", kind: "server", label: "Server", sub: "10.0.0.2:8080", x: 420, y: 300, compact: { x: 320, y: 300 } },
+  ],
+  links: [["c", "s"]],
+  metrics: [
+    { id: "cs", label: "Client state" },
+    { id: "ss", label: "Server state" },
+    { id: "seq", label: "seq (relative)" },
+    { id: "ack", label: "ack (relative)" },
+    { id: "win", label: "Window" },
+  ],
+  steps: hsSteps,
+  onStep: (step, index) => renderHsTable(Math.min(index, HS_FRAMES.length - 1)),
+});
+
+/* ══════════ ① section 5: TCP state machine (RFC 9293 §3.3.2) ══════════ */
+const FSM_STATES = {
+  "CLOSED":       { x: 295, y: 10,  ss: "(no socket, or UNCONN)" },
+  "LISTEN":       { x: 295, y: 92,  ss: "LISTEN" },
+  "SYN-RECEIVED": { x: 25,  y: 160, ss: "SYN-RECV" },
+  "SYN-SENT":     { x: 565, y: 160, ss: "SYN-SENT" },
+  "ESTABLISHED":  { x: 295, y: 236, ss: "ESTAB" },
+  "FIN-WAIT-1":   { x: 25,  y: 320, ss: "FIN-WAIT-1" },
+  "CLOSE-WAIT":   { x: 565, y: 320, ss: "CLOSE-WAIT" },
+  "FIN-WAIT-2":   { x: 25,  y: 430, ss: "FIN-WAIT-2" },
+  "CLOSING":      { x: 295, y: 380, ss: "CLOSING" },
+  "LAST-ACK":     { x: 565, y: 430, ss: "LAST-ACK" },
+  "TIME-WAIT":    { x: 295, y: 476, ss: "TIME-WAIT" },
+};
+const FSM_W = 130, FSM_H = 34;
+/* event: what happens; send: what goes on the wire; note: real-world remark */
+const FSM_EDGES = [
+  { from: "CLOSED", to: "LISTEN", event: "app: listen()", send: "nothing", note: "A server opens a passive socket: ss shows LISTEN 0.0.0.0:8080." },
+  { from: "CLOSED", to: "SYN-SENT", event: "app: connect()", send: "SYN", note: "The client sends SYN and starts the retransmit timer (1 s first)." },
+  { from: "LISTEN", to: "SYN-RECEIVED", event: "receive SYN", send: "SYN, ACK", note: "Linux keeps these half-open entries in a queue; a SYN flood fills it (SYN cookies are the defence)." },
+  { from: "LISTEN", to: "CLOSED", event: "app: close()", send: "nothing", note: "The server stops listening; new SYNs now get RST." },
+  { from: "SYN-SENT", to: "ESTABLISHED", event: "receive SYN, ACK", send: "ACK", note: "The normal client path: one RTT after connect()." },
+  { from: "SYN-SENT", to: "SYN-RECEIVED", event: "receive SYN (simultaneous open)", send: "SYN, ACK", note: "Both sides connect() at the same moment. Rare, but used by some NAT hole-punching tricks." },
+  { from: "SYN-SENT", to: "CLOSED", event: "timeout / receive RST / close()", send: "nothing", note: "\"Connection timed out\" after the SYN retries, or \"Connection refused\" if a RST came back." },
+  { from: "SYN-RECEIVED", to: "ESTABLISHED", event: "receive ACK of SYN", send: "nothing", note: "Handshake done; accept() can now return this connection." },
+  { from: "SYN-RECEIVED", to: "LISTEN", event: "receive RST", send: "nothing", note: "The client gave up; the half-open entry is dropped." },
+  { from: "SYN-RECEIVED", to: "FIN-WAIT-1", event: "app: close()", send: "FIN", note: "Closing before the handshake finished." },
+  { from: "ESTABLISHED", to: "FIN-WAIT-1", event: "app: close() (active close)", send: "FIN", note: "Whoever closes first ends up in TIME-WAIT." },
+  { from: "ESTABLISHED", to: "CLOSE-WAIT", event: "receive FIN (passive close)", send: "ACK", note: "read() now returns 0 (end of file). The app may still send." },
+  { from: "ESTABLISHED", to: "CLOSED", event: "receive RST / app aborts (SO_LINGER 0)", send: "RST if we abort", note: "\"Connection reset by peer\". No FIN, no TIME-WAIT. Also what a forged RST does." },
+  { from: "FIN-WAIT-1", to: "FIN-WAIT-2", event: "receive ACK of our FIN", send: "nothing", note: "Half-closed: we can't send, but can still receive." },
+  { from: "FIN-WAIT-1", to: "CLOSING", event: "receive FIN (both closed at once)", send: "ACK", note: "Simultaneous close." },
+  { from: "FIN-WAIT-1", to: "TIME-WAIT", event: "receive FIN + ACK of our FIN", send: "ACK", note: "What happened in frame 9 of section 3." },
+  { from: "FIN-WAIT-2", to: "TIME-WAIT", event: "receive FIN", send: "ACK", note: "The other side has finished too." },
+  { from: "CLOSING", to: "TIME-WAIT", event: "receive ACK of our FIN", send: "nothing", note: "" },
+  { from: "CLOSE-WAIT", to: "LAST-ACK", event: "app: close()", send: "FIN", note: "If the app never does this, the socket stays in CLOSE-WAIT forever (a bug)." },
+  { from: "LAST-ACK", to: "CLOSED", event: "receive ACK of our FIN", send: "nothing", note: "The passive closer never waits in TIME-WAIT." },
+  { from: "TIME-WAIT", to: "CLOSED", event: "timer: 2 × MSL (Linux 60 s)", send: "nothing", note: "ss showed timer:(timewait,59sec,0)." },
+];
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs, text) {
+  const node = document.createElementNS(SVG_NS, tag);
+  Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+/* where the line from box a's center towards box b's center leaves box a */
+function boxExit(a, b) {
+  const ax = a.x + FSM_W / 2, ay = a.y + FSM_H / 2, bx = b.x + FSM_W / 2, by = b.y + FSM_H / 2;
+  const dx = bx - ax, dy = by - ay;
+  const scale = Math.min(dx === 0 ? Infinity : (FSM_W / 2) / Math.abs(dx), dy === 0 ? Infinity : (FSM_H / 2) / Math.abs(dy));
+  return { x: ax + dx * scale, y: ay + dy * scale };
+}
+const fsm = { state: "CLOSED", lastEdge: null, edgeNodes: new Map(), stateNodes: new Map() };
+function drawFsm() {
+  const svg = document.getElementById("fsm-svg");
+  svg.innerHTML = "";
+  const defs = svgEl("defs", {});
+  [["fsm-arrow", "#3a4552"], ["fsm-arrow-hot", "#d29922"]].forEach(([id, color]) => {
+    const marker = svgEl("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
+    marker.append(svgEl("path", { d: "M0,0 L10,5 L0,10 z", fill: color }));
+    defs.append(marker);
+  });
+  svg.append(defs);
+  FSM_EDGES.forEach((edge, index) => {
+    if (edge.from === edge.to) return;
+    const a = FSM_STATES[edge.from], b = FSM_STATES[edge.to];
+    const start = boxExit(a, b), end = boxExit(b, a);
+    // two edges between the same pair (e.g. LISTEN⇄SYN-RECEIVED) are nudged apart
+    const reverse = FSM_EDGES.some((other) => other.from === edge.to && other.to === edge.from);
+    const offset = reverse ? 5 : 0;
+    const line = svgEl("line", { class: "tr", x1: start.x + offset, y1: start.y + offset, x2: end.x + offset, y2: end.y + offset });
+    svg.append(line);
+    fsm.edgeNodes.set(index, line);
+  });
+  Object.entries(FSM_STATES).forEach(([name, pos]) => {
+    const group = svgEl("g", { class: "st" });
+    group.append(svgEl("rect", { x: pos.x, y: pos.y, width: FSM_W, height: FSM_H, rx: 7 }));
+    group.append(svgEl("text", { x: pos.x + FSM_W / 2, y: pos.y + 22, "text-anchor": "middle" }, name));
+    svg.append(group);
+    fsm.stateNodes.set(name, group);
+  });
+}
+function renderFsm() {
+  fsm.stateNodes.forEach((node, name) => node.classList.toggle("now", name === fsm.state));
+  fsm.edgeNodes.forEach((node, index) => node.classList.toggle("last", index === fsm.lastEdge));
+  document.getElementById("fsm-now").textContent = fsm.state;
+  // On phones the diagram scrolls sideways: keep the current state in view.
+  const scroller = document.getElementById("fsm-svg").parentElement;
+  if (scroller.scrollWidth > scroller.clientWidth) {
+    const svgBox = document.getElementById("fsm-svg").getBoundingClientRect();
+    const centerX = ((FSM_STATES[fsm.state].x + FSM_W / 2) / 720) * svgBox.width;
+    scroller.scrollLeft = Math.max(0, centerX - scroller.clientWidth / 2);
+  }
+  document.getElementById("fsm-ss").textContent = `ss shows: ${FSM_STATES[fsm.state].ss}`;
+  const box = document.getElementById("fsm-events");
+  box.innerHTML = "";
+  FSM_EDGES.forEach((edge, index) => {
+    if (edge.from !== fsm.state) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.innerHTML = `${edge.event} <span class="muted">→ send ${edge.send}</span>`;
+    button.addEventListener("click", () => moveFsm(index));
+    box.append(button);
+  });
+}
+function moveFsm(index) {
+  const edge = FSM_EDGES[index];
+  fsm.state = edge.to;
+  fsm.lastEdge = index;
+  const item = document.createElement("li");
+  item.textContent = `${edge.from} --[${edge.event}; send ${edge.send}]--> ${edge.to}`;
+  const log = document.getElementById("fsm-log");
+  log.append(item);
+  log.scrollTop = log.scrollHeight;
+  document.getElementById("fsm-note").textContent = edge.note;
+  renderFsm();
+}
+document.getElementById("fsm-reset").addEventListener("click", () => {
+  fsm.state = "CLOSED"; fsm.lastEdge = null;
+  document.getElementById("fsm-log").innerHTML = "";
+  document.getElementById("fsm-note").textContent = "";
+  renderFsm();
+});
+drawFsm();
+renderFsm();
+
+/* ══════════ ① section 6: sliding window + flow control ══════════ */
+const SW_TOTAL = 20;
+const sw = { una: 0, nxt: 0, unread: 0, cap: 6, stalled: false, playing: false, generation: 0 };
+const swEls = {
+  row: document.getElementById("sw-row"), read: document.getElementById("sw-read"), msg: document.getElementById("sw-msg"),
+  buf: document.getElementById("sw-buf"), bufnum: document.getElementById("sw-bufnum"),
+  send: document.getElementById("sw-send"), ack: document.getElementById("sw-ack"), play: document.getElementById("sw-play"),
+  size: document.getElementById("sw-size"), stall: document.getElementById("sw-stall"),
+};
+/* the window the receiver last advertised = free buffer space when the last ACK left */
+sw.rwnd = sw.cap;
+function swUsable() { return Math.max(0, Math.min(SW_TOTAL, sw.una + sw.rwnd) - sw.nxt); }
+function renderSw(message) {
+  const segments = [];
+  for (let i = 0; i < SW_TOTAL; i += 1) {
+    let cls = "sw-seg";
+    if (i < sw.una) cls += " acked";
+    else if (i < sw.nxt) cls += " flight";
+    else if (i < sw.una + sw.rwnd) cls += " usable";
+    if (i >= sw.una && i < sw.una + sw.rwnd) cls += " inwin";
+    segments.push(`<div class="${cls}" title="segment ${i + 1}">${i + 1}</div>`);
+  }
+  swEls.row.innerHTML = segments.join("");
+  swEls.read.innerHTML =
+    `<div>SND.UNA (oldest unacked) <b>${sw.una + 1 > SW_TOTAL ? "done" : sw.una + 1}</b></div>` +
+    `<div>SND.NXT (next to send) <b>${sw.nxt + 1 > SW_TOTAL ? "done" : sw.nxt + 1}</b></div>` +
+    `<div>window (advertised) <b>${sw.rwnd}</b></div>` +
+    `<div>in flight <b>${sw.nxt - sw.una}</b> · usable <b>${swUsable()}</b></div>`;
+  swEls.bufnum.textContent = `${sw.unread} of ${sw.cap} segments`;
+  swEls.buf.style.width = `${(100 * sw.unread) / sw.cap}%`;
+  swEls.send.disabled = swUsable() === 0;
+  swEls.ack.disabled = sw.nxt === sw.una;
+  if (message !== undefined) swEls.msg.textContent = message;
+}
+function swSend() {
+  if (swUsable() === 0) {
+    return renderSw(sw.rwnd === 0 ? "Zero window: the sender must wait. (Real TCP sends a tiny probe now and then: the persist timer.)"
+      : "Window full: everything allowed is in flight. Wait for an ACK.");
+  }
+  sw.nxt += 1;
+  renderSw(`Sent segment ${sw.nxt}. In flight: ${sw.nxt - sw.una}.`);
+}
+function swAck() {
+  if (sw.nxt === sw.una) return renderSw("Nothing in flight, so nothing to acknowledge.");
+  const arrived = sw.nxt - sw.una;
+  sw.una = sw.nxt;
+  if (sw.stalled) sw.unread = Math.min(sw.cap, sw.unread + arrived);
+  sw.rwnd = sw.cap - sw.unread;
+  const done = sw.una >= SW_TOTAL;
+  renderSw(done ? "All 20 segments acknowledged. 🎉"
+    : `ACK ${sw.una + 1}: "I have everything up to segment ${sw.una}". The window slides; advertised window = ${sw.rwnd}` +
+      (sw.rwnd === 0 ? " → ZERO WINDOW." : "."));
+}
+function swReset() {
+  sw.generation += 1; sw.playing = false;
+  sw.una = 0; sw.nxt = 0; sw.unread = 0; sw.cap = Number(swEls.size.value); sw.rwnd = sw.cap;
+  swEls.play.disabled = false;
+  renderSw("Reset. Send segments until the window is full, then let an ACK arrive.");
+}
+async function swPlay() {
+  if (sw.playing) return;
+  if (sw.una >= SW_TOTAL) swReset();
+  sw.playing = true;
+  swEls.play.disabled = true;
+  const myGeneration = sw.generation;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  while (sw.una < SW_TOTAL && myGeneration === sw.generation) {
+    if (swUsable() > 0) { swSend(); await wait(260); continue; }
+    if (sw.nxt > sw.una) { await wait(300); if (myGeneration !== sw.generation) break; swAck(); await wait(450); continue; }
+    renderSw("Zero window and nothing in flight: stuck until the program reads (untick \"stops reading\").");
+    break;
+  }
+  if (myGeneration === sw.generation) { sw.playing = false; swEls.play.disabled = false; }
+}
+swEls.send.addEventListener("click", swSend);
+swEls.ack.addEventListener("click", swAck);
+swEls.play.addEventListener("click", swPlay);
+document.getElementById("sw-reset").addEventListener("click", swReset);
+swEls.size.addEventListener("change", swReset);
+swEls.stall.addEventListener("change", () => {
+  sw.stalled = swEls.stall.checked;
+  if (!sw.stalled) {
+    sw.unread = 0;
+    sw.rwnd = sw.cap;   // the receiver sends a "window update" as soon as it frees space
+    renderSw(`The program read its buffer. The receiver sends a window update: window = ${sw.rwnd} again.`);
+  } else {
+    renderSw("The receiving program stopped reading: every segment that arrives now stays in the buffer.");
+  }
+});
+swReset();
+
+/* ══════════ ① section 7: retransmission scene (numbers from the lossy capture) ══════════ */
+const rtData = (seq, extra = {}) => ({ from: "a", to: "b", type: "request", layers: [[`seq ${seq}`, "l2"], ["1448 B", "l3"]], ...extra });
+const rtAck = (n, sack, extra = {}) => ({ from: "b", to: "a", type: "response", layers: [[`ack ${n}`, "l4"], ...(sack ? [[sack, "l7"]] : [])], ...extra });
+const RT_LOSSY = { kind: "measured", text: "tshark on lossy.pcap, 16 Nov 2026 (build step 6)" };
+const RT_NETEM = { x: "200 ms + 5% loss" };
+PacketLab.createScene(document.getElementById("rt-scene"), {
+  title: "A sender (hostA), a netem queue that adds 200 ms and drops 5% of packets, and a receiver (hostB)",
+  nodes: [
+    { id: "a", kind: "laptop", label: "Sender", sub: "hostA", x: 60, y: 300, compact: { x: 60, y: 330 } },
+    { id: "x", kind: "censor", glyph: "💥", label: "netem", sub: "200 ms + 5% loss", x: 250, y: 200, compact: { x: 200, y: 200 } },
+    { id: "b", kind: "server", label: "Receiver", sub: "hostB", x: 440, y: 300, compact: { x: 340, y: 330 } },
+  ],
+  links: [["a", "x"], ["x", "b"]],
+  metrics: [
+    { id: "ack", label: "Receiver's ack" },
+    { id: "dup", label: "Duplicate ACKs" },
+    { id: "fix", label: "Recovery" },
+  ],
+  steps: [
+    { title: "Normal: each ACK names the next byte wanted", short: "Normal", badge: RT_LOSSY, labels: RT_NETEM,
+      text: "<p>Frames 376–378: segment 344129 arrives, and the receiver answers <code>ack 345577</code>: \"I have everything before 345577; send that next\".</p>",
+      censor: "a steady rhythm of data and ACKs; the gap between them is the RTT.",
+      packets: [rtData(344129), rtAck(345577)],
+      metrics: { ack: "345577", dup: "0", fix: "–" },
+      keyIdea: "An ACK is <b>cumulative</b>: it confirms every byte before its number.",
+      changed: [["~", "ack → <b>345577</b>"]] },
+    { title: "A segment is lost: duplicate ACKs with SACK", short: "Dup ACKs", badge: RT_LOSSY, labels: RT_NETEM, highlight: ["x"],
+      text: "<p>345577 is dropped by netem. 347025, 348473, 349921 arrive; each time the receiver repeats <code>ack 345577</code> (it still lacks that byte) and its <b>SACK</b> block grows to say what did arrive.</p>",
+      censor: "the same ack number three times: anyone watching can see this flow just lost a packet.",
+      packets: [
+        rtData(345577, { fate: "drop" }),
+        rtData(347025), rtAck(345577, "SACK 347025–348473"),
+        rtData(348473), rtAck(345577, "SACK 347025–349921"),
+        rtData(349921), rtAck(345577, "SACK 347025–351369")],
+      metrics: { ack: "345577 (stuck)", dup: { value: "3", tone: "censor" }, fix: "waiting…" },
+      keyIdea: "A <b>duplicate ACK</b> means \"something after the hole arrived, but the hole is still there\".",
+      changed: [["-", "seq 345577: dropped by netem"], ["~", "duplicate ACKs: 0 → <b>3</b>"], ["+", "SACK block grows to 347025–351369"]] },
+    { title: "Fast retransmit: resend only the hole", short: "Fast rtx", badge: RT_LOSSY, labels: RT_NETEM,
+      text: "<p>Three duplicates: the sender resends 345577 at once (frame 385, <code>[TCP Fast Retransmission]</code>) and cuts cwnd. The next ACK jumps to <b>351369</b>, covering the resent segment and the three SACKed ones.</p>",
+      censor: "a packet with an old sequence number (a retransmission). Counting these gives the loss rate of your connection.",
+      packets: [rtData(345577), rtAck(351369)],
+      metrics: { ack: "351369", dup: "0", fix: "fast retransmit (frame 385)" },
+      keyIdea: "No timer needed: three duplicate ACKs are proof enough of a loss.",
+      changed: [["+", "seq 345577 sent again"], ["~", "ack: 345577 → <b>351369</b> (4 segments at once)"]] },
+    { kind: "case", title: "Case · timeout: when no duplicate ACKs can come", short: "RTO", reset: true, labels: RT_NETEM, highlight: ["a"],
+      badge: { kind: "illustrative", text: "rto:401 is from ss on this bench; the event is a drawing" },
+      text: "<p>If the lost segment is the <b>last</b> one (or the whole window is lost), nothing arrives after the hole, so there are no duplicate ACKs. The sender waits one <b>RTO</b> (<code>rto:401</code> ms here), resends, and doubles the RTO for the next try. cwnd drops to 1.</p>",
+      censor: "silence, then a resend: a long stall in the flow.",
+      notes: { a: "…no ACK… RTO 401 ms" },
+      packets: [
+        { from: "a", to: "b", type: "request", layers: [["last segment", "l2"]], fate: "drop" },
+        { wait: 900 },
+        { from: "a", to: "b", type: "request", layers: [["last segment (again)", "l2"]] },
+        { from: "b", to: "a", type: "response", layers: [["ack: all received", "l4"]] }],
+      metrics: { ack: "all received", dup: "0 (none possible)", fix: "timeout after 401 ms" },
+      keyIdea: "The RTO is the slow fallback: a whole timer's wait, then the sender starts again from cwnd 1.",
+      changed: [["~", "lost: a middle segment → the <b>last</b> one"], ["-", "no duplicate ACKs"], ["~", "recovery: fast retransmit → <b>timeout</b>"]] },
+    { kind: "case", title: "Case · a lost SYN: the same timer, before any RTT is known", short: "Lost SYN", reset: true,
+      labels: { x: "loss 100%" }, highlight: ["x"], badge: { kind: "measured", text: "tcpdump + ss, 16 Nov 2026 (build step 9)" },
+      text: "<p>Before the handshake no RTT exists, so the first RTO is 1 s. With netem swallowing everything, build step 9 saw SYNs at <b>0, 1, 2, 3, 4, 5, 7 s</b> (Linux 7.3: four extra linear 1 s retries, then doubling), and <code>ss</code> showed <code>SYN-SENT</code> with <code>timer:(on,…)</code>.</p>",
+      censor: "a SYN repeated every second: a connection the network (or a firewall) is swallowing.",
+      packets: [
+        { from: "a", to: "b", type: "handshake", layers: [["SYN (0 s)", "l7"]], fate: "drop" },
+        { from: "a", to: "b", type: "handshake", layers: [["SYN (1 s)", "l7"]], fate: "drop" },
+        { from: "a", to: "b", type: "handshake", layers: [["SYN (2 s)", "l7"]], fate: "drop" }],
+      metrics: { ack: "– (no connection)", dup: "–", fix: { value: "SYN retries 0,1,2,3,4,5,7 s", tone: "censor" } },
+      keyIdea: "A connect that hangs and retries every second = SYNs are being <b>dropped</b>, not refused.",
+      changed: [["~", "netem: 5% loss → <b>100%</b>"], ["~", "lost: data → the <b>SYN</b>"], ["+", "state: SYN-SENT, retrying"]] },
+    { kind: "recap", title: "Recap: two ways TCP notices a loss", short: "Recap", reset: true, labels: RT_NETEM, badge: RT_LOSSY,
+      text: "<p><b>Fast retransmit</b>: duplicate ACKs (with SACK) point at the hole; resend it at once. <b>Timeout</b>: nothing comes back; wait one RTO, resend, double the RTO. Across the whole lossy run, tshark counted <b>41</b> retransmitted segments.</p>",
+      metrics: { ack: "cumulative", dup: "3 → fast retransmit", fix: "else RTO (≥ 200 ms + RTT)" },
+      keyIdea: "Each loss also shrinks cwnd, which is why 5% loss costs far more than 5% of the speed (section 8).",
+      changed: [["+", "fast path: 3 dup ACKs"], ["+", "slow path: RTO, with doubling"]] },
+  ],
+});
+
+/* ══════════ ① section 10: three ways a RST arrives (new story scene) ══════════ */
+const RST_BENCH = { kind: "measured", text: "ncat + tshark, rst.pcap, 16 Nov 2026 (build step 8)" };
+const RST_BENCH_LABELS = { c: "hostA 10.0.0.1", s: "hostB 10.0.0.2" };
+PacketLab.createScene(document.getElementById("rst-scene"), {
+  title: "A client, a server, and an on-path censor that gets a copy of every packet: three ways a connection ends in a RST",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Client", sub: "hostA 10.0.0.1", x: 60, y: 300, compact: { x: 60, y: 330 } },
+    { id: "isp", kind: "isp", label: "Path", sub: "ISP", x: 250, y: 300, compact: { x: 200, y: 400 }, ghostUntil: 2 },
+    { id: "x", kind: "censor", label: "Censor", sub: "on-path: gets copies", x: 250, y: 150, compact: { x: 200, y: 220 }, ghostUntil: 2 },
+    { id: "s", kind: "server", label: "Server", sub: "hostB 10.0.0.2", x: 440, y: 300, compact: { x: 340, y: 330 } },
+  ],
+  links: [["c", "isp"], ["isp", "s"], { from: "isp", to: "x", style: "tap" }],
+  metrics: [
+    { id: "who", label: "RST sent by" },
+    { id: "when", label: "When" },
+    { id: "app", label: "Program sees" },
+  ],
+  steps: [
+    { kind: "case", title: "Case · nobody listens on the port", short: "Closed port", badge: RST_BENCH, labels: RST_BENCH_LABELS, highlight: ["s"],
+      text: "<p><code>ncat 10.0.0.2 9999</code>, where nothing listens. The server's kernel answers the SYN at once with <code>[RST, ACK] Seq=1 Ack=1 Win=0</code> (frame 2, 9 µs after the SYN). ncat: <code>Connection refused.</code></p>",
+      censor: "a SYN and an immediate RST: this port is closed (and the host is up).",
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["SYN → :9999", "l4"]] },
+        { from: "s", to: "c", type: "control", layers: [["RST, ACK", "l4"], ["Win=0", "l2"]] }],
+      metrics: { who: "server's kernel", when: "9 µs after the SYN", app: "Connection refused" },
+      keyIdea: "<b>Refused</b> (a RST came back) is not <b>timed out</b> (nothing came back): two different problems.",
+      changed: [["+", "SYN to a closed port"], ["+", "RST from the server's kernel"]] },
+    { kind: "case", title: "Case · a program hangs up with SO_LINGER = 0", short: "SO_LINGER 0", reset: true, badge: RST_BENCH, labels: RST_BENCH_LABELS, highlight: ["s"],
+      text: "<p>Change one thing: a server listens on 8081, accepts, sends <code>bye\\n</code>, waits 0.2 s, then closes with <code>SO_LINGER</code> on and a timeout of 0. Instead of a FIN, the kernel sends <code>[RST, ACK] Seq=5</code> (frame 8, 200 ms after the data). ncat prints <code>bye</code>, then <code>Connection reset by peer.</code></p>",
+      censor: "a normal handshake, 4 bytes, then a RST with a sequence number that fits exactly.",
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["SYN → :8081", "l4"]] },
+        { from: "s", to: "c", type: "handshake", layers: [["SYN, ACK", "l4"]] },
+        { from: "c", to: "s", type: "handshake", layers: [["ACK", "l4"]] },
+        { from: "s", to: "c", type: "response", layers: [["seq 1", "l2"], ["“bye\\n”", "l3"]] },
+        { from: "c", to: "s", type: "handshake", layers: [["ACK 5", "l4"]] },
+        { from: "s", to: "c", type: "control", layers: [["RST, ACK", "l4"], ["seq 5", "l2"]] }],
+      metrics: { who: "server's program (via its kernel)", when: "200 ms after the data", app: "Connection reset by peer" },
+      keyIdea: "A RST mid-connection needs only the right 4-tuple and sequence number. The server's own kernel knows both.",
+      changed: [["~", "port: closed → <b>open</b>, then hung up"], ["~", "app sees: refused → <b>reset by peer</b>"]] },
+    { kind: "case", title: "Case · a censor forges the RST", short: "Forged", reset: true, highlight: ["x"],
+      badge: { kind: "measured", text: "curl + pasta capture, 16 Nov 2026 (L41)" },
+      labels: { c: "a home line in Iran", s: "Cloudflare" },
+      text: "<p>Now a real line in Iran (measured in <a href=\"03-censor-toolbox.html\">L41</a>): TCP to a Cloudflare server works, the TLS ClientHello names <code>www.youtube.com</code>, and <b>46 ms</b> later a RST arrives \"from\" the server. A round trip to that server takes 117 ms, so the server can't have sent it: the on-path censor saw the copy, knew the 4-tuple and sequence numbers, and built a RST that fits. curl: <code>Connection reset by peer</code>.</p>",
+      censor: "<b>SNI = www.youtube.com</b>: on the list, so it forges a RST.",
+      notes: { x: "SNI on the list → forge RST" },
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["TLS ClientHello", "l7"], ["SNI www.youtube.com", "l7"]] },
+        { from: "isp", to: "x", type: "copy", label: "copy", parallel: true },
+        { wait: 250 },
+        { from: "x", to: "c", type: "forged", layers: [["RST “from” the server", "l4"]] }],
+      metrics: { who: { value: "the censor (forged)", tone: "censor" }, when: { value: "46 ms (RTT 117 ms)", tone: "censor", note: "faster than physics" },
+                 app: "Connection reset by peer" },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "Your program sees the <b>same error</b> as case 2. The tells are in the packet: too fast, odd TTL or IP ID, or a burst of RSTs.",
+      changed: [["+", "an on-path censor that reads copies"], ["~", "RST sender: the server → <b>the censor</b>, pretending to be the server"]] },
+    { kind: "recap", title: "Recap: one bit, three senders", short: "Recap", reset: true, labels: RST_BENCH_LABELS,
+      badge: { kind: "measured", text: "bench 16 Nov 2026; case 3 from L41" },
+      text: "<p>A RST is a TCP header with one flag set. The server's kernel sends one for a closed port, a program can trigger one by closing with <code>SO_LINGER</code> 0, and anyone on the path who sees your sequence numbers can forge one.</p>",
+      metrics: { who: "kernel · program · censor", when: "µs · after data · before a real reply could", app: "refused · reset · reset" },
+      keyIdea: "\"Connection reset by peer\" doesn't prove the peer sent it. Check the timing and the capture.",
+      changed: [["+", "closed port → refused"], ["+", "SO_LINGER 0 → reset"], ["-", "forged by the path → reset, looks the same to the program"]] },
+  ],
+});
+
+/* ══════════ ① section 8: charts from the real ss samples ══════════ */
+const LOSSY_CWND = [28, 9, 8, 5, 3, 3, 5, 7, 10, 6, 7, 5, 9, 5, 3, 4, 7, 6, 7];
+function drawCwndChart() {
+  const svg = document.getElementById("cwnd-chart");
+  const W = 640, H = 220, L = 48, R = 14, T = 14, B = 34, maxY = 30;
+  const x = (t) => L + ((W - L - R) * (t - 1)) / (LOSSY_CWND.length - 1);
+  const y = (v) => H - B - ((H - T - B) * v) / maxY;
+  for (let v = 0; v <= maxY; v += 10) {
+    svg.append(svgEl("line", { class: "gl", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+    svg.append(svgEl("text", { class: "ax", x: L - 6, y: y(v) + 4, "text-anchor": "end" }, String(v)));
+  }
+  LOSSY_CWND.forEach((_, index) => {
+    if ((index + 1) % 2 === 1) svg.append(svgEl("text", { class: "ax", x: x(index + 1), y: H - B + 16, "text-anchor": "middle" }, `${index + 1}`));
+  });
+  svg.append(svgEl("text", { class: "ax", x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }, "seconds into the transfer (200 ms delay + 5% loss)"));
+  svg.append(svgEl("text", { class: "ax", x: 12, y: (T + H - B) / 2, "text-anchor": "middle", transform: `rotate(-90 12 ${(T + H - B) / 2})` }, "cwnd (segments)"));
+  svg.append(svgEl("polyline", { class: "cw", points: LOSSY_CWND.map((v, i) => `${x(i + 1)},${y(v)}`).join(" ") }));
+  LOSSY_CWND.forEach((v, i) => {
+    const dot = svgEl("circle", { class: "cwdot", cx: x(i + 1), cy: y(v), r: 5 });
+    dot.append(svgEl("title", {}, `t = ${i + 1} s: cwnd ${v} segments`));
+    svg.append(dot);
+  });
+  svg.append(svgEl("text", { class: "lbl", x: x(1) + 10, y: y(28) + 4 }, "28 (end of slow start)"));
+}
+const TPUT = [
+  { label: "clean veth", value: 943, text: "943 MB/s", color: "#3fb950" },
+  { label: "200 ms delay", value: 11.2, text: "11.2 MB/s", color: "#d29922" },
+  { label: "200 ms + 5% loss", value: 0.05, text: "≈ 0.05 MB/s", color: "#f85149" },
+];
+function drawTputChart() {
+  const svg = document.getElementById("tput-chart");
+  const W = 640, L = 130, R = 96, T = 16, rowH = 40, minLog = -2, maxLog = 3;
+  const x = (v) => L + ((W - L - R) * (Math.log10(v) - minLog)) / (maxLog - minLog);
+  for (let e = minLog; e <= maxLog; e += 1) {
+    const gx = x(10 ** e);
+    svg.append(svgEl("line", { class: "gl", x1: gx, x2: gx, y1: T - 4, y2: T + rowH * TPUT.length }));
+    svg.append(svgEl("text", { class: "ax", x: gx, y: T + rowH * TPUT.length + 16, "text-anchor": "middle" }, e < 0 ? `${10 ** e}` : `${10 ** e}`));
+  }
+  svg.append(svgEl("text", { class: "ax", x: (L + W - R) / 2, y: 166, "text-anchor": "middle" }, "MB/s, log scale"));
+  TPUT.forEach((row, i) => {
+    const top = T + i * rowH + 8;
+    svg.append(svgEl("text", { class: "lbl", x: L - 8, y: top + 15, "text-anchor": "end" }, row.label));
+    const bar = svgEl("rect", { class: "bar", x: L, y: top, width: Math.max(4, x(row.value) - L), height: 22, fill: row.color, rx: 4 });
+    bar.append(svgEl("title", {}, `${row.label}: ${row.text}`));
+    svg.append(bar);
+    svg.append(svgEl("text", { class: "val", x: x(row.value) + 8, y: top + 15 }, row.text));
+  });
+}
+drawCwndChart();
+drawTputChart();
+
+/* ══════════ ③ quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "A TCP segment arrives with <code>ack=7</code>. What does it tell the other side?",
+    options: [
+      { text: "\"I received your segment number 7.\"", explain: "TCP doesn't number segments, it numbers <b>bytes</b>. And the ack names what's <i>missing</i>, not what arrived." },
+      { text: "\"I have every byte before 7; send byte 7 next.\"", correct: true, explain: "Right. The ack is cumulative: it confirms bytes 1–6 (relative) in one go and names the next byte wanted." },
+      { text: "\"You may send 7 more bytes.\"", explain: "That's the job of the <b>window</b> field, not the ack field." },
+      { text: "\"This is the 7th ACK I've sent.\"", explain: "ACKs aren't counted. Three ACKs in a row with the same number are \"duplicate ACKs\", a loss signal." },
+    ] },
+  { tag: "how",
+    prompt: "After the handshake, the client (relative seq 1) sends a FIN with no data, right after sending 100 bytes. What ack will the server send for that FIN?",
+    options: [
+      { text: "101", explain: "The 100 data bytes occupy 1–100, so the FIN sits at 101. The ack must go one past it." },
+      { text: "102", correct: true, explain: "Right: data 1–100, FIN takes number 101, so the next expected is 102. SYN and FIN each count as one byte." },
+      { text: "100", explain: "Ack = next byte wanted, which is past everything received, including the FIN." },
+      { text: "1, because a FIN has no data", explain: "A FIN takes a sequence number precisely so that it can be acknowledged (and retransmitted if lost)." },
+    ] },
+  { tag: "how",
+    prompt: "The receiver sends <code>ack 345577</code> three more times, each with a bigger SACK block. What does Linux do next?",
+    options: [
+      { text: "Waits for the RTO to fire, then resends everything from 345577.", explain: "That's the slow path for when <i>no</i> duplicate ACKs come. Duplicates mean later data is arriving, so the hole can be fixed now." },
+      { text: "Fast retransmit: resends only segment 345577 right away and reduces cwnd.", correct: true, explain: "Right: exactly frames 384–386 of the build. SACK told it the rest arrived, so the next ACK jumps to 351369." },
+      { text: "Sends a RST, because the stream is broken.", explain: "Loss is normal; TCP repairs it. RST is only for connections that should not exist." },
+      { text: "Nothing: the receiver will ask again until it gets it.", explain: "TCP receivers never ask for a resend explicitly; the sender infers loss from duplicate ACKs or a timeout." },
+    ] },
+  { tag: "why",
+    prompt: "Why was congestion control (slow start, cwnd) added to TCP in 1988?",
+    options: [
+      { text: "To stop receivers' buffers overflowing.", explain: "That's flow control with the receive window, which TCP had since 1981." },
+      { text: "Because in 1986 the internet suffered \"congestion collapse\": throughput between LBL and Berkeley fell from 32 kbit/s to 40 bit/s.", correct: true,
+        explain: "Right. Senders kept resending into full router queues. Jacobson's fix: senders probe for capacity and back off when packets are lost." },
+      { text: "To make TCP faster than UDP.", explain: "Congestion control deliberately makes a sender slower when the network is busy, so that everyone gets through." },
+      { text: "To encrypt the window field.", explain: "Nothing in TCP is encrypted." },
+    ] },
+  { tag: "where",
+    prompt: "Which of these normally runs over UDP rather than TCP?",
+    options: [
+      { text: "SSH", explain: "SSH needs a reliable byte stream: TCP port 22." },
+      { text: "A plain DNS query, a WireGuard tunnel and HTTP/3 (QUIC)", correct: true, explain: "Right: one-question lookups, tunnels with their own reliability and QUIC all use UDP. (DNS falls back to TCP for big answers.)" },
+      { text: "HTTP/1.1 and HTTP/2", explain: "Both run over TCP (usually with TLS on port 443). Only HTTP/3 uses QUIC over UDP." },
+      { text: "Email delivery (SMTP)", explain: "SMTP runs over TCP (25, 587)." },
+    ] },
+  { tag: "notfor",
+    prompt: "A friend says: \"UDP is insecure, TCP is secure.\" What's the right correction?",
+    options: [
+      { text: "Correct: TCP's handshake encrypts the data.", explain: "The handshake exchanges sequence numbers, not keys. TCP payload is in clear." },
+      { text: "Neither encrypts or authenticates. UDP is just unchecked; security comes from what runs on top (TLS, QUIC, WireGuard).", correct: true,
+        explain: "Right. A forged TCP RST is as easy for an on-path box as a forged UDP packet. WireGuard over UDP is far more secure than plain HTTP over TCP." },
+      { text: "It's the other way round: UDP has a checksum, TCP doesn't.", explain: "Both have a checksum, and a checksum detects accidents, not attackers: anyone can recompute it." },
+      { text: "UDP can't cross NAT, so it's safer.", explain: "UDP crosses NAT fine (DNS, games, QUIC all do), and \"can't be reached\" isn't the same as secure." },
+    ] },
+  { tag: "notfor",
+    prompt: "Which promise does TCP <b>not</b> make?",
+    options: [
+      { text: "Bytes arrive in the order they were sent.", explain: "TCP does guarantee order: that's what the sequence numbers are for." },
+      { text: "Data arrives within some time limit.", correct: true,
+        explain: "Right. TCP will retry for minutes (and a lost segment holds back everything behind it). That's why calls and games prefer UDP." },
+      { text: "Lost data is resent.", explain: "That's TCP's core promise (as long as the connection lives)." },
+      { text: "The sender won't overflow the receiver's buffer.", explain: "That's flow control, via the window field." },
+    ] },
+  { tag: "what",
+    prompt: "A SYN carried <code>WS=1024</code> (shift 10). A later segment has <code>window_size_value = 63</code>. How many bytes may the sender have in flight?",
+    options: [
+      { text: "63", explain: "That's the raw 16-bit field. It's multiplied by the scale both sides agreed on." },
+      { text: "64,512 (63 × 1024)", correct: true, explain: "Right: what <code>tcp.window_size</code> showed. Without scaling, the field could never exceed 65,535." },
+      { text: "65,535", explain: "That's the largest value the raw field can hold, the limit window scaling was invented to break." },
+      { text: "1024", explain: "1024 is the multiplier, not the window." },
+    ] },
+  { tag: "how",
+    prompt: "A download is slow. On the sender, <code>ss -tni</code> shows <code>rwnd_limited:2901ms(97.2%)</code> and the receiver has a big <code>Recv-Q</code>. Where's the problem?",
+    options: [
+      { text: "Packet loss on the path.", explain: "Loss would show <code>retrans:</code> rising and a small cwnd, not a full receiver buffer." },
+      { text: "The receiving program isn't reading fast enough: flow control is holding the sender back.", correct: true,
+        explain: "Right: the sender spent 97% of its time waiting for window. That's exactly the build step 7 setup (a program that never reads)." },
+      { text: "The sender's cwnd is too small.", explain: "That would show as cwnd-limited; here cwnd was 65 and unused." },
+      { text: "The censor is throttling.", explain: "Throttling shows up as loss or delay, not as a full receive buffer on your own machine." },
+    ] },
+  { tag: "scenario",
+    prompt: "Your VPN server shows 3,000 sockets in <code>TIME-WAIT</code> (<code>ss -tan state time-wait | wc -l</code>). Should you worry?",
+    options: [
+      { text: "Yes: those are attackers holding connections open.", explain: "TIME-WAIT sockets have no process and no data; they are just remembered 5-tuples." },
+      { text: "Usually not: they're connections this server closed first, each kept 60 s so late packets can't confuse a new one. Only port exhaustion would matter.", correct: true,
+        explain: "Right. Thousands is normal for a busy server. It becomes a problem only when one client opens so many short connections to one destination that it runs out of ephemeral ports." },
+      { text: "Yes: lower <code>tcp_fin_timeout</code> to remove them.", explain: "On Linux <code>tcp_fin_timeout</code> controls FIN-WAIT-2 orphans, not the fixed 60 s TIME-WAIT." },
+      { text: "They mean the clients never sent FIN.", explain: "TIME-WAIT is reached after the FIN exchange finished. The stuck case (no FIN from your own app) is CLOSE-WAIT." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran: some sites fail with \"connection reset\" (<code>ERR_CONNECTION_RESET</code>) right after the browser sends its first TLS packet; other sites on the same server work. What's the most likely explanation, and how would you check?",
+    options: [
+      { text: "The website's server is crashing.", explain: "Then every site on that server would fail, and not always right after the ClientHello." },
+      { text: "A box on the path read the SNI in the ClientHello and forged a RST. Capture it: compare the RST's TTL/IP ID and timing with the server's real packets.", correct: true,
+        explain: "Right. A RST needs no key, and an on-path censor knows the exact sequence numbers. A reset that arrives faster than the server could reply, with an odd TTL, points to injection (L41). In Iran, silent drops are reported more often today, so also expect timeouts." },
+      { text: "TCP's congestion control gave up.", explain: "Congestion control slows down; it never sends RST." },
+      { text: "The ephemeral port range ran out.", explain: "That fails locally with \"Cannot assign requested address\", before any packet is sent." },
+    ] },
+  { tag: "how",
+    prompt: "Since RFC 5961, a RST is only accepted if its sequence number is exactly the next one expected. Why doesn't this stop a censor from resetting your connections?",
+    hint: "What does the censor see that a random attacker on the internet doesn't?",
+    reveal: "<p>RFC 5961 stops <b>off-path, blind</b> attackers: they'd have to guess a 32-bit number. A censor sits <b>on the path</b> and sees every packet, including the current seq and ack in each direction, so it can build a RST with the exact right numbers (like our frame 8, <code>Seq=5</code>). The only real fixes work above TCP: a transport whose control packets are authenticated (QUIC's stateless reset needs a secret token), or tunnels that ignore or survive resets.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

@@ -1,0 +1,2047 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proxies, load balancers &amp; caches</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .fig svg { max-width: 560px; margin: 0 auto; }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .widget button, .widget select { min-height: 44px; max-width: 100%; }
+    .widget button[aria-pressed=true] { outline: 3px solid var(--warn); }
+    .facts { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
+    .facts th, .facts td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .facts th { color: var(--text-dim); font-size: 12.5px; width: 34%; }
+    .cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .cmp th, .cmp td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .cmp th { font-size: 12.5px; color: var(--text-dim); }
+    .cmp td:first-child { font-weight: 700; color: var(--l7); }
+    .yes { color: var(--censor); font-weight: 700; } .no { color: var(--ok); font-weight: 700; } .some { color: var(--warn); font-weight: 700; }
+    @media (max-width: 640px) {
+      .cmp thead { display: none; }
+      .cmp tr, .cmp td { display: block; }
+      .cmp tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .cmp td { border: 0; padding: 2px 4px; }
+      .cmp td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; font-size: 12.5px; }
+    }
+    .lb-log { font: 12.5px/1.45 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 8px;
+      padding: 6px 10px; height: 9.5em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .lb-log .bad { color: var(--censor); } .lb-log .good { color: var(--ok); } .lb-log .hc { color: var(--text-dim); }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    svg text { font-family: sans-serif; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L25 · Ch 5 · Proxies, load balancers &amp; caches · ~100 min (45 reading + 55 hands-on)</span>
+  <h1>Proxies, load balancers &amp; caches</h1>
+  <p class="lede">Until now every connection went straight from your computer to the server. In the real internet there is very often a
+    <b>middleman</b> in between: a proxy at your school or office that fetches pages for you, a load balancer that spreads millions of
+    visitors over a farm of servers, a cache that answers from memory, a CDN that puts thousands of websites behind one IP address.
+    In this lesson you learn every kind of middleman, how each one decides where your request goes, and then you build them for real:
+    two web servers behind <code>haproxy</code> (kill one and watch it get removed), an <code>nginx</code> that routes TLS by the
+    <b>SNI</b> name without decrypting anything, a cache that serves a stale page, and a <code>squid</code> forward proxy whose log lists
+    every site you visited. The question we keep asking: <b>whose side is this middleman on, and what can it see?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>tell apart</b> forward, reverse and transparent proxies: who sets them up, who they hide, what they see</li>
+        <li><b>explain</b> how a load balancer picks a server (round-robin, least connections, hashing), how health checks remove a dead one, and what sticky sessions are</li>
+        <li><b>compare</b> layer-4 and layer-7 load balancing, and TLS passthrough vs termination vs re-encryption</li>
+        <li><b>read</b> cache behaviour (HIT, MISS, EXPIRED, <code>Age</code>, <code>Cache-Control</code>) and explain how CDNs put many sites behind one IP using SNI</li>
+        <li><b>build</b> haproxy, nginx (<code>stream</code> + <code>ssl_preread</code>) and squid in rootless namespaces, and say exactly what each one logged about you</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>haproxy</code> 3.0 (load balancer, health checks, SNI routing with <code>req.ssl_sni</code>)</li>
+        <li><code>nginx</code> 1.30 + <code>nginx-mod-stream</code> (reverse proxy, <code>proxy_cache</code>, <code>ssl_preread</code>)</li>
+        <li><code>squid</code> 7.5 (forward, caching and transparent proxy, content filter)</li>
+        <li><code>curl</code> 8.15 (<code>-x</code>, <code>--resolve</code>, <code>-H Host:</code>), <code>openssl</code> (a lab CA and <code>s_server</code>), <code>python3 -m http.server</code></li>
+        <li><code>tcpdump</code>, <code>tshark</code> 4.6, <code>nft</code>, <code>socat</code>, <code>ss</code></li>
+        <li>a new rootless bench: <code>labs/bench/proxy-farm.sh</code> (no sudo)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L23-tls-certificates.html">L23 TLS &amp; certificates</a>: the ClientHello, SNI, certificates and your own CA</li>
+        <li><a href="02-journey-to-youtube.html">L24 Journey to YouTube</a>: the six leak points of an HTTPS visit</li>
+        <li><a href="L14-nat.html">L14 NAT</a> (redirect rules) · <a href="L21-ports-protocols.html">L21 Ports</a> · <a href="L00-lab-bench.html">L00 Lab bench</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">the middlemen of the internet, and whose side they're on</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Proxy</b>: a program that receives your request and makes a <i>new</i> request on your behalf, then passes the answer back. ·
+    <b>Client</b> / <b>origin server</b>: the one asking / the server that really owns the content. ·
+    <b>Forward proxy</b>: a proxy on the <i>client's</i> side; clients are configured to use it (school, office, your own). ·
+    <b>Reverse proxy</b>: a proxy on the <i>server's</i> side; clients think it <i>is</i> the website. ·
+    <b>Transparent</b> (interception) <b>proxy</b>: a proxy the client doesn't know about; the network redirects traffic into it. ·
+    <b>Backend</b> (real server, upstream): a server behind a reverse proxy or load balancer. ·
+    <b>Load balancer</b> (LB): a reverse proxy (or router) that spreads requests over several backends. ·
+    <b>VIP</b> (virtual IP): the one public address of a load-balanced service. ·
+    <b>Health check</b>: the LB's regular test "are you alive?" against each backend. ·
+    <b>Sticky session</b> (persistence, affinity): keeping one user on the same backend. ·
+    <b>Cache</b>: a stored copy of an answer, reused for the next request. <b>Hit</b> = answered from the copy; <b>miss</b> = had to ask the origin. ·
+    <b>TTL</b> / <b>freshness</b>: how long a cached copy may be used. ·
+    <b>TLS termination</b> (SSL offload): the proxy decrypts TLS itself, so it holds the website's private key. ·
+    <b>SNI</b> (Server Name Indication): the site name your browser writes, unencrypted, in the TLS ClientHello (<a href="L23-tls-certificates.html">L23</a>). ·
+    <b>CONNECT</b>: the HTTP method that asks a proxy "open a raw TCP tunnel to host:port for me". ·
+    <b>Content filter</b>: a proxy (or DNS server) that blocks by name, URL or category. ·
+    <b>CDN</b> (content delivery network): a worldwide network of reverse-proxy caches (edges) in front of many websites.
+  </div>
+
+  <h3 id="two-connections">1 · A proxy is not a router: two connections, not one</h3>
+  <p>A router (<a href="L15-routing.html">L15</a>) forwards <b>your packets</b>: the server receives packets with your IP in them. A proxy
+    <b>ends</b> your TCP connection and opens a <b>second</b> one of its own. The server only ever talks to the proxy. That's the whole trick,
+    and it explains everything below: the proxy can read, change, cache, block or redirect whatever passes through it, and the server
+    sees the <b>proxy's</b> IP, not yours.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 400 250" role="img" aria-label="Top: a router. One TCP connection goes from the client 10.0.6.2 straight to the server, and the server sees source 10.0.6.2. Bottom: a proxy. Connection 1 goes from the client to the proxy, connection 2 goes from the proxy 10.0.5.1 to the server, and the server sees source 10.0.5.1.">
+      <g font-size="14" fill="#e6edf3">
+        <text x="10" y="22" fill="#58a6ff" font-weight="700" font-size="15">Router: one connection, passed along</text>
+        <text x="16" y="70" font-size="26">💻</text><text x="8" y="94" font-size="12">10.0.6.2</text>
+        <circle cx="200" cy="61" r="15" fill="#21262d" stroke="#58a6ff" stroke-width="2"/><text x="200" y="66" font-size="13" text-anchor="middle" fill="#58a6ff">R</text><text x="200" y="94" font-size="12" text-anchor="middle">router</text>
+        <g><rect x="352" y="44" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><line x1="357" y1="54" x2="373" y2="54" stroke="#8b949e"/><line x1="357" y1="62" x2="373" y2="62" stroke="#8b949e"/><circle cx="371" cy="71" r="2" fill="#3fb950"/></g><text x="365" y="94" font-size="12" text-anchor="middle">server</text>
+        <line x1="50" y1="61" x2="185" y2="61" stroke="#58a6ff" stroke-width="3"/><line x1="215" y1="61" x2="350" y2="61" stroke="#58a6ff" stroke-width="3"/>
+        <text x="200" y="40" font-size="12" fill="#58a6ff" text-anchor="middle">TCP #1, src 10.0.6.2, end to end</text>
+        <text x="390" y="112" font-size="12" fill="#8b949e" text-anchor="end">server log: 10.0.6.2</text>
+        <text x="10" y="148" fill="#d29922" font-weight="700" font-size="15">Proxy: two connections</text>
+        <text x="16" y="196" font-size="26">💻</text><text x="8" y="220" font-size="12">10.0.6.2</text>
+        <text x="200" y="198" font-size="28" text-anchor="middle">🧑‍💼</text><text x="200" y="220" font-size="12" text-anchor="middle">proxy 10.0.5.1</text>
+        <g><rect x="352" y="170" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><line x1="357" y1="180" x2="373" y2="180" stroke="#8b949e"/><line x1="357" y1="188" x2="373" y2="188" stroke="#8b949e"/><circle cx="371" cy="197" r="2" fill="#3fb950"/></g><text x="365" y="220" font-size="12" text-anchor="middle">server</text>
+        <line x1="50" y1="187" x2="178" y2="187" stroke="#3fb950" stroke-width="3"/><line x1="222" y1="187" x2="350" y2="187" stroke="#d29922" stroke-width="3"/>
+        <text x="112" y="172" font-size="12" fill="#3fb950" text-anchor="middle">TCP #1 ends</text>
+        <text x="288" y="172" font-size="12" fill="#d29922" text-anchor="middle">TCP #2 (src 10.0.5.1)</text>
+        <text x="390" y="242" font-size="12" fill="#8b949e" text-anchor="end">server log: 10.0.5.1</text>
+      </g>
+    </svg>
+    <figcaption>Real proof from the build: the web server's log said <code>10.0.5.1 - - "GET / HTTP/1.1" 200</code> for every request the
+      client 10.0.6.2 sent through haproxy. To pass the real client IP on, proxies add a header (<code>X-Forwarded-For: 10.0.6.2</code>, captured in ④).</figcaption>
+  </figure>
+
+  <h3 id="flip">2 · Forward, reverse, transparent: flip the diagram</h3>
+  <p>The same program (squid, nginx, haproxy) can be any of the three. What changes is <b>whose side it stands on</b>. Tap the buttons.</p>
+  <div class="widget" id="flip-widget">
+    <div class="controls" role="group" aria-label="Proxy type">
+      <button type="button" data-mode="forward" aria-pressed="true">➡ Forward proxy</button>
+      <button type="button" data-mode="reverse" aria-pressed="false">⬅ Reverse proxy</button>
+      <button type="button" data-mode="transparent" aria-pressed="false">👻 Transparent proxy</button>
+    </div>
+    <figure class="fig" style="margin:0">
+      <svg id="flip-svg" viewBox="0 0 400 285" role="img" aria-label="Diagram of the selected proxy type"></svg>
+    </figure>
+    <table class="facts" id="flip-facts" aria-live="polite"></table>
+  </div>
+
+  <h3 id="sees">3 · What a forward proxy can see (more than you'd think)</h3>
+  <p>A forward proxy is often sold as "privacy". It hides your IP <b>from the website</b>, but the proxy itself is now the one party
+    that sees all your traffic in one place. How much it sees depends on what you send through it:</p>
+  <table class="cmp">
+    <thead><tr><th>You send…</th><th>Site name</th><th>Full URL (path, ?query)</th><th>Cookies, passwords, page content</th><th>Your IP, times, sizes</th></tr></thead>
+    <tbody>
+      <tr><td>plain HTTP via the proxy</td><td data-h="Site name" class="yes">yes</td><td data-h="Full URL" class="yes">yes: <code>GET http://a.lab.test:8000/index.html</code></td><td data-h="Content" class="yes">yes, all of it</td><td data-h="IP, times, sizes" class="yes">yes</td></tr>
+      <tr><td>HTTPS via <code>CONNECT</code></td><td data-h="Site name" class="yes">yes: <code>CONNECT a.lab.test:8443</code> + the SNI</td><td data-h="Full URL" class="no">no (encrypted)</td><td data-h="Content" class="no">no (encrypted)</td><td data-h="IP, times, sizes" class="yes">yes</td></tr>
+      <tr><td>HTTPS via a TLS-intercepting proxy (you installed its root CA)</td><td data-h="Site name" class="yes">yes</td><td data-h="Full URL" class="yes">yes</td><td data-h="Content" class="yes">yes: it decrypts, reads and re-encrypts</td><td data-h="IP, times, sizes" class="yes">yes</td></tr>
+      <tr><td>a VPN or tunnel to the proxy, then HTTPS</td><td data-h="Site name" class="some">the far end sees it, the local network doesn't</td><td data-h="Full URL" class="no">no</td><td data-h="Content" class="no">no</td><td data-h="IP, times, sizes" class="some">the far end</td></tr>
+    </tbody>
+  </table>
+  <p>Real log line from the squid you'll build (one per request, kept forever unless someone deletes it):</p>
+  <div class="term"><pre class="out">1794860013.609      4 10.0.6.2 TCP_TUNNEL/200 2514 CONNECT <mark class="leak">a.lab.test:8443</mark> - HIER_DIRECT/10.0.5.11 -</pre></div>
+  <p><b>Content filters</b> live exactly here: a school or company forward proxy (squid with a block list, a commercial "secure web
+    gateway") checks every name or URL against lists or categories ("social media", "gambling") and answers <code>403</code>. With plain
+    HTTP it can filter by full URL; with HTTPS through CONNECT only by <b>name</b> (CONNECT target + SNI), unless it intercepts TLS.
+    A filter can also sit in <b>DNS</b> instead (<a href="L22-dns.html">L22</a>): cheaper, but it only sees names.</p>
+
+  <h3 id="connect">4 · HTTP CONNECT: how a browser uses a proxy for HTTPS</h3>
+  <p>A proxy can't read an encrypted request, so for HTTPS the browser asks it for a plain <b>TCP tunnel</b>: one line of text,
+    <code>CONNECT host:443 HTTP/1.1</code>. The proxy connects, answers <code>200 Connection established</code>, and from then on just
+    copies bytes both ways. The TLS handshake (with its SNI) happens <i>inside</i> the tunnel, end to end with the real site.</p>
+  <div id="connect-scene"></div>
+
+  <h3 id="sni">5 · Reverse proxy: one IP, many sites (this is why SNI exists)</h3>
+  <p>A reverse proxy is the website's front door. Clients connect to <b>its</b> IP; it decides which backend gets the request. It can
+    decide by:</p>
+  <ul>
+    <li><b>the <code>Host</code> header</b> (layer 7, plain HTTP or after decrypting): <code>Host: a.lab.test</code> → backend A. In nginx: <code>server_name</code>.</li>
+    <li><b>the SNI in the ClientHello</b> (layer 4½, <b>without decrypting</b>): the proxy peeks at the first TLS message, reads the name,
+      and pipes the still-encrypted bytes to the right backend. nginx: <code>stream { ssl_preread on; }</code>; haproxy: <code>req.ssl_sni</code>.</li>
+  </ul>
+  <p>Before SNI (RFC 3546, 2003) a server had to send its certificate <b>before</b> it knew which site you wanted, so every HTTPS site
+    needed its <b>own IP address</b>. SNI made "thousands of HTTPS sites on one IP" possible, which is how CDNs and cheap hosting work.
+    The price: the site name travels in clear, and that's what censors read (<a href="02-journey-to-youtube.html">L24</a>).</p>
+  <div id="sni-scene"></div>
+
+  <h3 id="lb">6 · Load balancers: round-robin, a server dies, health checks</h3>
+  <p>A load balancer is a reverse proxy (or a special router) with several identical backends. For each new request or connection it
+    picks one. First the <b>real run</b> from the build in ④, replayed step by step with a running count of requests per backend:
+    round-robin, then web1 dies, the health check marks it DOWN, it comes back, a cable is cut, and a sticky cookie.</p>
+  <div id="lb-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: haproxy's log, <code>show stat</code> and the <code>curl</code> loops of
+    <a href="#tool-haproxy">tool tour 1</a> and <a href="#tool-sticky">tool tour 2</a>, run on the rootless bench on 16 Nov 2026. "Requests" counts
+    the client's requests in each case (health checks are not counted).</p>
+  <p><b>Now try it yourself.</b> Press ▶, then kill web2 while requests are flowing and watch what happens <b>before</b> and <b>after</b> the health
+    check notices, or switch the algorithm (least connections, source-IP hash) and compare.</p>
+  <div class="widget" id="lb-widget">
+    <div class="controls">
+      <button type="button" class="primary" id="lb-play">▶ Send 12 requests</button>
+      <button type="button" id="lb-kill" aria-pressed="false">💀 Kill web2</button>
+      <label>Algorithm
+        <select id="lb-algo">
+          <option value="rr">round-robin</option>
+          <option value="lc">least connections</option>
+          <option value="hash">source-IP hash (sticky)</option>
+        </select>
+      </label>
+      <label class="toggle"><input type="checkbox" id="lb-hc" checked> health checks</label>
+    </div>
+    <figure class="fig" style="margin:0">
+      <svg id="lb-svg" viewBox="0 0 400 300" role="img" aria-label="Three clients on the left send requests to a load balancer in the middle, which forwards each to web1, web2 or web3 on the right. Small grey dots are health checks. A dead server turns red; once the health check fails twice it is marked DOWN and skipped."></svg>
+    </figure>
+    <div class="lb-log" id="lb-log" aria-live="polite"></div>
+  </div>
+  <table class="cmp">
+    <thead><tr><th>Algorithm</th><th>How it picks</th><th>Good for</th><th>Watch out</th></tr></thead>
+    <tbody>
+      <tr><td>round-robin (and weighted)</td><td data-h="How">next server in turn; weights give bigger servers more turns</td><td data-h="Good for">equal, short requests</td><td data-h="Watch out">ignores how busy a server is</td></tr>
+      <tr><td>least connections</td><td data-h="How">the server with the fewest open connections right now</td><td data-h="Good for">long or uneven requests (downloads, WebSockets, DB)</td><td data-h="Watch out">a brand-new server gets flooded</td></tr>
+      <tr><td>source-IP hash</td><td data-h="How">hash(client IP) → always the same server</td><td data-h="Good for">simple stickiness, L4 balancers</td><td data-h="Watch out">a whole office behind one NAT IP lands on one server</td></tr>
+      <tr><td>cookie persistence</td><td data-h="How">LB sets <code>Set-Cookie: SRV=w1</code>, then follows it</td><td data-h="Good for">logged-in sessions (L7 only)</td><td data-h="Watch out">if that server dies, the session is lost anyway</td></tr>
+      <tr><td>random / power of two choices</td><td data-h="How">pick two at random, use the less loaded</td><td data-h="Good for">many LBs sharing one farm</td><td data-h="Watch out">harder to predict when debugging</td></tr>
+    </tbody>
+  </table>
+  <p><b>Health checks</b>: <i>active</i> = the LB itself probes each backend every few seconds (TCP connect, or an HTTP <code>GET /health</code>
+    expecting <code>200</code>); after <code>fall</code> failures it's DOWN, after <code>rise</code> successes UP again. <i>Passive</i> = the LB
+    notices real requests failing (nginx open source: <code>max_fails</code>/<code>fail_timeout</code>). <b>Sticky sessions</b> exist because many apps
+    keep a user's session in one server's memory. The cleaner fix is a shared session store, so any server can answer.</p>
+
+  <h3 id="l4l7">7 · Layer 4 vs layer 7 load balancing</h3>
+  <table class="cmp">
+    <thead><tr><th></th><th>Layer 4 (transport)</th><th>Layer 7 (application)</th></tr></thead>
+    <tbody>
+      <tr><td>Looks at</td><td data-h="L4">IPs, ports (and maybe the SNI peek)</td><td data-h="L7">HTTP: Host, path, headers, cookies</td></tr>
+      <tr><td>Can route by URL / cookie</td><td data-h="L4" class="no">no</td><td data-h="L7" class="yes">yes</td></tr>
+      <tr><td>Needs the TLS key</td><td data-h="L4" class="no">no (passthrough)</td><td data-h="L7" class="yes">yes, for HTTPS (terminates TLS)</td></tr>
+      <tr><td>Speed / cost</td><td data-h="L4">very fast; can even run in the kernel (LVS/IPVS, nft, eBPF)</td><td data-h="L7">more CPU per request; can cache, compress, rewrite</td></tr>
+      <tr><td>Examples</td><td data-h="L4">haproxy <code>mode tcp</code>, nginx <code>stream</code>, LVS, cloud "network LB"</td><td data-h="L7">haproxy <code>mode http</code>, nginx <code>http</code>, Envoy, cloud "application LB"</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="tls-modes">8 · TLS at the middleman: pass through, terminate, or re-encrypt</h3>
+  <figure class="fig">
+    <svg viewBox="0 0 400 300" role="img" aria-label="Three rows. Passthrough: the TLS lock spans from the client all the way to the backend; the proxy only reads the SNI. Termination: TLS from client to proxy, then plain HTTP from proxy to backend; the proxy holds the key. Re-encryption: TLS to the proxy, the proxy decrypts and reads, then a second TLS connection to the backend.">
+      <g font-size="13" fill="#e6edf3">
+        <text x="8" y="20" font-weight="700" font-size="15" fill="#3fb950">Passthrough (L4)</text>
+        <text x="8" y="60" font-size="24">💻</text><text x="200" y="60" font-size="24" text-anchor="middle">🧑‍💼</text><g><rect x="362" y="34" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><line x1="367" y1="44" x2="383" y2="44" stroke="#8b949e"/><line x1="367" y1="52" x2="383" y2="52" stroke="#8b949e"/><circle cx="381" cy="61" r="2" fill="#3fb950"/></g>
+        <line x1="40" y1="76" x2="360" y2="76" stroke="#3fb950" stroke-width="6"/>
+        <text x="200" y="94" font-size="12" fill="#3fb950" text-anchor="middle">🔒 one TLS session end to end · proxy reads SNI only</text>
+        <text x="8" y="120" font-weight="700" font-size="15" fill="#d29922">Termination (offload)</text>
+        <text x="8" y="160" font-size="24">💻</text><text x="200" y="160" font-size="24" text-anchor="middle">🧑‍💼</text><text x="226" y="152" font-size="16">🔑</text><g><rect x="362" y="134" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><line x1="367" y1="144" x2="383" y2="144" stroke="#8b949e"/><line x1="367" y1="152" x2="383" y2="152" stroke="#8b949e"/><circle cx="381" cy="161" r="2" fill="#3fb950"/></g>
+        <line x1="40" y1="176" x2="185" y2="176" stroke="#3fb950" stroke-width="6"/><line x1="215" y1="176" x2="360" y2="176" stroke="#f85149" stroke-width="3" stroke-dasharray="6 4"/>
+        <text x="110" y="194" font-size="12" fill="#3fb950" text-anchor="middle">🔒 TLS</text><text x="290" y="194" font-size="12" fill="#f85149" text-anchor="middle">plain HTTP</text>
+        <text x="8" y="220" font-weight="700" font-size="15" fill="#58a6ff">Re-encryption (bridging)</text>
+        <text x="8" y="260" font-size="24">💻</text><text x="200" y="260" font-size="24" text-anchor="middle">🧑‍💼</text><text x="226" y="252" font-size="16">🔑</text><g><rect x="362" y="234" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><line x1="367" y1="244" x2="383" y2="244" stroke="#8b949e"/><line x1="367" y1="252" x2="383" y2="252" stroke="#8b949e"/><circle cx="381" cy="261" r="2" fill="#3fb950"/></g>
+        <line x1="40" y1="276" x2="185" y2="276" stroke="#3fb950" stroke-width="6"/><line x1="215" y1="276" x2="360" y2="276" stroke="#58a6ff" stroke-width="6"/>
+        <text x="110" y="294" font-size="12" fill="#3fb950" text-anchor="middle">🔒 TLS #1</text><text x="290" y="294" font-size="12" fill="#58a6ff" text-anchor="middle">🔒 TLS #2 (proxy reads in between)</text>
+      </g>
+    </svg>
+    <figcaption>Termination is the classic "SSL offload": decryption costs CPU, so it moved to the LB, or to dedicated <b>encryption
+      appliances</b> (SSL accelerator cards, hardware LBs, HSMs that keep the private key in tamper-resistant hardware). In the build, the cookie
+      <code>session=SECRET-123</code> sent over HTTPS showed up <b>in clear</b> on the proxy→backend link. A CDN that terminates TLS for a
+      website can read everything on it.</figcaption>
+  </figure>
+
+  <h3 id="cache">9 · Caches: hit, miss, expired</h3>
+  <p>A cache keeps a copy of answers so the next request doesn't travel to the origin. The rules come from HTTP itself (RFC 9111):
+    the origin says how long a copy stays <b>fresh</b> (<code>Cache-Control: max-age=60</code>), or that it must not be stored
+    (<code>no-store</code>), or only by the browser (<code>private</code>). With no rule at all, caches may guess from <code>Last-Modified</code>
+    (squid did exactly that in the build). The cache tells you what it did: <code>X-Cache-Status: HIT</code> (nginx), <code>Cache-Status:
+    proxy.lab;hit</code> (squid, RFC 9211), <code>Age: 12</code> (seconds since the copy was fetched).</p>
+  <div id="cache-scene"></div>
+  <p><b>Caching engines</b>: squid (forward or reverse), Varnish (reverse, very fast), nginx <code>proxy_cache</code>, Apache Traffic Server,
+    and every CDN. <b>Forward</b> caches at ISPs and schools used to save a lot of international bandwidth; since nearly everything is HTTPS
+    now, they can only cache what they decrypt, so the big caches today are <b>reverse</b> caches run by the websites and CDNs.</p>
+
+  <h3 id="cdn">10 · CDNs: thousands of reverse-proxy caches, worldwide (preview of L50)</h3>
+  <p>A CDN (Cloudflare, Akamai, Fastly, Amazon CloudFront, ArvanCloud…) runs edge servers in hundreds of cities. A website points its DNS
+    name at the CDN; your resolver gets the IP of a nearby edge (by DNS steering or <b>anycast</b>, one IP announced from many places,
+    <a href="L18-bgp.html">L18</a>). The edge terminates TLS with a certificate for that site, answers from its cache or fetches from the
+    origin, and routes by SNI and <code>Host</code>, exactly like the nginx you'll build, times a million sites.</p>
+  <div class="censor-view">thousands of unrelated sites share the same CDN IPs, so blocking by IP causes huge collateral damage. Censors therefore
+    read the SNI instead. When the SNI says one name and the encrypted <code>Host</code> says another, that's <b>domain fronting</b>; most CDNs now
+    reject the mismatch. <b>ECH</b> (RFC 9849, March 2026) encrypts the real SNI behind a shared public name. Both are covered in L50 and L49.</div>
+
+  <h3 id="vs-tunnel">11 · Proxy, SOCKS, tunnel, VPN: what's the difference?</h3>
+  <table class="cmp">
+    <thead><tr><th>Thing</th><th>Works at</th><th>What it carries</th><th>Who must be configured</th></tr></thead>
+    <tbody>
+      <tr><td>HTTP proxy</td><td data-h="Layer">L7 (HTTP)</td><td data-h="Carries">HTTP requests; anything else only through CONNECT</td><td data-h="Configured">each app (or the OS proxy setting)</td></tr>
+      <tr><td>SOCKS5 proxy</td><td data-h="Layer">"L5": a generic TCP/UDP relay (RFC 1928)</td><td data-h="Carries">any TCP connection (and UDP), app says host:port</td><td data-h="Configured">each app</td></tr>
+      <tr><td>Tunnel</td><td data-h="Layer">wraps one protocol inside another</td><td data-h="Carries">bytes or packets, disguised as something else</td><td data-h="Configured">both ends</td></tr>
+      <tr><td>VPN</td><td data-h="Layer">L3 (whole IP packets)</td><td data-h="Carries">everything the OS sends</td><td data-h="Configured">the OS (a virtual interface)</td></tr>
+    </tbody>
+  </table>
+  <p>Many circumvention tools are proxies at heart: a local SOCKS/HTTP proxy on your machine takes each connection, and a <b>tunnel</b>
+    (<a href="08-tiny-tunnel.html">L51</a>) carries it, disguised, to a server abroad that acts as the forward proxy to the real internet. A server
+    "behind a CDN" is a reverse proxy setup. Everything in this lesson (who sees what, SNI routing, CONNECT, termination) is what those tools
+    are built from.</p>
+  <div class="censor-view">a transparent proxy is the censor's natural tool: in-path boxes that read the <code>Host</code> header of plain HTTP and the SNI
+    of HTTPS, and answer for the site. In Iran, filtered HTTP requests were reported (OONI measurements, 2016–2017) to get a locally injected
+    <code>403</code> page with an iframe to <code>10.10.34.34</code>, and DNS answers for blocked names pointed to the same address. Reported, not measured here.</div>
+
+  <h3 id="hook">🧠 Memory hook: Assistant · Receptionist · Notepad</h3>
+  <div class="memory-hook">
+    <strong>Your assistant calls out for you · the company receptionist takes all calls in · the notepad remembers answers</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 360 300" role="img" aria-label="Three rows. Row 1: you and your personal assistant, who calls out for you and hears every word: the forward proxy. Row 2: one company phone answered by a receptionist, who asks which department (SNI or Host) and transfers to one of three desks, skipping the desk whose agent is sick: reverse proxy, load balancer and health check. Row 3: a notepad of answers the receptionist already knows, until they are stale: the cache.">
+        <g font-size="14" fill="#e6edf3">
+          <text x="4" y="44" font-size="30">🙋</text><text x="42" y="44" font-size="30">🧑‍💼</text>
+          <text x="96" y="26" fill="#3fb950" font-weight="700" font-size="15">Assistant = forward proxy</text>
+          <text x="96" y="46" font-size="13">"I'll call for you…</text><text x="96" y="64" font-size="13" fill="#f85149">…and I hear every word"</text>
+          <text x="4" y="140" font-size="30">☎</text><text x="42" y="140" font-size="30">💁</text>
+          <text x="96" y="112" fill="#d29922" font-weight="700" font-size="15">Receptionist = reverse proxy</text>
+          <text x="96" y="132" font-size="13">"Which department?" = SNI / Host</text>
+          <text x="110" y="168" font-size="22">🪑</text><text x="170" y="168" font-size="22">🤒</text><text x="230" y="168" font-size="22">🪑</text>
+          <text x="96" y="192" font-size="13">turns + skip the sick desk = LB + health check</text>
+          <text x="4" y="256" font-size="30">📒</text>
+          <text x="96" y="236" fill="#58a6ff" font-weight="700" font-size="15">Notepad = cache</text>
+          <text x="96" y="256" font-size="13">"I know that one"… until it's stale (TTL)</text>
+          <text x="4" y="290" font-size="13" fill="#f85149">👻 an uninvited receptionist on the line = transparent proxy</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Assistant</b> = forward proxy: works for <i>you</i>, calls out on your behalf, hides your number, but hears every word.</li>
+        <li><b>Receptionist</b> = reverse proxy: works for the <i>company</i>, one public number (the VIP), asks "which department?" (SNI / Host) and transfers you.</li>
+        <li><b>Taking turns + skipping the sick desk</b> = load balancing + health checks. "Ask for Sara again" = sticky session.</li>
+        <li><b>Notepad</b> = cache: answers without bothering the desk, until the note is too old (TTL).</li>
+        <li><b>A receptionist you never asked for</b>, listening on the line = transparent proxy, the censor's favourite.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">firewalls, slow links, then traffic too big for one server</span></h2>
+  <p>Proxies were born in 1994 to let people behind company firewalls reach the young web, and to save money on slow, expensive links by
+    caching. Load balancers came when popular sites outgrew any single machine. Reverse proxies, TLS offload and CDNs followed as the web
+    became huge and encrypted. Each one is also a place where someone can watch.</p>
+  <ul class="timeline">
+    <li class="l7">1994 CERN httpd proxy + cache</li>
+    <li class="l7">1995 RFC 1794 DNS load balancing</li>
+    <li class="l7">1996 Squid · RFC 1919 transparent proxies · SOCKS5 RFC 1928</li>
+    <li class="l4">1998 Akamai · Linux Virtual Server</li>
+    <li class="l7">1998 CONNECT draft → 2000 RFC 2817</li>
+    <li class="l4">2001 HAProxy 1.0 · RFC 3040 interception proxies</li>
+    <li class="l7">2003 SNI (RFC 3546)</li>
+    <li class="l7">2004 nginx</li>
+    <li class="l4">2010 PROXY protocol</li>
+    <li class="l7">2014 Forwarded header (RFC 7239)</li>
+    <li class="l4">2015 nginx stream · 2016 ssl_preread</li>
+    <li class="l7">2022 HTTP RFCs 9110/9111, Cache-Status RFC 9211</li>
+    <li class="censor">2026 ECH (RFC 9849)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-proxy">
+    <h3>🧑‍💼 The web proxy (and its cache) <span class="year">1994</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Companies and labs put their networks behind firewalls that blocked direct connections out. Users there couldn't use
+        the new World Wide Web, and every page fetched over slow international links cost real money.</dd>
+      <dt>🔧 Fix</dt><dd>Ari Luotonen (CERN) and Kevin Altis (Intel) described the <b>WWW proxy</b> in their April 1994 paper "World-Wide Web Proxies":
+        one machine on the firewall fetches pages for everyone inside, and CERN httpd added <b>caching</b> so repeated pages came from the proxy's disk.
+        Mosaic and Lynx learned to use a proxy through environment variables (the ancestors of today's <code>http_proxy</code>).</dd>
+      <dt>🌍 Used today</dt><dd>Company and school proxies with content filters, the "proxy" setting in every OS and browser, the local proxy that
+        circumvention apps run on <code>127.0.0.1</code>, scraping and "residential proxy" services.</dd>
+      <dt>🚫 NOT for</dt><dd>Privacy from the proxy. It sees every name you visit, and everything in plain HTTP; a TLS-intercepting one sees everything.
+        It also isn't a whole-device tunnel: apps that ignore the proxy setting go direct.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.w3.org/History/1994/WWW/Proxies/">Luotonen &amp; Altis, "World-Wide Web Proxies" (W3C archive, 1994)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9110#section-3.7">RFC 9110 §3.7 Intermediaries</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-cache">
+    <h3>📒 Caching proxies and HTTP caching rules <span class="year">1996 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The same popular pages crossed the same expensive links thousands of times a day. And a cache must not serve
+        someone else's private page, or a copy so old it's wrong.</dd>
+      <dt>🔧 Fix</dt><dd>The Harvest project's object cache (University of Colorado, mid-1990s) was continued by Duane Wessels as <b>Squid</b>
+        (first release 1996), still developed today. HTTP grew rules for caches: <code>Expires</code>, then <code>Cache-Control</code>, <code>Age</code>,
+        validators (<code>ETag</code>, <code>Last-Modified</code> → <code>304 Not Modified</code>). The current rules are <b>RFC 9111</b> (June 2022);
+        <b>RFC 9211</b> added the <code>Cache-Status</code> header that squid printed in the build.</dd>
+      <dt>🌍 Used today</dt><dd>CDN edges, Varnish and nginx in front of websites, your browser's own cache, package mirrors, and caches inside ISPs for
+        video (CDN appliances placed inside the ISP's network).</dd>
+      <dt>🚫 NOT for</dt><dd>Personalised or private pages (<code>Cache-Control: private</code>, <code>no-store</code>), and content you need
+        "this second" (a cache can serve a stale copy: you'll make it do so in ④). A forward cache can't cache HTTPS it doesn't decrypt.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9111">RFC 9111 HTTP Caching</a> · <a href="https://www.rfc-editor.org/rfc/rfc9211">RFC 9211 Cache-Status</a> ·
+      <a href="https://www.squid-cache.org/Intro/">squid-cache.org</a> · <a href="https://en.wikipedia.org/wiki/Squid_(software)">Squid history (Wikipedia, for the 1996 date)</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-transparent">
+    <h3>👻 Transparent (interception) proxies and content filters <span class="year">1996 → 2001</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Configuring a proxy in every browser of an ISP or a big company is impossible to enforce: users forget, or turn it off.</dd>
+      <dt>🔧 Fix</dt><dd>Let the network do it: a router or firewall redirects all port-80 traffic into the proxy (you'll do it with one <code>nft redirect</code>
+        rule). RFC 1919 (1996) compared "classical" and "transparent" proxies; RFC 3040 (2001) named it an <b>interception proxy</b> and warned about
+        the problems it causes. Content filters (SquidGuard, commercial web gateways, DNS filters) plug into the same spot.</dd>
+      <dt>🌍 Used today</dt><dd>Hotel and airport Wi-Fi login pages (captive portals), parental and school filters, mobile operators compressing images,
+        corporate "secure web gateways" with TLS inspection, national censorship systems.</dd>
+      <dt>🚫 NOT for</dt><dd>HTTPS, unless it breaks TLS: it can read the SNI and block, but to see content it must present its own certificate,
+        which browsers reject unless its root CA was installed. That's why censors filter by SNI and IP, and why ECH and encrypted tunnels exist.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1919">RFC 1919</a> · <a href="https://www.rfc-editor.org/rfc/rfc3040">RFC 3040</a> ·
+      <a href="https://explorer.ooni.org/m/0120170904d019c7406a527134c5768f278d7004">an OONI measurement from Iran showing 10.10.34.34</a> ·
+      <a href="https://arxiv.org/html/2507.14183v1">"Iran's Stealth Internet Blackout" (2025)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-connect">
+    <h3>🚇 HTTP CONNECT tunnels <span class="year">1998 → 2000 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>With SSL (1995) a proxy could no longer read the request it was supposed to forward. But users behind the firewall still
+        had only the proxy as a way out.</dd>
+      <dt>🔧 Fix</dt><dd>Ari Luotonen's draft "Tunneling TCP based protocols through Web proxy servers" (1998) defined <code>CONNECT host:port</code>:
+        the proxy opens a TCP connection and then blindly copies bytes. RFC 2817 (May 2000) described it for TLS; today it's in <b>RFC 9110 §9.3.6</b>.
+        The proxy is told to allow it only to ports like 443 (squid's <code>SSL_ports</code>), or it becomes a tunnel to anything.</dd>
+      <dt>🌍 Used today</dt><dd>Every browser using an HTTPS site through a proxy; <code>git</code>, <code>pip</code>, <code>dnf</code> behind company proxies
+        (<code>https_proxy=</code>); circumvention tools that speak "HTTP proxy" locally; MASQUE (CONNECT-UDP, RFC 9298) for QUIC.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding the destination from the proxy: <code>CONNECT a.lab.test:8443</code> is plain text, and the SNI follows. Over plain HTTP
+        to the proxy, the network in between reads the CONNECT line too.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6">RFC 9110 §9.3.6 CONNECT</a> · <a href="https://www.rfc-editor.org/rfc/rfc2817">RFC 2817</a> ·
+      <a href="https://datatracker.ietf.org/doc/html/draft-luotonen-web-proxy-tunneling-01">draft-luotonen-web-proxy-tunneling-01</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-lb">
+    <h3>⚖ Load balancers and health checks <span class="year">1995 → 2001</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>One server can only handle so much, and when it dies the site is gone. Popular sites needed many servers that look like one.</dd>
+      <dt>🔧 Fix</dt><dd>First, <b>DNS round-robin</b> (RFC 1794, 1995): give out several A records in rotating order. It can't notice a dead server,
+        and resolvers cache answers. Then hardware load balancers (Cisco LocalDirector, F5 BIG-IP, mid/late 1990s) with health checks; in
+        software, <b>Linux Virtual Server</b> (Wensong Zhang, 1998, the kernel's IPVS) at L4 and <b>HAProxy</b> (Willy Tarreau, 1.0 in December 2001) at L4/L7.</dd>
+      <dt>🌍 Used today</dt><dd>In front of practically every big site and API; cloud "network" and "application" load balancers; Kubernetes services
+        (IPVS/eBPF); in pairs with a floating VIP for high availability (VRRP, <a href="L15-routing.html">routing chapter</a> L19).</dd>
+      <dt>🚫 NOT for</dt><dd>Making a broken app correct: sticky sessions hide state stored on one server, and that state is lost when it dies. And the
+        backends see the LB's IP unless you pass the client's on (<code>X-Forwarded-For</code>, the <code>Forwarded</code> header of RFC 7239, or the PROXY protocol).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1794">RFC 1794</a> · <a href="https://www.haproxy.com/blog/the-history-of-haproxy">The history of HAProxy (Willy Tarreau)</a> ·
+      <a href="http://www.linuxvirtualserver.org/">linuxvirtualserver.org</a> · <a href="https://www.rfc-editor.org/rfc/rfc7239">RFC 7239</a> ·
+      <a href="https://www.haproxy.org/download/3.0/doc/proxy-protocol.txt">PROXY protocol spec</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-reverse">
+    <h3>⬅ Reverse proxies, SNI and TLS offload <span class="year">2003 → 2016</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Sites needed one front door for many backends (static files, app servers, APIs), a place to decrypt TLS once, and
+        HTTPS for many names on one IP. Before SNI, the server had to choose a certificate before it knew which site you wanted.</dd>
+      <dt>🔧 Fix</dt><dd><b>SNI</b>: the client names the site in the ClientHello (RFC 3546, 2003; now RFC 6066, 2011). <b>nginx</b> (Igor Sysoev,
+        first public release 2004) became the common reverse proxy; its <code>stream</code> module (1.9.0, 2015) proxies raw TCP, and
+        <code>ssl_preread</code> (1.11.5, 2016) reads the SNI without decrypting. Encryption appliances and LBs took over TLS work ("SSL offload").</dd>
+      <dt>🌍 Used today</dt><dd>Nearly every website (nginx, Envoy, Caddy, Traefik, cloud LBs), CDN edges, Kubernetes ingress controllers, and
+        servers that hide a tunnel behind a real website on the same port (<a href="L53-proxy-protocols.html">L53</a>).</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding which site you visit: SNI is plain text, and censors filter on it. <b>ECH</b> (RFC 9849, March 2026) encrypts the
+        real name inside a ClientHello for a public name, mainly useful on big CDNs. Termination also means the proxy operator can read everything.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3546">RFC 3546</a> · <a href="https://www.rfc-editor.org/rfc/rfc6066#section-3">RFC 6066 §3</a> ·
+      <a href="https://nginx.org/en/docs/stream/ngx_stream_core_module.html">nginx stream core</a> · <a href="https://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html">ssl_preread</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849 ECH</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-cdn">
+    <h3>🌍 Content delivery networks <span class="year">1998 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Far-away origins are slow (every round trip crosses oceans), a single origin collapses under a sudden rush, and attacks
+        (DDoS) can knock it offline.</dd>
+      <dt>🔧 Fix</dt><dd>Put reverse-proxy caches near users, in hundreds of cities, and steer each user to a nearby one. Akamai (founded 1998, from MIT
+        research) was the first big CDN; today Cloudflare, Fastly, CloudFront, Google and domestic CDNs (ArvanCloud in Iran) run huge ones, often
+        with anycast.</dd>
+      <dt>🌍 Used today</dt><dd>Most of the web's traffic: video, software updates, websites "behind Cloudflare", and the fronts and Workers that some
+        circumvention setups use.</dd>
+      <dt>🚫 NOT for</dt><dd>Privacy from the CDN: it terminates TLS, so it reads everything for the sites it serves. And sharing IPs means a block on one
+        CDN range hits thousands of unrelated sites, which is why censors prefer SNI filtering (L50).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://en.wikipedia.org/wiki/Akamai_Technologies">Akamai Technologies (Wikipedia)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7230">HTTP intermediaries (RFC 7230 §2.3, historic)</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">a load-balanced farm, an SNI router, a cache and a proxy that logs you</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything runs inside the rootless <code>proxy-farm.sh</code> bench: five network namespaces with no internet access. Nothing here touches
+    other people's networks. The "secret" cookie is a dummy. Never put a real password through a test proxy, and never use a free public proxy
+    for anything private: you've just seen what its log can contain. Nothing needs <code>sudo</code> except installing the packages.
+    All output below was captured on this machine on 2026-11-16 (Fedora 43, kernel 7.3, haproxy 3.0.30, nginx 1.30.6, squid 7.5, curl 8.15.0,
+    OpenSSL 3.5, tshark 4.6.9). Long outputs are trimmed where marked.
+  </div>
+
+  <h3 id="setup">🛠 Setup · install the three tools, build the farm</h3>
+  <p>Check what's installed first. On this machine none of the three was:</p>
+  <div class="term">
+    <pre class="cmd">rpm -q nginx haproxy squid nginx-mod-stream</pre>
+    <pre class="out">package nginx is not installed
+package haproxy is not installed
+package squid is not installed
+package nginx-mod-stream is not installed</pre>
+    <pre class="cmd">sudo dnf install haproxy nginx nginx-mod-stream squid</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>rpm -q PKG…</code></td><td>query the package database: prints the installed version, or "is not installed"</td></tr>
+    <tr><td><code>nginx-mod-stream</code></td><td>Fedora ships nginx's <code>stream</code> module (raw TCP proxying, <code>ssl_preread</code>) as a separate, dynamically loaded package</td></tr>
+  </table>
+  <p class="muted">The agent that wrote this page can't run <code>sudo</code>, so it ran the very same Fedora 43 packages unpacked into a
+    private folder (<code>dnf download</code> + <code>rpm2cpio | cpio -id</code>). The commands and outputs are the same as with the installed
+    packages; only one path differs, and it's pointed out where it matters. Python fallbacks exist for all three (<code>python3 -m http.server</code>
+    is the web server here anyway), but the real tools are what you'll meet at work.</p>
+
+  <p>The bench: a <b>client</b> LAN (10.0.6.0/24) and a <b>server farm</b> (10.0.5.0/24 on a bridge), with the <b>proxy</b> box in between. The proxy
+    is also the client's router, so it can be a transparent proxy too.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 400 250" role="img" aria-label="client 10.0.6.2 connects to proxy 10.0.6.1 on one side; proxy 10.0.5.1 connects through switch br0 to web1 10.0.5.11 and web2 10.0.5.12.">
+      <g font-size="13" fill="#e6edf3">
+        <text x="14" y="58" font-size="28">💻</text><text x="8" y="84" font-weight="700">client</text><text x="8" y="100" font-size="12">10.0.6.2</text>
+        <line x1="54" y1="48" x2="168" y2="48" stroke="#58a6ff" stroke-width="2"/><text x="110" y="38" font-size="11" fill="#58a6ff" text-anchor="middle">eth0 ⇄ to-client</text>
+        <text x="200" y="60" font-size="30" text-anchor="middle">🧑‍💼</text><text x="200" y="84" font-weight="700" text-anchor="middle">proxy</text>
+        <text x="200" y="100" font-size="12" text-anchor="middle">10.0.6.1 | 10.0.5.1</text>
+        <text x="200" y="116" font-size="11" fill="#d29922" text-anchor="middle">haproxy · nginx · squid</text>
+        <line x1="232" y1="48" x2="310" y2="48" stroke="#58a6ff" stroke-width="2"/><text x="272" y="38" font-size="11" fill="#58a6ff" text-anchor="middle">to-farm</text>
+        <rect x="310" y="32" width="80" height="32" rx="5" fill="#171e26" stroke="#8b949e"/><text x="350" y="53" text-anchor="middle">br0 (sw)</text>
+        <line x1="330" y1="64" x2="250" y2="170" stroke="#58a6ff" stroke-width="2"/><line x1="370" y1="64" x2="360" y2="170" stroke="#58a6ff" stroke-width="2"/>
+        <g><rect x="237" y="170" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><line x1="242" y1="180" x2="258" y2="180" stroke="#8b949e"/><line x1="242" y1="188" x2="258" y2="188" stroke="#8b949e"/><circle cx="256" cy="197" r="2" fill="#3fb950"/></g><text x="250" y="222" text-anchor="middle" font-weight="700">web1</text><text x="250" y="238" font-size="12" text-anchor="middle">10.0.5.11</text>
+        <g><rect x="347" y="170" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><line x1="352" y1="180" x2="368" y2="180" stroke="#8b949e"/><line x1="352" y1="188" x2="368" y2="188" stroke="#8b949e"/><circle cx="366" cy="197" r="2" fill="#3fb950"/></g><text x="360" y="222" text-anchor="middle" font-weight="700">web2</text><text x="360" y="238" font-size="12" text-anchor="middle">10.0.5.12</text>
+      </g>
+    </svg>
+  </figure>
+  <div class="term">
+    <pre class="cmd">cd packet-lab
+B=labs/bench/proxy-farm.sh
+LAB=~/l25-lab; mkdir -p $LAB/www1 $LAB/www2 $LAB/logs; cd $LAB
+echo "hello from web1 (10.0.5.11)" &gt; www1/index.html
+echo "hello from web2 (10.0.5.12)" &gt; www2/index.html
+$B up</pre>
+    <pre class="out">[farm] starting holder: unshare -rnm (user + network + mount namespaces)
+[farm] holder ready (pid 753161)
+[farm] namespace sw: ip netns add sw
+[farm] namespace proxy: ip netns add proxy
+[farm] namespace client: ip netns add client
+[farm] namespace web1: ip netns add web1
+[farm] namespace web2: ip netns add web2
+[farm] bridge: ip -n sw link add br0 type bridge
+[farm] cable: ip link add eth0 netns client type veth peer name to-client netns proxy
+[farm] client/eth0: ip addr add 10.0.6.2/24
+[farm] proxy/to-client: ip addr add 10.0.6.1/24
+[farm] cable: ip link add to-farm netns proxy type veth peer name port-proxy netns sw
+[farm] proxy/to-farm: ip addr add 10.0.5.1/24
+[farm] cable: ip link add eth0 netns web1 type veth peer name port-web1 netns sw
+[farm] web1/eth0: ip addr add 10.0.5.11/24
+[farm] cable: ip link add eth0 netns web2 type veth peer name port-web2 netns sw
+[farm] web2/eth0: ip addr add 10.0.5.12/24
+[farm] proxy: sysctl net.ipv4.ip_forward=1 (it also routes client &lt;-&gt; farm)
+[farm] client: ip route replace default via 10.0.6.1
+[farm] web1: ip route replace default via 10.0.5.1
+[farm] web2: ip route replace default via 10.0.5.1
+[farm] farm is up: client 10.0.6.2 -&gt; proxy 10.0.6.1 | 10.0.5.1 -&gt; web1 10.0.5.11, web2 10.0.5.12</pre>
+    <pre class="cmd">$B exec web1 python3 -m http.server 8000 --bind 10.0.5.11 --directory www1 &gt; logs/web1.log 2&gt;&amp;1 &amp;
+$B exec web2 python3 -m http.server 8000 --bind 10.0.5.12 --directory www2 &gt; logs/web2.log 2&gt;&amp;1 &amp;</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>$B exec NS CMD</code></td><td>run CMD inside namespace NS (client, proxy, web1, web2, sw); the working folder stays <code>$LAB</code></td></tr>
+    <tr><td><code>python3 -m http.server 8000</code></td><td>a tiny web server on port 8000 that serves files and logs every request to stderr</td></tr>
+    <tr><td><code>--bind 10.0.5.11 --directory www1</code></td><td>listen only on that address; serve files from that folder</td></tr>
+  </table>
+  <p class="muted">In the agent's run, <code>BENCH_STATE_DIR</code> and <code>$LAB</code> pointed at a private scratch folder (so nothing collided with
+    other benches); paths in the outputs are shown as relative or <code>$LAB</code>.</p>
+
+  <h3 id="tool-haproxy">🛠 Tool tour 1 · <code>haproxy</code>: round-robin and health checks</h3>
+  <div class="term">
+    <pre class="cmd">cat haproxy.cfg</pre>
+    <pre class="out">global
+    log stderr format short local0 info
+    stats socket unix@haproxy.sock mode 600 level admin
+
+defaults
+    mode http
+    log global
+    option httplog
+    timeout connect 2s
+    timeout client  10s
+    timeout server  10s
+
+frontend www
+    bind 10.0.6.1:80
+    default_backend farm
+
+backend farm
+    balance roundrobin
+    option httpchk GET /
+    default-server inter 1s fall 2 rise 2
+    server web1 10.0.5.11:8000 check
+    server web2 10.0.5.12:8000 check</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>log stderr format short</code></td><td>write logs to the terminal instead of syslog (handy in a lab)</td></tr>
+    <tr><td><code>stats socket unix@haproxy.sock … level admin</code></td><td>a control socket for <code>show stat</code>, <code>disable server</code>…; <code>unix@</code> lets the path be relative</td></tr>
+    <tr><td><code>mode http</code> / <code>option httplog</code></td><td>work at layer 7 (parse HTTP) and log one detailed line per request</td></tr>
+    <tr><td><code>frontend www</code> + <code>bind 10.0.6.1:80</code></td><td>the public side: the VIP clients connect to</td></tr>
+    <tr><td><code>backend farm</code> + <code>balance roundrobin</code></td><td>the server pool and how to pick from it (also <code>leastconn</code>, <code>source</code>, <code>uri</code>, <code>random</code>)</td></tr>
+    <tr><td><code>option httpchk GET /</code></td><td>health check = a real HTTP request; a 2xx/3xx answer means healthy (without it: just a TCP connect)</td></tr>
+    <tr><td><code>inter 1s fall 2 rise 2</code></td><td>check every second; 2 failures in a row → DOWN; 2 successes → UP again</td></tr>
+    <tr><td><code>server web1 10.0.5.11:8000 check</code></td><td>one backend, with health checks switched on</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">$B exec proxy haproxy -c -f haproxy.cfg          # syntax check: silent = OK
+$B exec proxy haproxy -db -f haproxy.cfg &gt; logs/haproxy.log 2&gt;&amp;1 &amp;
+for i in 1 2 3 4; do $B exec client curl -s http://10.0.6.1/; done</pre>
+    <pre class="out">hello from web1 (10.0.5.11)
+hello from web2 (10.0.5.12)
+hello from web1 (10.0.5.11)
+hello from web2 (10.0.5.12)</pre>
+    <pre class="cmd">cat logs/haproxy.log</pre>
+    <pre class="out">&lt;6&gt;10.0.6.2:43440 [16/Nov/2026:15:09:06.916] www <mark>farm/web1</mark> 0/0/0/0/0 200 209 - - ---- 1/1/0/0/0 0/0 "GET / HTTP/1.1"
+&lt;6&gt;10.0.6.2:43456 [16/Nov/2026:15:09:06.939] www <mark>farm/web2</mark> 0/0/0/1/1 200 209 - - ---- 1/1/0/0/0 0/0 "GET / HTTP/1.1"
+&lt;6&gt;10.0.6.2:43460 [16/Nov/2026:15:09:06.958] www farm/web1 0/0/0/0/0 200 209 - - ---- 1/1/0/0/0 0/0 "GET / HTTP/1.1"
+&lt;6&gt;10.0.6.2:43466 [16/Nov/2026:15:09:06.976] www farm/web2 0/0/0/2/2 200 209 - - ---- 1/1/0/0/0 0/0 "GET / HTTP/1.1"</pre>
+    <pre class="cmd">tail -3 logs/web1.log</pre>
+    <pre class="out"><mark>10.0.5.1</mark> - - [16/Nov/2026 15:09:06] "GET / HTTP/1.0" 200 -
+10.0.5.1 - - [16/Nov/2026 15:09:06] "GET / HTTP/1.1" 200 -
+10.0.5.1 - - [16/Nov/2026 15:09:06] "GET / HTTP/1.1" 200 -</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-c</code> / <code>-db</code> / <code>-f FILE</code></td><td>check the config and exit / stay in the foreground (debug, no daemon) / which config file</td></tr>
+    <tr><td><code>10.0.6.2:43440</code></td><td>the client IP and its ephemeral port</td></tr>
+    <tr><td><code>www farm/web1</code></td><td>frontend, then backend/server chosen: alternating, that's round-robin</td></tr>
+    <tr><td><code>0/0/0/0/0</code></td><td>milliseconds: request received / queued / TCP connect to server / server answer / total</td></tr>
+    <tr><td><code>200 209</code> · <code>----</code></td><td>status code and bytes · termination state (<code>----</code> = normal end)</td></tr>
+    <tr><td>web log <code>10.0.5.1</code></td><td>the backend only sees the <b>proxy's</b> address: two connections, not one. <code>HTTP/1.0</code> lines are health checks</td></tr>
+  </table>
+  <p>Now kill web1. Find its PID with <code>ss</code> (it shows which process owns a listening socket), kill only that, and keep requesting:</p>
+  <div class="term">
+    <pre class="cmd">$B exec web1 ss -tlnp</pre>
+    <pre class="out">State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+LISTEN 0      5          10.0.5.11:8000      0.0.0.0:*    users:(("python3",pid=753735,fd=3))</pre>
+    <pre class="cmd">kill 753735
+for i in 1 2 3 4 5 6; do date +%T.%3N | tr '\n' ' '; $B exec client curl -s -m 3 -w ' [%{http_code}]\n' http://10.0.6.1/; sleep 0.5; done</pre>
+    <pre class="out">15:09:33.116  <mark class="leak">[000]</mark>
+15:09:36.643 hello from web2 (10.0.5.12)
+ [200]
+15:09:37.164 hello from web2 (10.0.5.12)
+ [200]
+15:09:37.692 hello from web2 (10.0.5.12)
+ [200]
+15:09:38.213 hello from web2 (10.0.5.12)
+ [200]
+15:09:38.738 hello from web2 (10.0.5.12)
+ [200]</pre>
+    <pre class="cmd">tail -8 logs/haproxy.log</pre>
+    <pre class="out">[WARNING]  (756126) : <mark class="leak">Server farm/web1 is DOWN, reason: Layer4 connection problem, info: "Connection refused"</mark>, check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+&lt;1&gt;Server farm/web1 is DOWN, reason: Layer4 connection problem, info: "Connection refused", check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+&lt;6&gt;10.0.6.2:45162 [16/Nov/2026:15:09:33.137] www farm/web1 0/0/-1/-1/3004 <mark class="leak">503</mark> 217 - - <mark>SC--</mark> 1/1/0/0/3 0/0 "GET / HTTP/1.1"
+&lt;6&gt;10.0.6.2:45172 [16/Nov/2026:15:09:36.660] www farm/web2 0/0/0/0/0 200 209 - - ---- 1/1/0/0/0 0/0 "GET / HTTP/1.1"
+&lt;6&gt;10.0.6.2:45188 [16/Nov/2026:15:09:37.189] www farm/web2 0/0/0/0/0 200 209 - - ---- 1/1/0/0/0 0/0 "GET / HTTP/1.1"
+… (3 more lines to web2)</pre>
+    <pre class="cmd">echo "show stat" | $B exec proxy socat - unix-connect:haproxy.sock | cut -d, -f1,2,18,37</pre>
+    <pre class="out"># pxname,svname,status,check_status
+www,FRONTEND,OPEN,
+farm,web1,<mark class="leak">DOWN,L4CON</mark>
+farm,web2,UP,L7OK
+farm,BACKEND,UP,</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>curl -m 3 -w ' [%{http_code}]\n'</code></td><td>give up after 3 s; then print the HTTP status (<code>000</code> = no answer before the timeout)</td></tr>
+    <tr><td><code>SC--</code> · <code>-1/-1/3004</code> · <code>…/3</code></td><td><b>S</b>erver side problem during <b>C</b>onnect; no connect time, no answer, 3004 ms total; 3 retries. This request was sent to web1 in the gap <i>before</i> two checks had failed</td></tr>
+    <tr><td><code>Layer4 connection problem … Connection refused</code></td><td>the health check's TCP SYN got an RST: the machine is up, nothing listens (<a href="L20-tcp-udp.html">L20</a>)</td></tr>
+    <tr><td><code>socat - unix-connect:haproxy.sock</code></td><td>connect your terminal to haproxy's control socket; <code>show stat</code> prints CSV; fields 1, 2, 18, 37 = proxy, server, status, last check</td></tr>
+  </table>
+  <p>Start web1 again and haproxy brings it back after two good checks:</p>
+  <div class="term">
+    <pre class="cmd">$B exec web1 python3 -m http.server 8000 --bind 10.0.5.11 --directory www1 &gt;&gt; logs/web1.log 2&gt;&amp;1 &amp;
+grep "is UP" logs/haproxy.log | tail -1</pre>
+    <pre class="out">[WARNING]  (756126) : <mark>Server farm/web1 is UP, reason: Layer7 check passed, code: 200</mark>, check duration: 0ms. 2 active and 0 backup servers online. 0 sessions requeued, 0 total in queue.</pre>
+  </div>
+  <p>A dead <b>machine</b> looks different from a dead <b>program</b>. Unplug web2's cable at the switch (same config, on port 8080 because nginx
+    holds port 80 later in this lesson):</p>
+  <div class="term">
+    <pre class="cmd">sed 's|10.0.6.1:80$|10.0.6.1:8080|; /stats socket/d' haproxy.cfg &gt; haproxy-cut.cfg
+$B exec proxy haproxy -db -f haproxy-cut.cfg &gt; logs/haproxy-cut.log 2&gt;&amp;1 &amp;
+$B cut web2; sleep 6; $B up; grep -E "is (DOWN|UP)" logs/haproxy-cut.log | grep -v '^&lt;'</pre>
+    <pre class="out">[farm] ✂ unplug: ip -n sw link set port-web2 down
+[farm] plug it back in with: proxy-farm.sh up
+[WARNING]  (776661) : Server farm/web2 is DOWN, reason: <mark class="leak">Layer4 timeout</mark>, check duration: 1003ms. 1 active and 0 backup servers left. …
+[WARNING]  (776661) : Server farm/web2 is UP, reason: Layer7 check passed, code: 200, check duration: 2ms. 2 active and 0 backup servers online. …</pre>
+  </div>
+  <p class="muted">The <code>up</code> output and the end of the long lines are trimmed (<code>…</code>). Refused (RST) = program dead; timeout (silence) = machine, cable or firewall.</p>
+
+  <h3 id="tool-sticky">🛠 Tool tour 2 · sticky sessions, <code>leastconn</code> and <code>X-Forwarded-For</code></h3>
+  <div class="term">
+    <pre class="cmd">grep -E "forwardfor|redispatch|retries|balance|cookie" haproxy-sticky.cfg     # what changed vs haproxy.cfg</pre>
+    <pre class="out">    option forwardfor          # add X-Forwarded-For: &lt;client IP&gt;
+    option redispatch          # if the chosen server fails, retry on another one
+    retries 2
+    balance leastconn
+    cookie SRV insert indirect nocache   # sticky sessions: remember the server in a cookie
+    server web1 10.0.5.11:8000 check cookie w1
+    server web2 10.0.5.12:8000 check cookie w2</pre>
+    <pre class="cmd">$B exec client curl -s -i -c jar.txt http://10.0.6.1/ | head -12</pre>
+    <pre class="out">HTTP/1.0 200 OK
+server: SimpleHTTP/0.6 Python/3.14.10
+date: Mon, 16 Nov 2026 20:10:14 GMT
+content-type: text/html
+content-length: 28
+last-modified: Mon, 16 Nov 2026 20:08:26 GMT
+<mark>set-cookie: SRV=w1; path=/</mark>
+<mark>cache-control: private</mark>
+connection: keep-alive
+
+hello from web1 (10.0.5.11)</pre>
+    <pre class="cmd">for i in 1 2 3; do $B exec client curl -s -b jar.txt http://10.0.6.1/; done</pre>
+    <pre class="out">hello from web1 (10.0.5.11)
+hello from web1 (10.0.5.11)
+hello from web1 (10.0.5.11)</pre>
+    <pre class="cmd">$B exec proxy timeout 3 tcpdump -Z root -i to-farm -nn -A -l 'tcp dst port 8000 and tcp[((tcp[12]&amp;0xf0)&gt;&gt;2):4]=0x47455420' &amp;
+$B exec client curl -s -b jar.txt -H 'User-Agent: pkt-lab' http://10.0.6.1/secret-page</pre>
+    <pre class="out">15:10:27.767238 IP 10.0.5.1.48352 &gt; 10.0.5.12.8000: Flags [P.], … length 18
+GET / HTTP/1.0
+…
+15:10:28.405951 IP 10.0.5.1.43074 &gt; 10.0.5.11.8000: Flags [P.], … length 106
+GET /secret-page HTTP/1.1
+host: 10.0.6.1
+accept: */*
+user-agent: pkt-lab
+<mark>x-forwarded-for: 10.0.6.2</mark></pre>
+  </div>
+  <p class="muted">Trimmed: 4 more health-check packets (<code>GET / HTTP/1.0</code>, two per second, alternating web1/web2), and the raw-byte lines tcpdump prints before each payload.</p>
+  <table class="parts">
+    <tr><td><code>cookie SRV insert indirect nocache</code></td><td>haproxy <b>adds</b> <code>Set-Cookie: SRV=w1</code>, <b>removes</b> it before the backend sees it (indirect: notice no <code>cookie:</code> line in the capture), and marks the answer <code>cache-control: private</code> so no shared cache keeps one user's cookie</td></tr>
+    <tr><td><code>curl -c jar.txt</code> / <code>-b jar.txt</code></td><td>save cookies to a file / send them back: that's how a browser "sticks"</td></tr>
+    <tr><td><code>option forwardfor</code></td><td>adds <code>X-Forwarded-For: 10.0.6.2</code>; the backend's app can log the real client. Anyone can <i>send</i> this header, so apps must only trust it from their own proxy</td></tr>
+    <tr><td><code>tcpdump -Z root -i to-farm -A -l</code></td><td>capture on the farm side; don't switch user (rootless bench); print payload as text; flush each line</td></tr>
+    <tr><td><code>tcp[((tcp[12]&amp;0xf0)&gt;&gt;2):4]=0x47455420</code></td><td>BPF: the first 4 payload bytes are <code>"GET "</code> (byte 12 of the TCP header holds the header length)</td></tr>
+  </table>
+
+  <h3 id="tool-nginx">🛠 Tool tour 3 · <code>nginx</code>: route by <code>Host</code>, and a cache that lies</h3>
+  <div class="term">
+    <pre class="cmd">cat nginx/nginx.conf      # the http part (the stream part is in tour 4)</pre>
+    <pre class="out">load_module /usr/lib64/nginx/modules/ngx_stream_module.so;
+worker_processes 1;
+pid nginx/nginx.pid;
+error_log logs/nginx-error.log notice;
+events { worker_connections 64; }
+
+http {
+    client_body_temp_path nginx/tmp/body;
+    proxy_temp_path       nginx/tmp/proxy;
+    fastcgi_temp_path nginx/tmp/f; uwsgi_temp_path nginx/tmp/u; scgi_temp_path nginx/tmp/s;
+    log_format cache '$remote_addr "$host" $request -&gt; $upstream_addr cache=$upstream_cache_status';
+    access_log logs/nginx-http.log cache;
+    proxy_cache_path nginx/cache keys_zone=lab:1m max_size=10m inactive=10m;
+
+    upstream farm { server 10.0.5.11:8000; server 10.0.5.12:8000; }
+
+    server {                              # site 1: routed by the Host header
+        listen 10.0.6.1:80;
+        server_name a.lab.test;
+        location / {
+            proxy_pass http://10.0.5.11:8000;
+            proxy_cache lab;
+            proxy_cache_valid 200 30s;    # keep good answers 30 s
+            add_header X-Cache-Status $upstream_cache_status;
+        }
+    }
+    server {                              # site 2
+        listen 10.0.6.1:80;
+        server_name b.lab.test;
+        location / { proxy_pass http://10.0.5.12:8000; }
+    }
+    server {                              # anything else: load-balance over both
+        listen 10.0.6.1:80 default_server;
+        server_name _;
+        location / { proxy_pass http://farm; }
+    }
+}</pre>
+  </div>
+  <p class="muted">The agent's <code>load_module</code> line pointed into its unpacked RPM; with the installed package it's the path shown.</p>
+  <table class="parts">
+    <tr><td><code>load_module …ngx_stream_module.so</code></td><td>load the stream module (needed for tour 4; Fedora's own <code>/etc/nginx/nginx.conf</code> does it via <code>/usr/share/nginx/modules/*.conf</code>)</td></tr>
+    <tr><td><code>*_temp_path</code>, <code>pid</code>, <code>error_log</code></td><td>keep every file nginx writes inside <code>$LAB</code> (the defaults are under <code>/var</code> and <code>/run</code>, not writable here)</td></tr>
+    <tr><td><code>server_name a.lab.test</code></td><td>this <code>server</code> block answers requests whose <code>Host</code> header is <code>a.lab.test</code></td></tr>
+    <tr><td><code>default_server</code> + <code>server_name _</code></td><td>the catch-all for any other Host (here: an IP)</td></tr>
+    <tr><td><code>upstream farm {…}</code></td><td>a backend pool; nginx's default is round-robin (also <code>least_conn;</code>, <code>ip_hash;</code>, <code>hash $cookie_x;</code>). Health checks are passive (<code>max_fails=</code>)</td></tr>
+    <tr><td><code>proxy_cache_path … keys_zone=lab:1m</code></td><td>a cache on disk in <code>nginx/cache</code>, with 1 MB of RAM for the index of keys</td></tr>
+    <tr><td><code>proxy_cache_valid 200 30s</code></td><td>keep 200 answers for 30 s even though the origin sent no caching rule</td></tr>
+    <tr><td><code>$upstream_cache_status</code></td><td>MISS, HIT, EXPIRED, BYPASS, STALE…; we log it and send it as a header</td></tr>
+  </table>
+  <p>Inside a rootless namespace nginx hits the same wall as sshd in <a href="L21-ports-protocols.html">L21</a>: started as namespace-root, its workers try
+    to switch user and fail. The fix: run it as yourself in a nested user namespace, and let that namespace bind low ports:</p>
+  <div class="term">
+    <pre class="cmd">$B exec proxy nginx -p $LAB -c nginx/nginx.conf      # first try, with "user root;"
+tail -1 logs/nginx-error.log</pre>
+    <pre class="out">2026/11/16 15:10:57 [emerg] 762697#762697: <mark class="leak">initgroups(root, 0) failed (1: Operation not permitted)</mark></pre>
+    <pre class="cmd">$B exec proxy sysctl -w net.ipv4.ip_unprivileged_port_start=0
+$B exec proxy unshare -U --map-user=$(id -u) --map-group=$(id -g) nginx -p $LAB -c nginx/nginx.conf -e logs/nginx-error.log
+$B exec proxy ss -tlnp</pre>
+    <pre class="out">net.ipv4.ip_unprivileged_port_start = 0
+State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+LISTEN 0      511         10.0.6.1:80        0.0.0.0:*    users:(("nginx",pid=763407,fd=10),("nginx",pid=763406,fd=10))
+LISTEN 0      511         10.0.6.1:443       0.0.0.0:*    users:(("nginx",pid=763407,fd=9),("nginx",pid=763406,fd=9))</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-p $LAB -c nginx/nginx.conf -e FILE</code></td><td>prefix (relative paths start here) / config file / early error log (before the config is read)</td></tr>
+    <tr><td><code>ip_unprivileged_port_start=0</code></td><td>in <b>this</b> namespace only, any user may listen on ports below 1024 (the host keeps 1024)</td></tr>
+    <tr><td><code>unshare -U --map-user=… --map-group=…</code></td><td>a nested user namespace where you are your normal uid, so nginx doesn't try to change user. With real root: <code>sudo systemctl start nginx</code></td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">for h in a.lab.test b.lab.test 10.0.6.1 10.0.6.1; do $B exec client curl -s -H "Host: $h" http://10.0.6.1/; done</pre>
+    <pre class="out">hello from web1 (10.0.5.11)
+hello from web2 (10.0.5.12)
+hello from web1 (10.0.5.11)
+hello from web2 (10.0.5.12)</pre>
+    <pre class="cmd">for i in 1 2 3; do $B exec client curl -s -D - -o /dev/null -H "Host: a.lab.test" http://10.0.6.1/ | grep -i ^x-cache; done
+echo "hello from web1, EDITED" &gt; www1/index.html          # change the page on the origin
+$B exec client curl -s -i -H "Host: a.lab.test" http://10.0.6.1/ | grep -iE "x-cache|hello"</pre>
+    <pre class="out">X-Cache-Status: HIT
+X-Cache-Status: HIT
+X-Cache-Status: HIT
+X-Cache-Status: <mark>HIT</mark>
+hello from web1 (10.0.5.11)        <mark class="leak">← the OLD page: the cache doesn't know it changed</mark></pre>
+    <pre class="cmd">cat logs/nginx-http.log</pre>
+    <pre class="out">10.0.6.2 "a.lab.test" GET / HTTP/1.1 -&gt; 10.0.5.11:8000 cache=<mark>MISS</mark>
+10.0.6.2 "b.lab.test" GET / HTTP/1.1 -&gt; 10.0.5.12:8000 cache=-
+10.0.6.2 "10.0.6.1" GET / HTTP/1.1 -&gt; 10.0.5.11:8000 cache=-
+10.0.6.2 "10.0.6.1" GET / HTTP/1.1 -&gt; 10.0.5.12:8000 cache=-
+10.0.6.2 "a.lab.test" GET / HTTP/1.1 -&gt; <mark>-</mark> cache=HIT
+10.0.6.2 "a.lab.test" GET / HTTP/1.1 -&gt; - cache=HIT
+10.0.6.2 "a.lab.test" GET / HTTP/1.1 -&gt; - cache=HIT
+10.0.6.2 "a.lab.test" GET / HTTP/1.1 -&gt; - cache=HIT</pre>
+    <pre class="cmd">sleep 25     # wait until the 30 s are over
+for i in 1 2; do $B exec client curl -s -i -H "Host: a.lab.test" http://10.0.6.1/ | grep -iE "x-cache|hello"; done</pre>
+    <pre class="out">X-Cache-Status: <mark>EXPIRED</mark>
+hello from web1, EDITED
+X-Cache-Status: HIT
+hello from web1, EDITED</pre>
+    <pre class="cmd">ls nginx/cache; strings nginx/cache/c44db8cc57b5babbd7cad33cb3d72eee; echo -n "http://10.0.5.11:8000/" | md5sum</pre>
+    <pre class="out">c44db8cc57b5babbd7cad33cb3d72eee
+KEY: http://10.0.5.11:8000/
+HTTP/1.0 200 OK
+Server: SimpleHTTP/0.6 Python/3.14.10
+Date: Mon, 16 Nov 2026 20:12:19 GMT
+Content-type: text/html
+Content-Length: 24
+Last-Modified: Mon, 16 Nov 2026 20:11:47 GMT
+hello from web1, EDITED
+<mark>c44db8cc57b5babbd7cad33cb3d72eee</mark>  -</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>curl -H "Host: a.lab.test"</code></td><td>same IP, different Host header → different site: name-based virtual hosting</td></tr>
+    <tr><td><code>-D - -o /dev/null</code></td><td>print the response headers to the terminal, throw the body away</td></tr>
+    <tr><td><code>-&gt; -</code> in the log</td><td>on a HIT no upstream was contacted at all: the origin never saw those requests</td></tr>
+    <tr><td><code>KEY:</code> / file name</td><td>the cache key is the upstream URL, and the file name is its MD5. Same key = same copy for every user (that's why private pages must say <code>private</code>)</td></tr>
+  </table>
+
+  <h3 id="tool-sni">🛠 Tool tour 4 · route TLS by SNI without decrypting (nginx <code>stream</code>, haproxy <code>req.ssl_sni</code>)</h3>
+  <p>Two TLS sites on two backends: web1 has a certificate for <code>a.lab.test</code>, web2 for <code>b.lab.test</code>, both from your own lab CA
+    (<a href="L23-tls-certificates.html">L23</a>). The proxy has <b>no certificate and no key</b>; it only reads the name and pipes the bytes.</p>
+  <div class="term">
+    <pre class="cmd">mkdir pki; cd pki
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=L25 Lab CA"
+for n in a b; do
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $n.key -out $n.csr -subj "/CN=$n.lab.test"
+  openssl x509 -req -in $n.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out $n.pem -days 30 -extfile &lt;(printf "subjectAltName=DNS:$n.lab.test")
+done; cd ..</pre>
+    <pre class="out">Certificate request self-signature ok
+subject=CN=a.lab.test
+Certificate request self-signature ok
+subject=CN=b.lab.test</pre>
+    <pre class="cmd">(cd www1 &amp;&amp; $B exec web1 openssl s_server -quiet -accept 10.0.5.11:8443 -cert ../pki/a.pem -key ../pki/a.key -WWW &amp;)
+(cd www2 &amp;&amp; $B exec web2 openssl s_server -quiet -accept 10.0.5.12:8443 -cert ../pki/b.pem -key ../pki/b.key -WWW &amp;)
+cat nginx/nginx.conf     # the stream part</pre>
+    <pre class="out">stream {
+    log_format sni '$remote_addr sni="$ssl_preread_server_name" -&gt; $upstream_addr';
+    access_log logs/nginx-sni.log sni;
+    map $ssl_preread_server_name $tls_backend {
+        a.lab.test   10.0.5.11:8443;
+        b.lab.test   10.0.5.12:8443;
+        default      10.0.5.11:8443;
+    }
+    server {
+        listen 10.0.6.1:443;
+        ssl_preread on;          # peek at the ClientHello, fill $ssl_preread_server_name
+        proxy_pass $tls_backend; # then just pipe the bytes through
+    }
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>openssl s_server -WWW -accept IP:PORT</code></td><td>a minimal TLS web server that serves files from the current folder</td></tr>
+    <tr><td><code>stream { }</code></td><td>nginx's layer-4 proxy: TCP/UDP in, TCP/UDP out, no HTTP parsing</td></tr>
+    <tr><td><code>ssl_preread on</code></td><td>read (don't consume) the ClientHello and expose <code>$ssl_preread_server_name</code> (SNI) and <code>$ssl_preread_alpn_protocols</code></td></tr>
+    <tr><td><code>map $a $b { … }</code></td><td>a lookup table: SNI → backend address; <code>default</code> for unknown or missing names</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">for n in a b; do $B exec client curl -s --cacert pki/ca.pem --resolve $n.lab.test:443:10.0.6.1 https://$n.lab.test/index.html; done</pre>
+    <pre class="out">hello from web1 (10.0.5.11)
+hello from web2 (10.0.5.12)</pre>
+    <pre class="cmd">$B exec client curl -sv --cacert pki/ca.pem --resolve b.lab.test:443:10.0.6.1 https://b.lab.test/index.html 2&gt;&amp;1 | grep -E "Connected|subject:|issuer:|SSL connection|hello from"</pre>
+    <pre class="out">* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519MLKEM768 / id-ecPublicKey
+*  <mark>subject: CN=b.lab.test</mark>
+*  issuer: CN=L25 Lab CA
+* Connected to b.lab.test (<mark>10.0.6.1</mark>) port 443
+hello from web2 (10.0.5.12)</pre>
+    <pre class="cmd">$B exec client curl -sS --cacert pki/ca.pem --resolve c.lab.test:443:10.0.6.1 https://c.lab.test/index.html
+$B exec client curl -sS --cacert pki/ca.pem https://10.0.6.1/index.html 2&gt;&amp;1 | head -1    # first line of the error
+cat logs/nginx-sni.log</pre>
+    <pre class="out">curl: (60) SSL: no alternative certificate subject name matches target hostname 'c.lab.test'
+curl: (60) SSL: no alternative certificate subject name matches target ipv4 address '10.0.6.1'
+10.0.6.2 sni="a.lab.test" -&gt; 10.0.5.11:8443
+10.0.6.2 sni="b.lab.test" -&gt; 10.0.5.12:8443
+10.0.6.2 sni="b.lab.test" -&gt; 10.0.5.12:8443
+10.0.6.2 sni="c.lab.test" -&gt; 10.0.5.11:8443
+10.0.6.2 <mark>sni=""</mark> -&gt; 10.0.5.11:8443</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--resolve NAME:443:10.0.6.1</code></td><td>skip DNS: "this name is at this IP". Both names → the <b>same</b> IP, like two sites on one CDN edge</td></tr>
+    <tr><td><code>--cacert pki/ca.pem</code></td><td>trust our lab CA for this command only</td></tr>
+    <tr><td><code>subject: CN=b.lab.test</code></td><td>the certificate came from web2 itself, through the proxy that has no key</td></tr>
+    <tr><td><code>sni=""</code></td><td>curl sends no SNI for a bare IP address; the default backend answered with a.lab.test's cert, so verification failed</td></tr>
+  </table>
+  <p>Proof that the proxy only copies bytes: capture both sides and compare the ClientHello's 32-byte <b>random</b> field.</p>
+  <div class="term">
+    <pre class="cmd">$B exec proxy timeout 4 tcpdump -Z root -i any -nn -w sni.pcap 'tcp port 443 or tcp port 8443' &amp;
+# … the two curls again …
+tshark -r sni.pcap -Y tls.handshake.type==1 -T fields -e frame.number -e ip.src -e ip.dst -e tcp.dstport -e tls.handshake.extensions_server_name
+tshark -r sni.pcap -Y tls.handshake.type==1 -T fields -e frame.number -e tls.handshake.random</pre>
+    <pre class="out">4	10.0.6.2	10.0.6.1	443	<mark class="leak">a.lab.test</mark>
+9	10.0.5.1	10.0.5.11	8443	a.lab.test
+43	10.0.6.2	10.0.6.1	443	<mark class="leak">b.lab.test</mark>
+48	10.0.5.1	10.0.5.12	8443	b.lab.test
+4	<mark>503e33b5b7e7ab3d7ec4ca92688d6022292a5642b2fdf226435223ee3a459d61</mark>
+9	<mark>503e33b5b7e7ab3d7ec4ca92688d6022292a5642b2fdf226435223ee3a459d61</mark>
+43	4933ae682f4f734c0f6dcf3b6cc37959aad792f42f69c5f8ac47a4b79a54cda0
+48	4933ae682f4f734c0f6dcf3b6cc37959aad792f42f69c5f8ac47a4b79a54cda0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-i any</code></td><td>capture on every interface of the proxy at once (client side and farm side)</td></tr>
+    <tr><td><code>tls.handshake.type==1</code></td><td>only ClientHello messages</td></tr>
+    <tr><td>same random on frames 4 and 9</td><td>the <i>same</i> ClientHello, forwarded byte for byte: one TLS session end to end, two TCP connections</td></tr>
+  </table>
+  <div class="censor-view">the SNI <code>a.lab.test</code> / <code>b.lab.test</code> in frames 4 and 43, in clear, on the client's own link. This is exactly what an SNI filter reads; the shared IP 10.0.6.1 tells it nothing.</div>
+  <p>The same router in haproxy (layer 4, <code>mode tcp</code>), on port 8444:</p>
+  <div class="term">
+    <pre class="cmd">sed -n 10,22p haproxy-sni.cfg</pre>
+    <pre class="out">frontend tls_in
+    bind 10.0.6.1:8444
+    tcp-request inspect-delay 5s                          # wait (up to 5 s) for the ClientHello...
+    tcp-request content set-var(sess.sni) req.ssl_sni      # copy the SNI into a variable (for the log)
+    tcp-request content accept if { req.ssl_hello_type 1 } # ...then go on
+    log-format "%ci sni=%[var(sess.sni)] -&gt; %b/%s"
+    use_backend site_b if { req.ssl_sni -i b.lab.test }
+    default_backend site_a
+backend site_a
+    server web1 10.0.5.11:8443
+backend site_b
+    server web2 10.0.5.12:8443</pre>
+    <pre class="cmd">for n in a b; do $B exec client curl -s --cacert pki/ca.pem --resolve $n.lab.test:8444:10.0.6.1 https://$n.lab.test:8444/index.html; done; cat logs/haproxy-sni.log</pre>
+    <pre class="out">hello from web1, EDITED
+hello from web2 (10.0.5.12)
+&lt;6&gt;10.0.6.2 sni=a.lab.test -&gt; site_a/web1
+&lt;6&gt;10.0.6.2 sni=b.lab.test -&gt; site_b/web2</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tcp-request inspect-delay 5s</code></td><td>hold the connection until enough bytes arrived to decide (max 5 s)</td></tr>
+    <tr><td><code>req.ssl_hello_type 1</code></td><td>true once a complete ClientHello (handshake type 1) is in the buffer</td></tr>
+    <tr><td><code>req.ssl_sni -i b.lab.test</code></td><td>the SNI, compared case-insensitively</td></tr>
+    <tr><td>order matters</td><td><code>accept</code> stops rule processing: with <code>set-var</code> after it, the log said <code>sni=-</code> (it happened on the first try)</td></tr>
+  </table>
+
+  <h3 id="tool-termination">🛠 Tool tour 5 · TLS termination: the proxy decrypts, the backend link is plain</h3>
+  <div class="term">
+    <pre class="cmd">cat nginx/nginx.conf     # one more server block in http { }</pre>
+    <pre class="out">    server {                              # TLS TERMINATION: the proxy holds the key and decrypts
+        listen 10.0.6.1:4443 ssl;
+        server_name a.lab.test;
+        ssl_certificate     ../pki/a.pem;
+        ssl_certificate_key ../pki/a.key;
+        location / { proxy_pass http://10.0.5.11:8000; }   # ...and talks PLAIN HTTP to the backend
+    }</pre>
+    <pre class="cmd">$B exec proxy unshare -U --map-user=$(id -u) --map-group=$(id -g) nginx -p $LAB -c nginx/nginx.conf -e logs/nginx-error.log -s reload
+$B exec proxy timeout 3 tcpdump -Z root -i any -nn -w term.pcap 'tcp port 4443 or tcp port 8000' &amp;
+$B exec client curl -s --cacert pki/ca.pem --resolve a.lab.test:4443:10.0.6.1 -H 'Cookie: session=SECRET-123' https://a.lab.test:4443/
+tshark -r term.pcap -Y 'tcp.port==4443 and tls' -T fields -e ip.src -e ip.dst -e _ws.col.Info | head -4
+tshark -r term.pcap -Y 'frame contains "SECRET-123"' -T fields -e frame.number -e ip.src -e ip.dst -e tcp.dstport
+tshark -r term.pcap -Y 'http.cookie' -T fields -e http.host -e http.cookie</pre>
+    <pre class="out">hello from web1, EDITED
+10.0.6.2	10.0.6.1	Client Hello (SNI=a.lab.test)
+10.0.6.1	10.0.6.2	Server Hello, Change Cipher Spec, Application Data, Application Data, Application Data, Application Data
+10.0.6.2	10.0.6.1	Change Cipher Spec, Application Data
+10.0.6.2	10.0.6.1	Application Data
+16	<mark class="leak">10.0.5.1	10.0.5.11	8000</mark>
+<mark>10.0.5.11:8000</mark>	<mark class="leak">session=SECRET-123</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>listen … ssl</code> + <code>ssl_certificate[_key]</code></td><td>nginx does the TLS handshake itself (paths are relative to the config file's folder)</td></tr>
+    <tr><td><code>-s reload</code></td><td>tell the running nginx to re-read its config without dropping connections</td></tr>
+    <tr><td><code>frame contains "SECRET-123"</code></td><td>search raw bytes: found only in frame 16, on the proxy → backend link; on the client link it's encrypted</td></tr>
+  </table>
+  <p>Note too what nginx sent the backend: <code>Host: 10.0.5.11:8000</code> (seen in the same capture), not <code>a.lab.test</code>. By default
+    <code>proxy_pass</code> rewrites Host; add <code>proxy_set_header Host $host;</code> and <code>proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;</code>
+    when the backend needs them.</p>
+
+  <h3 id="tool-squid">🛠 Tool tour 6 · <code>squid</code>: a forward proxy that logs (and caches, and filters)</h3>
+  <div class="term">
+    <pre class="cmd">printf '10.0.5.11 a.lab.test web1\n10.0.5.12 b.lab.test web2\n' &gt; squid/hosts
+cat squid/squid.conf</pre>
+    <pre class="out"># a FORWARD proxy for the client LAN (10.0.6.0/24)
+http_port 10.0.6.1:3128
+acl lab_clients src 10.0.6.0/24
+acl SSL_ports port 443 8443
+acl CONNECT method CONNECT
+http_access deny CONNECT !SSL_ports        # CONNECT only to TLS ports
+acl blocked dstdomain b.lab.test           # a tiny CONTENT FILTER
+http_access deny blocked
+http_access allow lab_clients
+http_access deny all
+
+hosts_file $LAB/squid/hosts                # our lab "DNS"
+cache_mem 8 MB                             # memory-only cache (no cache_dir)
+access_log stdio:$LAB/logs/squid-access.log
+cache_log $LAB/logs/squid-cache.log
+pid_filename $LAB/squid/squid.pid
+coredump_dir $LAB/squid
+shutdown_lifetime 1 second                 # stop fast in the lab (default 30 s)</pre>
+  </div>
+  <p class="muted">The agent's copy also had four lines pointing squid at its unpacked RPM (<code>mime_table</code>, <code>unlinkd_program</code>,
+    <code>icon_directory</code>, <code>error_directory</code>); an installed squid finds those itself. In the file, write the real folder instead of <code>$LAB</code>.</p>
+  <table class="parts">
+    <tr><td><code>http_port IP:3128</code></td><td>where clients send proxy requests (3128 is squid's traditional port)</td></tr>
+    <tr><td><code>acl NAME TYPE VALUE</code></td><td>define a test: <code>src</code> client address, <code>port</code>, <code>method</code>, <code>dstdomain</code> destination name</td></tr>
+    <tr><td><code>http_access allow|deny ACL…</code></td><td>rules checked top to bottom; first match wins; <code>!</code> = not</td></tr>
+    <tr><td><code>hosts_file</code></td><td>squid resolves names itself (the client only sends the name): a hosts file instead of DNS for the lab</td></tr>
+    <tr><td><code>access_log stdio:FILE</code></td><td>one line per request: the log you're about to read</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">$B exec proxy unshare -U --map-user=$(id -u) --map-group=$(id -g) squid -N -f squid/squid.conf &gt; logs/squid-stdout.log 2&gt;&amp;1 &amp;
+$B exec client curl -s -x http://10.0.6.1:3128 http://a.lab.test:8000/index.html
+$B exec client curl -s -x http://10.0.6.1:3128 http://a.lab.test:8000/index.html
+$B exec client curl -sv -x http://10.0.6.1:3128 --cacert pki/ca.pem https://a.lab.test:8443/index.html 2&gt;&amp;1 | grep -E "^&gt; |^&lt; |CONNECT|hello|subject:"</pre>
+    <pre class="out">hello from web1, EDITED
+hello from web1, EDITED
+* CONNECT tunnel: HTTP/1.1 negotiated
+&gt; <mark class="leak">CONNECT a.lab.test:8443 HTTP/1.1</mark>
+&gt; Host: a.lab.test:8443
+&gt; User-Agent: curl/8.15.0
+&gt; Proxy-Connection: Keep-Alive
+&gt; 
+&lt; <mark>HTTP/1.1 200 Connection established</mark>
+&lt; 
+* CONNECT phase completed
+* CONNECT tunnel established, response 200
+*  subject: CN=a.lab.test
+&gt; GET /index.html HTTP/1.1
+&gt; Host: a.lab.test:8443
+&gt; User-Agent: curl/8.15.0
+&gt; Accept: */*
+&gt; 
+&lt; HTTP/1.0 200 ok
+&lt; Content-type: text/html</pre>
+    <pre class="cmd">$B exec client curl -s -o /dev/null -w '%{http_code}\n' -x http://10.0.6.1:3128 http://b.lab.test:8000/
+$B exec client curl -sS -x http://10.0.6.1:3128 --cacert pki/ca.pem https://b.lab.test:8443/index.html</pre>
+    <pre class="out">403
+curl: (56) CONNECT tunnel failed, response 403</pre>
+    <pre class="cmd">cat logs/squid-access.log</pre>
+    <pre class="out">1794860013.531      1 10.0.6.2 <mark>TCP_MISS/200</mark> 301 GET <mark class="leak">http://a.lab.test:8000/index.html</mark> - HIER_DIRECT/10.0.5.11 text/html
+1794860013.557      0 10.0.6.2 <mark>TCP_MEM_HIT/200</mark> 310 GET http://a.lab.test:8000/index.html - HIER_NONE/- text/html
+1794860013.609      4 10.0.6.2 TCP_TUNNEL/200 2514 CONNECT <mark class="leak">a.lab.test:8443</mark> - HIER_DIRECT/10.0.5.11 -
+1794860013.648      0 10.0.6.2 <mark>TCP_DENIED/403</mark> 1531 GET http://b.lab.test:8000/ - HIER_NONE/- text/html
+1794860013.671      0 10.0.6.2 TCP_DENIED/403 1515 CONNECT b.lab.test:8443 - HIER_NONE/- text/html</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>curl -x http://10.0.6.1:3128</code></td><td>use this proxy (same as <code>export http_proxy=… https_proxy=…</code>, which most Linux tools honour)</td></tr>
+    <tr><td><code>squid -N -f FILE</code></td><td>don't daemonize (stay in the foreground); use this config</td></tr>
+    <tr><td>log columns</td><td>Unix time (<code>date -d @1794860013</code> → 15:13:33) · ms taken · client · result/status · bytes · method · URL · user · how it was fetched/server · type</td></tr>
+    <tr><td><code>TCP_MISS</code> → <code>TCP_MEM_HIT</code></td><td>the second identical GET came from squid's memory: the origin sent no caching rule, so squid used the <code>Last-Modified</code> heuristic</td></tr>
+    <tr><td><code>TCP_TUNNEL</code></td><td>a CONNECT tunnel: squid logs the host:port and byte count, never the path or content</td></tr>
+    <tr><td><code>TCP_DENIED/403</code></td><td>the content filter (<code>dstdomain b.lab.test</code>) matched, for HTTP <i>and</i> for CONNECT</td></tr>
+  </table>
+  <p>And what the <b>network between you and the proxy</b> sees (capture on the client's link, plain HTTP to port 3128):</p>
+  <div class="term">
+    <pre class="cmd">tshark -r fwd.pcap -Y 'http.request or tls.handshake.type==1' -T fields -e frame.number -e ip.src -e ip.dst -e tcp.dstport -e http.request.method -e http.request.uri -e tls.handshake.extensions_server_name</pre>
+    <pre class="out">4	10.0.6.2	10.0.6.1	3128	GET	http://a.lab.test:8000/index.html
+16	10.0.6.2	10.0.6.1	3128	GET	http://a.lab.test:8000/index.html
+28	10.0.6.2	10.0.6.1	3128	CONNECT	<mark class="leak">a.lab.test:8443</mark>
+32	10.0.6.2	10.0.6.1	3128			<mark class="leak">a.lab.test</mark>
+51	10.0.6.2	10.0.6.1	3128	GET	http://b.lab.test:8000/
+63	10.0.6.2	10.0.6.1	3128	CONNECT	b.lab.test:8443</pre>
+  </div>
+  <p>Requests to a forward proxy carry the <b>full URL</b> (<code>GET http://a.lab.test:8000/index.html</code>, "absolute form"), because the proxy must know
+    where to go. Frame 32 is the ClientHello inside the tunnel: the SNI is visible to the proxy and to anyone on the path to it.</p>
+  <div class="censor-view">talking plain HTTP to a proxy hides nothing from your ISP: CONNECT lines, full URLs and SNIs all cross the wire in clear. A proxy
+    only helps against a local censor if the link <i>to</i> the proxy is itself encrypted and doesn't look like a proxy (that's the job of the tunnels in L51–L53).</div>
+
+  <h3 id="tool-transparent">🛠 Tool tour 7 · a transparent proxy: one <code>nft</code> rule, and the client never knows</h3>
+  <div class="term">
+    <pre class="cmd">grep intercept squid/squid.conf; cat intercept.nft</pre>
+    <pre class="out">http_port 10.0.6.1:3129 intercept         # TRANSPARENT: for traffic redirected by nft
+table ip intercept {
+  chain prerouting {
+    type nat hook prerouting priority dstnat;
+    iifname "to-client" tcp dport 8000 redirect to :3129   # web traffic from the client LAN -&gt; squid
+  }
+}</pre>
+    <pre class="cmd">$B exec proxy nft -f intercept.nft     # (and restart squid with the new http_port line)
+$B exec client curl -s http://a.lab.test:8000/index.html --resolve a.lab.test:8000:10.0.5.11 -D - | grep -iE "via|cache-status|hello"
+$B exec client curl -s http://10.0.5.12:8000/index.html -D - | grep -iE "via|hello"
+$B exec client curl -s -o /dev/null -w '%{http_code}\n' http://b.lab.test:8000/ --resolve b.lab.test:8000:10.0.5.12
+$B exec client curl -s --cacert pki/ca.pem https://a.lab.test:8443/index.html --resolve a.lab.test:8443:10.0.5.11
+cat logs/squid-access.log</pre>
+    <pre class="out">Cache-Status: proxy.lab;detail=mismatch
+<mark>Via: 1.1 proxy.lab (squid/7.5)</mark>
+hello from web1, EDITED
+Via: 1.1 proxy.lab (squid/7.5)
+403
+hello from web1, EDITED
+1794860094.580      0 10.0.6.2 TCP_MISS/200 307 GET http://a.lab.test:8000/index.html - <mark>ORIGINAL_DST/10.0.5.11</mark> text/html
+1794860094.598      0 10.0.6.2 TCP_DENIED/403 1558 GET <mark class="leak">http://10.0.5.12:8000/index.html</mark> - HIER_NONE/- text/html
+1794860094.618      0 10.0.6.2 TCP_DENIED/403 1540 GET http://b.lab.test:8000/ - HIER_NONE/- text/html</pre>
+  </div>
+  <p class="muted">The agent's copy of the config also had <code>visible_hostname proxy.lab</code>; without it squid prints the machine's host name in <code>Via</code>.</p>
+  <table class="parts">
+    <tr><td><code>http_port … intercept</code></td><td>this port receives redirected traffic: squid asks the kernel (conntrack) for the original destination instead of expecting a proxy request</td></tr>
+    <tr><td><code>type nat hook prerouting</code></td><td>run on packets as they arrive, before routing (<a href="L14-nat.html">L14</a>)</td></tr>
+    <tr><td><code>redirect to :3129</code></td><td>DNAT to this box itself, port 3129: the client thinks it talks to 10.0.5.11</td></tr>
+    <tr><td><code>ORIGINAL_DST/10.0.5.11</code></td><td>squid fetched from the address the client originally dialled</td></tr>
+    <tr><td><code>Via: 1.1 proxy.lab (squid/7.5)</code></td><td>the giveaway: a header the client never asked for. Careful interceptors remove it</td></tr>
+    <tr><td>no "hello" for <code>http://10.0.5.12:8000</code> (a 403 page)</td><td>no name was typed, but squid looked up the IP in its hosts file (10.0.5.12 → b.lab.test) and the <code>dstdomain</code> filter matched</td></tr>
+    <tr><td>HTTPS on 8443 worked</td><td>only port 8000 was redirected: intercepting TLS needs SNI peeking or full TLS interception (squid "ssl-bump")</td></tr>
+  </table>
+
+  <h3 id="build">🏗 Build scenario · one farm, four middlemen, and what each one knew about you</h3>
+  <p>Put it all together on one bench. You already ran every piece in the tours; now do it as one exercise, in this order, and fill the checklist
+    with what <i>your</i> machine shows.</p>
+  <ol>
+    <li><b>Farm</b>: <code>$B up</code>, start the two <code>http.server</code>s on :8000 and the two <code>openssl s_server</code>s on :8443 (tours 1 and 4).</li>
+    <li><b>Load balancer</b>: haproxy with <code>roundrobin</code> + <code>httpchk</code>. Send 4 requests; kill web1 <b>by PID</b>; keep sending; read
+      <code>is DOWN</code>; start it again; read <code>is UP</code>. Then <code>$B cut web2</code> and compare the reason (timeout vs refused).</li>
+    <li><b>Sticky + real client IP</b>: switch to <code>haproxy-sticky.cfg</code>, save the cookie jar, see every request stick; capture
+      <code>X-Forwarded-For</code> on <code>to-farm</code>. Stop haproxy (its PID from <code>ss -tlnp</code>).</li>
+    <li><b>Reverse proxy + cache</b>: nginx (nested <code>unshare -U</code>, low ports allowed): route by <code>Host</code>; get MISS then HITs; edit the
+      page; see the stale HIT; wait 30 s; see EXPIRED.</li>
+    <li><b>SNI router</b>: nginx <code>stream</code> + <code>ssl_preread</code> on :443 (and/or haproxy <code>req.ssl_sni</code> on :8444); two names, one IP, two
+      backends; prove with the ClientHello random that nothing was decrypted.</li>
+    <li><b>TLS termination</b>: the <code>:4443 ssl</code> server block; find your dummy cookie in clear on the backend link.</li>
+    <li><b>Forward proxy</b>: squid on :3128; one HTTP GET twice, one HTTPS via CONNECT, one blocked name; read <code>squid-access.log</code>. Then
+      the <code>nft redirect</code> to :3129 and browse "directly": the proxy still logs you.</li>
+    <li><b>Clean up</b>: stop only your own processes by PID, then <code>$B down</code> and check <code>/etc/resolv.conf</code> is untouched.</li>
+  </ol>
+  <div class="term">
+    <pre class="cmd">kill 753734 758622 762680 762681 763406 772766     # http.server ×2, s_server ×2, nginx master, squid (PIDs from ss -tlnp)
+$B down; $B status
+md5sum -c resolv.md5          # made with: md5sum /etc/resolv.conf &gt; resolv.md5, before step 1</pre>
+    <pre class="out">[farm] stopping holder pid 753161; the kernel frees every namespace, bridge and cable
+[farm] bench is down
+[farm] status: DOWN
+/etc/resolv.conf: OK</pre>
+  </div>
+  <p><b>The result, in one table</b>: what each middleman recorded about the client 10.0.6.2 in this run.</p>
+  <table class="cmp">
+    <thead><tr><th>Middleman</th><th>Recorded</th><th>Could read content?</th></tr></thead>
+    <tbody>
+      <tr><td>haproxy (L7 LB)</td><td data-h="Recorded">client IP:port, backend chosen, timings, status, method + path (<code>GET /secret-page</code>)</td><td data-h="Content?" class="yes">yes (plain HTTP)</td></tr>
+      <tr><td>nginx <code>http</code> (reverse proxy + cache)</td><td data-h="Recorded">client IP, Host, request line, upstream, cache result</td><td data-h="Content?" class="yes">yes, and stored a copy on disk</td></tr>
+      <tr><td>nginx <code>stream</code> / haproxy <code>tcp</code> (SNI router)</td><td data-h="Recorded">client IP, SNI, backend</td><td data-h="Content?" class="no">no (never had the key)</td></tr>
+      <tr><td>nginx TLS termination</td><td data-h="Recorded">everything, decrypted; sent it on in clear</td><td data-h="Content?" class="yes">yes (it had the key)</td></tr>
+      <tr><td>squid forward / transparent</td><td data-h="Recorded">every URL (HTTP), every CONNECT host:port, bytes, hits, denials</td><td data-h="Content?" class="some">HTTP yes; HTTPS no (without ssl-bump)</td></tr>
+    </tbody>
+  </table>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>4 requests through haproxy alternate <code>farm/web1</code>, <code>farm/web2</code>; the web log shows source <code>10.0.5.1</code>, never 10.0.6.2</span></label></li>
+    <li><label><input type="checkbox"> <span>After <code>kill</code>: one request <code>503 … SC--</code> after 3004 ms, then <code>web1 is DOWN, reason: Layer4 connection problem … "Connection refused"</code>; <code>show stat</code> → <code>DOWN,L4CON</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Restart → <code>is UP, reason: Layer7 check passed, code: 200</code>; cable cut → <code>Layer4 timeout, check duration: 1003ms</code></span></label></li>
+    <li><label><input type="checkbox"> <span><code>set-cookie: SRV=w1</code> + <code>cache-control: private</code>; 3/3 requests with the jar go to web1; capture shows <code>x-forwarded-for: 10.0.6.2</code> and no cookie to the backend</span></label></li>
+    <li><label><input type="checkbox"> <span>nginx Host routing: a → web1, b → web2, IP → round-robin; cache MISS, then HIT ×4 including one <b>stale</b> page; EXPIRED after 30 s; cache file name = MD5 of <code>http://10.0.5.11:8000/</code> = <code>c44db8cc…</code></span></label></li>
+    <li><label><input type="checkbox"> <span>SNI log: <code>sni="a.lab.test" -&gt; 10.0.5.11:8443</code>, <code>sni="b.lab.test" -&gt; 10.0.5.12:8443</code>, <code>sni=""</code> for a bare IP; same ClientHello random <code>503e33b5…</code> on both legs</span></label></li>
+    <li><label><input type="checkbox"> <span>haproxy <code>req.ssl_sni</code>: <code>sni=a.lab.test -&gt; site_a/web1</code>, <code>sni=b.lab.test -&gt; site_b/web2</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Termination: <code>frame contains "SECRET-123"</code> → only frame 16, <code>10.0.5.1 → 10.0.5.11:8000</code></span></label></li>
+    <li><label><input type="checkbox"> <span>squid: <code>TCP_MISS/200</code> then <code>TCP_MEM_HIT/200</code>; <code>TCP_TUNNEL/200 … CONNECT a.lab.test:8443</code>; <code>TCP_DENIED/403</code> for b.lab.test (HTTP and CONNECT)</span></label></li>
+    <li><label><input type="checkbox"> <span>Transparent: <code>ORIGINAL_DST/10.0.5.11</code> in the log, <code>Via: 1.1 proxy.lab (squid/7.5)</code> in the answer, HTTPS on 8443 not intercepted</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>503 Service Unavailable</code> from haproxy/nginx</strong>The proxy is alive but couldn't get an answer from any backend: all DOWN, or
+      the chosen one failed in the gap before health checks caught it (<code>SC--</code>). <code>option redispatch</code> + <code>retries</code> send it elsewhere.</div>
+    <div class="card"><strong><code>502 Bad Gateway</code> (nginx)</strong>The backend answered with something that isn't valid HTTP, or closed the connection: often TLS
+      spoken to a plain port or the reverse (<code>proxy_pass http://</code> to a TLS backend).</div>
+    <div class="card"><strong><code>504 Gateway Timeout</code></strong>The backend accepted but didn't answer in time (<code>timeout server</code> / <code>proxy_read_timeout</code>).
+      A slow app, not a dead one.</div>
+    <div class="card"><strong><code>Layer4 connection problem … Connection refused</code> vs <code>Layer4 timeout</code></strong>RST: the host is up, the service is
+      dead. Silence: host down, cable cut, wrong route or a firewall dropping. Same difference as <a href="L21-ports-protocols.html">L21</a>.</div>
+    <div class="card"><strong><code>Layer7 wrong status, code: 404</code></strong>The check URL doesn't exist on the backend. Point <code>httpchk</code> at a real path
+      (<code>/health</code>) or the server stays DOWN while being fine.</div>
+    <div class="card"><strong>Backend logs show only the proxy's IP</strong>Normal: two connections. Use <code>X-Forwarded-For</code>/<code>Forwarded</code> (L7) or the
+      PROXY protocol (L4), and only trust them from your own proxy.</div>
+    <div class="card"><strong>A changed page doesn't show up</strong>A cache (nginx, squid, CDN, your browser) is serving its copy until it expires. Look for
+      <code>HIT</code>, <code>Age:</code>, <code>Cache-Status</code>; purge or wait; set proper <code>Cache-Control</code> on the origin.</div>
+    <div class="card"><strong><code>curl: (60) … no alternative certificate subject name matches</code> through an SNI router</strong>You reached a backend for
+      another name: no SNI (bare IP), a typo, or a missing <code>map</code> line, so the <code>default</code> backend answered.</div>
+    <div class="card"><strong><code>curl: (56) CONNECT tunnel failed, response 403</code></strong>The proxy refused the CONNECT: a filter rule, a port not in
+      <code>SSL_ports</code>, or your IP not in the allowed ACL. Read the proxy's access log for <code>TCP_DENIED</code>.</div>
+    <div class="card"><strong><code>initgroups(…) failed</code> / <code>setgroups: Operation not permitted</code></strong>A daemon started as namespace-root tried to
+      switch user. Run it as yourself (<code>unshare -U --map-user=$(id -u)</code>) and, for ports &lt; 1024, set <code>ip_unprivileged_port_start=0</code> in that namespace.</div>
+    <div class="card"><strong><code>cannot bind socket (Address already in use)</code></strong>Something already listens there (in this lesson: nginx on :80 when
+      haproxy started). <code>ss -tlnp</code> in that namespace names it.</div>
+    <div class="card"><strong>A response has <code>Via:</code> or <code>X-Cache</code> headers you didn't expect</strong>There's a middleman on your path
+      (transparent proxy, CDN, operator box). On plain HTTP that's normal in many networks; on HTTPS it means someone terminates TLS.</div>
+    <div class="card"><strong><code>FATAL: Squid is already running</code></strong>An older squid is still shutting down (30 s by default). Wait, or set
+      <code>shutdown_lifetime 1 second</code> in a lab.</div>
+    <div class="card"><strong><code>'stats socket' : socket path … too long (max 97)</code></strong>Unix socket paths are limited to ~108 bytes. Use a short folder
+      or <code>unix@relative.sock</code>.</div>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: proxies, load balancers &amp; caches</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Kinds</h3>
+        <ul>
+          <li><b>Forward</b>: client's side, configured by client; hides client from site; sees all names (+ URLs on HTTP)</li>
+          <li><b>Reverse</b>: site's side; clients think it's the site; routes by Host / SNI; LB, cache, TLS, WAF</li>
+          <li><b>Transparent</b>: network redirects traffic into it (<code>nft … redirect to :3129</code>); client unaware; <code>Via:</code> may give it away</li>
+          <li>Proxy = 2 TCP connections; backend sees the proxy's IP → <code>X-Forwarded-For</code> / <code>Forwarded</code> / PROXY protocol</li>
+        </ul>
+        <h3>Load balancing</h3>
+        <ul>
+          <li>round-robin · weighted · least-conn · source hash · cookie · random/P2C</li>
+          <li>active checks (<code>inter fall rise</code>) vs passive (<code>max_fails</code>) · refused = service dead · timeout = host/path dead</li>
+          <li>L4: IP/port/SNI, no key, fast · L7: Host/path/cookie, needs TLS key</li>
+          <li>TLS: passthrough · termination (offload) · re-encryption</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Caching</h3>
+        <ul>
+          <li><code>Cache-Control: max-age / no-store / private / no-cache</code> · <code>Age</code> · <code>ETag</code>/<code>Last-Modified</code> → <code>304</code></li>
+          <li>nginx <code>X-Cache-Status: MISS/HIT/EXPIRED</code> · squid <code>TCP_MISS</code>, <code>TCP_MEM_HIT</code>, <code>Cache-Status</code> (RFC 9211)</li>
+        </ul>
+        <h3>HTTPS through a proxy</h3>
+        <ul>
+          <li><code>CONNECT host:443</code> → <code>200 Connection established</code> → TLS inside; proxy sees host, SNI, sizes</li>
+          <li>SNI (RFC 6066) = many HTTPS sites per IP · ECH (RFC 9849) hides it</li>
+        </ul>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>haproxy -c -f F</code> · <code>-db</code> · <code>echo "show stat" | socat - unix-connect:S</code></li>
+          <li><code>nginx -t</code> · <code>-s reload</code> · <code>stream { ssl_preread on; map $ssl_preread_server_name … }</code></li>
+          <li><code>squid -k parse</code> · <code>-N</code> · <code>access.log</code> · <code>acl … dstdomain</code></li>
+          <li><code>curl -x http://P:3128</code> · <code>--resolve N:443:IP</code> · <code>-H "Host: N"</code> · <code>-D -</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://docs.haproxy.org/3.0/configuration.html">HAProxy 3.0 configuration manual</a> ·
+    <a href="https://nginx.org/en/docs/http/ngx_http_proxy_module.html">nginx proxy module</a> ·
+    <a href="https://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html">nginx ssl_preread</a> ·
+    <a href="https://wiki.squid-cache.org/">Squid wiki</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9110">RFC 9110 (HTTP semantics, CONNECT)</a> · <a href="https://www.rfc-editor.org/rfc/rfc9111">RFC 9111 (caching)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc6066">RFC 6066 (SNI)</a> · <code>man 1 curl</code> (<code>--proxy</code>, <code>--resolve</code>) · <code>man 8 nft</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="02-journey-to-youtube.html"><small>← previous</small>L24 · Journey to YouTube</a>
+    <a href="03-censor-toolbox.html"><small>next →</small>L41 · The censor's toolbox</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/* ══════════ ① section 2: forward / reverse / transparent flip diagram ══════════ */
+(() => {
+  const MODES = {
+    forward: {
+      box: { x: 6, y: 40, w: 250, h: 210, label: "YOUR side (home, school, office)", color: "#3fb950" },
+      proxyLabel: "forward proxy", proxyIcon: "🧑‍💼",
+      leftLabel: "you + colleagues", rightLabel: "any site",
+      arrows: "out",
+      facts: [
+        ["Who sets it up", "you, or your school / company / ISP"],
+        ["Does the client know?", "yes: it's configured in the browser or OS (<code>http_proxy=</code>, a PAC file)"],
+        ["Works for", "the <b>clients</b>: one way out, filtering, caching, logging"],
+        ["The website sees", "the proxy's IP, not yours"],
+        ["The proxy sees", "every name you visit; full URLs and content for plain HTTP"],
+        ["Examples", "squid at a school, a company web gateway, the local proxy of a circumvention app"],
+      ],
+    },
+    reverse: {
+      box: { x: 144, y: 40, w: 250, h: 210, label: "the WEBSITE's side (data center / CDN)", color: "#d29922" },
+      proxyLabel: "reverse proxy", proxyIcon: "💁",
+      leftLabel: "anyone", rightLabel: "backends",
+      arrows: "in",
+      facts: [
+        ["Who sets it up", "the website owner (or its CDN)"],
+        ["Does the client know?", "no: to the client it <i>is</i> the website (its IP is in DNS)"],
+        ["Works for", "the <b>servers</b>: one public face, load balancing, caching, TLS, protection"],
+        ["The backend sees", "the proxy's IP (plus <code>X-Forwarded-For</code> if added)"],
+        ["The proxy sees", "the SNI always; everything if it terminates TLS"],
+        ["Examples", "nginx, haproxy, Envoy, a cloud load balancer, every CDN edge"],
+      ],
+    },
+    transparent: {
+      box: { x: 120, y: 70, w: 160, h: 180, label: "the NETWORK in between (ISP, censor)", color: "#f85149" },
+      proxyLabel: "interception proxy", proxyIcon: "👻",
+      leftLabel: "users", rightLabel: "the site",
+      arrows: "divert",
+      facts: [
+        ["Who sets it up", "whoever runs the network: hotel Wi-Fi, an ISP, a company firewall, a national censor"],
+        ["Does the client know?", "no: a router rule (<code>nft … redirect</code>) steers traffic into it"],
+        ["Works for", "the <b>network operator</b>: filtering, caching, login pages, surveillance"],
+        ["The website sees", "the proxy's IP (or yours, with fully transparent TPROXY setups)"],
+        ["The proxy sees", "Host and URL of plain HTTP; the SNI of HTTPS; content only by breaking TLS"],
+        ["Examples", "captive portals, school filters, operator boxes, national filtering systems"],
+      ],
+    },
+  };
+  const svg = document.getElementById("flip-svg");
+  const facts = document.getElementById("flip-facts");
+  const buttons = document.querySelectorAll("#flip-widget [data-mode]");
+
+  function server(x, y) {
+    return `<g><rect x="${x - 13}" y="${y - 22}" width="26" height="32" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/>` +
+      `<line x1="${x - 8}" y1="${y - 12}" x2="${x + 8}" y2="${y - 12}" stroke="#8b949e"/><line x1="${x - 8}" y1="${y - 4}" x2="${x + 8}" y2="${y - 4}" stroke="#8b949e"/>` +
+      `<circle cx="${x + 6}" cy="${y + 4}" r="2" fill="#3fb950"/></g>`;
+  }
+  function arrow(x1, y1, x2, y2, color, dashed) {
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="2.5" ${dashed ? 'stroke-dasharray="6 4"' : ""} marker-end="url(#flip-head)"/>`;
+  }
+  function draw(name) {
+    const m = MODES[name];
+    const ys = [82, 147, 212];
+    let lines = "";
+    if (m.arrows === "out") {
+      ys.forEach((y) => { lines += arrow(62, y - 8, 172, 140, "#3fb950"); });
+      ys.forEach((y) => { lines += arrow(228, 140, 340, y - 8, "#58a6ff"); });
+    } else if (m.arrows === "in") {
+      ys.forEach((y) => { lines += arrow(62, y - 8, 172, 140, "#58a6ff"); });
+      ys.forEach((y) => { lines += arrow(228, 140, 340, y - 8, "#d29922"); });
+    } else {
+      lines += `<line x1="62" y1="62" x2="340" y2="62" stroke="#8b949e" stroke-width="2" stroke-dasharray="3 5"/>`;
+      lines += `<text x="200" y="54" font-size="12" fill="#8b949e" text-anchor="middle">what users think: straight to the site</text>`;
+      ys.forEach((y) => { lines += arrow(62, y - 8, 172, 146, "#f85149"); });
+      lines += arrow(228, 146, 340, 140, "#f85149");
+      lines += `<text x="200" y="196" font-size="12" fill="#f85149" text-anchor="middle">redirected by a router rule</text>`;
+    }
+    svg.innerHTML = `
+      <defs><marker id="flip-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e6edf3"/></marker></defs>
+      <rect x="${m.box.x}" y="${m.box.y}" width="${m.box.w}" height="${m.box.h}" rx="10" fill="none" stroke="${m.box.color}" stroke-width="2" stroke-dasharray="8 5"/>
+      <text x="200" y="272" font-size="14" fill="${m.box.color}" text-anchor="middle" font-weight="700">${m.box.label}</text>
+      ${lines}
+      ${ys.map((y) => `<text x="38" y="${y}" font-size="26" text-anchor="middle">💻</text>`).join("")}
+      <text x="200" y="152" font-size="34" text-anchor="middle">${m.proxyIcon}</text>
+      <text x="200" y="178" font-size="14" fill="#e6edf3" text-anchor="middle" font-weight="700">${m.proxyLabel}</text>
+      ${ys.map((y) => server(362, y)).join("")}
+      <text x="6" y="30" font-size="13" fill="#e6edf3">${m.leftLabel}</text>
+      <text x="394" y="30" font-size="13" fill="#e6edf3" text-anchor="end">${m.rightLabel}</text>`;
+    svg.setAttribute("aria-label", `${m.proxyLabel}: stands on ${m.box.label}. ${m.facts.map((f) => f[0] + ": " + f[1].replace(/<[^>]+>/g, "")).join(". ")}`);
+    facts.innerHTML = m.facts.map(([k, v]) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`).join("");
+    buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === name)));
+  }
+  buttons.forEach((b) => b.addEventListener("click", () => draw(b.dataset.mode)));
+  draw("forward");
+})();
+
+/* ══════════ ① section 4: CONNECT tunnel (story scene) ══════════ */
+const SQUID_RUN = { kind: "measured", text: "squid access.log, lab bench, 16 Nov 2026" };
+PacketLab.createScene(document.getElementById("connect-scene"), {
+  title: "A browser at 10.0.6.2 uses the squid proxy on port 3128 to reach a.lab.test:8443; the ISP / censor sits on the link between browser and proxy",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Browser", sub: "10.0.6.2", x: 60, y: 300, compact: { x: 50, y: 330 } },
+    { id: "x", kind: "censor", label: "ISP / censor", sub: "on the link", x: 210, y: 200, compact: { x: 170, y: 190 } },
+    { id: "p", kind: "box", glyph: "🧑‍💼", label: "squid proxy", sub: ":3128", x: 370, y: 300, compact: { x: 290, y: 330 } },
+    { id: "s", kind: "server", label: "a.lab.test", sub: ":8000 / :8443", x: 530, y: 200, compact: { x: 400, y: 190 } },
+  ],
+  links: [["c", "x"], ["x", "p"], ["p", "s"]],
+  steps: [
+    { title: "Plain HTTP through a proxy: the full URL", short: "HTTP",
+      text: "<p>For <code>http://</code> the browser sends the whole URL to the proxy: <code>GET http://a.lab.test:8000/index.html HTTP/1.1</code>. The proxy opens its own connection and asks the server for <code>/index.html</code>.</p><p>The proxy may keep a copy: the second identical GET was <code>TCP_MEM_HIT</code> in squid's log.</p>",
+      censor: "everything: the full URL, headers, cookies and the page itself (on the link to the proxy, and the proxy logs it).",
+      highlight: ["p"],
+      notes: { p: "TCP_MISS/200 → TCP_MEM_HIT" },
+      packets: [
+        { from: "c", to: "p", type: "request", layers: [["TCP :3128", "l4"], ["GET http://a.lab.test:8000/index.html", "l7"]] },
+        { from: "p", to: "s", type: "request", layers: [["TCP :8000", "l4"], ["GET /index.html", "l7"]] },
+        { from: "s", to: "p", type: "response", layers: [["200 OK + page", "l7"]] },
+        { from: "p", to: "c", type: "response", layers: [["200 OK + page", "l7"]] },
+      ],
+      keyIdea: "Two connections: the server only ever talks to the proxy. For plain HTTP the proxy needs the <b>absolute URL</b> to know where to go.",
+      badge: SQUID_RUN },
+    { title: "HTTPS: ask for a tunnel with CONNECT", short: "CONNECT",
+      text: "<p>The browser can't let the proxy read HTTPS, so it asks: <code>CONNECT a.lab.test:8443 HTTP/1.1</code>. The proxy checks its rules (allowed port? blocked name?), opens a plain TCP connection, and answers <code>200 Connection established</code>. From now on it just copies bytes.</p>",
+      censor: "the line \"CONNECT a.lab.test:8443\", in clear, if the link to the proxy is plain.",
+      highlight: ["p"],
+      packets: [
+        { from: "c", to: "p", type: "request", layers: [["TCP :3128", "l4"], ["CONNECT a.lab.test:8443", "l7"]] },
+        { from: "p", to: "s", type: "handshake", layers: [["TCP SYN :8443", "l4"]] },
+        { from: "p", to: "c", type: "response", layers: [["200 Connection established", "l7"]] },
+      ],
+      changed: [["~", "plain GET → <code>CONNECT host:port</code>"]],
+      badge: { kind: "illustrative", text: "message order as in RFC 9110 §9.3.6" } },
+    { title: "TLS inside the tunnel, end to end", short: "TLS",
+      text: "<p>Now the browser does a normal TLS handshake <b>with the site</b>, through the tunnel. The certificate comes from the site; the proxy has no key and can't read the request. squid logs one line for the whole tunnel: <code>TCP_TUNNEL/200 2514 CONNECT a.lab.test:8443</code>.</p>",
+      censor: "the SNI \"a.lab.test\" in the ClientHello (the proxy sees it too), then only encrypted records and their sizes.",
+      highlight: ["s"],
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["tunnel", "secret"], ["ClientHello SNI=a.lab.test", "l7"]] },
+        { from: "s", to: "c", type: "handshake", layers: [["tunnel", "secret"], ["ServerHello + cert CN=a.lab.test", "secret"]] },
+        { from: "c", to: "s", type: "encrypted", layers: [["tunnel", "secret"], ["🔒 GET /index.html", "secret"]] },
+      ],
+      changed: [["+", "TLS session browser ↔ site (the proxy only copies)"]],
+      keyIdea: "Through CONNECT the proxy learns the <b>name and port</b>, never the path or the page.",
+      badge: SQUID_RUN },
+    { kind: "case", title: "Case: the proxy says no", short: "403", reset: true,
+      text: "<p>With <code>acl blocked dstdomain b.lab.test</code> squid answers <code>403</code> to the CONNECT itself; curl prints <code>CONNECT tunnel failed, response 403</code>. A content filter only needs the name. The server never hears a thing.</p>",
+      censor: "\"CONNECT b.lab.test:8443\" and a 403 reply.",
+      highlight: ["p"],
+      notes: { p: "TCP_DENIED/403" },
+      packets: [
+        { from: "c", to: "p", type: "request", layers: [["TCP :3128", "l4"], ["CONNECT b.lab.test:8443", "l7"]] },
+        { from: "p", to: "c", type: "forged", fate: "forged", layers: [["403 Forbidden", "l7"]] },
+      ],
+      changed: [["~", "target a.lab.test → <b>b.lab.test</b> (on the block list)"]],
+      badge: SQUID_RUN },
+  ],
+});
+
+/* ══════════ ① section 5: SNI routing (story scene) ══════════ */
+const NGINX_SNI_RUN = { kind: "measured", text: "nginx stream log, lab bench, 16 Nov 2026" };
+PacketLab.createScene(document.getElementById("sni-scene"), {
+  title: "A client reaches the edge proxy 10.0.6.1:443, which routes by SNI to web1 (10.0.5.11) or web2 (10.0.5.12); a censor sits on the client's link",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Client", sub: "10.0.6.2", x: 60, y: 300, compact: { x: 50, y: 340 } },
+    { id: "x", kind: "censor", label: "Censor", sub: "reads the SNI", x: 200, y: 200, compact: { x: 160, y: 200 } },
+    { id: "p", kind: "box", glyph: "💁", label: "Edge", sub: "10.0.6.1:443", x: 350, y: 300, compact: { x: 270, y: 340 } },
+    { id: "w1", kind: "server", label: "web1", sub: "10.0.5.11", x: 520, y: 200, compact: { x: 400, y: 210 } },
+    { id: "w2", kind: "server", label: "web2", sub: "10.0.5.12", x: 520, y: 400, compact: { x: 400, y: 450 } },
+  ],
+  links: [["c", "x"], ["x", "p"], ["p", "w1"], ["p", "w2"]],
+  steps: [
+    { title: "SNI = a.lab.test → web1", short: "a → web1",
+      text: "<p>The edge reads the first TLS message without answering it, looks up <code>a.lab.test</code> in its map, connects to <code>10.0.5.11:8443</code> and forwards the very same bytes (same random <code>503e33b5…</code>). Log: <code>sni=\"a.lab.test\" -&gt; 10.0.5.11:8443</code>. web1 answers with <b>its</b> certificate.</p>",
+      censor: "destination IP 10.0.6.1 (shared by both sites) and SNI a.lab.test.",
+      highlight: ["p", "w1"],
+      notes: { p: "ssl_preread: a.lab.test" },
+      packets: [
+        { from: "c", to: "p", type: "handshake", layers: [["IP → 10.0.6.1", "l3"], ["ClientHello SNI=a.lab.test", "l7"]] },
+        { from: "p", to: "w1", type: "handshake", layers: [["IP → 10.0.5.11", "l3"], ["same ClientHello", "l7"]] },
+        { from: "w1", to: "c", type: "encrypted", layers: [["ServerHello + cert a.lab.test", "secret"]] },
+      ],
+      badge: NGINX_SNI_RUN },
+    { title: "SNI = b.lab.test → web2, same IP", short: "b → web2",
+      text: "<p>Same IP, same port, different name, different backend. That's name-based routing; a CDN does this for millions of names.</p>",
+      censor: "destination IP 10.0.6.1 again; only the SNI tells the two sites apart.",
+      highlight: ["p", "w2"],
+      notes: { p: "ssl_preread: b.lab.test" },
+      packets: [
+        { from: "c", to: "p", type: "handshake", layers: [["IP → 10.0.6.1", "l3"], ["ClientHello SNI=b.lab.test", "l7"]] },
+        { from: "p", to: "w2", type: "handshake", layers: [["IP → 10.0.5.12", "l3"], ["same ClientHello", "l7"]] },
+        { from: "w2", to: "c", type: "encrypted", layers: [["ServerHello + cert b.lab.test", "secret"]] },
+      ],
+      changed: [["~", "SNI a.lab.test → b.lab.test: backend web1 → web2"]],
+      badge: NGINX_SNI_RUN },
+    { kind: "case", title: "Case: the censor filters by SNI", short: "Blocked", reset: true,
+      text: "<p>Blocking 10.0.6.1 would kill <i>both</i> sites (on a CDN: thousands). So the censor reads the SNI and drops or resets only the flows naming a blocked site.</p>",
+      censor: "SNI b.lab.test is on the list → dropped.",
+      highlight: ["x"],
+      packets: [
+        { from: "c", to: "p", type: "handshake", fate: "drop", layers: [["IP → 10.0.6.1", "l3"], ["ClientHello SNI=b.lab.test", "l7"]] },
+      ],
+      changed: [["+", "a block list on the censor: <code>b.lab.test</code>"]],
+      badge: { kind: "illustrative", text: "how SNI filtering works; not run on the bench" } },
+    { kind: "case", title: "Case: ECH, the real name is encrypted", short: "ECH", reset: true,
+      text: "<p>With Encrypted Client Hello (RFC 9849) the outer ClientHello carries a shared public name of the provider; the real name is inside, encrypted to a key the edge published in DNS. The edge decrypts the inner hello and routes on it.</p>",
+      censor: "only the public name (e.g. the CDN's), the same for every site behind it. Censors may then block ECH itself.",
+      highlight: ["p", "w2"],
+      packets: [
+        { from: "c", to: "p", type: "handshake", layers: [["IP → 10.0.6.1", "l3"], ["outer SNI=public.example", "l7"], ["🔒 inner SNI", "secret"]] },
+        { from: "p", to: "w2", type: "encrypted", layers: [["IP → 10.0.5.12", "l3"], ["inner hello", "secret"]] },
+      ],
+      changed: [["~", "the real SNI moves inside an encrypted inner hello"]],
+      badge: { kind: "illustrative", text: "ECH per RFC 9849; not run on the bench" } },
+  ],
+});
+
+/* ══════════ ① section 6: the real haproxy run, replayed (story scene) ══════════ */
+const HAPROXY_RUN = { kind: "measured", text: "haproxy + curl, lab bench, 16 Nov 2026" };
+PacketLab.createScene(document.getElementById("lb-scene"), {
+  title: "The client 10.0.6.2 sends requests to haproxy on the VIP 10.0.6.1, which balances them over web1 (10.0.5.11) and web2 (10.0.5.12) and health-checks both every second",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Client", sub: "10.0.6.2", x: 60, y: 300, compact: { x: 60, y: 330 } },
+    { id: "lb", kind: "box", glyph: "⚖", label: "haproxy", sub: "VIP 10.0.6.1", x: 260, y: 300, compact: { x: 220, y: 330 } },
+    { id: "w1", kind: "server", label: "web1", sub: "10.0.5.11", x: 460, y: 190, compact: { x: 380, y: 200 } },
+    { id: "w2", kind: "server", label: "web2", sub: "10.0.5.12", x: 460, y: 410, compact: { x: 380, y: 460 } },
+  ],
+  links: [["c", "lb"], ["lb", "w1"], ["lb", "w2"]],
+  metrics: [
+    { id: "w1", label: "→ web1", unit: "req" },
+    { id: "w2", label: "→ web2", unit: "req" },
+    { id: "fail", label: "failed", unit: "req" },
+  ],
+  total: { label: "Requests", unit: "req" },
+  steps: [
+    { title: "Health checks: \"are you alive?\" every second", short: "Checks",
+      text: "<p>Before any user shows up, haproxy probes each backend: <code>option httpchk GET /</code> with <code>inter 1s fall 2 rise 2</code>. A <code>200</code> answer = healthy. These are the <code>HTTP/1.0</code> lines in the web servers' logs.</p>",
+      highlight: ["lb"],
+      packets: [
+        { from: "lb", to: "w1", type: "handshake", label: "check GET /", parallel: true },
+        { from: "lb", to: "w2", type: "handshake", label: "check GET /" },
+        { from: "w1", to: "lb", type: "response", label: "200", parallel: true },
+        { from: "w2", to: "lb", type: "response", label: "200" },
+      ],
+      metrics: { w1: 0, w2: 0, fail: 0 },
+      keyIdea: "The LB doesn't wait for users to discover a dead server: it asks first, all the time.",
+      badge: HAPROXY_RUN },
+    { title: "Round-robin: web1, web2, web1, web2", short: "Round-robin",
+      text: "<p>Four <code>curl http://10.0.6.1/</code> in a row. haproxy's log says <code>farm/web1</code>, <code>farm/web2</code>, <code>farm/web1</code>, <code>farm/web2</code>: strict turns. Each backend logs the request from <code>10.0.5.1</code>, the proxy, never from the client.</p>",
+      highlight: ["w1", "w2"],
+      packets: [
+        { from: "c", to: "w1", type: "request", label: "GET / #1" },
+        { from: "w1", to: "c", type: "response", label: "hello from web1" },
+        { from: "c", to: "w2", type: "request", label: "GET / #2" },
+        { from: "w2", to: "c", type: "response", label: "hello from web2" },
+        { from: "c", to: "w1", type: "request", label: "GET / #3" },
+        { from: "c", to: "w2", type: "request", label: "GET / #4" },
+      ],
+      metrics: { w1: 2, w2: 2 },
+      changed: [["~", "web1: 0 → 2 · web2: 0 → 2"]],
+      badge: HAPROXY_RUN },
+    { kind: "case", title: "Case: kill web1, one request falls in the gap", short: "Kill web1", reset: true,
+      text: "<p><code>kill 753735</code> stops web1's server program. The next health check's SYN gets an RST: <code>Connection refused</code>. But haproxy needs <b>two</b> failed checks (<code>fall 2</code>), and in that gap one request is still sent to web1: after 3 retries and <code>3004 ms</code> it ends as <code>503</code> (<code>SC--</code>); curl gave up at 3 s and printed <code>[000]</code>.</p>",
+      highlight: ["w1"],
+      notes: { w1: "💀 program killed", lb: "503 · SC-- · 3004 ms" },
+      packets: [
+        { from: "lb", to: "w1", type: "handshake", label: "check: SYN", fate: "drop", until: "w1" },
+        { from: "c", to: "w1", type: "request", label: "GET / → web1", fate: "drop", until: "w1" },
+        { from: "lb", to: "c", type: "forged", label: "503" },
+      ],
+      metrics: { w1: 0, w2: 0, fail: { value: 1, tone: "censor", note: "503 in the gap" } },
+      changed: [["-", "web1's program (RST: nothing listens)"], ["~", "failed: 0 → 1"]],
+      badge: HAPROXY_RUN },
+    { title: "Two checks failed: web1 is DOWN, everyone goes to web2", short: "DOWN",
+      text: "<p>haproxy logs <code>Server farm/web1 is DOWN, reason: Layer4 connection problem, info: \"Connection refused\" … 1 active and 0 backup servers left</code>. <code>show stat</code> on its control socket says <code>web1 DOWN,L4CON</code>, <code>web2 UP,L7OK</code>. The next five requests all go to web2 and get <code>200</code>.</p>",
+      highlight: ["w2"],
+      notes: { w1: "DOWN (L4CON)" },
+      packets: [
+        { from: "c", to: "w2", type: "request", label: "GET / ×5" },
+        { from: "w2", to: "c", type: "response", label: "200 ×5" },
+      ],
+      metrics: { w2: 5 },
+      changed: [["~", "web1 marked <b>DOWN</b>: skipped"], ["~", "web2: 0 → 5"]],
+      keyIdea: "Health checks shrink the damage to the few seconds before <code>fall</code> failures add up; they can't make it zero.",
+      badge: HAPROXY_RUN },
+    { title: "web1 is back: two good checks, UP again", short: "UP",
+      text: "<p>Start web1's program again. After two passing checks (<code>rise 2</code>): <code>Server farm/web1 is UP, reason: Layer7 check passed, code: 200 … 2 active and 0 backup servers online</code>. Round-robin includes it again.</p>",
+      highlight: ["w1"],
+      notes: { w1: "UP (L7OK)" },
+      packets: [
+        { from: "lb", to: "w1", type: "handshake", label: "check GET /" },
+        { from: "w1", to: "lb", type: "response", label: "200" },
+      ],
+      changed: [["+", "web1 back in the pool"]],
+      badge: HAPROXY_RUN },
+    { kind: "case", title: "Case: unplug web2's cable instead", short: "Cable cut", reset: true,
+      text: "<p>A dead <b>machine</b> (or cable, or firewall) looks different from a dead <b>program</b>: no RST comes back, just silence. haproxy waits for its check to time out: <code>Server farm/web2 is DOWN, reason: Layer4 timeout, check duration: 1003ms</code>. After <code>proxy-farm.sh up</code>: <code>is UP … Layer7 check passed</code>.</p>",
+      highlight: ["w2"],
+      notes: { w2: "✂ cable cut: silence" },
+      packets: [
+        { from: "lb", to: "w2", type: "handshake", label: "check: SYN", fate: "drop", until: "w2" },
+        { wait: 600 },
+        { from: "lb", to: "w2", type: "handshake", label: "check: SYN", fate: "drop", until: "w2" },
+      ],
+      metrics: { w1: "–", w2: { value: "DOWN", tone: "censor", note: "L4 timeout" }, fail: "–", total: "checks only" },
+      changed: [["~", "web2: refused (RST) → <b>timeout</b> (silence)"]],
+      keyIdea: "Refused = the program is dead. Timeout = the machine, cable or a firewall.",
+      badge: HAPROXY_RUN },
+    { kind: "case", title: "Case: sticky cookie + leastconn", short: "Sticky", reset: true,
+      text: "<p>With <code>balance leastconn</code> and <code>cookie SRV insert indirect nocache</code>, haproxy's first answer carries <code>set-cookie: SRV=w1</code> (and <code>cache-control: private</code>). <code>curl -b jar.txt</code> sends it back three times: <code>hello from web1</code> every time. haproxy strips the cookie before web1 sees it and adds <code>x-forwarded-for: 10.0.6.2</code>.</p>",
+      highlight: ["w1"],
+      notes: { lb: "cookie SRV=w1 → web1" },
+      packets: [
+        { from: "c", to: "w1", type: "request", label: "GET / (no cookie)" },
+        { from: "lb", to: "c", type: "response", label: "200 · set-cookie: SRV=w1" },
+        { from: "c", to: "w1", type: "request", label: "GET / · SRV=w1 ×3" },
+        { from: "w1", to: "c", type: "response", label: "hello from web1 ×3" },
+      ],
+      metrics: { w1: 4, w2: 0, fail: 0 },
+      changed: [["~", "balance roundrobin → <b>leastconn</b> + a sticky cookie"], ["~", "web1: 4 of 4"]],
+      badge: HAPROXY_RUN },
+  ],
+});
+
+/* ══════════ ① section 9: cache hit / miss / stale (story scene) ══════════ */
+const NGINX_CACHE_RUN = { kind: "measured", text: "nginx access log + curl, lab bench, 16 Nov 2026" };
+PacketLab.createScene(document.getElementById("cache-scene"), {
+  title: "A client asks the nginx cache in front of the origin web1 for the same page several times",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Client", sub: "10.0.6.2", x: 60, y: 300, compact: { x: 60, y: 320 } },
+    { id: "k", kind: "db", glyph: "📒", label: "nginx cache", sub: "keeps 30 s", x: 280, y: 220, compact: { x: 220, y: 200 } },
+    { id: "o", kind: "server", label: "origin web1", sub: "10.0.5.11:8000", x: 500, y: 300, compact: { x: 380, y: 320 } },
+  ],
+  links: [["c", "k"], ["k", "o"]],
+  metrics: [
+    { id: "status", label: "X-Cache-Status" },
+    { id: "origin", label: "asked origin", unit: "×" },
+    { id: "copy", label: "from the copy", unit: "×" },
+  ],
+  total: { label: "Requests", unit: "×" },
+  steps: [
+    { title: "MISS: nothing stored yet", short: "MISS",
+      text: "<p>The cache has no copy for the key <code>http://10.0.5.11:8000/</code>, asks the origin, stores the answer for 30 s and passes it on. nginx log: <code>-&gt; 10.0.5.11:8000 cache=MISS</code>.</p>",
+      highlight: ["k"],
+      packets: [
+        { from: "c", to: "k", type: "request", layers: [["GET / Host: a.lab.test", "l7"]] },
+        { from: "k", to: "o", type: "request", layers: [["GET /", "l7"]] },
+        { from: "o", to: "k", type: "response", layers: [["200 + page", "l7"]] },
+        { from: "k", to: "c", type: "response", layers: [["200 · X-Cache-Status: MISS", "l7"]] },
+      ],
+      metrics: { status: "MISS", origin: 1, copy: 0 },
+      changed: [["+", "a copy on disk: file <code>c44db8cc…</code> = MD5 of the key"]],
+      badge: NGINX_CACHE_RUN },
+    { title: "HIT ×3: answered from the copy", short: "HIT",
+      text: "<p>Within the 30 s the cache answers alone. The origin never hears about it: the log says <code>-&gt; - cache=HIT</code>, no upstream at all. Fast and cheap.</p>",
+      highlight: ["k"],
+      packets: [
+        { from: "c", to: "k", type: "request", layers: [["GET / ×3", "l7"]] },
+        { from: "k", to: "c", type: "response", layers: [["200 · HIT ×3", "l7"]] },
+      ],
+      metrics: { status: "HIT", copy: 3 },
+      changed: [["~", "from the copy: 0 → 3 · origin still 1"]],
+      keyIdea: "A HIT never reaches the origin: its log, its CPU and its bandwidth don't see it.",
+      badge: NGINX_CACHE_RUN },
+    { title: "The origin changes the page… the cache still says HIT", short: "Stale",
+      text: "<p><code>echo \"hello from web1, EDITED\" &gt; www1/index.html</code> on the origin. The next request: <code>X-Cache-Status: HIT</code> and <code>hello from web1 (10.0.5.11)</code>, the <b>old</b> page. The cache can't know the page changed until its 30 s are over.</p>",
+      highlight: ["o", "k"],
+      notes: { o: "page EDITED" },
+      packets: [
+        { from: "c", to: "k", type: "request", layers: [["GET /", "l7"]] },
+        { from: "k", to: "c", type: "response", layers: [["200 · HIT · OLD page", "l7"]] },
+      ],
+      metrics: { status: { value: "HIT (stale)", tone: "censor", note: "old page" }, copy: 4 },
+      changed: [["~", "origin page: v1 → EDITED"], ["~", "the answer: still v1"]],
+      keyIdea: "Every cache trades freshness for speed. <code>max-age</code> is how much staleness you accept.",
+      badge: NGINX_CACHE_RUN },
+    { title: "30 s later: EXPIRED, fetch again", short: "EXPIRED",
+      text: "<p>After the lifetime the copy is too old. nginx (default) fetches it again: <code>X-Cache-Status: EXPIRED</code>, <code>hello from web1, EDITED</code>. The next request is a HIT again, now with the new page.</p>",
+      highlight: ["o"],
+      packets: [
+        { from: "c", to: "k", type: "request", layers: [["GET /", "l7"]] },
+        { from: "k", to: "o", type: "request", layers: [["GET /", "l7"]] },
+        { from: "o", to: "k", type: "response", layers: [["200 + EDITED page", "l7"]] },
+        { from: "k", to: "c", type: "response", layers: [["200 · EXPIRED", "l7"]] },
+        { from: "c", to: "k", type: "request", layers: [["GET /", "l7"]] },
+        { from: "k", to: "c", type: "response", layers: [["200 · HIT (EDITED)", "l7"]] },
+      ],
+      metrics: { status: "EXPIRED → HIT", origin: 2, copy: 5 },
+      changed: [["~", "asked origin: 1 → 2 · the copy now holds the EDITED page"]],
+      badge: NGINX_CACHE_RUN },
+    { kind: "case", title: "Case: revalidate with 304 instead of refetching", short: "304", reset: true,
+      text: "<p>A cache that kept a validator can ask <code>If-Modified-Since</code> / <code>If-None-Match</code> and get a tiny <code>304 Not Modified</code> instead of the whole page (nginx: <code>proxy_cache_revalidate on</code>). The copy becomes fresh again.</p>",
+      highlight: ["k"],
+      packets: [
+        { from: "c", to: "k", type: "request", layers: [["GET /", "l7"]] },
+        { from: "k", to: "o", type: "request", layers: [["GET / If-Modified-Since: …", "l7"]] },
+        { from: "o", to: "k", type: "response", layers: [["304 Not Modified", "l7"]] },
+        { from: "k", to: "c", type: "response", layers: [["200 · REVALIDATED", "l7"]] },
+      ],
+      metrics: { status: "REVALIDATED", origin: 1, copy: 0 },
+      changed: [["~", "expired copy: refetch → ask \"has it changed?\" (no body back)"]],
+      badge: { kind: "illustrative", text: "RFC 9111 revalidation; not run on the bench" } },
+    { kind: "case", title: "Case: private / no-store: pass through, keep nothing", short: "private", reset: true,
+      text: "<p>Answers with <code>Cache-Control: private</code> (haproxy added it to the sticky-cookie answer in ④) or <code>no-store</code> must not go into a shared cache: the cache key is the URL, so someone else would get your page.</p>",
+      highlight: ["k"],
+      notes: { k: "not stored" },
+      packets: [
+        { from: "c", to: "k", type: "request", layers: [["GET /account", "l7"]] },
+        { from: "k", to: "o", type: "request", layers: [["GET /account", "l7"]] },
+        { from: "o", to: "k", type: "response", layers: [["200 · Cache-Control: private", "l7"]] },
+        { from: "k", to: "c", type: "response", layers: [["200 (not cached)", "l7"]] },
+      ],
+      metrics: { status: "BYPASS", origin: 1, copy: 0 },
+      changed: [["~", "the answer says <code>private</code>: nothing is stored"]],
+      badge: { kind: "illustrative", text: "RFC 9111 rule; the header itself is from ④" } },
+  ],
+});
+
+/* ══════════ ① section 6: load balancer with health checks ══════════ */
+(() => {
+  const svg = document.getElementById("lb-svg");
+  const logBox = document.getElementById("lb-log");
+  const playButton = document.getElementById("lb-play");
+  const killButton = document.getElementById("lb-kill");
+  const algoSelect = document.getElementById("lb-algo");
+  const healthToggle = document.getElementById("lb-hc");
+  const LB = { x: 185, y: 150 };
+  const CLIENTS = [
+    { name: "client A 10.0.6.2", x: 26, y: 55 }, { name: "client B 10.0.6.3", x: 26, y: 150 }, { name: "client C 10.0.6.4", x: 26, y: 245 }];
+  const SERVERS = [
+    { name: "web1", x: 340, y: 55, workMs: 500 }, { name: "web2", x: 340, y: 150, workMs: 500 }, { name: "web3", x: 340, y: 245, workMs: 1500 }];
+  const FALL = 2, RISE = 2, CHECK_MS = 1100, REQUESTS = 12, GAP_MS = 520;
+  let running = false;
+  let rrIndex = 0;
+
+  const speed = () => (PacketLab.settings && PacketLab.settings.speed) || 1;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms / speed()));
+  const make = (tag, attrs, text) => {
+    const node = document.createElementNS(SVG_NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+
+  function log(text, cls) {
+    const line = document.createElement("div");
+    if (cls) line.className = cls;
+    line.textContent = text;
+    logBox.append(line);
+    while (logBox.childElementCount > 60) logBox.firstElementChild.remove();
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  function drawStatic() {
+    svg.textContent = "";
+    SERVERS.forEach((s) => {
+      svg.append(make("line", { x1: LB.x, y1: LB.y, x2: s.x - 24, y2: s.y, stroke: "#30363d", "stroke-width": 2 }));
+    });
+    CLIENTS.forEach((c) => {
+      svg.append(make("line", { x1: c.x + 20, y1: c.y, x2: LB.x - 24, y2: LB.y, stroke: "#30363d", "stroke-width": 2 }));
+      svg.append(make("text", { x: c.x, y: c.y + 8, "font-size": 26, "text-anchor": "middle" }, "💻"));
+      svg.append(make("text", { x: c.x + 6, y: c.y + 30, "font-size": 13, fill: "#8b949e", "text-anchor": "middle" }, "client " + c.name.split(" ")[1]));
+    });
+    svg.append(make("rect", { x: LB.x - 24, y: LB.y - 20, width: 48, height: 40, rx: 8, fill: "#21262d", stroke: "#d29922", "stroke-width": 2 }));
+    svg.append(make("text", { x: LB.x, y: LB.y + 6, "font-size": 16, fill: "#d29922", "text-anchor": "middle", "font-weight": 700 }, "LB"));
+    svg.append(make("text", { x: LB.x, y: LB.y + 38, "font-size": 13, fill: "#e6edf3", "text-anchor": "middle" }, "VIP 10.0.6.1"));
+    SERVERS.forEach((s) => {
+      s.box = make("rect", { x: s.x - 24, y: s.y - 26, width: 76, height: 52, rx: 6, fill: "#171e26", stroke: "#3fb950", "stroke-width": 2 });
+      s.label = make("text", { x: s.x + 14, y: s.y - 5, "font-size": 15, fill: "#e6edf3", "text-anchor": "middle", "font-weight": 700 }, s.name);
+      s.status = make("text", { x: s.x + 14, y: s.y + 15, "font-size": 12, fill: "#3fb950", "text-anchor": "middle" }, "UP · 0");
+      svg.append(s.box, s.label, s.status);
+    });
+  }
+
+  function resetState() {
+    SERVERS.forEach((s) => { s.alive = true; s.up = true; s.fails = 0; s.rises = 0; s.conns = 0; s.served = 0; });
+    rrIndex = 0;
+    killButton.setAttribute("aria-pressed", "false");
+    killButton.textContent = "💀 Kill web2";
+  }
+
+  function paint(s) {
+    const color = !s.alive ? "#f85149" : s.up ? "#3fb950" : "#d29922";
+    s.box.setAttribute("stroke", color);
+    s.box.setAttribute("stroke-dasharray", s.up ? "" : "5 4");
+    s.status.setAttribute("fill", color);
+    const state = s.up ? "UP" : "DOWN";
+    s.status.textContent = `${state}${s.alive ? "" : "💀"} · ${s.conns}`;
+  }
+
+  /* Move a dot from (x1,y1) to (x2,y2); resolves when it arrives. */
+  function fly(x1, y1, x2, y2, { color = "#58a6ff", r = 7, ms = 380 } = {}) {
+    return new Promise((resolve) => {
+      const dot = make("circle", { cx: x1, cy: y1, r, fill: color });
+      svg.append(dot);
+      const duration = ms / speed();
+      const start = performance.now();
+      function frame(now) {
+        const t = Math.min(1, (now - start) / duration);
+        dot.setAttribute("cx", x1 + (x2 - x1) * t);
+        dot.setAttribute("cy", y1 + (y2 - y1) * t);
+        if (t < 1) requestAnimationFrame(frame);
+        else { dot.remove(); resolve(); }
+      }
+      requestAnimationFrame(frame);
+    });
+  }
+
+  function flash(s, symbol) {
+    const mark = make("text", { x: s.x - 38, y: s.y + 6, "font-size": 20, fill: "#f85149", "text-anchor": "middle" }, symbol);
+    svg.append(mark);
+    setTimeout(() => mark.remove(), 700 / speed());
+  }
+
+  function pickServer(clientIndex) {
+    const pool = SERVERS.filter((s) => s.up);
+    if (!pool.length) return null;
+    const algo = algoSelect.value;
+    if (algo === "lc") return pool.reduce((best, s) => (s.conns < best.conns ? s : best), pool[0]);
+    if (algo === "hash") return pool[(clientIndex * 7 + 3) % pool.length];
+    const server = pool[rrIndex % pool.length];
+    rrIndex += 1;
+    return server;
+  }
+
+  async function request(number) {
+    const clientIndex = number % CLIENTS.length;
+    const client = CLIENTS[clientIndex];
+    await fly(client.x + 20, client.y, LB.x - 20, LB.y, { color: "#58a6ff" });
+    const server = pickServer(clientIndex);
+    if (!server) { log(`#${number + 1} ${client.name}: 503, no server is UP`, "bad"); await fly(LB.x - 20, LB.y, client.x + 20, client.y, { color: "#f85149" }); return; }
+    await fly(LB.x + 20, LB.y, server.x - 24, server.y, { color: "#58a6ff" });
+    if (!server.alive) {
+      flash(server, "✖");
+      log(`#${number + 1} ${client.name} → ${server.name}: connection refused → 503 (the LB still thinks ${server.name} is UP)`, "bad");
+      await fly(LB.x - 20, LB.y, client.x + 20, client.y, { color: "#f85149" });
+      return;
+    }
+    server.conns += 1; paint(server);
+    await wait(server.workMs);
+    server.conns -= 1; paint(server);
+    if (!server.alive) {   // killed while it was working on this request
+      flash(server, "✖");
+      log(`#${number + 1} ${client.name} → ${server.name}: connection reset mid-request → 502`, "bad");
+      await fly(LB.x - 20, LB.y, client.x + 20, client.y, { color: "#f85149" });
+      return;
+    }
+    server.served += 1;
+    await fly(server.x - 24, server.y, LB.x + 20, LB.y, { color: "#3fb950" });
+    await fly(LB.x - 20, LB.y, client.x + 20, client.y, { color: "#3fb950" });
+    log(`#${number + 1} ${client.name} → ${server.name}: 200 OK`, "good");
+  }
+
+  async function healthRound() {
+    if (!healthToggle.checked) return;
+    await Promise.all(SERVERS.map(async (s) => {
+      await fly(LB.x + 20, LB.y, s.x - 24, s.y, { color: "#8b949e", r: 4, ms: 300 });
+      if (s.alive) {
+        s.fails = 0;
+        if (!s.up) { s.rises += 1; if (s.rises >= RISE) { s.up = true; s.rises = 0; log(`health check: ${s.name} is UP (${RISE} checks passed)`, "good"); } }
+      } else {
+        s.rises = 0;
+        if (s.up) {
+          s.fails += 1;
+          log(`health check: ${s.name} failed (${s.fails}/${FALL})`, "hc");
+          if (s.fails >= FALL) { s.up = false; log(`health check: ${s.name} is DOWN, removed from the pool`, "bad"); }
+        }
+      }
+      paint(s);
+    }));
+  }
+
+  async function run() {
+    if (running) return;
+    running = true;
+    playButton.disabled = true;
+    algoSelect.disabled = true;
+    rrIndex = 0;
+    SERVERS.forEach((s) => { s.served = 0; });
+    log(`── ${REQUESTS} requests, ${algoSelect.options[algoSelect.selectedIndex].text}, health checks ${healthToggle.checked ? "on" : "off"} ──`);
+    let checking = true;
+    const checker = (async () => { while (checking) { await healthRound(); await wait(CHECK_MS); } })();
+    const flights = [];
+    for (let i = 0; i < REQUESTS; i += 1) { flights.push(request(i)); await wait(GAP_MS); }
+    await Promise.all(flights);
+    checking = false;
+    await checker;
+    log(`done: served web1 ${SERVERS[0].served} · web2 ${SERVERS[1].served} · web3 ${SERVERS[2].served}`);
+    running = false;
+    playButton.disabled = false;
+    algoSelect.disabled = false;
+  }
+
+  killButton.addEventListener("click", () => {
+    const web2 = SERVERS[1];
+    web2.alive = !web2.alive;
+    killButton.setAttribute("aria-pressed", String(!web2.alive));
+    killButton.textContent = web2.alive ? "💀 Kill web2" : "💚 Revive web2";
+    log(web2.alive ? "web2 restarted (the LB will notice after 2 good checks)" : "💀 web2's process was killed (the LB doesn't know yet)", web2.alive ? "good" : "bad");
+    paint(web2);
+  });
+  playButton.addEventListener("click", run);
+
+  drawStatic();
+  resetState();
+  SERVERS.forEach(paint);
+  log("Press ▶. Server boxes show state · open connections. Try: start, then kill web2 after 2–3 requests. Try least connections: web3 is slow.");
+})();
+
+/* ══════════ ③ quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What makes a proxy a <b>reverse</b> proxy rather than a forward proxy?",
+    options: [
+      { text: "It sends traffic in the opposite direction (from servers to clients).",
+        explain: "No. Both kinds carry requests from clients to servers and answers back. The difference is whose side it's on, not the direction of the bytes." },
+      { text: "It stands on the website's side: clients connect to it as if it were the site, and it picks the backend.", correct: true,
+        explain: "Right. The site owner runs it, its IP is the one in DNS, and clients don't know there are backends behind it. A forward proxy is run for and configured by the clients." },
+      { text: "It only works for HTTPS, while a forward proxy only works for HTTP.",
+        explain: "No. Both handle both. A forward proxy carries HTTPS through CONNECT; a reverse proxy handles HTTPS by SNI passthrough or by terminating TLS." },
+      { text: "It hides the client's IP address from the website.",
+        explain: "That's what a <i>forward</i> proxy does for its clients. A reverse proxy hides the <i>backends</i> from the clients (and the backends see the proxy's IP unless X-Forwarded-For is added)." },
+    ] },
+  { tag: "why",
+    prompt: "Why was SNI added to TLS (RFC 3546, 2003)?",
+    options: [
+      { text: "To encrypt the site name so censors can't see it.",
+        explain: "The opposite: SNI is sent in clear. Encrypting it is what ECH (RFC 9849) is for, years later." },
+      { text: "So one IP address can serve HTTPS for many sites: the server needs the name <i>before</i> it picks a certificate.", correct: true,
+        explain: "Right. Without SNI the server had to send a certificate before knowing which site was wanted, so every HTTPS site needed its own IP. With SNI, a CDN or one nginx can host thousands of names on one IP, as your <code>ssl_preread</code> map did." },
+      { text: "To let load balancers count connections.",
+        explain: "Load balancers can count connections without any TLS field. SNI is about naming the site." },
+      { text: "To speed up the handshake by skipping the certificate.",
+        explain: "The certificate is still sent (and checked) with SNI. SNI only tells the server which certificate to send." },
+    ] },
+  { tag: "where",
+    prompt: "Where do you find big <b>caches</b> doing most of the work today?",
+    options: [
+      { text: "In ISPs' forward proxies, caching every page their users fetch.",
+        explain: "That was common in the 1990s–2000s. With almost everything on HTTPS, a forward cache can only cache what it decrypts, so this has mostly faded (except special CDN appliances placed inside ISPs)." },
+      { text: "In reverse-proxy caches run by websites and CDNs (edges, Varnish, nginx), and in your browser.", correct: true,
+        explain: "Right. Those caches hold the key (they terminate TLS for the site), so HTTPS is no obstacle. The CDN edge near you serves most video, images and software updates." },
+      { text: "Inside routers: they store packets and resend them later.",
+        explain: "Routers buffer packets for microseconds to absorb bursts; that's not a cache of answers. Caches work at the HTTP level." },
+      { text: "Only in DNS; HTTP has no caching rules.",
+        explain: "DNS caches exist (TTL, L22), but HTTP has a whole RFC of caching rules (RFC 9111): Cache-Control, Age, ETag…" },
+    ] },
+  { tag: "how",
+    prompt: "haproxy checks each server every 1 s with <code>fall 2</code>. You kill web1. What happens to the very next request routed to web1?",
+    options: [
+      { text: "It's sent to web2 instantly: haproxy knows the moment a process dies.",
+        explain: "haproxy only learns through health checks (or a failed real request). Until two checks fail, web1 is still UP in its eyes." },
+      { text: "It fails (in the build: <code>503 … SC--</code> after 3004 ms of retries), unless <code>option redispatch</code> sends the retry to another server.", correct: true,
+        explain: "Right. That's the gap between death and detection. Shorter <code>inter</code>, <code>redispatch</code> and <code>retries</code> make it smaller; then <code>is DOWN</code> appears and every request goes to the survivors." },
+      { text: "The client gets web1's last cached page.",
+        explain: "A load balancer isn't a cache unless you configure caching. Without it there's nothing stored to serve." },
+      { text: "haproxy stops completely until web1 is back.",
+        explain: "No, the whole point is to keep serving with the remaining servers. Only if <i>all</i> are DOWN does every request get 503." },
+    ] },
+  { tag: "how",
+    prompt: "A browser uses a squid proxy for <code>https://a.lab.test:8443/secret</code>. What does squid learn?",
+    options: [
+      { text: "The full URL including <code>/secret</code>, like for plain HTTP.",
+        explain: "Only for plain HTTP (<code>GET http://…/path</code>). For HTTPS the path is inside the encrypted TLS session." },
+      { text: "Nothing at all: CONNECT is encrypted.",
+        explain: "CONNECT itself is a plain-text line (<code>CONNECT a.lab.test:8443 HTTP/1.1</code>), and the SNI follows in clear through the tunnel." },
+      { text: "The host and port from CONNECT, the SNI, your IP, timing and byte counts, but not the path or content.", correct: true,
+        explain: "Right. Squid logged <code>TCP_TUNNEL/200 2514 CONNECT a.lab.test:8443</code>. Enough to know where you went and how much, not what you read (unless it intercepts TLS with a CA you installed)." },
+      { text: "Only the IP address of the site, never its name.",
+        explain: "The client sends the <i>name</i> (squid resolves it itself), so the name is always known." },
+    ] },
+  { tag: "notfor",
+    prompt: "\"I use a free web proxy, so my browsing is private.\" What's the problem?",
+    options: [
+      { text: "None: the proxy hides your IP, so nobody can know what you visit.",
+        explain: "It hides your IP from the <i>websites</i>. The proxy operator now sees every name you visit, every plain-HTTP page, and can log it all, exactly like your squid log." },
+      { text: "The proxy operator sees and can log every site (and all plain-HTTP content), and the link to it may be readable by your ISP.", correct: true,
+        explain: "Right. A proxy moves trust; it doesn't remove it. Free proxies are also known to inject ads or malware into HTTP pages. Privacy needs encryption you control end to end." },
+      { text: "Proxies only work for HTTP, so HTTPS sites go direct.",
+        explain: "HTTPS works fine through proxies with CONNECT. That's not the problem." },
+      { text: "Proxies make pages slower, so they're never used.",
+        explain: "Proxies are used everywhere (companies, CDNs, circumvention). Speed isn't the privacy issue." },
+    ] },
+  { tag: "how",
+    prompt: "Which balancer can send <code>/api/*</code> to one pool and <code>/images/*</code> to another, for an HTTPS site?",
+    options: [
+      { text: "A layer-4 balancer doing SNI passthrough.",
+        explain: "It only sees IPs, ports and the SNI. The path is inside the encrypted request, so it can't route on it." },
+      { text: "DNS round-robin.",
+        explain: "DNS answers before any request exists; it can't see paths at all." },
+      { text: "A layer-7 balancer that terminates TLS (haproxy <code>mode http</code>, nginx <code>http</code>, a cloud application LB).", correct: true,
+        explain: "Right. It must decrypt to read the path, so it needs the site's key. The cost: CPU, and the operator can read everything." },
+      { text: "Any balancer: paths are in the TCP header.",
+        explain: "The TCP header has ports and sequence numbers, never URLs. Paths are HTTP data." },
+    ] },
+  { tag: "what",
+    prompt: "In the build, haproxy answered with <code>set-cookie: SRV=w1</code>. What is this for?",
+    options: [
+      { text: "A sticky session: the next requests with that cookie go to web1 again.", correct: true,
+        explain: "Right. Apps that keep a user's session in one server's memory need this. haproxy also stripped the cookie before forwarding (<code>indirect</code>) and marked the answer <code>private</code> so no shared cache stores it." },
+      { text: "It logs the user in to web1.",
+        explain: "It's set by the load balancer, not the app, and carries no credentials: just which server to use." },
+      { text: "It tells the browser which IP to use next time, bypassing the balancer.",
+        explain: "The browser still connects to the VIP 10.0.6.1. Only the balancer reads <code>SRV=w1</code>." },
+      { text: "It encrypts the connection to web1.",
+        explain: "Cookies don't encrypt anything. TLS does." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your company's load balancer terminates TLS and forwards plain HTTP to the backends. What is that setup NOT protecting?",
+    options: [
+      { text: "The connection between users and the load balancer.",
+        explain: "That part is protected: it's the TLS session the browser sees." },
+      { text: "Traffic on the internal link from the LB to the backends: anyone who can capture there reads passwords and cookies.", correct: true,
+        explain: "Right. You found <code>session=SECRET-123</code> in clear in frame 16, on <code>10.0.5.1 → 10.0.5.11:8000</code>. Re-encryption (TLS to the backend too) or a trusted, isolated network fixes it." },
+      { text: "The website's certificate.",
+        explain: "The certificate and key live on the LB, and they still work. The point is what happens after decryption." },
+      { text: "The DNS lookup.",
+        explain: "DNS is a separate step (L22) and isn't affected by where TLS ends." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran says: \"My office Wi-Fi shows a certificate from <code>CorpGateway Root CA</code> on every HTTPS site, but no warnings, because IT installed that CA on my laptop.\" What's happening?",
+    options: [
+      { text: "Nothing special: sites often use their company's CA.",
+        explain: "Real sites use certificates from public CAs, each for their own name. The <i>same</i> private CA on every site is the sign of interception." },
+      { text: "A TLS-intercepting forward proxy: it decrypts every HTTPS connection, reads it, and re-encrypts with its own certificates, which the laptop trusts because of the installed CA.", correct: true,
+        explain: "Right. That's the last row of the \"what a proxy sees\" table: everything. Treat that laptop and network as fully monitored; use a personal device on another network for anything private." },
+      { text: "ECH is active and hides the real certificate.",
+        explain: "ECH hides the SNI, not the certificate; and it would show the real site's certificate, not a corporate one." },
+      { text: "The sites are behind a CDN, which always signs with its own root.",
+        explain: "CDNs present certificates for the site's name from public CAs that every browser trusts already, with nothing to install." },
+    ] },
+  { tag: "scenario",
+    prompt: "You run <code>curl -v https://blocked.example</code> on a network in Iran and see a response with <code>Via: 1.1 …</code> and a 403 page, but only when you use plain <code>http://</code>. HTTPS just resets. What does that suggest?",
+    options: [
+      { text: "The website itself is down.",
+        explain: "A down site wouldn't answer HTTP with a proxy's 403 page and a Via header. Something on the path answers for it." },
+      { text: "An in-path transparent proxy/filter reads the Host header of HTTP and answers itself; for HTTPS it can only read the SNI, so it resets the flow.", correct: true,
+        explain: "Right. That's the interception setup from tour 7 at a national scale (reported in Iran with block pages pointing at <code>10.10.34.34</code>). HTTP is fully readable; HTTPS leaks the SNI, which is why ECH and disguised tunnels exist." },
+      { text: "Your own browser cache is serving an old error.",
+        explain: "curl has no cache, and a cached copy wouldn't explain different behaviour for HTTP and HTTPS." },
+      { text: "The site uses round-robin DNS and one server is broken.",
+        explain: "A broken backend gives timeouts or errors from the site, not a middlebox's 403 that appears only on HTTP." },
+    ] },
+  { tag: "why",
+    prompt: "In the build, the web servers logged <code>10.0.5.1</code> for every request, never the client <code>10.0.6.2</code>. Why, and how do sites get the real client IP?",
+    hint: "How many TCP connections are there? Which header did you capture on <code>to-farm</code>?",
+    reveal: "<p>A proxy ends the client's TCP connection and opens its own, so the backend's peer is the proxy (10.0.5.1). At layer 7 the proxy adds <code>X-Forwarded-For: 10.0.6.2</code> (haproxy <code>option forwardfor</code>, nginx <code>proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for</code>) or the standard <code>Forwarded: for=10.0.6.2</code> (RFC 7239). At layer 4 it can prepend the PROXY protocol header. The backend must trust these only from its own proxy, because any client can send a fake one.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

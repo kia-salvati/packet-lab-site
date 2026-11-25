@@ -1,0 +1,1524 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Build Your Own Tiny Tunnel</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    /* ── Proxy vs VPN diagram ── */
+    .compare { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+    .compare .card h3 { margin-top: 0; }
+    .stack { display: flex; flex-direction: column; gap: 6px; font: 12.5px/1.35 var(--mono); }
+    .stack .box { border: 2px solid var(--c, var(--line)); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere;
+      background: color-mix(in srgb, var(--c, transparent) 10%, transparent); }
+    .stack .arrow { text-align: center; color: var(--text-dim); font-size: 12px; }
+    .stack .box.dim { opacity: .45; border-style: dashed; }
+    .stack .note { color: var(--text-dim); font-family: var(--sans); font-size: 12.5px; }
+
+    /* ── Layer stack that wraps / unwraps with the tunnel scene ── */
+    .wrapper-stage { display: flex; justify-content: center; padding: 14px 4px; min-height: 120px; }
+    .nest { border: 2px solid var(--c); border-radius: 9px; padding: 4px 8px 8px; margin-top: 4px;
+      background: color-mix(in srgb, var(--c) 8%, transparent); animation: wrap-in .5s cubic-bezier(.2,.9,.3,1.3);
+      max-width: 100%; }
+    .nest > .tag { font: 700 11.5px var(--mono); color: var(--c); display: block; overflow-wrap: anywhere; }
+    .nest.core { border-style: dashed; font: 600 13px var(--mono); padding: 8px 12px; overflow-wrap: anywhere; }
+    .nest.locked { --c: var(--secret); }
+    .nest.locked > .tag::before { content: "🔒 "; }
+
+    /* ── Censor-view cases: the bytes on the wire, leaks outlined ── */
+    .wire-strip { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 0; font: 600 12px var(--mono); }
+    .wire-strip span { padding: 4px 7px; border-radius: 5px; background: color-mix(in srgb, var(--c) 22%, transparent);
+      border: 1px solid var(--c); color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+    .wire-strip span.leak { outline: 2px solid var(--censor); outline-offset: 1px; }
+
+    .meltdown { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+
+    /* ── Figures ── */
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 640px; }
+      .swipe-hint { display: block; }
+    }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+
+    /* Tables that stack on phones */
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    .tbl code { font-size: 12.5px; }
+    .tbl .bad { color: var(--censor); font-weight: 700; }
+    .tbl .good { color: var(--ok); font-weight: 700; }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L51 · Ch 13 · Tiny tunnel · ~75 min (30 reading + 45 hands-on)</span>
+  <h1>Build your own tiny tunnel</h1>
+  <p class="lede">Trojan, VLESS, Shadowsocks, an office VPN and a plain <code>ssh -D</code> all share one shape: something on your side
+    that accepts your traffic, a protected pipe to a machine somewhere else, and that machine opening the real connection for you.
+    In this lesson you take that shape apart byte by byte, run a working copy of it in standard-library Python, and then build the same
+    thing from stock OpenSSH and <code>curl</code> and put it in front of the censor you built in <a href="L42-build-a-censor.html">L42</a>.
+    The question we keep asking: <b>where is the real destination written, and who can read it?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>tell apart</b> a proxy (carries one app's stream) from a VPN (carries whole IP packets), and site-to-site from client-to-site, full from split tunnel</li>
+        <li><b>read</b> a SOCKS5 handshake and an HTTP <code>CONNECT</code> byte by byte, and say where each one writes the destination</li>
+        <li><b>run</b> <code>ssh -D</code> as a real SOCKS proxy against a rootless <code>sshd</code>, and use it with <code>curl --socks5-hostname</code></li>
+        <li><b>prove with a capture</b> that plain SOCKS shows the destination while an SSH tunnel shows only "SSH to one server", and spot the DNS leak of <code>--socks5</code></li>
+        <li><b>predict</b> which of L42's censor techniques can see a tunnel's destination, and explain fallbacks, active probing and TCP-over-TCP meltdown</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ssh</code> / <code>sshd</code> (OpenSSH 10.0p2): <code>-D</code> dynamic forwarding, a rootless server on port 2222</li>
+        <li><code>curl</code> 8.15 (<code>--socks5-hostname</code>, <code>--socks5</code>, <code>-x</code> for HTTP CONNECT) · <code>ncat --proxy-type http</code> 7.92</li>
+        <li><code>tcpdump</code> 4.99.6 · <code>tshark</code> 4.6.9 (<code>-z conv,tcp</code>, the SOCKS and SSH dissectors) · <code>grep -a</code></li>
+        <li><code>labs/bench/censor.sh</code> from L42, used as it is · <code>labs/06_mini_tunnel.py</code> (Python 3.14, OpenSSL 3.5.9)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L34-remote-access-vpn.html">L34 Remote access &amp; VPN basics</a> (this lesson also defines the VPN words it uses)</li>
+        <li><a href="L23-tls-certificates.html">L23 TLS &amp; certificates</a> (ClientHello, SNI, records) · <a href="L25-proxies-load-balancers.html">L25 Proxies</a> (forward proxies, CONNECT)</li>
+        <li><a href="L42-build-a-censor.html">L42 Build your own censor</a> (the bench in ④) · <a href="L21-ports-protocols.html">L21</a> (the rootless <code>sshd</code> trick)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">envelopes inside envelopes, and who can read each label</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <ul style="margin:6px 0 0;padding-left:1.2em">
+      <li><b>Tunnel</b>: carrying one protocol <i>inside</i> another, so the network in the middle only sees the outer one.</li>
+      <li><b>Encapsulation</b>: wrapping data in a new header (or a new stream); <b>decapsulation</b> is unwrapping it.</li>
+      <li><b>Proxy</b>: a program that makes connections <i>on your behalf</i>.</li>
+      <li><b>SOCKS5</b>: a small standard protocol (RFC 1928) for telling a proxy where to connect.</li>
+      <li><b>HTTP CONNECT</b>: the same idea inside HTTP: "proxy, open a TCP pipe to host:port for me".</li>
+      <li><b>Dynamic forwarding</b> (<code>ssh -D</code>): your SSH client becomes a SOCKS server and sends every connection through the SSH session.</li>
+      <li><b>VPN</b> (virtual private network): a tunnel that carries whole IP packets, so your device acts as if it were plugged into another network.</li>
+      <li><b>TUN device</b>: a virtual network interface. Packets "sent" to it are handed to a program instead of a cable.</li>
+      <li><b>Site-to-site VPN</b>: a tunnel between two networks' routers. <b>Client-to-site</b> (remote access) VPN: one device joins a network from outside.</li>
+      <li><b>Full tunnel</b>: all your traffic goes into the tunnel. <b>Split tunnel</b>: only some destinations (or some apps) do.</li>
+      <li><b>Clientless VPN</b>: a web portal reached over HTTPS in a normal browser, with no VPN app.</li>
+      <li><b>Exit server</b>: the machine abroad where your traffic leaves the tunnel and goes to the real website.</li>
+      <li><b>AEAD</b>: encryption plus a tamper check, like AES-GCM (<a href="09-quic-and-udp.html">L48</a>).</li>
+      <li><b>UUID</b>: a 16-byte random ID, used like a password.</li>
+      <li><b>Active probing</b>: the censor connects to a suspicious server itself to see how it reacts.</li>
+      <li><b>Fallback</b>: a tunnel server that hands strangers to an ordinary website.</li>
+      <li><b>DNS leak</b>: your device looks up the name itself, so the name leaves your device outside the tunnel.</li>
+    </ul>
+  </div>
+
+  <h3 id="vpn-types">1 · Four shapes of "VPN" (and where the tunnel ends)</h3>
+  <p>The word VPN covers several designs. What they share: an <b>outer</b> connection the network can see, and an <b>inner</b> one it can't.
+    What changes is <b>who</b> is at each end of the tunnel, and <b>how much</b> traffic goes in.</p>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 330" role="img" aria-label="Four panels. Site-to-site: office A's router and office B's router joined by one tunnel over the internet; every computer in both offices uses it without knowing. Client-to-site: a laptop at home runs a VPN client and joins the company network through a VPN concentrator. Full versus split tunnel: in full tunnel every destination goes into the tunnel; in split tunnel only the company subnet goes in and the rest goes straight to the internet. Clientless: a browser opens an HTTPS portal page and uses internal apps through it.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <text x="190" y="22" text-anchor="middle" font-weight="700">site-to-site</text>
+        <rect x="20" y="40" width="90" height="60" rx="8" fill="#141b22" stroke="#58a6ff"/><text x="65" y="62" text-anchor="middle">🏢 office A</text><text x="65" y="80" text-anchor="middle" font-size="10.5" fill="#9aa7b4">10.1.0.0/16</text>
+        <rect x="270" y="40" width="90" height="60" rx="8" fill="#141b22" stroke="#58a6ff"/><text x="315" y="62" text-anchor="middle">🏢 office B</text><text x="315" y="80" text-anchor="middle" font-size="10.5" fill="#9aa7b4">10.2.0.0/16</text>
+        <line x1="110" y1="70" x2="270" y2="70" stroke="#8b949e" stroke-width="10" stroke-linecap="round"/>
+        <line x1="110" y1="70" x2="270" y2="70" stroke="#3fb950" stroke-width="3" stroke-dasharray="6 4"/>
+        <text x="190" y="58" text-anchor="middle" font-size="10.5" fill="#9aa7b4">router ⇄ router tunnel</text>
+        <text x="190" y="118" text-anchor="middle" font-size="10.5" fill="#9aa7b4">the PCs don't know a tunnel exists</text>
+
+        <text x="570" y="22" text-anchor="middle" font-weight="700">client-to-site (remote access)</text>
+        <rect x="410" y="40" width="100" height="60" rx="8" fill="#141b22" stroke="#d29922"/><text x="460" y="62" text-anchor="middle">💻 laptop</text><text x="460" y="80" text-anchor="middle" font-size="10.5" fill="#9aa7b4">VPN client app</text>
+        <rect x="640" y="40" width="105" height="60" rx="8" fill="#141b22" stroke="#58a6ff"/><text x="692" y="62" text-anchor="middle">🏢 company</text><text x="692" y="80" text-anchor="middle" font-size="10.5" fill="#9aa7b4">VPN concentrator</text>
+        <line x1="510" y1="70" x2="640" y2="70" stroke="#8b949e" stroke-width="10" stroke-linecap="round"/>
+        <line x1="510" y1="70" x2="640" y2="70" stroke="#3fb950" stroke-width="3" stroke-dasharray="6 4"/>
+        <text x="575" y="118" text-anchor="middle" font-size="10.5" fill="#9aa7b4">one device joins from outside</text>
+
+        <line x1="10" y1="140" x2="750" y2="140" stroke="#30363d"/>
+
+        <text x="190" y="164" text-anchor="middle" font-weight="700">full tunnel vs split tunnel</text>
+        <text x="30" y="190">full:</text>
+        <rect x="70" y="176" width="60" height="22" rx="5" fill="#141b22" stroke="#d29922"/><text x="100" y="191" text-anchor="middle" font-size="11">💻</text>
+        <line x1="130" y1="187" x2="250" y2="187" stroke="#3fb950" stroke-width="3" stroke-dasharray="6 4"/>
+        <text x="300" y="191" text-anchor="middle" font-size="11">everything →</text>
+        <text x="30" y="240">split:</text>
+        <rect x="70" y="226" width="60" height="22" rx="5" fill="#141b22" stroke="#d29922"/><text x="100" y="241" text-anchor="middle" font-size="11">💻</text>
+        <line x1="130" y1="233" x2="250" y2="222" stroke="#3fb950" stroke-width="3" stroke-dasharray="6 4"/>
+        <line x1="130" y1="240" x2="250" y2="258" stroke="#58a6ff" stroke-width="2"/>
+        <text x="256" y="225" font-size="11">10.0.0.0/8 → tunnel</text>
+        <text x="256" y="262" font-size="11">the rest → straight out</text>
+        <text x="190" y="300" text-anchor="middle" font-size="10.5" fill="#9aa7b4">ssh -D / a browser proxy setting = split by app</text>
+
+        <text x="570" y="164" text-anchor="middle" font-weight="700">clientless (HTTPS portal)</text>
+        <rect x="410" y="185" width="100" height="60" rx="8" fill="#141b22" stroke="#d29922"/><text x="460" y="207" text-anchor="middle">🌐 browser</text><text x="460" y="225" text-anchor="middle" font-size="10.5" fill="#9aa7b4">no VPN app</text>
+        <rect x="640" y="185" width="105" height="60" rx="8" fill="#141b22" stroke="#58a6ff"/><text x="692" y="207" text-anchor="middle">🔐 portal</text><text x="692" y="225" text-anchor="middle" font-size="10.5" fill="#9aa7b4">web apps behind it</text>
+        <line x1="510" y1="215" x2="640" y2="215" stroke="#e3b341" stroke-width="3"/>
+        <text x="575" y="207" text-anchor="middle" font-size="10.5" fill="#e3b341">HTTPS</text>
+        <text x="575" y="270" text-anchor="middle" font-size="10.5" fill="#9aa7b4">only web apps, only through the page</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>Every shape has an outer connection (gray pipe, visible to the network) and an inner one (green dashes). This lesson builds the
+      client-to-site kind, as a proxy: one device, a few apps, one server abroad.</figcaption>
+  </figure>
+  <div class="censor-view">
+    For every shape: the two outer IP addresses, the outer protocol (IPsec, WireGuard, TLS, SSH…), the port, the sizes and the timing.
+    <b>Never the inner destination</b> if the tunnel is encrypted. In a split tunnel, the traffic that goes "straight out" is seen exactly as
+    if there were no VPN at all.
+  </div>
+
+  <h3 id="proxy-vs-vpn">2 · Proxy or VPN? Two ways to carry your traffic</h3>
+  <p>Both move your traffic through someone else's computer. The difference is <b>what</b> they carry.</p>
+  <div class="compare">
+    <div class="card">
+      <h3>🧦 Proxy (SOCKS5): carries one app's TCP stream</h3>
+      <div class="stack">
+        <div class="box l7" style="--c:var(--l7)">Browser: "open blocked-site.example:443 for me"</div>
+        <div class="arrow">↓ SOCKS5 to 127.0.0.1:1080</div>
+        <div class="box" style="--c:var(--accent)">Local proxy app (<code>ssh -D</code>, v2rayNG, Xray, sing-box…)<br><span class="note">reads only the <b>bytes</b> of the stream. Your phone's own TCP connection ends here.</span></div>
+        <div class="arrow">↓ a NEW connection, made by the proxy</div>
+        <div class="box" style="--c:var(--l4)">TCP payload = [ destination + browser's bytes ]</div>
+        <div class="note">Apps that don't know about the proxy (many games, some system services) go around it.</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>🕳️ VPN (TUN): carries whole IP packets</h3>
+      <div class="stack">
+        <div class="box" style="--c:var(--l7)">Any app: just sends packets normally</div>
+        <div class="arrow">↓ OS routing table: "everything → tun0"</div>
+        <div class="box" style="--c:var(--accent)">TUN = a fake network card. The VPN app reads <b>raw IP packets</b> from it.</div>
+        <div class="arrow">↓ each packet is wrapped</div>
+        <div class="box" style="--c:var(--l3)">outer IP + UDP/TCP + 🔒 [ inner IP header + TCP header + data ]</div>
+        <div class="note">Catches every app, including DNS and UDP. That's WireGuard and OpenVPN (L52). Phone "VPN mode" in v2rayNG puts a TUN in front of a proxy.</div>
+      </div>
+    </div>
+  </div>
+
+  <h3 id="socks">3 · SOCKS5 byte by byte</h3>
+  <p>Before any web page loads, the browser and the local proxy have a 4-message chat. It's tiny: 42 bytes in total.
+    Step through it, then hover over the real bytes below (captured from lab 06). The last three steps are <b>cases</b>: the same
+    "connect me" request sent to a proxy abroad, across a censor, asked in each of the three ways from section 4.</p>
+  <div id="socks-scene"></div>
+
+  <div class="hex-legend">
+    <span class="chip l2">greeting / method</span><span class="chip l3">request header</span>
+    <span class="chip censor">destination name</span><span class="chip l4">port</span><span class="chip secret">reply</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="socks-hex"></div>
+    <div class="hex-info" id="socks-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="callout censor">
+    <strong>Plain SOCKS5 hides nothing</strong>
+    Look at bytes 10–29: <code>blocked-site.example</code>, in plain text. SOCKS5 has no encryption at all. It's fine
+    between two programs on <i>your own</i> phone (127.0.0.1 never leaves the device), but sent across a border it's a
+    signed confession: "I am a proxy, and here is where I'm going". Its first bytes, <code>05 01 00</code>, are also a
+    perfect fingerprint. In ④ you capture exactly this crossing L42's censor.
+  </div>
+
+  <h3 id="three-asks">4 · Three ways to say "connect me to X"</h3>
+  <p>Every proxy needs one message that names the destination. Here are the three you meet most, with the destination in red. The first two
+    are readable by anyone on the path; the third travels inside SSH's encryption. The three cases at the end of the scene above show each one crossing the censor.</p>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>How you ask</th><th>The "connect me" message (real, from ④)</th><th>Who can read it on the wire</th></tr></thead>
+    <tr><td>SOCKS5</td><td data-h="Message"><code>05 01 00 03 10 <mark class="leak">blocked.lab.test</mark> 01 bb</code> (binary; <code>01bb</code> = port 443)</td><td data-h="Readable by">everyone between you and the proxy</td></tr>
+    <tr><td>HTTP CONNECT</td><td data-h="Message"><code>CONNECT <mark class="leak">blocked.lab.test:443</mark> HTTP/1.1</code> (text)</td><td data-h="Readable by">everyone between you and the proxy (unless the proxy link itself is HTTPS)</td></tr>
+    <tr><td>SSH <code>-D</code></td><td data-h="Message">an SSH <code>direct-tcpip</code> channel-open for <code>blocked.lab.test</code> port 443, <b>inside</b> an encrypted SSH packet</td><td data-h="Readable by">only your SSH client and the SSH server</td></tr>
+  </table></div>
+
+  <h3 id="tunnel">5 · The tunnel pattern: wrap, cross, unwrap</h3>
+  <p>Trojan, VLESS and Shadowsocks put an encrypted link <b>between</b> the SOCKS5 part and the real connection.
+    Watch the layers appear and disappear. At each hop, ask: <b>where is the real destination written, and who can read it?</b></p>
+  <div id="tunnel-scene"></div>
+  <div class="card"><p class="muted" style="margin:0">The envelope for this step, outermost first (🔒 = sealed by TLS):</p>
+    <div class="wrapper-stage" id="wrapper-stage"></div></div>
+
+  <h4>The first bytes inside the encryption</h4>
+  <p>This is exactly what lab 06's client writes into the TLS connection. It's the real Trojan format: a 56-character
+    password token (the SHA-224 hash of the password, written as hex), a line break, then the <b>same address format as
+    SOCKS5</b>, another line break, and then the browser's data. Only the exit server ever sees these bytes in the clear.</p>
+  <div class="hex-wrap">
+    <div class="hex" id="trojan-hex"></div>
+    <div class="hex-info" id="trojan-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Protocol</th><th>Who encrypts?</th><th>"Password" check</th><th>Where the destination goes</th></tr></thead>
+    <tr><td>Trojan</td><td data-h="Encrypts">TLS (a real cert for your domain)</td><td data-h="Password">56-byte hex SHA-224 of the password</td><td data-h="Destination">after the token, SOCKS5 address format</td></tr>
+    <tr><td>VLESS</td><td data-h="Encrypts">nothing itself, relies on TLS or REALITY</td><td data-h="Password">16-byte UUID</td><td data-h="Destination">after the UUID, its own address format</td></tr>
+    <tr><td>Shadowsocks (AEAD)</td><td data-h="Encrypts">itself: a cipher keyed by the password</td><td data-h="Password">decryption only works with the right key</td><td data-h="Destination">first encrypted chunk, SOCKS5 address format</td></tr>
+    <tr><td>SSH <code>-D</code></td><td data-h="Encrypts">SSH's own transport (key exchange, then AEAD)</td><td data-h="Password">a user key or password, after the key exchange</td><td data-h="Destination">a <code>direct-tcpip</code> channel-open message (RFC 4254 §7.2)</td></tr>
+  </table></div>
+
+  <h3 id="ssh-d">6 · The same shape from stock tools: <code>ssh -D</code></h3>
+  <p>You don't need a special protocol to build this. OpenSSH's client has a SOCKS server built in. <code>ssh -D 127.0.0.1:1080 server</code>
+    listens on your machine; every SOCKS connection becomes a new <b>channel</b> inside the one encrypted SSH connection; the server opens
+    the real TCP connection. This is the exact setup you run in ④ (addresses from L42's bench).</p>
+  <div id="ssh-scene"></div>
+
+  <h3 id="censor-toggle">7 · What does the censor see? Flip the design</h3>
+  <p>Same request, four designs, as four cases. The strip of numbers says what the censor can read in each; the bytes under the
+    scene are the same ones on the wire, with a red outline on the ones that give you away.</p>
+  <div id="mode-scene"></div>
+  <div class="card"><p class="muted" style="margin:0">On the wire in this case (red outline = gives you away):</p>
+    <div class="wire-strip" id="mode-wire"></div></div>
+
+  <h3 id="fallback">8 · Passwords and the fallback trick</h3>
+  <p>Your exit server is on the open internet. Anyone can connect to it, including the censor. In <a href="03-censor-toolbox.html">L41</a> you saw
+    <b>active probing</b>: the firewall notices a suspicious server, connects to it itself, and studies how it
+    reacts. A server that answers strangely (closes instantly, waits forever, replies with garbage) is
+    probably a proxy.</p>
+  <p>Trojan's answer is the <b>fallback</b>: if the first 56 bytes aren't the right token, the server quietly hands the
+    whole connection to an ordinary web server. The prober gets a normal website, and a normal "400 Bad Request" for
+    garbage, because it really <i>is</i> talking to a normal web server.</p>
+  <div id="probe-scene"></div>
+  <div class="callout real">
+    <strong>Fallback vs REALITY (<a href="04-evasion-ideas.html">L46</a>, <a href="L53-proxy-protocols.html">L53</a>)</strong>
+    Same goal, different costume. A Trojan fallback serves <b>your own</b> decoy site with <b>your own</b> domain and
+    certificate, so the domain and its IP can still be flagged. REALITY has no decoy of its own: it relays probers to a
+    <b>real</b> famous site and shows that site's genuine certificate. Either way the rule from L41 holds:
+    <i>to anyone without the secret, the server must behave exactly like something ordinary.</i> An <code>sshd</code> has no fallback at
+    all: anyone who connects gets <code>SSH-2.0-OpenSSH_…</code>. That's honest, and it's also why SSH is easy to recognise.
+  </div>
+
+  <h3 id="traps">9 · Two performance traps: TCP-over-TCP and multiplexing</h3>
+  <div class="meltdown">
+    <div class="card">
+      <h4 style="margin-top:0">🫠 TCP-over-TCP meltdown</h4>
+      <p>TCP fixes losses by waiting, then resending (<a href="L20-tcp-udp.html">L20</a>). Put a TCP connection <i>inside</i> another TCP connection
+        (a packet VPN over TCP, like OpenVPN in TCP mode, or PPP over SSH) and both layers do this at once. One lost packet makes the
+        outer TCP stall and retransmit; meanwhile the inner TCP's timer expires and it retransmits <i>too</i>,
+        pushing duplicates into a pipe that's already stuck. On a lossy line (Iran's international links are often reported as lossy
+        or throttled), timeouts grow and speed collapses.</p>
+      <p class="muted">Stream proxies like <code>ssh -D</code>, Trojan, VLESS and lab 06 mostly avoid this. The local client <b>ends</b> your
+        app's TCP connection and forwards only the bytes, so only one TCP layer retransmits on the lossy part. Running a TUN VPN over a
+        TCP-based tunnel brings the problem back.</p>
+    </div>
+    <div class="card">
+      <h4 style="margin-top:0">🧶 Multiplexing (mux)</h4>
+      <p>A web page opens dozens of connections. Without mux, each one costs a new TCP + TLS handshake to the
+        exit server: slow, and a recognizable burst of handshakes. <b>Mux</b> runs many app connections as numbered
+        sub-streams inside <b>one</b> tunnel connection (SSH channels, Xray's mux.cool, sing-box's smux/yamux/h2mux).</p>
+      <p class="muted">The price: one lost packet now stalls every sub-stream (head-of-line blocking), and one
+        reset kills them all. <code>ssh -D</code> is always multiplexed: one TCP connection, many channels.</p>
+    </div>
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: a letter inside a letter, sent to a friend abroad</h3>
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 The inner letter names the real address; the outer envelope names only your friend</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 230" role="img" aria-label="An outer sealed envelope addressed to 'my friend abroad' passes a border guard who can read only that address. Inside is a second letter addressed to the blocked site. Abroad, the friend opens the outer envelope and posts the inner letter. A stranger knocking at the friend's door without the password is shown a cooking blog. Two stacked 'registered mail' stamps warn about TCP inside TCP.">
+        <rect x="0" y="0" width="420" height="230" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="11" fill="#e6edf3">
+          <rect x="20" y="50" width="170" height="100" rx="8" fill="#1b2129" stroke="#8b949e" stroke-width="2"/>
+          <text x="105" y="70" text-anchor="middle" font-weight="700">✉ outer envelope</text>
+          <text x="105" y="86" text-anchor="middle" fill="#9aa7b4">to: my friend abroad</text>
+          <rect x="40" y="96" width="130" height="44" rx="6" fill="#141b22" stroke="#f85149" stroke-dasharray="4 3"/>
+          <text x="105" y="114" text-anchor="middle">🔒 inner letter</text>
+          <text x="105" y="130" text-anchor="middle" fill="#f85149">to: blocked site</text>
+          <rect x="215" y="40" width="70" height="60" rx="8" fill="#2a1214" stroke="#f85149" stroke-width="2"/>
+          <text x="250" y="64" text-anchor="middle">🛂 border</text>
+          <text x="250" y="82" text-anchor="middle" font-size="10" fill="#9aa7b4">reads only</text>
+          <text x="250" y="94" text-anchor="middle" font-size="10" fill="#9aa7b4">the outside</text>
+          <rect x="310" y="50" width="95" height="70" rx="8" fill="#141b22" stroke="#3fb950"/>
+          <text x="357" y="72" text-anchor="middle">🏠 friend</text>
+          <text x="357" y="90" text-anchor="middle" font-size="10" fill="#9aa7b4">opens, re-posts</text>
+          <text x="357" y="104" text-anchor="middle" font-size="10" fill="#9aa7b4">the inner letter</text>
+          <text x="310" y="150" font-size="10.5">🚪 stranger, no password?</text>
+          <text x="310" y="166" font-size="10.5">→ "🍲 just my cooking blog"</text>
+          <text x="20" y="180" font-size="10.5">✍ write the address INSIDE (--socks5-hostname),</text>
+          <text x="20" y="196" font-size="10.5">or you ask the street for directions first (DNS leak)</text>
+          <text x="20" y="218" font-size="10.5">📮📮 two "registered mail" stamps = two retry systems fighting (TCP-over-TCP)</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Outer envelope</b> = the tunnel connection: the border sees only "to my friend abroad" (your server's IP, port, protocol, SNI)</li>
+        <li><b>Inner letter</b> = the real request: its address (the destination) is sealed, readable only by your friend (the exit server)</li>
+        <li><b>A postcard instead</b> = plain SOCKS across the border: the address is written on the outside for everyone</li>
+        <li><b>Asking the street for directions first</b> = a DNS leak: <code>--socks5</code> looks the name up on your side, outside the envelope</li>
+        <li><b>Stranger at the door</b> = an active probe; <b>cooking blog</b> = the fallback</li>
+        <li><b>Two registered-mail stamps</b> = TCP inside TCP: two retry systems that make each other worse</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">every piece was built to get through a company firewall first</span></h2>
+  <p>None of these tools was invented for censorship circumvention. SOCKS and CONNECT were built to let office computers reach the internet
+    through a firewall on purpose; SSH was built because passwords were being sniffed; VPNs were built to join offices together. Circumvention
+    tools reuse all of them, and add one new idea: <b>look like something ordinary to anyone without the key</b>.</p>
+  <ul class="timeline">
+    <li class="l7">1992 SOCKS (Koblas, USENIX)</li>
+    <li class="l7">1995 SSH-1 (Ylönen)</li>
+    <li class="l7">1996 SOCKS5 (RFC 1928)</li>
+    <li class="l7">1998 CONNECT draft (Luotonen)</li>
+    <li class="l3">1999 PPTP (RFC 2637)</li>
+    <li class="l4">2001 "TCP over TCP is a bad idea" (Titz)</li>
+    <li class="l3">2005 IPsec architecture (RFC 4301)</li>
+    <li class="l7">2006 SSH-2 standards (RFC 4251–4254)</li>
+    <li class="censor">2017 Trojan (fallback design)</li>
+    <li class="censor">2020 Iran's protocol filter reported (FOCI)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-socks">
+    <h3>📖 SOCKS <span class="year">1992 → 1996</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Companies put firewalls between their network and the internet. Each protocol needed its own special gateway program to cross it.</dd>
+      <dt>🔧 Fix</dt><dd>David Koblas described SOCKS at the 1992 USENIX Security Symposium: one generic relay for any TCP protocol. SOCKS Version 5 became
+        RFC 1928 in March 1996 (Leech, Ganis, Lee, Kuris, Koblas, Jones), adding domain names, IPv6, UDP and login methods (RFC 1929 for username/password).
+        Its goal, in its own words: "a general framework for these protocols to transparently and securely traverse a firewall".</dd>
+      <dt>🌍 Used today</dt><dd>The "local side" of almost every circumvention app (v2rayNG, Xray, sing-box listen on SOCKS5); <code>ssh -D</code>; Tor's client port; browser and curl proxy settings.</dd>
+      <dt>🚫 NOT for</dt><dd>Crossing a hostile network. "Securely" in RFC 1928 means authenticated, not hidden: there's no encryption, so the destination and the
+        <code>05 01 00</code> greeting are in clear. It's built to be used <i>inside</i> a trusted network or on 127.0.0.1. Encrypted wrappers (SSH, TLS, Shadowsocks) came later to fix that.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1928">RFC 1928</a> (introduction; reference [1] Koblas, "SOCKS", 1992 USENIX Security Symposium) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1929">RFC 1929</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-connect">
+    <h3>📖 HTTP CONNECT <span class="year">1998 → 2000 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Web proxies understood HTTP, but HTTPS (SSL) is encrypted end to end: a proxy can't read it, so it couldn't forward it.</dd>
+      <dt>🔧 Fix</dt><dd>Ari Luotonen (Netscape) wrote "Tunneling TCP based protocols through Web proxy servers" (Internet-Drafts, 1998; earlier drafts were titled
+        "Tunneling SSL through Web Proxy Servers"): the client sends <code>CONNECT host:port</code>, the proxy answers <code>200</code> and from then on just copies bytes.
+        Standardised in RFC 2817 (2000) and today in RFC 9110 §9.3.6 (2022), which says CONNECT "requests that the recipient establish a tunnel to the destination origin server".</dd>
+      <dt>🌍 Used today</dt><dd>Every HTTPS request through a company or school proxy; <code>curl -x</code>; HTTP/2 and HTTP/3 versions carry proxied TCP and UDP (MASQUE) for some privacy relays.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding the destination from the network: over plain HTTP the <code>CONNECT</code> line is text. Proxies also log it and can refuse ports, which is why many only allow 443.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://datatracker.ietf.org/doc/html/draft-luotonen-web-proxy-tunneling-01">draft-luotonen-web-proxy-tunneling-01</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2817">RFC 2817</a> · <a href="https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6">RFC 9110 §9.3.6</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-ssh">
+    <h3>📖 SSH port forwarding <span class="year">1995 → 2006</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Logins (telnet, rlogin) crossed networks in plain text. In 1995 a password sniffer at Helsinki University of Technology collected thousands of them.</dd>
+      <dt>🔧 Fix</dt><dd>Tatu Ylönen wrote SSH and released it as free software in July 1995. SSH-2 was standardised in RFC 4251–4254 (2006). RFC 4254 §7 defines
+        port forwarding; a <code>direct-tcpip</code> channel asks the server to open a TCP connection to a host and port. OpenSSH's <code>-D</code> adds a SOCKS4/5 server on the
+        client side, so applications choose the destination (<code>man ssh</code>: "ssh will act as a SOCKS server").</dd>
+      <dt>🌍 Used today</dt><dd>Admins reaching internal web panels; developers reaching databases (<code>-L</code>); a quick personal proxy through any VPS you can log in to.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding <i>that</i> you use SSH. Both sides send a version banner (<code>SSH-2.0-OpenSSH_10.0</code>) in clear text, the key exchange has a well-known shape, and an
+        interactive login doesn't look like hours of video. It also isn't a VPN: only TCP that apps send to the SOCKS port goes through (no UDP, no ping, no apps that ignore proxies).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4254#section-7.2">RFC 4254 §7.2</a> · <a href="https://www.rfc-editor.org/rfc/rfc4251">RFC 4251</a> ·
+      <a href="https://www.oreilly.com/library/view/ssh-the-secure/0596008953/ch01s05.html">Barrett, Silverman &amp; Byrnes, <i>SSH: The Secure Shell</i>, §1.5 (history)</a> · <code>man 1 ssh</code> (-D)</p>
+  </div>
+
+  <div class="card origin l3" id="why-vpn">
+    <h3>📖 Site-to-site and remote-access VPNs <span class="year">1999 → 2005</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Joining two offices meant renting a private line. Joining a travelling laptop meant dial-up to the company's modems.</dd>
+      <dt>🔧 Fix</dt><dd>Carry the private network's packets inside public internet packets. PPTP (RFC 2637, 1999) did remote access over PPP; IPsec (architecture RFC 4301, 2005)
+        became the standard for site-to-site tunnels between routers. Later designs (OpenVPN, WireGuard) are in L52.</dd>
+      <dt>🌍 Used today</dt><dd>Branch offices linked over the internet; staff working from home (client-to-site, often split tunnel); clientless HTTPS portals for contractors.</dd>
+      <dt>🚫 NOT for</dt><dd>Looking ordinary. These protocols announce themselves (IPsec's ESP is its own IP protocol, 50; PPTP uses GRE and TCP 1723): built for being <i>allowed</i>,
+        not for being <i>unnoticed</i>. PPTP's security is also broken; don't use it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2637">RFC 2637</a> · <a href="https://www.rfc-editor.org/rfc/rfc4301">RFC 4301</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-trojan">
+    <h3>📖 "Act like a web server": Trojan's fallback <span class="year">2017</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Encrypted proxies (Shadowsocks and others) could be found by <b>active probing</b>: the censor replays or sends odd data and watches how the server reacts.</dd>
+      <dt>🔧 Fix</dt><dd>The trojan-gfw project (first release v0.1.0, October 2017) runs real TLS with a real certificate, and treats any connection without the right token as
+        "other protocols": it forwards it to an ordinary web server (default <code>127.0.0.1:80</code>), so the prober meets a normal site. Lab 06 copies this design.</dd>
+      <dt>🌍 Used today</dt><dd>Trojan itself; the "fallbacks" setting of Xray's VLESS/Trojan inbounds; the same idea, borrowing a real site's handshake, in REALITY (<a href="L53-proxy-protocols.html">L53</a>).</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding the server's IP, its domain, the client's TLS fingerprint, or the traffic's size and timing. Research found TLS-inside-TLS patterns can be fingerprinted
+        (Xue et al., USENIX Security 2024), and many probe-resistant proxies still react differently from real servers (Frolov et al., NDSS 2020).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://trojan-gfw.github.io/trojan/protocol">The Trojan Protocol</a> · <a href="https://github.com/trojan-gfw/trojan/releases/tag/v0.1.0">trojan v0.1.0 (2017-10-22)</a> ·
+      <a href="https://www.ndss-symposium.org/ndss-paper/detecting-probe-resistant-proxies">Frolov, Wampler, Wustrow, NDSS 2020</a> ·
+      <a href="https://www.usenix.org/conference/usenixsecurity24/presentation/xue-fingerprinting">Xue et al., USENIX Security 2024</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-tcptcp">
+    <h3>📖 TCP-over-TCP meltdown <span class="year">2001</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>People built VPNs by running PPP over an SSH or TCP connection. On lossy links they became unusable.</dd>
+      <dt>🔧 Fix</dt><dd>Olaf Titz's note "Why TCP Over TCP Is A Bad Idea" (2001) explained it: both TCP layers have their own retransmission timers; when the outer one stalls,
+        the inner one times out and adds more retransmissions, and the delays feed each other. He built CIPE, a UDP-based VPN, instead; today's VPNs (IPsec, WireGuard) carry packets over IP or UDP.</dd>
+      <dt>🌍 Used today</dt><dd>The reason WireGuard is UDP-only and OpenVPN prefers UDP; the reason TCP-only tunnels carry streams (proxies) rather than packets.</dd>
+      <dt>🚫 NOT for</dt><dd>"Never use TCP tunnels": stream proxies (<code>ssh -D</code>, Trojan) end the app's TCP locally, so only one TCP layer crosses the lossy part. The trap is a packet VPN (TUN) inside a TCP tunnel.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://sites.inka.de/bigred/devel/tcp-tcp.html">Olaf Titz, "Why TCP Over TCP Is A Bad Idea"</a> (original; refused our connection on 2026-11-16) ·
+      <a href="https://mirrorservice.org/sites/ftp.wiretapped.net/pub/security/network-security/cipe/docs/tcp-tcp.html">mirror with the CIPE docs</a></p>
+  </div>
+
+  <h3 id="iran">🇮🇷 What has been reported about Iran (not measured here)</h3>
+  <ul>
+    <li><b>Reported:</b> around the February 2020 elections, Iran deployed a <b>protocol filter</b> ("whitelister") on TCP ports 53, 80 and 443 for some IP ranges:
+      it inspected the first client packets, and flows that didn't look like DNS, HTTP or HTTPS were blackholed for 60 seconds
+      (<a href="https://geneva.cs.umd.edu/posts/iran-whitelister/">Bock et al., Geneva blog, March 2020</a>; <a href="https://www.usenix.org/conference/foci20/presentation/bock">FOCI 2020</a>).
+      Our reading: SSH on one of those ports would not pass such a filter, whatever its destination. L42's <code>whitelist</code> technique copies this idea, and ④ shows what it does to <code>ssh -D</code>.</li>
+    <li><b>Reported</b> by the same team: one ISP (Shatel) could restrict ports and protocols without notice.</li>
+    <li>Everything else about how Iran treats SSH or specific tunnels changes often and isn't measured in this lesson. L45 (OONI) and L55 show how to measure it safely.</li>
+  </ul>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions; every option explains itself</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">a Python tunnel, then <code>ssh -D</code> in front of L42's censor</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs on <b>your own</b> machine: lab 06 on <code>127.0.0.1</code> inside a private network namespace, and the SSH parts inside L42's rootless bench
+    (made-up addresses <code>10.42.0.0/24</code> and <code>198.51.100.0/24</code>). Nothing leaves your computer and nothing probes anyone else. The SSH keys are
+    throw-away lab keys; your real <code>~/.ssh</code> is never read (<code>-F /dev/null</code>, <code>IdentitiesOnly</code>, a lab <code>known_hosts</code>).
+    This part is <b>observational</b>: it shows what each censor technique can see. It doesn't tune the tunnel to beat the lab censor, and the result
+    says nothing about what works on a real Iranian line today. All output was captured on this machine on 2026-11-16
+    (Fedora, kernel 7.3, OpenSSH 10.0p2, curl 8.15.0, tshark 4.6.9, Python 3.14, OpenSSL 3.5.9).
+  </div>
+
+  <h3 id="perms">🔑 Permissions: no sudo</h3>
+  <p>Lab 06 needs nothing special; we still run it inside <code>unshare -rn</code> so its fixed ports can't collide with anything else. The bench is L42's:
+    <code>unshare -rnm</code> makes you "root" inside your own namespaces. <code>sshd</code> is the one awkward program: as namespace-root it tries to switch users
+    and fails (<code>setgroups: Operation not permitted</code>, see <a href="L21-ports-protocols.html#tool-ss">L21</a>). So, as in L21, it runs <b>as you</b> in a nested user
+    namespace, and as a normal user it can't use port 22, so it listens on <b>2222</b>.</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn true &amp;&amp; echo "unshare ok"; sysctl net.ipv4.ip_unprivileged_port_start</pre>
+    <pre class="out">unshare ok
+net.ipv4.ip_unprivileged_port_start = 1024</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>unshare -rn true</code></td><td>can you make a user namespace (<code>-r</code>, you appear as root) with its own network (<code>-n</code>)? "ok" = every bench here works</td></tr>
+    <tr><td><code>ip_unprivileged_port_start</code></td><td>ports below this number need root; 1024 means a user's <code>sshd</code> can't take 22, so we use 2222</td></tr>
+  </table>
+
+  <h3 id="tool-lab06">🛠 Tool tour 1 · <code>06_mini_tunnel.py --demo</code>: the whole tunnel in one process</h3>
+  <p>The five actors: a raw-socket "browser", the <b>local client</b> (a SOCKS5 server that tunnels over TLS),
+    a <b>wiretap</b> that records the client→exit link like a DPI box, the <b>exit server</b> (TLS + token check),
+    and two tiny web servers: the target <code>blocked-site.example</code> and the fallback "cooking blog".
+    The certificate is made fresh each run with the <code>openssl</code> command.</p>
+  <div class="term">
+    <pre class="cmd">cd ~/Desktop/learning/learning/packet-lab
+unshare -rn sh -c 'ip link set lo up; python3 labs/06_mini_tunnel.py --demo'</pre>
+    <pre class="out">Certificate: openssl CLI (fresh).  Ports: socks=43015 wiretap=45505 exit=36581 target=37535 fallback=36357
+
+── hop logs for one request (browser -&gt; SOCKS -&gt; TLS -&gt; exit -&gt; website) ──
+16:56:45 level=INFO logger=local_client event=socks_connect destination=blocked-site.example:37535 address_type=domain
+16:56:45 level=INFO logger=local_client event=tls_up version=TLSv1.3 cipher=TLS_AES_256_GCM_SHA384 sni=exit.lab
+16:56:45 level=INFO logger=browser event=socks_ready reply_code=0x00
+16:56:45 level=INFO logger=exit_server event=connection tls=TLSv1.3 authenticated=True first_bytes=150
+16:56:45 level=INFO logger=exit_server event=tunnel_open destination=blocked-site.example:37535 resolved=127.0.0.1
+16:56:45 level=INFO logger=target_site event=http_request request='GET / HTTP/1.1' from_port=37100
+16:56:45 level=INFO logger=local_client event=tunnel_done up_bytes=65 down_bytes=187
+16:56:45 level=INFO logger=browser event=http_response status='HTTP/1.1 200 OK' bytes=187
+
+The browser received: HTTP/1.1 200 OK | &lt;h1&gt;You reached blocked-site.example&lt;/h1&gt;&lt;p&gt;Delivered through your tiny tunnel.&lt;/p&gt;
+
+ 1. The SOCKS5 handshake (browser &lt;-&gt; local client, on 127.0.0.1 only)
+  browser -&gt; client  CONNECT  (27 bytes): 05 01 00, ATYP 03 = domain, length, NAME, port (highlighted = destination in plain text)
+  0000  05 01 00 03 14 62 6c 6f 63 6b 65 64 2d 73 69 74  |.....blocked-sit|
+  0010  65 2e 65 78 61 6d 70 6c 65 92 9f                 |e.example..|
+
+ 3. What the censor's wiretap saw on the client -&gt; exit link
+  client -&gt; exit: 1830 bytes in 5 TLS records: 16(1549) 14(1) 17(69) 17(167) 17(19)
+  exit -&gt; client: 2607 bytes in 10 TLS records: 16(1210) 14(1) 17(23) 17(434) 17(97) 17(69) 17(250) 17(250) ...
+
+  First byte on the wire: 0x16 = handshake (the ClientHello)
+  SNI the censor can read: 'exit.lab'  &lt;- YOUR server's name, not the site's
+  <mark>Does 'blocked-site.example' appear anywhere in the captured bytes? NO</mark>
+  Does the password token appear? NO
+
+ 4. Active probing: the censor connects to your exit server itself
+  Probe: behave like a curious browser
+    sent:   b'GET / HTTP/1.1\r\nHost: exit.lab\r\n\r\n'
+    answer: HTTP/1.1 200 OK | &lt;h1&gt;Maryam's cooking blog&lt;/h1&gt;&lt;p&gt;Today: saffron rice with tahdig.&lt;/p&gt;
+  Probe: guess a password and try to tunnel
+    sent:   b'ee9b5c9958175d88434cde9201ba5ddb4e179bbd421d16b74b7b4029\r\n\x01\x03'...
+    answer: HTTP/1.1 400 Bad Request | &lt;h1&gt;400 Bad Request&lt;/h1&gt;&lt;hr&gt;&lt;center&gt;nginx&lt;/center&gt;
+
+  Both probes met an ordinary nginx-looking website. No proof this server is a proxy.</pre>
+  </div>
+  <p class="muted">Trimmed: the greeting/method/reply hex dumps of section 1, all of section 2 (the Trojan header, shown in ① as a hex view), the noise dump of the
+    first 0x17 record and the probe log lines were removed. The ports are random each run.</p>
+  <table class="parts">
+    <tr><td><code>unshare -rn sh -c '…'</code></td><td>a private network namespace with only a loopback: the lab can't reach the internet and can't clash with other programs' ports</td></tr>
+    <tr><td><code>ip link set lo up</code></td><td>a new namespace's loopback starts down; switch it on so <code>127.0.0.1</code> works</td></tr>
+    <tr><td><code>--demo</code></td><td>one request, then two probes, each explained (<code>-v</code> adds debug logs of every hop)</td></tr>
+  </table>
+  <p>Read the record line like a DPI box: <code>16</code> is the ClientHello, and <code>14</code> is a one-byte
+    "change cipher spec" that TLS 1.3 still sends so old middleboxes don't panic. After that, <b>every</b> record says
+    <code>17</code> ("application data") on the outside, but they are not all your data. TLS 1.3 encrypts the rest of
+    its own handshake and gives it the same outer label (<a href="L23-tls-certificates.html">L23</a>), so a DPI box can't even see where the handshake ends.
+    The real type is one hidden byte inside the encryption. Here the sizes give each one away
+    (this connection uses <code>TLS_AES_256_GCM_SHA384</code>, see the <code>tls_up</code> log line):</p>
+  <ul>
+    <li><code>17(69)</code> = the client's <b>Finished</b> message: 48 bytes of SHA-384 <code>verify_data</code> + 4-byte
+      handshake header + 1 hidden content-type byte + 16-byte AEAD tag.</li>
+    <li><code>17(167)</code> = <b>your data</b>: the 85-byte tunnel header + the 65-byte GET + 1 + 16.</li>
+    <li><code>17(19)</code> = <b>close_notify</b>, the polite "I'm hanging up" alert: 2 bytes + 1 + 16.</li>
+  </ul>
+  <p>The ClientHello is big because of the post-quantum key share you met in <a href="02-journey-to-youtube.html">L24</a>. (It's 1549 here but 1579 in
+    L24 and <a href="07-crafting-packets.html">L47</a>: the record line counts the body without its 5-byte header, <code>exit.lab</code> is 7 letters
+    shorter than <code>www.youtube.com</code>, and the lab's client offers no ALPN list, which saves 18 bytes.)
+    Notice also <code>first_bytes=150</code>: the client sent the 85-byte header and the 65-byte GET in <b>one</b> write,
+    as real Trojan clients do, so the first data record isn't a telltale lonely ~85-byte packet.</p>
+
+  <h3 id="tool-serve">🛠 Tool tour 2 · <code>--serve</code> + <code>curl</code>: poke it with real tools, and see the DNS leak</h3>
+  <p><code>--serve</code> keeps everything running on fixed ports (SOCKS 10800, exit 18443, target 18080). All commands run in the same private namespace:</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/06_mini_tunnel.py --serve &amp;
+curl -s --socks5-hostname 127.0.0.1:10800 http://blocked-site.example:18080/</pre>
+    <pre class="out">&lt;h1&gt;You reached blocked-site.example&lt;/h1&gt;&lt;p&gt;Delivered through your tiny tunnel.&lt;/p&gt;</pre>
+    <pre class="cmd">curl -sk --resolve exit.lab:18443:127.0.0.1 -D - https://exit.lab:18443/      # act like the censor's prober</pre>
+    <pre class="out">HTTP/1.1 200 OK
+Server: nginx/1.24.0
+Content-Type: text/html
+Content-Length: 69
+Connection: close
+
+&lt;h1&gt;Maryam's cooking blog&lt;/h1&gt;&lt;p&gt;Today: saffron rice with tahdig.&lt;/p&gt;</pre>
+    <pre class="cmd">curl -s --socks5-hostname 127.0.0.1:10800 http://youtube.com/; echo "rc=$?"</pre>
+    <pre class="out">rc=52</pre>
+    <pre class="cmd">curl -s --socks5 127.0.0.1:10800 --resolve blocked-site.example:18080:127.0.0.1 http://blocked-site.example:18080/</pre>
+    <pre class="out">&lt;h1&gt;You reached blocked-site.example&lt;/h1&gt;&lt;p&gt;Delivered through your tiny tunnel.&lt;/p&gt;</pre>
+    <pre class="cmd">curl -sS -v --socks5 127.0.0.1:10800 http://blocked-site.example:18080/       # no --resolve, and this namespace has no DNS at all</pre>
+    <pre class="out">*   Trying 127.0.0.1:10800...
+* Could not resolve proxy: 127.0.0.1
+* closing connection #0
+curl: (97) Could not resolve proxy: 127.0.0.1</pre>
+  </div>
+  <p>And the exit server's log (<code>grep socks_connect\|resolved</code>, trimmed to the three SOCKS requests):</p>
+  <div class="term">
+    <pre class="out">event=socks_connect destination=blocked-site.example:18080 address_type=domain
+event=tunnel_open destination=blocked-site.example:18080 resolved=127.0.0.1
+event=socks_connect destination=youtube.com:80 address_type=domain
+event=tunnel_open destination=youtube.com:80 <mark>resolved=REFUSED</mark>
+event=socks_connect destination=<mark class="leak">127.0.0.1:18080 address_type=ipv4</mark>
+event=tunnel_open destination=127.0.0.1:18080 resolved=127.0.0.1</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--socks5-hostname H:P</code></td><td>use SOCKS5 and send the <b>name</b> to the proxy (ATYP <code>03</code>): the proxy's side resolves it</td></tr>
+    <tr><td><code>--socks5 H:P</code></td><td>SOCKS5, but curl resolves the name <b>itself</b> first and sends only an IP (ATYP <code>01</code>): the lookup leaves your device outside the tunnel</td></tr>
+    <tr><td><code>--resolve NAME:PORT:IP</code></td><td>answer curl's lookup from the command line, so no DNS query is sent at all (safe for this experiment)</td></tr>
+    <tr><td><code>-k</code> · <code>-D -</code></td><td>accept the lab's self-signed certificate · print the response headers to the screen</td></tr>
+    <tr><td><code>rc=52</code></td><td>"empty reply": the lab's exit server refuses every non-loopback destination (<code>resolved=REFUSED</code>), so nothing can leave</td></tr>
+    <tr><td><code>(97) Could not resolve proxy</code></td><td>curl 8.15's wording is confusing: the proxy is fine; curl failed to resolve the <b>target name</b> locally (it's reported as a proxy error, code 97). On a normal computer this lookup would succeed, and it would go to your real resolver, visible to the network: the <b>DNS leak</b>. ⚠ So never run <code>curl --socks5 … http://some-name/</code> without <code>--resolve</code> unless you mean to send that query. You see the leak properly, with a capture, in the build scenario below.</td></tr>
+  </table>
+  <div class="callout warn">
+    <strong>Experiments to try with lab 06</strong>
+    ① Start with <code>--password abc</code>: the demo still works because both sides share it. Then edit <code>TunnelClient</code> to send a different password and
+    watch your own traffic land on the cooking blog. ② In <code>LabNetwork._start_servers</code>, point the client at the exit port directly instead of the
+    wiretap, and compare <code>tcpdump -i lo -n -X port 18443</code> output (inside the same <code>unshare -rn</code> shell, add <code>-Z root</code>): you'll find
+    <code>exit.lab</code> in the first packet, never <code>blocked-site</code>.
+  </div>
+
+  <h3 id="tool-connect">🛠 Tool tour 3 · HTTP <code>CONNECT</code> with <code>ncat --proxy-type http</code></h3>
+  <p>The second way of asking, seen from the client. <code>ncat</code> can act as a small HTTP proxy. Offline (in a namespace with no route out), the proxy can't reach the
+    target, so it answers 504, but curl's <code>-v</code> shows the exact text it sent:</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn sh -c 'ip link set lo up; ip link add d0 type dummy; ip addr add 192.0.2.1/24 dev d0; ip link set d0 up
+  timeout 6 ncat -4 -lk --proxy-type http 3128 &amp; sleep 0.7
+  curl -sS -v --max-time 3 -x http://127.0.0.1:3128 https://blocked.lab.test/'</pre>
+    <pre class="out">* CONNECT tunnel: HTTP/1.1 negotiated
+* allocate connect buffer
+* Establish HTTP proxy tunnel to blocked.lab.test:443
+&gt; <mark class="leak">CONNECT blocked.lab.test:443 HTTP/1.1</mark>
+&gt; Host: blocked.lab.test:443
+&gt; User-Agent: curl/8.15.0
+&gt; Proxy-Connection: Keep-Alive
+&gt;
+&lt; HTTP/1.0 504 Gateway Timeout
+&lt;
+* CONNECT tunnel failed, response 504
+curl: (56) CONNECT tunnel failed, response 504</pre>
+  </div>
+  <p class="muted">Trimmed: curl's "Trying/Connected" lines. A real proxy would answer <code>HTTP/1.1 200 Connection established</code> and then copy the TLS bytes.</p>
+  <table class="parts">
+    <tr><td><code>ip link add d0 type dummy …</code></td><td>a fake interface with an address. Without any address but loopback, <code>ncat</code> stops with "Failed to resolve default IPv4 address"</td></tr>
+    <tr><td><code>ncat -4 -lk --proxy-type http 3128</code></td><td>listen (<code>-l</code>) on IPv4 port 3128, keep accepting (<code>-k</code>), and act as an HTTP proxy; <code>timeout 6</code> stops it by itself</td></tr>
+    <tr><td><code>curl -x http://127.0.0.1:3128</code></td><td>use that HTTP proxy. For an <code>https://</code> URL, curl sends <code>CONNECT</code>; then TLS runs inside the pipe</td></tr>
+  </table>
+
+  <h3 id="tool-sshd">🛠 Tool tour 4 · a rootless <code>sshd</code> "abroad" and <code>ssh -D</code> at home</h3>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 190" role="img" aria-label="L42's bench. Client 10.42.0.10 runs curl and ssh -D on 127.0.0.1:1080. Its only path crosses the censor. The server 198.51.100.10 runs sshd on port 2222 and, for the comparison, a plain SOCKS server on port 1080. sshd opens the real connection to blocked.lab.test, 198.51.100.20 port 443, inside the server namespace, so that last hop never crosses the censor.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <rect x="10" y="30" width="200" height="130" rx="10" fill="#141b22" stroke="#58a6ff"/>
+        <text x="110" y="52" text-anchor="middle" font-weight="700">💻 client 10.42.0.10</text>
+        <text x="110" y="76" text-anchor="middle" font-size="11">curl --socks5-hostname</text>
+        <text x="110" y="92" text-anchor="middle" font-size="11">127.0.0.1:1080</text>
+        <text x="110" y="114" text-anchor="middle" font-size="11" fill="#3fb950">ssh -D 127.0.0.1:1080</text>
+        <text x="110" y="140" text-anchor="middle" font-size="10.5" fill="#9aa7b4">(the SOCKS chat stays in here)</text>
+        <line x1="210" y1="95" x2="280" y2="95" stroke="#a371f7" stroke-width="3"/>
+        <rect x="280" y="45" width="170" height="100" rx="10" fill="#2a1214" stroke="#f85149" stroke-width="2"/>
+        <text x="365" y="68" text-anchor="middle" font-weight="700">🛂 censor (L42)</text>
+        <text x="365" y="90" text-anchor="middle" font-size="11">tcpdump -i lan0</text>
+        <text x="365" y="108" text-anchor="middle" font-size="11" fill="#9aa7b4">nft · iptables · tc · dnsmasq</text>
+        <text x="365" y="126" text-anchor="middle" font-size="11" fill="#9aa7b4">censor.sh only TECHNIQUE</text>
+        <line x1="450" y1="95" x2="520" y2="95" stroke="#a371f7" stroke-width="3"/>
+        <rect x="520" y="20" width="230" height="150" rx="10" fill="#141b22" stroke="#39c5cf"/>
+        <text x="635" y="42" text-anchor="middle" font-weight="700">🌍 server ("abroad")</text>
+        <text x="635" y="64" text-anchor="middle" fill="#3fb950">.10:2222 sshd (runs as you)</text>
+        <text x="635" y="82" text-anchor="middle" fill="#f85149">.10:1080 plain SOCKS (for comparison)</text>
+        <text x="635" y="106" text-anchor="middle">.20:443 blocked.lab.test</text>
+        <text x="635" y="124" text-anchor="middle">.53 DNS · .10:443 ok.lab.test</text>
+        <text x="635" y="150" text-anchor="middle" font-size="10.5" fill="#9aa7b4">sshd → .20:443 stays inside this box</text>
+      </g>
+    </svg></div>
+    <p class="swipe-hint">← swipe the picture sideways →</p>
+    <figcaption>The same bench as L42, plus an <code>sshd</code> on the "ok" server's address. <code>censor.sh</code> itself is not changed.</figcaption>
+  </figure>
+  <p><b>Setup</b> (the bench, then keys and a config, as in <a href="L21-ports-protocols.html#build">L21</a>). <code>$LAB</code> is any empty folder of yours;
+    <code>$SSHOPT</code> keeps the lab away from your real <code>~/.ssh</code>:</p>
+  <div class="term">
+    <pre class="cmd">export BENCH_STATE_DIR=$HOME/.cache/pl-tunnel LAB=$HOME/.cache/pl-tunnel-ssh
+C=~/Desktop/learning/learning/packet-lab/labs/bench/censor.sh
+$C up
+mkdir -p $LAB
+ssh-keygen -q -t ed25519 -N '' -f $LAB/hostkey -C labhost
+ssh-keygen -q -t ed25519 -N '' -f $LAB/userkey -C labuser
+cp $LAB/userkey.pub $LAB/authorized_keys
+cat &gt; $LAB/sshd_config &lt;&lt;EOF
+Port 2222
+ListenAddress 198.51.100.10
+HostKey $LAB/hostkey
+AuthorizedKeysFile $LAB/authorized_keys
+PidFile $LAB/sshd.pid
+StrictModes no
+AllowTcpForwarding yes
+EOF
+SSHOPT="-F /dev/null -i $LAB/userkey -o IdentitiesOnly=yes -o UserKnownHostsFile=$LAB/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+$C exec server unshare -U --map-user=$(id -u) --map-group=$(id -g) /usr/sbin/sshd -f $LAB/sshd_config -E $LAB/sshd.log
+$C exec server ss -tlnp | grep 2222</pre>
+    <pre class="out">LISTEN 0      128    198.51.100.10:2222      0.0.0.0:*    users:(("sshd",pid=1271477,fd=7))</pre>
+  </div>
+  <p class="muted"><code>censor.sh up</code> printed the same 24 log lines as in <a href="L42-build-a-censor.html#tool-up">L42 tour 1</a> (not repeated). In zsh, write
+    <code>${=SSHOPT}</code> instead of <code>$SSHOPT</code> below, or zsh passes it as one word (we hit exactly that: <code>Can't open user config file  /dev/null -i …</code>).</p>
+  <table class="parts">
+    <tr><td><code>ssh-keygen -q -t ed25519 -N ''</code></td><td>make a key pair quietly, Ed25519 type, no passphrase: one for the server's identity, one for your login</td></tr>
+    <tr><td><code>ListenAddress 198.51.100.10</code></td><td>listen only on the "ok" server's address (the bench's fake SSH banner already owns port 22 on every address)</td></tr>
+    <tr><td><code>StrictModes no</code></td><td>don't refuse key files because of their folder permissions (this is a lab folder, not a home directory)</td></tr>
+    <tr><td><code>AllowTcpForwarding yes</code></td><td>the server may open TCP connections for clients: this is what <code>-D</code> needs (it's also the default)</td></tr>
+    <tr><td><code>unshare -U --map-user=$(id -u) …</code></td><td>a nested user namespace where you are your normal user again, so <code>sshd</code> doesn't try to switch users</td></tr>
+    <tr><td><code>-f</code> · <code>-E</code></td><td>use this config file · write the log to this file</td></tr>
+  </table>
+  <p><b>A login, then the SOCKS proxy</b>:</p>
+  <div class="term">
+    <pre class="cmd">$C client ssh $SSHOPT -p 2222 $(id -un)@198.51.100.10 'echo hello from $(hostname -I)'</pre>
+    <pre class="out">Warning: Permanently added '[198.51.100.10]:2222' (ED25519) to the list of known hosts.
+hello from 198.51.100.10 198.51.100.20 198.51.100.21 198.51.100.53</pre>
+    <pre class="cmd">$C client ssh $SSHOPT -N -D 127.0.0.1:1080 -p 2222 $(id -un)@198.51.100.10 &amp;
+$C client ss -tlnp | grep 1080
+$C client curl -sS --cacert /run/censor-lab/ca.pem --socks5-hostname 127.0.0.1:1080 https://blocked.lab.test/</pre>
+    <pre class="out">LISTEN 0      128        127.0.0.1:1080      0.0.0.0:*    users:(("ssh",pid=1272468,fd=4))
+hello from blocked.lab.test (198.51.100.20)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>$C client …</code></td><td>run the command inside the client namespace (L42)</td></tr>
+    <tr><td><code>-p 2222</code></td><td>the server's port</td></tr>
+    <tr><td><code>-N</code></td><td>don't run a remote command or shell: this connection exists only to forward</td></tr>
+    <tr><td><code>-D 127.0.0.1:1080</code></td><td>be a SOCKS4/5 server on 127.0.0.1 port 1080 (only this machine can use it); each connection becomes a channel in the SSH session</td></tr>
+    <tr><td><code>&amp;</code></td><td>run in the background. ⚠ <code>$!</code> is the <code>censor.sh</code> wrapper, not <code>ssh</code>: killing it leaves <code>ssh</code> running (we found two leftovers this way). Use the PID that <code>ss -tlnp</code> shows, or start it as <code>$C client timeout 300 ssh …</code></td></tr>
+    <tr><td><code>--cacert /run/censor-lab/ca.pem</code></td><td>trust the bench's lab CA, so curl really verifies <code>blocked.lab.test</code>'s certificate <i>through</i> the tunnel: TLS is end to end, SSH only carries it</td></tr>
+  </table>
+  <p>Want to see the destination travel? Run the client with <code>-vvv</code>; these lines from its log show the name arriving from curl and being sent on as a channel:</p>
+  <div class="term">
+    <pre class="out">debug1: Local connections to 127.0.0.1:1080 forwarded to remote address socks:0
+debug2: channel 1: decode socks5
+debug2: channel 1: <mark>dynamic request: socks5 host blocked.lab.test port 443 command 1</mark>
+debug2: channel 1: open confirm rwindow 2097152 rmax 32768
+debug1: channel 1: free: direct-tcpip: listening port 1080 for blocked.lab.test port 443, connect from 127.0.0.1 port 55248 to 127.0.0.1 port 1080, nchannels 2</pre>
+  </div>
+  <p class="muted">5 of 200 debug lines, picked with <code>grep -E 'dynamic|open confirm|direct-tcpip|Local connections'</code>.</p>
+
+  <h3 id="tool-capture">🛠 Tool tour 5 · capture on the censor: plain SOCKS vs the SSH tunnel</h3>
+  <p>For the comparison, the server also offers a <b>plain</b> SOCKS port "abroad". It's OpenSSH again: the server runs <code>ssh -D</code> to itself, bound to its public address.
+    Then we record the censor's <code>lan0</code> (the client's side) twice: once for plain SOCKS across the border, once for the SSH tunnel.</p>
+  <div class="term">
+    <pre class="cmd">$C exec server ssh $SSHOPT -N -D 198.51.100.10:1080 -p 2222 $(id -un)@198.51.100.10 &amp;      # plain SOCKS "abroad"
+# capture 1: plain SOCKS crossing the censor
+$C exec censor timeout 4 tcpdump -i lan0 -n -U -w plain-socks.pcap -Z root &amp;
+$C client curl -sS --cacert /run/censor-lab/ca.pem --socks5-hostname 198.51.100.10:1080 https://blocked.lab.test/
+# capture 2: the SSH tunnel (start ssh -D inside the capture, so its handshake is recorded)
+$C exec censor timeout 7 tcpdump -i lan0 -n -U -w ssh-tunnel.pcap -Z root &amp;
+$C client timeout 5 ssh $SSHOPT -N -D 127.0.0.1:1080 -p 2222 $(id -un)@198.51.100.10 &amp;
+$C client curl -sS --cacert /run/censor-lab/ca.pem --socks5-hostname 127.0.0.1:1080 https://blocked.lab.test/</pre>
+    <pre class="out">hello from blocked.lab.test (198.51.100.20)
+26 packets captured
+hello from blocked.lab.test (198.51.100.20)
+48 packets captured</pre>
+  </div>
+  <p class="muted">(The <code>sleep</code>s between the lines and tcpdump's "listening on"/"received by filter" lines are left out.)</p>
+  <table class="parts">
+    <tr><td><code>-i lan0</code></td><td>the censor's interface towards the client: everything the client sends abroad crosses it</td></tr>
+    <tr><td><code>-n</code> · <code>-U</code> · <code>-w FILE</code></td><td>no name lookups · write each packet at once (not buffered) · save raw packets to a file</td></tr>
+    <tr><td><code>-Z root</code></td><td>don't switch to the <code>tcpdump</code> user after opening the interface (that switch fails in a user namespace)</td></tr>
+    <tr><td><code>timeout 4</code></td><td>stops tcpdump by itself, so no stray capture keeps running</td></tr>
+  </table>
+  <p><b>Capture 1, plain SOCKS:</b></p>
+  <div class="term">
+    <pre class="cmd">tshark -r plain-socks.pcap -Y 'socks or tls.handshake.type==1'</pre>
+    <pre class="out">    4   0.080260   10.42.0.10 → 198.51.100.10 Socks 70 Version: 5 Connect to server request
+    6   0.160411 198.51.100.10 → 10.42.0.10   Socks 68 Version: 5 Connect to server response
+    8   0.160507   10.42.0.10 → 198.51.100.10 Socks 89 Version: 5 Command Request - Connect
+    9   0.242637 198.51.100.10 → 10.42.0.10   Socks 76 Version: 5 Command Response - Connect
+   10   0.248647   10.42.0.10 → 198.51.100.10 TLSv1.2 1646 <mark class="leak">Client Hello (SNI=blocked.lab.test)</mark></pre>
+    <pre class="cmd">tshark -r plain-socks.pcap -Y 'frame.number==8' -T fields -e tcp.payload
+tshark -r plain-socks.pcap -Y 'frame.number==8' -V -O socks | sed -n '/Socks Protocol/,$p'
+grep -c -a blocked.lab.test plain-socks.pcap</pre>
+    <pre class="out">0501000310626c6f636b65642e6c61622e7465737401bb
+Socks Protocol
+    Version: 5
+    Command: Connect (1)
+    Reserved: 0
+    Address Type: Domain Name (3)
+    <mark class="leak">Remote name: blocked.lab.test</mark>
+    Port: 443
+2</pre>
+  </div>
+  <p><b>Capture 2, the SSH tunnel:</b></p>
+  <div class="term">
+    <pre class="cmd">tshark -r ssh-tunnel.pcap -Y ssh | head -8</pre>
+    <pre class="out">    4   0.080287   10.42.0.10 → 198.51.100.10 SSH 88 <mark>Client: Protocol (SSH-2.0-OpenSSH_10.0)</mark>
+    6   0.166051 198.51.100.10 → 10.42.0.10   SSHv2 88 <mark>Server: Protocol (SSH-2.0-OpenSSH_10.0)</mark>
+    8   0.166340   10.42.0.10 → 198.51.100.10 SSHv2 1634 Client: Key Exchange Init
+    9   0.246176 198.51.100.10 → 10.42.0.10   SSHv2 1058 Server: Key Exchange Init
+   11   0.249671   10.42.0.10 → 198.51.100.10 SSHv2 1298 Client: PQ/T Hybrid Key Exchange Init
+   12   0.332431 198.51.100.10 → 10.42.0.10   SSHv2 1646 Server: PQ/T Hybrid Key Exchange Reply, New Keys, Encrypted packet (len=284)
+   14   0.334704   10.42.0.10 → 198.51.100.10 SSHv2 150 Client: New Keys, Encrypted packet (len=68)
+   16   0.456194   10.42.0.10 → 198.51.100.10 SSHv2 110 Client: Encrypted packet (len=44)</pre>
+    <pre class="cmd">tshark -r ssh-tunnel.pcap -Y 'frame.number==31'
+grep -c -a blocked.lab.test ssh-tunnel.pcap
+tshark -r ssh-tunnel.pcap -q -z conv,tcp | grep '&lt;-&gt;'</pre>
+    <pre class="out">   31   1.560263   10.42.0.10 → 198.51.100.10 SSHv2 1686 Client: Encrypted packet (len=1620)
+<mark>0</mark>
+10.42.0.10:35830           &lt;-&gt; 198.51.100.10:2222              21 7,964 bytes      27 7,476 bytes      48 15 kB         0.000000000         4.9935</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-r FILE</code> · <code>-Y FILTER</code></td><td>read a saved capture · show only packets matching a Wireshark display filter</td></tr>
+    <tr><td><code>socks</code> · <code>ssh</code> · <code>tls.handshake.type==1</code></td><td>the SOCKS dissector (Wireshark decodes port 1080 as SOCKS) · the SSH dissector · TLS ClientHellos</td></tr>
+    <tr><td><code>-T fields -e tcp.payload</code></td><td>print just the TCP payload bytes, as hex</td></tr>
+    <tr><td><code>-V -O socks</code></td><td>full detail, but only for the SOCKS layer</td></tr>
+    <tr><td><code>-q -z conv,tcp</code></td><td>no packet list; print a table of TCP conversations (who talked to whom, how much, how long)</td></tr>
+    <tr><td><code>grep -c -a NAME FILE</code></td><td>count lines of the binary file (<code>-a</code> = treat it as text) that contain the name: the bluntest DPI there is</td></tr>
+  </table>
+  <div class="censor-view">
+    <i>(side by side)</i>
+    <b>Plain SOCKS:</b> it's SOCKS5 (the dissector names it), the destination <code>blocked.lab.test:443</code> in the CONNECT (bytes <code>…10 626c6f…7374 01bb</code>), and
+    then the inner TLS ClientHello with <code>SNI=blocked.lab.test</code> too: the name appears <b>2</b> times in the raw capture.
+    <b>SSH tunnel:</b> <b>one</b> TCP conversation, client ⇄ <code>198.51.100.10:2222</code>, for 5 seconds. Both version banners in clear (<code>SSH-2.0-OpenSSH_10.0</code>),
+    the key exchange, then "Encrypted packet". The name appears <b>0</b> times. What still shows through: sizes and timing. Frame 31, 1.56 s in, is a 1620-byte
+    client packet: that's curl's ~1.6 KB TLS ClientHello going through the channel. Sizes like this are how researchers fingerprint
+    TLS-inside-a-tunnel (USENIX Security 2024).
+  </div>
+
+  <h3 id="build">🏗 Build scenario · Put the tunnel in front of L42's censor: who sees the destination?</h3>
+  <p>For each of L42's nine techniques, switch it on alone, start a fresh <code>ssh -D</code>, and download <code>/big</code> from <code>blocked.lab.test</code> four ways: directly,
+    through plain SOCKS abroad, through the SSH tunnel with the name sent to the proxy, and through the SSH tunnel with curl resolving the name itself.
+    The point isn't "which gets through" but <b>what each technique looks at</b>.</p>
+  <ol>
+    <li><span><b>Up and baseline:</b> setup of tour 4 and the plain SOCKS of tour 5 running. Check the bench first: <code>$C diagnose</code> should end with "nothing".</span></li>
+    <li><span><b>The loop</b> (one technique at a time; <code>only</code> switches the others off; <code>2&gt;/dev/null</code> hides the bench's log lines):</span>
+      <div class="term"><pre class="cmd">fetch() { $C client curl -s -o /dev/null --max-time 6 --cacert /run/censor-lab/ca.pem "$@" \
+            -w '%{http_code} %{time_total} %{speed_download}\n' https://blocked.lab.test/big; echo "rc=$?"; }
+for t in ip prefix port dns sni sni-rst rst throttle whitelist; do
+  $C only $t 2&gt;/dev/null
+  $C client timeout 40 ssh $SSHOPT -o ConnectTimeout=5 -o ExitOnForwardFailure=yes -N -D 127.0.0.1:1080 -p 2222 $(id -un)@198.51.100.10 &amp;
+  sleep 2.5; echo "== $t"
+  fetch; fetch --socks5-hostname 198.51.100.10:1080; fetch --socks5-hostname 127.0.0.1:1080; fetch --socks5 127.0.0.1:1080
+  wait
+done
+$C off all</pre></div>
+      <p class="muted">Our run used the same commands with a small <code>printf</code> to format each answer as one table cell ("ok N kbit/s" or "FAIL rc=… seconds").</p></li>
+    <li><span><b>Read the result</b> (real, below) and fill in the checklist.</span></li>
+    <li><span><b>Look inside one case yourself:</b> <code>$C only sni</code>, fetch through the tunnel, then <code>$C exec censor iptables -L FORWARD -v -n -x</code>; then fetch directly and look again.</span></li>
+    <li><span><b>Clean up</b> (below): stop <code>sshd</code> and the two <code>ssh</code> processes <b>by PID</b>, <code>$C down</code>, check <code>/etc/resolv.conf</code>.</span></li>
+  </ol>
+  <div class="term">
+    <pre class="out">technique  | direct               | plain SOCKS abroad   | ssh -D (hostname)    | ssh -D (--socks5)
+none       | ok 4254 kbit/s       | ok 3891 kbit/s       | ok 5411 kbit/s       | ok 6659 kbit/s
+ip         | FAIL rc=28  6.0s     | ok 3877 kbit/s       | ok 4818 kbit/s       | ok 6728 kbit/s
+prefix     | FAIL rc=28  6.0s     | ok 3887 kbit/s       | ok 5366 kbit/s       | ok 5825 kbit/s
+port       | ok 4246 kbit/s       | ok 3868 kbit/s       | ok 5351 kbit/s       | ok 5802 kbit/s
+dns        | FAIL rc=7   0.0s     | ok 3873 kbit/s       | ok 5426 kbit/s       | FAIL rc=97  0.2s
+sni        | FAIL rc=28  6.0s     | ok 3848 kbit/s       | ok 4732 kbit/s       | ok 5689 kbit/s
+sni-rst    | FAIL rc=35  0.2s     | ok 3874 kbit/s       | ok 4817 kbit/s       | ok 8107 kbit/s
+rst        | FAIL rc=7   0.1s     | ok 3872 kbit/s       | ok 5401 kbit/s       | ok 6715 kbit/s
+throttle   | ok  868 kbit/s       | ok 3893 kbit/s       | ok 5370 kbit/s       | ok 5716 kbit/s
+whitelist  | ok 4710 kbit/s       | FAIL rc=28  6.0s     | FAIL rc=7   0.0s     | FAIL rc=7   0.0s</pre>
+  </div>
+  <p class="muted">Speeds over an 80 ms link for a 384 KiB file vary a lot between runs (slow start); only the throttle's ~5× gap is a real signal. curl codes: 28 timeout, 7 couldn't
+    connect (or connection refused), 35 TLS error (here a reset), 97 proxy error. Under <code>whitelist</code>, the client <code>ssh</code> itself logged
+    <code>ssh: connect to host 198.51.100.10 port 2222: Connection timed out</code>, so nothing listened on 1080 (rc 7).</p>
+
+  <p><b>What each technique looks at</b>, read from the table and the two captures:</p>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Technique</th><th>What it matches</th><th>Plain SOCKS abroad</th><th>SSH tunnel</th></tr></thead>
+    <tr><td><code>ip</code> · <code>prefix</code> · <code>rst</code></td><td data-h="Matches">the destination IP of each packet (<code>198.51.100.20</code> or its /28)</td>
+      <td data-h="Plain SOCKS">packets go to <code>.10</code>: the rule never sees <code>.20</code> (the name is readable inside, but these rules don't read payloads)</td>
+      <td data-h="SSH tunnel"><b>only "SSH to one server"</b> (<code>.10:2222</code>); the hop to <code>.20</code> happens abroad</td></tr>
+    <tr><td><code>port</code></td><td data-h="Matches">TCP 22 and UDP 51820, any address</td>
+      <td data-h="Plain SOCKS">port 1080: not on its list</td>
+      <td data-h="SSH tunnel">port 2222: not on its list. An <code>sshd</code> on 22 <i>would</i> be cut (L42's <code>diagnose</code> row T4)</td></tr>
+    <tr><td><code>dns</code></td><td data-h="Matches">DNS questions for <code>blocked.lab.test</code>, answered with <code>10.10.34.36</code></td>
+      <td data-h="Plain SOCKS">no question asked on the client: the name goes in the CONNECT</td>
+      <td data-h="SSH tunnel">with <code>--socks5-hostname</code>: no question at all. With <code>--socks5</code>: <span class="bad">the leak</span>, see below</td></tr>
+    <tr><td><code>sni</code> · <code>sni-rst</code></td><td data-h="Matches">the bytes <code>blocked.lab.test</code> in TCP to port <b>443</b></td>
+      <td data-h="Plain SOCKS"><span class="bad">the name IS on the wire</span> (twice), but on port 1080: this rule's <code>--dport 443</code> makes it miss. A rule without the port would match</td>
+      <td data-h="SSH tunnel"><span class="good">can't see it</span>: encrypted, and on 2222. Counter <code>0</code> after the tunnel fetch, <code>4</code> after one direct try</td></tr>
+    <tr><td><code>throttle</code></td><td data-h="Matches">packets <b>from</b> <code>198.51.100.20</code></td>
+      <td data-h="Plain SOCKS">replies come from <code>.10</code></td>
+      <td data-h="SSH tunnel">replies come from <code>.10</code>: only "SSH to one server"</td></tr>
+    <tr><td><code>whitelist</code></td><td data-h="Matches">what the flow <b>is</b>: only DNS, HTTP and TLS-on-443 may pass</td>
+      <td data-h="Plain SOCKS">SYN to 1080 dropped</td>
+      <td data-h="SSH tunnel"><span class="bad">SSH isn't on the list</span>: dropped at the first SYN. It never needed the destination</td></tr>
+  </table></div>
+
+  <p><b>The DNS leak, captured.</b> With <code>dns</code> on, both SSH variants side by side, recorded on the censor:</p>
+  <div class="term">
+    <pre class="cmd">$C client curl -sS --max-time 3 --cacert /run/censor-lab/ca.pem --socks5-hostname 127.0.0.1:1080 https://blocked.lab.test/
+$C client curl -sS --max-time 3 --cacert /run/censor-lab/ca.pem --socks5 127.0.0.1:1080 https://blocked.lab.test/; echo "rc=$?"</pre>
+    <pre class="out">hello from blocked.lab.test (198.51.100.20)
+curl: (97) connection to proxy closed
+rc=97</pre>
+    <pre class="cmd">tshark -r dns-leak.pcap -Y dns</pre>
+    <pre class="out">   17   0.430594   10.42.0.10 → 198.51.100.53 DNS 76 <mark class="leak">Standard query 0x2f72 A blocked.lab.test</mark>
+   18   0.430621   10.42.0.10 → 198.51.100.53 DNS 76 Standard query 0x2470 AAAA blocked.lab.test
+   19   0.430686 198.51.100.53 → 10.42.0.10   DNS 92 Standard query response 0x2f72 A blocked.lab.test A 10.10.34.36
+   20   0.430720 198.51.100.53 → 10.42.0.10   DNS 76 Standard query response 0x2470 Refused AAAA blocked.lab.test</pre>
+    <pre class="cmd">grep -E 'dynamic request|open failed' $LAB/vvv-dns.log      # the client ssh, run with -vvv</pre>
+    <pre class="out">debug2: channel 1: dynamic request: socks5 host blocked.lab.test port 443 command 1
+debug2: channel 2: dynamic request: socks5 host <mark class="leak">10.10.34.36</mark> port 443 command 1
+channel 2: open failed: connect failed: Network is unreachable</pre>
+  </div>
+  <p>Only the <code>--socks5</code> request produced DNS packets, and they went <b>outside</b> the tunnel, in clear, where the censor's injector answered (from
+    "<code>198.51.100.53</code>", which is really the liar on the path, L42). curl then asked the tunnel for <code>10.10.34.36</code>; the server abroad couldn't reach that
+    private address. The tunnel was fine; the <b>question</b> leaked.</p>
+
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><code>ss -tlnp</code> in the client shows <code>127.0.0.1:1080</code> owned by <code>ssh</code>; in the server, <code>198.51.100.10:2222</code> owned by <code>sshd</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Through the tunnel: <code>hello from blocked.lab.test (198.51.100.20)</code>, with the certificate verified by <code>--cacert</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Plain SOCKS capture: <code>Remote name: blocked.lab.test</code>, <code>SNI=blocked.lab.test</code>, <code>grep -c</code> = <b>2</b></span></label></li>
+    <li><label><input type="checkbox"> <span>SSH capture: banners <code>SSH-2.0-OpenSSH_10.0</code>, <b>1</b> TCP conversation to <code>198.51.100.10:2222</code>, <code>grep -c</code> = <b>0</b>, a <b>1620</b>-byte client packet ≈ the inner ClientHello</span></label></li>
+    <li><label><input type="checkbox"> <span>Table: the direct download fails under ip, prefix, dns, sni, sni-rst, rst and is ~5× slower under throttle (<b>868</b> vs ~4250 kbit/s)</span></label></li>
+    <li><label><input type="checkbox"> <span>Under <code>sni</code>: iptables counter <b>0</b> packets after the tunnel fetch, <b>4 packets / 6132 bytes</b> after one direct try</span></label></li>
+    <li><label><input type="checkbox"> <span>Under <code>dns</code>: <code>--socks5</code> fails with <b>rc 97</b>; the capture shows <code>A blocked.lab.test</code> → <code>10.10.34.36</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Under <code>whitelist</code>: <code>ssh: connect to host 198.51.100.10 port 2222: Connection timed out</code></span></label></li>
+    <li><label><input type="checkbox"> <span>After cleanup: no process of yours left (<code>pgrep -af pl-tunnel</code> empty) and <code>sha256sum /etc/resolv.conf /etc/hosts</code> unchanged</span></label></li>
+  </ul>
+
+  <p><b>Clean up by PID</b> (never <code>pkill</code>: other benches may be running):</p>
+  <div class="term">
+    <pre class="cmd">kill $(cat $LAB/sshd.pid)                 # the server
+$C exec server ss -tlnp | grep 1080        # PID of the "plain SOCKS" ssh, then: kill PID
+$C client ss -tlnp | grep 1080             # PID of your ssh -D, if still running, then: kill PID
+$C down
+sha256sum /etc/resolv.conf /etc/hosts</pre>
+    <pre class="out">[censor] stopping holder pid 1270089; the kernel frees every namespace, bridge and cable
+[censor] bench is down
+5fe122d5b1e1b0de5bc630d813ad06897d0bc9930ee10828162c3fb7788ea9ab  /etc/resolv.conf
+84c21aea14c621764aa1eb5a83936171a378be1a5d967cf648fcff62a5f82a12  /etc/hosts</pre>
+  </div>
+  <p class="muted">Same two sums as before the first <code>up</code>: the bench never touched the host's files.</p>
+
+  <div class="if-then">
+    <div class="card"><strong><code>Can't open user config file  /dev/null -i …</code></strong>
+      You're in zsh, which doesn't split <code>$SSHOPT</code> into words. Use <code>${=SSHOPT}</code>, a bash shell, or a bash array.</div>
+    <div class="card"><strong>sshd log: <code>setgroups: Operation not permitted</code></strong>
+      You started <code>sshd</code> as namespace-root. Start it through <code>unshare -U --map-user=$(id -u) --map-group=$(id -g)</code>, as in tour 4.</div>
+    <div class="card"><strong><code>bind … Address already in use</code> from sshd</strong>
+      Port 22 is taken on every address by the bench's fake SSH banner, and a user can't use ports below 1024 anyway: keep 2222.</div>
+    <div class="card"><strong>curl <code>(7) Failed to connect to 127.0.0.1 port 1080</code></strong>
+      Nothing listens on 1080: the <code>ssh -D</code> isn't up yet (wait a second), failed to log in (look at its output), or couldn't reach the server (a censor technique).
+      <code>-o ExitOnForwardFailure=yes</code> makes ssh quit instead of running without its forward.</div>
+    <div class="card"><strong>curl <code>(97) connection to proxy closed</code></strong>
+      The proxy accepted you but couldn't open the destination. With <code>--socks5</code>, check whether your side resolved the name to something wrong (a DNS leak met an injector).</div>
+    <div class="card"><strong>curl <code>(97) Could not resolve proxy: 127.0.0.1</code></strong>
+      Misleading wording: with <code>--socks5</code>, curl couldn't resolve the <b>target</b> name locally. Use <code>--socks5-hostname</code>.</div>
+    <div class="card"><strong>The capture has no SSH banner, only "Encrypted packet"</strong>
+      The tunnel was already up when tcpdump started. Start the capture first, then <code>ssh -D</code>.</div>
+    <div class="card"><strong>tshark shows port 1080 as plain TCP</strong>
+      Another tshark profile may not map 1080 to SOCKS: add <code>-d tcp.port==1080,socks</code>.</div>
+    <div class="card"><strong>A <code>tcpdump</code> or <code>ssh</code> is still running after you killed <code>$!</code></strong>
+      <code>$!</code> was the <code>censor.sh</code> wrapper. Find the real PID with <code>ss -tlnp</code> or <code>pgrep -af YOUR_FOLDER</code> and kill that PID; next time use <code>timeout N</code>.</div>
+    <div class="card"><strong>Speeds jump around between runs</strong>
+      Normal for short downloads over an 80 ms link. Compare like with like, many times; only big, repeatable gaps (the throttle) mean something.</div>
+  </div>
+
+  <h3 id="tests">🧪 Optional: lab 06's tests</h3>
+  <div class="term">
+    <pre class="cmd">python3 -m unittest labs/tests/test_mini_tunnel.py</pre>
+    <pre class="out" id="test-output">...............
+----------------------------------------------------------------------
+Ran 15 tests in 0.035s
+
+OK</pre>
+  </div>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: tiny tunnels</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The shape</h3>
+        <ul>
+          <li>app → <b>local proxy</b> (SOCKS5 on 127.0.0.1) → <b>encrypted pipe</b> → <b>exit server</b> → real site</li>
+          <li>Proxy = one app's TCP stream · VPN (TUN) = whole IP packets, every app</li>
+          <li>Site-to-site (router ⇄ router) · client-to-site (one device) · full vs split tunnel · clientless (HTTPS portal)</li>
+          <li>Destination: SOCKS5 <code>05 01 00 03 len NAME port</code> · <code>CONNECT host:443</code> · SSH <code>direct-tcpip</code> (encrypted)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>What the censor sees</h3>
+        <ul>
+          <li>Plain SOCKS/CONNECT abroad: <b>everything</b> (protocol + destination)</li>
+          <li>SSH tunnel: server IP + port, <code>SSH-2.0-…</code> banners, one long flow, sizes/timing</li>
+          <li>TLS tunnel: server IP, SNI, ClientHello fingerprint, sizes/timing, probe answers</li>
+          <li>Allow-list filters kill a tunnel without knowing the destination</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ssh -N -D 127.0.0.1:1080 -p 2222 user@server</code></li>
+          <li><code>curl --socks5-hostname 127.0.0.1:1080 URL</code> (name to proxy: no leak)</li>
+          <li><code>curl --socks5 …</code> = local DNS lookup = <b>leak</b> · <code>curl -x http://proxy:3128</code> = CONNECT</li>
+          <li><code>tcpdump -i IF -n -U -w f.pcap</code> · <code>tshark -r f.pcap -Y 'socks or ssh'</code> · <code>-q -z conv,tcp</code> · <code>grep -c -a NAME f.pcap</code></li>
+          <li>Rootless sshd: <code>unshare -U --map-user=$(id -u) --map-group=$(id -g) sshd -f CONF</code>, port ≥ 1024</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Traps</h3>
+        <ul>
+          <li>DNS leak: resolve on the far side</li>
+          <li>TCP-over-TCP: never a packet VPN inside a TCP tunnel on a lossy link</li>
+          <li>Mux: one connection, but one loss stalls all</li>
+          <li>Active probing: strangers must meet something ordinary (fallback)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc1928">RFC 1928: SOCKS Protocol Version 5</a> (short and readable) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4254">RFC 4254: SSH Connection Protocol</a> (channels, forwarding) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6">RFC 9110 §9.3.6 CONNECT</a> ·
+    <a href="https://trojan-gfw.github.io/trojan/protocol">The Trojan Protocol</a> (the header used in lab 06) ·
+    Olaf Titz, <a href="https://sites.inka.de/bigred/devel/tcp-tcp.html">"Why TCP Over TCP Is A Bad Idea"</a> (2001) ·
+    Alice, Bob, Carol, Beznazwy, Houmansadr, <a href="https://gfw.report/publications/imc20/en">"How China Detects and Blocks Shadowsocks"</a> (IMC 2020) ·
+    Frolov, Wampler, Wustrow, <a href="https://www.ndss-symposium.org/ndss-paper/detecting-probe-resistant-proxies">"Detecting Probe-resistant Proxies"</a> (NDSS 2020) ·
+    Xue et al., <a href="https://www.usenix.org/conference/usenixsecurity24/presentation/xue-fingerprinting">"Fingerprinting Obfuscated Proxy Traffic with Encapsulated TLS Handshakes"</a> (USENIX Security 2024) ·
+    <code>man 1 ssh</code> (-D, -N), <code>man 5 sshd_config</code>, <code>man 1 curl</code> (--socks5-hostname). Next: L52 builds real VPNs (WireGuard, OpenVPN, IPsec) and spots their handshakes.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L49-doh-dot-ech.html"><small>← previous</small>L49 · DoH, DoT &amp; ECH</a>
+    <a class="next" href="10-capstone.html"><small>next →</small>L54 · Capstone</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+  const IP = (to) => [to ? `IP → ${to}` : "IP", "l3"];
+
+  /* ── ① 3–4. SOCKS5 handshake, then the three ways to ask, crossing a border: one scene ── */
+  const MEASURED_BENCH = { kind: "measured", text: "L42 bench, ssh -v + tshark, 2026-11-16 (④)" };
+  const REAL_BYTES = { kind: "measured", text: "real bytes from lab 06 (④)" };
+  PacketLab.createScene(document.getElementById("socks-scene"), {
+    title: "A browser and a local SOCKS5 client on the same phone; in the cases, a proxy abroad reached through a border censor",
+    nodes: [
+      { id: "app", kind: "laptop", label: "Browser", sub: "your phone", x: 60, y: 300, compact: { x: 60, y: 330 } },
+      { id: "local", kind: "box", label: "Local client", sub: "127.0.0.1:1080", glyph: "🧦", x: 220, y: 190, compact: { x: 60, y: 160 } },
+      { id: "censor", kind: "censor", label: "Censor", sub: "on the border", x: 400, y: 300, compact: { x: 240, y: 330 }, ghostUntil: 4 },
+      { id: "proxy", kind: "server", label: "Proxy abroad", sub: "198.51.100.10", x: 580, y: 230, compact: { x: 240, y: 160 }, ghostUntil: 4 },
+    ],
+    links: [["app", "local"], ["app", "censor"], ["censor", "proxy"]],
+    metrics: [
+      { id: "dest", label: "Censor reads the name" },
+      { id: "proto", label: "Censor recognises" },
+    ],
+    steps: [
+      { title: "Greeting: 05 01 00", short: "Greeting", camera: { fit: ["app", "local"] }, badge: REAL_BYTES,
+        text: "<p>“I speak SOCKS <b>5</b>. I know <b>1</b> login method: <b>00</b> = no authentication.” A client could also offer <code>02</code> = username/password (RFC 1929).</p>",
+        censor: "nothing. This conversation stays inside your phone (127.0.0.1).",
+        metrics: { dest: { value: "—", note: "local only" }, proto: { value: "—", note: "local only" } },
+        packets: [{ from: "app", to: "local", type: "handshake", layers: [["05 01 00", "l2"]] }] },
+      { title: "Method reply: 05 00", short: "Method", camera: { fit: ["app", "local"] }, badge: REAL_BYTES,
+        text: "<p>“Version 5, I pick method <b>00</b>.” If no offered method is acceptable, the answer would be <code>05 FF</code> and the connection closes.</p>",
+        censor: "nothing (local only).",
+        packets: [{ from: "local", to: "app", type: "handshake", layers: [["05 00", "l2"]] }] },
+      { title: "CONNECT request with a domain name", short: "CONNECT", camera: { fit: ["app", "local"] }, badge: REAL_BYTES,
+        text: "<p><code>05</code> version, <code>01</code> CONNECT, <code>00</code> reserved, <code>03</code> “a domain name follows”, <code>14</code> = 20 letters, then <b>blocked-site.example</b>, then the port as 2 bytes (<code>46 a0</code> = 18080).</p><p class='muted'>Type <code>03</code> means the <i>proxy</i> resolves the name, so your phone never makes a DNS query the censor could see (curl's <code>--socks5-hostname</code>). Type <code>01</code> would carry 4 IPv4 bytes instead (curl's <code>--socks5</code>).</p>",
+        censor: "nothing yet. But if this exact message crossed the border, the destination is right there in plain text.",
+        packets: [{ from: "app", to: "local", type: "request", layers: [["05 01 00 03", "l3"], ["blocked-site.example", "censor"], [":18080", "l4"]] }] },
+      { title: "Reply: 05 00 … succeeded", short: "Reply", camera: { fit: ["app", "local"] }, badge: REAL_BYTES,
+        text: "<p><code>05 00 00 01 00 00 00 00 00 00</code>: success, plus a “bound address” that browsers ignore (we send 0.0.0.0:0). From now on the browser just writes its normal HTTP or TLS bytes and the proxy carries them.</p>",
+        censor: "nothing (local only). The interesting part starts when the local client talks to the outside world.",
+        packets: [{ from: "local", to: "app", type: "response", layers: [["05 00 00 01", "secret"], ["0.0.0.0:0", "secret"]] }] },
+      { kind: "case", reset: true, title: "Case: the same SOCKS5 request sent across the border", short: "SOCKS5 abroad",
+        highlight: ["censor"], badge: MEASURED_BENCH,
+        text: "<p>Now the SOCKS5 server is not on your phone but on a server abroad. The same CONNECT message has to cross the censor on the way. This is the first row of the table below, and the plain-SOCKS capture in ④.</p>",
+        censor: "the protocol (first bytes <code>05 01 00</code>) and the destination <code>blocked.lab.test</code>, port <code>01 bb</code> = 443, in plain text.",
+        changed: [["+", "the proxy is abroad, behind the censor"]],
+        metrics: { dest: { value: "yes", tone: "censor", note: "blocked.lab.test" }, proto: { value: "SOCKS5", tone: "censor", note: "05 01 00" } },
+        packets: [{ from: "app", to: "proxy", type: "request", layers: [IP(".10"), ["TCP 1080", "l4"], ["05 01 00 03 10", "l3"], ["blocked.lab.test", "censor"], ["01 bb", "l4"]] }] },
+      { kind: "case", reset: true, title: "Case: HTTP CONNECT instead", short: "HTTP CONNECT",
+        highlight: ["censor"], labels: { proxy: "HTTP proxy :3128" }, badge: { kind: "measured", text: "curl -v via ncat, 2026-11-16 (④)" },
+        text: "<p>The second way to ask is plain text: <code>CONNECT blocked.lab.test:443 HTTP/1.1</code>. After the proxy answers <code>200 Connection established</code>, the browser's TLS runs inside the pipe. Tool tour 3 in ④ shows curl sending exactly this line.</p>",
+        censor: "<code>CONNECT <b>blocked.lab.test:443</b> HTTP/1.1</code> in clear text, unless the link to the proxy is itself HTTPS.",
+        changed: [["~", "binary SOCKS5 → a text line"]],
+        metrics: { dest: { value: "yes", tone: "censor", note: "in the CONNECT line" }, proto: { value: "HTTP proxy", tone: "censor", note: "CONNECT …" } },
+        packets: [{ from: "app", to: "proxy", type: "request", layers: [IP(".10"), ["TCP 3128", "l4"], ["CONNECT", "l7"], ["blocked.lab.test:443", "censor"]] }] },
+      { kind: "case", reset: true, title: "Case: SSH direct-tcpip instead", short: "SSH channel",
+        highlight: ["censor"], labels: { proxy: "sshd :2222" }, badge: MEASURED_BENCH,
+        text: "<p>The third way: an SSH <code>direct-tcpip</code> channel-open for <code>blocked.lab.test</code> port 443 (RFC 4254 §7.2). It is sent <b>inside</b> an SSH connection that is already encrypted, so only your SSH client and the SSH server can read it. Section 6 plays the whole <code>ssh -D</code> story.</p>",
+        censor: "an “Encrypted packet” on an SSH connection. No name. But the <code>SSH-2.0-OpenSSH_…</code> banners at the start named the protocol.",
+        changed: [["~", "the request now travels inside encryption"]],
+        metrics: { dest: { value: "no", note: "encrypted" }, proto: { value: "SSH", tone: "censor", note: "banner in clear" } },
+        packets: [{ from: "app", to: "proxy", type: "encrypted", layers: [IP(".10"), ["TCP 2222", "l4"], ["🔒 channel open: blocked.lab.test:443", "secret"]] }] },
+    ],
+  });
+
+  /* Real bytes from labs/06_mini_tunnel.py (port 18080, as in --serve mode). */
+  const SOCKS_HEX = "050100" + "0500" + "0501000314626c6f636b65642d736974652e6578616d706c6546a0" + "05000001000000000000";
+  const socksFields = [
+    { name: "greeting: VER", start: 0, end: 1, cls: "l2", meaning: "0x05 = SOCKS version 5. The very first byte of the conversation." },
+    { name: "greeting: NMETHODS", start: 1, end: 2, cls: "l2", meaning: "1 method offered." },
+    { name: "greeting: METHODS", start: 2, end: 3, cls: "l2", meaning: "0x00 = no authentication." },
+    { name: "method reply", start: 3, end: 5, cls: "l2", meaning: "05 00 = version 5, method 00 chosen." },
+    { name: "request: VER CMD RSV", start: 5, end: 8, cls: "l3", meaning: "05 = version, 01 = CONNECT (open a TCP connection), 00 = reserved." },
+    { name: "request: ATYP", start: 8, end: 9, cls: "l3", meaning: "0x03 = a domain name follows (0x01 would be IPv4, 0x04 IPv6)." },
+    { name: "request: name length", start: 9, end: 10, cls: "l3", meaning: "0x14 = 20 bytes of name." },
+    { name: "request: DST.ADDR", start: 10, end: 30, cls: "censor", big: true, meaning: "The destination in PLAIN TEXT. A tunnel's whole job is to carry this somewhere the censor can't read it." },
+    { name: "request: DST.PORT", start: 30, end: 32, cls: "l4", meaning: "0x46a0 = 18080, big-endian (network byte order)." },
+    { name: "reply: VER REP RSV", start: 32, end: 35, cls: "secret", meaning: "05 = version, 00 = succeeded, 00 = reserved. Other REP codes: 01 failure, 02 not allowed, 07 command not supported, 08 address type not supported." },
+    { name: "reply: BND address", start: 35, end: 42, cls: "secret", meaning: "ATYP 01 + 0.0.0.0 + port 0. The 'bound address' is mostly ignored for CONNECT." },
+  ];
+  const socksView = PacketLab.createHexView(document.getElementById("socks-hex"), document.getElementById("socks-info"),
+    socksFields, SOCKS_HEX);
+  socksView.select(7);
+
+  /* ── ① 5. The tunnel: one story scene (app → local SOCKS → TLS → exit server → site) + the layer stack ── */
+  /* A layer stack is a list from outermost to innermost: [label, cssClass, locked?] */
+  function renderStack(layers) {
+    const stage = document.getElementById("wrapper-stage");
+    if (!layers || !layers.length) { stage.innerHTML = "<span class='muted'>(nothing on the wire yet)</span>"; return; }
+    let html = "";
+    layers.slice().reverse().forEach(([label, cls, locked], index) => {
+      const core = index === 0;
+      html = core
+        ? `<div class="nest core ${cls}${locked ? " locked" : ""}" style="--c:var(--${cls})">${label}</div>`
+        : `<div class="nest ${cls}${locked ? " locked" : ""}" style="--c:var(--${locked ? "secret" : cls})"><span class="tag">${label}</span>${html}</div>`;
+    });
+    stage.innerHTML = html;
+  }
+
+  const LAB06_RUN = { kind: "measured", text: "lab 06 --demo bytes, 2026-11-16 (④)" };
+  renderStack([]);
+  PacketLab.createScene(document.getElementById("tunnel-scene"), {
+    title: "Browser, local client, border firewall, exit server abroad and the blocked site: a Trojan-style tunnel",
+    nodes: [
+      { id: "app", kind: "laptop", label: "Browser", x: 60, y: 300, compact: { x: 50, y: 400 } },
+      { id: "local", kind: "box", label: "Local client", sub: "127.0.0.1:1080", glyph: "🧦", x: 200, y: 200, compact: { x: 50, y: 230 } },
+      { id: "fw", kind: "censor", label: "Firewall", sub: "border", x: 360, y: 300, compact: { x: 210, y: 320 } },
+      { id: "exit", kind: "server", label: "Exit server", sub: "exit.lab · abroad", x: 520, y: 200, compact: { x: 370, y: 230 } },
+      { id: "site", kind: "server", label: "blocked-site", sub: ".example", glyph: "🚫", x: 670, y: 300, compact: { x: 370, y: 400 } },
+    ],
+    links: [["app", "local"], ["local", "fw"], ["fw", "exit"], ["exit", "site"]],
+    metrics: [
+      { id: "name", label: "Censor reads: site name" },
+      { id: "ip", label: "site IP" },
+      { id: "bytes", label: "bytes" },
+    ],
+    onStep: (step) => renderStack(step.stack),
+    steps: [
+      { title: "Browser → local client (SOCKS5, inside your phone)", short: "SOCKS5", camera: { fit: ["app", "local"] },
+        text: "<p>The browser does the 4-message SOCKS5 chat, then sends its request. Only two layers: the SOCKS5 destination and the HTTP bytes. No encryption needed, nothing has left the device.</p>",
+        censor: "nothing. 127.0.0.1 traffic never touches a cable.",
+        stack: [["SOCKS5 CONNECT blocked-site.example:80", "l7"], ["GET / HTTP/1.1", "l7"]],
+        metrics: { name: { value: "—", note: "local only" }, ip: { value: "—", note: "local only" }, bytes: { value: "—", note: "local only" } },
+        packets: [{ from: "app", to: "local", type: "request", layers: [["SOCKS5: blocked-site.example", "censor"], ["GET /", "l7"]] }] },
+      { title: "Local client wraps it", short: "Wrap", highlight: ["fw"], badge: LAB06_RUN,
+        text: "<p>The local client opens TLS to the exit server and writes <b>token + destination + GET</b> into it. The destination moves <i>inside</i> the encryption. New outer layers appear: IP and TCP to the exit server, a TLS record, and inside it the sealed Trojan header.</p>",
+        censor: "a TLS ClientHello to <b>exit.lab</b> (your server's name, not the blocked site), then <code>17 03 03 …</code> records of noise.",
+        changed: [["+", "IP, TCP and TLS to the exit server"], ["~", "destination moves inside the encryption"]],
+        stack: [["IP → exit server", "l3"], ["TCP :443", "l4"], ["TLS record 17 03 03", "l7"], ["token · CRLF · blocked-site.example:80 · CRLF", "secret", true], ["GET / HTTP/1.1", "secret", true]],
+        metrics: { name: { value: "no", note: "SNI = exit.lab" }, ip: { value: "no", note: "only the exit server's" }, bytes: { value: "sizes only", tone: "censor", note: "content sealed" } },
+        packets: [{ from: "local", to: "exit", type: "encrypted", duration: 1700,
+                    layers: [IP("exit"), ["TCP 443", "l4"], ["TLS SNI: exit.lab", "l7"], ["🔒 token + dest + GET", "secret"]] }] },
+      { title: "Exit server unwraps", short: "Unwrap", camera: { fit: ["exit", "site"] },
+        text: "<p>TLS is decrypted, the first 56 bytes match the token, the next bytes say <code>blocked-site.example:80</code>. The tunnel layers are peeled off and thrown away. What's left is the original request, sent on a <b>new</b> TCP connection from the exit server.</p>",
+        censor: "nothing. This hop is outside the country.",
+        changed: [["-", "tunnel layers thrown away"], ["+", "a new TCP connection exit → site"]],
+        stack: [["IP → blocked-site", "l3"], ["TCP :80", "l4"], ["GET / HTTP/1.1", "l7"]],
+        packets: [{ from: "exit", to: "site", type: "request", layers: [IP("site"), ["TCP 80", "l4"], ["GET /", "l7"]] }] },
+      { title: "The answer comes back, wrapped again", short: "Answer", highlight: ["fw"],
+        text: "<p>The site answers the exit server (it thinks the exit server is the visitor). The exit server writes the answer into the same TLS connection.</p>",
+        censor: "encrypted records flowing back. Their size and timing are visible (here ~190 bytes of page), their content isn't.",
+        stack: [["IP → you", "l3"], ["TCP", "l4"], ["TLS record 17 03 03", "l7"], ["HTTP/1.1 200 OK + page", "secret", true]],
+        metrics: { bytes: { value: "sizes only", tone: "censor", note: "~190 B of page, timing" } },
+        packets: [
+          { from: "site", to: "exit", type: "response", layers: [IP(), ["HTTP 200 OK", "l7"]] },
+          { from: "exit", to: "local", type: "encrypted", duration: 1700, layers: [IP("you"), ["TCP", "l4"], ["TLS", "l7"], ["🔒 200 OK + page", "secret"]] },
+        ] },
+      { kind: "recap", title: "Local client unwraps, browser gets its page", short: "Page",
+        text: "<p>The local client decrypts and passes the bytes to the browser over the SOCKS5 connection. The browser never knew a tunnel existed. It just talked to a proxy.</p>",
+        keyIdea: "Wrap at home, cross sealed, unwrap abroad. The censor's whole view: <b>one TLS connection to exit.lab</b>, with sizes and timing.",
+        censor: "over the whole session: one TLS connection to exit.lab. Not the site name, not the page.",
+        stack: [["HTTP/1.1 200 OK", "l7"], ["You reached blocked-site.example", "l7"]],
+        packets: [{ from: "local", to: "app", type: "response", layers: [["HTTP 200 OK + page", "l7"]] }] },
+    ],
+  });
+
+  /* Real first bytes inside TLS (password "correct horse battery staple", port 18080). */
+  const TROJAN_HEX = "36333666303830373039663238376563356335656137393434326663346262393134393234636435633663613866663834653334313063340d0a010314626c6f636b65642d736974652e6578616d706c6546a00d0a";
+  const trojanFields = [
+    { name: "token", start: 0, end: 56, cls: "secret", big: true, meaning: "hex(SHA-224(password)): 56 ASCII characters. The exit server compares these first. Wrong? Fallback." },
+    { name: "CRLF", start: 56, end: 58, cls: "l2", meaning: "0d 0a, a line break." },
+    { name: "CMD", start: 58, end: 59, cls: "l3", meaning: "0x01 = CONNECT (0x03 would be UDP ASSOCIATE)." },
+    { name: "ATYP + length", start: 59, end: 61, cls: "l3", meaning: "0x03 = domain name, 0x14 = 20 bytes. Copied straight from SOCKS5." },
+    { name: "DST.ADDR", start: 61, end: 81, cls: "censor", meaning: "The destination. Inside TLS, so on the wire it is encrypted. The censor never sees it." },
+    { name: "DST.PORT", start: 81, end: 83, cls: "l4", meaning: "18080, big-endian." },
+    { name: "CRLF", start: 83, end: 85, cls: "l2", meaning: "End of header. The browser's own bytes follow directly." },
+  ];
+  const trojanView = PacketLab.createHexView(document.getElementById("trojan-hex"), document.getElementById("trojan-info"),
+    trojanFields, TROJAN_HEX);
+  trojanView.select(4);
+
+  /* ── ① 6. ssh -D: one scene (addresses and sizes from the capture in ④) ── */
+  PacketLab.createScene(document.getElementById("ssh-scene"), {
+    title: "curl, the ssh -D client, L42's censor, sshd abroad at 198.51.100.10:2222 and blocked.lab.test",
+    nodes: [
+      { id: "curl", kind: "laptop", label: "curl", x: 60, y: 300, compact: { x: 50, y: 400 } },
+      { id: "sshc", kind: "box", label: "ssh -D", sub: "127.0.0.1:1080", glyph: "🔑", x: 200, y: 200, compact: { x: 50, y: 230 } },
+      { id: "fw", kind: "censor", label: "Censor", sub: "L42 bench", x: 360, y: 300, compact: { x: 210, y: 320 } },
+      { id: "sshd", kind: "server", label: "sshd", sub: "198.51.100.10:2222", x: 520, y: 200, compact: { x: 370, y: 230 } },
+      { id: "site", kind: "server", label: "blocked.lab.test", sub: ".20:443", glyph: "🚫", x: 670, y: 300, compact: { x: 370, y: 400 } },
+    ],
+    links: [["curl", "sshc"], ["sshc", "fw"], ["fw", "sshd"], ["sshd", "site"]],
+    metrics: [
+      { id: "flows", label: "TCP flows the censor sees" },
+      { id: "name", label: "Site name in clear" },
+      { id: "seen", label: "What it can read" },
+    ],
+    steps: [
+      { title: "ssh connects: banners, then a key exchange", short: "Banners", highlight: ["fw"], badge: MEASURED_BENCH,
+        camera: { fit: ["sshc", "fw", "sshd"] },
+        text: "<p>Before any forwarding, <code>ssh</code> and <code>sshd</code> swap one text line each, <code>SSH-2.0-OpenSSH_10.0</code>, then run a key exchange (here a post-quantum hybrid). After <b>New Keys</b>, everything is encrypted, including your login.</p>",
+        censor: "TCP to <code>198.51.100.10:2222</code>, two <code>SSH-2.0-OpenSSH_10.0</code> banners <b>in clear</b>, Key Exchange Init (1634 bytes from the client), then “Encrypted packet”.",
+        metrics: { flows: 1, name: "0×", seen: { value: "SSH banners", tone: "censor", note: "OpenSSH_10.0 + KEX" } },
+        packets: [{ from: "sshc", to: "sshd", type: "handshake", duration: 1600, layers: [IP(".10"), ["TCP 2222", "l4"], ["SSH-2.0-OpenSSH_10.0", "censor"]] }] },
+      { title: "curl asks the local SOCKS server", short: "SOCKS5", camera: { fit: ["curl", "sshc"] }, badge: MEASURED_BENCH,
+        text: "<p><code>curl --socks5-hostname 127.0.0.1:1080</code> sends the SOCKS5 CONNECT for <code>blocked.lab.test:443</code>. ssh's log: <code>dynamic request: socks5 host blocked.lab.test port 443</code>.</p>",
+        censor: "nothing: 127.0.0.1 stays on the client.",
+        packets: [{ from: "curl", to: "sshc", type: "request", layers: [["SOCKS5: blocked.lab.test:443", "censor"]] }] },
+      { title: "A new channel, inside the encryption", short: "Channel", highlight: ["fw"], badge: MEASURED_BENCH,
+        text: "<p>ssh sends a <code>direct-tcpip</code> channel-open (“connect to blocked.lab.test port 443”, RFC 4254 §7.2) as one more encrypted SSH packet on the <b>same</b> TCP connection.</p>",
+        censor: "one more “Encrypted packet”, a few dozen bytes. No name, no new connection.",
+        changed: [["+", "a channel inside the same SSH connection"]],
+        metrics: { seen: { value: "+1 encrypted packet", note: "no new flow" } },
+        packets: [{ from: "sshc", to: "sshd", type: "encrypted", layers: [IP(".10"), ["TCP 2222", "l4"], ["🔒 channel open: blocked.lab.test:443", "secret"]] }] },
+      { title: "sshd opens the real connection", short: "Connect", camera: { fit: ["sshd", "site"] },
+        text: "<p>The server resolves the name with <i>its</i> DNS and connects to <code>198.51.100.20:443</code>. In our bench that hop stays inside the server namespace; in real life it's on the far side of the border.</p>",
+        censor: "nothing: this hop doesn't cross it.",
+        packets: [{ from: "sshd", to: "site", type: "handshake", layers: [IP(".20"), ["TCP 443", "l4"]] }] },
+      { title: "curl's own TLS runs through the channel", short: "TLS inside", highlight: ["fw"], badge: MEASURED_BENCH,
+        text: "<p>curl now does a normal TLS handshake with the real site, end to end, and verifies its certificate. Each TLS record rides inside SSH packets both ways.</p>",
+        censor: "a 1620-byte client “Encrypted packet” 1.56 s in: the size of a TLS ClientHello. Contents hidden; <b>size and timing</b> visible.",
+        metrics: { seen: { value: "1620 B @ 1.56 s", tone: "censor", note: "size + timing only" } },
+        packets: [
+          { from: "curl", to: "sshc", type: "handshake", layers: [["TLS ClientHello SNI=blocked.lab.test", "l7"]] },
+          { from: "sshc", to: "sshd", type: "encrypted", duration: 1500, layers: [IP(".10"), ["TCP 2222", "l4"], ["🔒 1620 bytes", "secret"]] },
+          { from: "sshd", to: "site", type: "handshake", layers: [["TLS ClientHello", "l7"]] },
+        ] },
+      { kind: "recap", title: "The page comes back", short: "Page", badge: MEASURED_BENCH,
+        text: "<p><code>hello from blocked.lab.test (198.51.100.20)</code>. Over the whole session the censor saw one TCP conversation: <code>10.42.0.10 ⇄ 198.51.100.10:2222</code>, 48 packets, 15 kB, 5 s.</p>",
+        keyIdea: "One TCP connection, many channels. The destination is hidden; the <b>protocol</b> (SSH) is not.",
+        censor: "“SSH to one server”. That's all, and for an allow-list that's already enough to block it.",
+        metrics: { seen: { value: "48 pkts · 15 kB · 5 s", note: "tshark -z conv,tcp" } },
+        packets: [
+          { from: "site", to: "sshd", type: "response", layers: [["TLS records", "l7"]] },
+          { from: "sshd", to: "sshc", type: "encrypted", duration: 1500, layers: [IP("client"), ["TCP", "l4"], ["🔒 SSH data", "secret"]] },
+          { from: "sshc", to: "curl", type: "response", layers: [["hello from blocked.lab.test", "l7"]] },
+        ] },
+    ],
+  });
+
+  /* ── ① 7. What does the censor see? Four designs as four cases of one scene ── */
+  const MODES = [
+    { id: "plain", label: "Plain SOCKS5 to a server abroad", short: "Plain SOCKS5", server: "198.51.100.10:1080", type: "request",
+      wire: [["IP → 198.51.100.10", "l3"], ["TCP :1080", "l4"], ["05 01 00", "l2", true], ["05 01 00 03 · blocked.lab.test", "censor", true], ["ClientHello SNI=blocked.lab.test", "l7", true]],
+      censor: "<b>everything</b>: it's SOCKS5 (first bytes <code>05 01 00</code>), the destination name in the CONNECT, and the inner ClientHello's SNI too. ④ captures exactly this.",
+      metrics: { name: { value: "readable", tone: "censor", note: "CONNECT + SNI" }, proto: { value: "SOCKS5", tone: "censor" }, client: { value: "—", note: "not needed" },
+                 spot: { value: "100 %", tone: "censor", note: "blocked by the simplest keyword or protocol rule" } },
+      explain: "SOCKS5 was designed for office networks, not for hiding. Across a border it's both a destination leak and a protocol fingerprint." },
+    { id: "ssh", label: "SSH -D tunnel", short: "SSH -D", server: "198.51.100.10:2222", type: "encrypted",
+      wire: [["IP → 198.51.100.10", "l3"], ["TCP :2222", "l4"], ["SSH-2.0-OpenSSH_10.0", "censor", true], ["Key Exchange Init", "l7"], ["🔒 Encrypted packet …", "secret"]],
+      censor: "<b>SSH to one server</b>: the banner names the protocol and even the software version. The destination is encrypted. One long flow carrying web-sized bursts, not typing.",
+      metrics: { name: { value: "hidden" }, proto: { value: "SSH", tone: "censor", note: "banner + version" }, client: { value: "OpenSSH_10.0", tone: "censor" },
+                 spot: { value: "65 %", tone: "censor", note: "destination hidden, but the protocol announces itself" } },
+      explain: "Good enough against IP, DNS and SNI filters (they never see the real destination), useless against a protocol allow-list, and easy to count: “this user has had an SSH session open all day, moving gigabytes”." },
+    { id: "tls", label: "SOCKS5 inside TLS (lab 06)", short: "TLS (lab 06)", server: "203.0.113.7:443", type: "encrypted",
+      wire: [["IP → 203.0.113.7", "l3"], ["TCP :443", "l4"], ["ClientHello · SNI exit.lab", "l7"], ["fingerprint: Python + OpenSSL", "secret", true], ["17 03 03 🔒 …", "secret"]],
+      censor: "HTTPS to <b>exit.lab</b>. The destination and token are encrypted. But the ClientHello fingerprint says “an OpenSSL-based tool” (Python, curl…), not “a browser”.",
+      metrics: { name: { value: "hidden", note: "SNI = exit.lab" }, proto: { value: "HTTPS" }, client: { value: "OpenSSL tool", tone: "censor", note: "JA3/JA4" },
+                 spot: { value: "55 %", note: "destination hidden, but the client fingerprint and a self-signed cert stand out" } },
+      explain: "This is lab 06. The destination is safe. What leaks is <i>who is talking</i>: a censor doing TLS fingerprinting (JA3/JA4, <a href='06-fingerprints.html'>L44</a>) sees a ClientHello that no common browser sends, and if it probes, a self-signed certificate. Real Trojan uses a real CA certificate for a real domain." },
+    { id: "chrome", label: "TLS + Chrome fingerprint (uTLS)", short: "TLS + Chrome", server: "your-domain.com", type: "encrypted",
+      wire: [["IP → 203.0.113.7", "l3"], ["TCP :443", "l4"], ["ClientHello · SNI your-domain.com", "l7"], ["fingerprint: Chrome", "l4"], ["17 03 03 🔒 …", "secret"]],
+      censor: "an ordinary Chrome visiting <b>your-domain.com</b>. To catch it, the censor must look at the IP's reputation, traffic shape, or probe.",
+      metrics: { name: { value: "hidden", note: "SNI = your-domain.com" }, proto: { value: "HTTPS" }, client: { value: "Chrome", note: "copied by uTLS" },
+                 spot: { value: "25 %", note: "remaining leaks: IP/domain reputation, traffic shape, probe answers" } },
+      explain: "Tools like Xray and sing-box use the uTLS library to copy Chrome's ClientHello byte for byte (L44). What's left: your server's IP and domain (new, cheap VPS, lots of traffic from one country), and the <b>TLS-in-TLS</b> pattern: when the browser opens HTTPS through your tunnel, its own handshake inside creates a recognizable size and timing pattern (the 1620-byte packet in ④ is the SSH version of it). Researchers showed this can be fingerprinted (USENIX Security 2024); Xray's XTLS-Vision and mux exist partly to blur it." },
+  ];
+  /* The wire strip under the scene keeps the red outline on the bytes that give you away. */
+  function renderWire(mode) {
+    document.getElementById("mode-wire").innerHTML = mode.wire.map(([label, cls, leak]) =>
+      `<span class="${cls}${leak ? " leak" : ""}" style="--c:var(--${cls})">${label}</span>`).join("");
+  }
+  PacketLab.createScene(document.getElementById("mode-scene"), {
+    title: "You, the border censor and your server abroad; four tunnel designs carrying the same request",
+    nodes: [
+      { id: "you", kind: "laptop", label: "You", x: 60, y: 260, compact: { x: 60, y: 300 } },
+      { id: "fw", kind: "censor", label: "Censor", sub: "border", x: 300, y: 180, compact: { x: 200, y: 160 } },
+      { id: "srv", kind: "server", label: "Your server", sub: "abroad", x: 540, y: 260, compact: { x: 340, y: 300 } },
+    ],
+    links: [["you", "fw"], ["fw", "srv"]],
+    metrics: [
+      { id: "name", label: "Site name" },
+      { id: "proto", label: "Protocol" },
+      { id: "client", label: "Client software" },
+      { id: "spot", label: "How easy to spot" },
+    ],
+    onStep: (step) => renderWire(MODES[step.modeIndex]),
+    steps: MODES.map((mode, modeIndex) => ({
+      kind: "case", reset: true, modeIndex, title: `Case: ${mode.label}`, short: mode.short, highlight: ["fw"],
+      badge: { kind: "illustrative", text: "the percentages are a rough ranking, not a measurement" },
+      text: `<p>${mode.explain}</p>`, censor: mode.censor, labels: { srv: mode.server }, metrics: mode.metrics,
+      packets: [{ from: "you", to: "srv", type: mode.type, layers: mode.wire.map(([label, cls]) => [label, cls]) }],
+    })),
+  });
+
+  /* ── ① 8. Active probe vs fallback: one scene, plus the case that gives a proxy away ── */
+  PacketLab.createScene(document.getElementById("probe-scene"), {
+    title: "The firewall acting as a prober, your exit server, and the ordinary fallback web server behind it",
+    nodes: [
+      { id: "fw", kind: "censor", label: "Firewall", sub: "prober", x: 60, y: 260, compact: { x: 60, y: 300 } },
+      { id: "exit", kind: "server", label: "Your exit server", sub: ":443", x: 300, y: 180, compact: { x: 200, y: 160 } },
+      { id: "blog", kind: "server", label: "Fallback site", sub: "cooking blog", glyph: "🍲", x: 540, y: 260, compact: { x: 340, y: 300 } },
+    ],
+    links: [["fw", "exit"], ["exit", "blog"]],
+    metrics: [{ id: "verdict", label: "Prober's verdict so far" }],
+    steps: [
+      { title: "The censor becomes a client", short: "Connect", camera: { fit: ["fw", "exit"] },
+        text: "<p>Passive watching made your server look interesting (lots of long TLS sessions from Iran). The firewall opens its own TLS connection to it. TLS works fine: anyone can do a handshake.</p>",
+        censor: "(the censor is the client now) a TLS server that accepts connections. So far, normal.",
+        metrics: { verdict: { value: "a TLS server", note: "normal so far" } },
+        packets: [{ from: "fw", to: "exit", fate: "forged", layers: [IP("exit"), ["TCP 443", "l4"], ["ClientHello", "l7"]] }] },
+      { title: "It sends a guess", short: "Guess", camera: { fit: ["fw", "exit"] },
+        text: "<p>Inside TLS, the prober sends something: a browser-like <code>GET /</code>, random bytes, or a replay of bytes it recorded from you earlier. Here: a Trojan header with a wrong password.</p>",
+        censor: "(sending) <code>ee9b5c99…</code> + CRLF + a request for blocked-site.example.",
+        metrics: { verdict: { value: "waiting…", note: "how will it react?" } },
+        packets: [{ from: "fw", to: "exit", fate: "forged", layers: [["🔒", "secret"], ["wrong token ee9b5c99…", "censor"]] }] },
+      { title: "Token mismatch → hand it to the fallback", short: "Fallback", camera: { fit: ["exit", "blog"] },
+        text: "<p>The exit server compares the first 56 bytes with the right token (in constant time, so timing reveals nothing). They don't match, so it opens a connection to the ordinary web server and passes on <b>every byte it already read</b>, plus whatever follows.</p>",
+        censor: "nothing changes on the wire. The fallback hop happens inside the server.",
+        packets: [{ from: "exit", to: "blog", type: "request", layers: [["ee9b5c99… GET / …", "l7"]] }] },
+      { title: "The prober gets an ordinary website", short: "400",
+        text: "<p>The web server sees nonsense and does what any nginx does: <code>400 Bad Request</code>. A prober sending <code>GET /</code> would get the cooking blog's front page. In ④, <code>--demo</code> shows both answers.</p>",
+        censor: "<code>HTTP/1.1 400 Bad Request · Server: nginx/1.24.0</code>. Verdict: “just a website”. ✅",
+        metrics: { verdict: { value: "just a website", note: "nginx 400" } },
+        packets: [
+          { from: "blog", to: "exit", type: "response", layers: [["HTTP 400 · nginx", "l7"]] },
+          { from: "exit", to: "fw", type: "response", layers: [["🔒", "secret"], ["HTTP 400 · nginx", "l7"]] },
+        ] },
+      { kind: "case", reset: true, title: "Case: what would have given it away", short: "No fallback", hide: ["blog"], camera: { fit: ["fw", "exit"] },
+        text: "<p>Closing the connection the moment the token is wrong, waiting forever, or answering differently from a real web server. Research on probe-resistant proxies (NDSS 2020) found that many proxies' reactions to bad data, such as how long they wait before closing and how many bytes it takes, differ from real servers. The fix is always the same: <b>don't invent a behaviour, borrow a real server's.</b></p>",
+        censor: "any behaviour that no ordinary server has: here, a connection that closes right after the wrong token.",
+        changed: [["-", "no fallback web server"], ["~", "the server hangs up instead of answering"]],
+        metrics: { verdict: { value: "probably a proxy", tone: "censor", note: "no real server acts like this" } },
+        packets: [
+          { from: "fw", to: "exit", fate: "forged", layers: [["🔒", "secret"], ["wrong token ee9b5c99…", "censor"]] },
+          { from: "exit", to: "fw", type: "response", layers: [["TCP FIN: closed at once", "l4"]] },
+        ] },
+    ],
+  });
+
+  /* ── ③ Questions ── */
+  PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+    { tag: "what",
+      prompt: "What is the main difference between a SOCKS proxy and a TUN-based VPN?",
+      options: [
+        { text: "A proxy is encrypted and a VPN isn't",
+          explain: "Neither is encrypted by definition. Plain SOCKS5 has no encryption at all; a VPN usually is, but that's a property of its protocol, not of being a VPN." },
+        { text: "A proxy carries one app's TCP stream (the app must be set to use it); a VPN carries whole IP packets from every app via a virtual interface", correct: true,
+          explain: "Right. The proxy ends your app's TCP connection and forwards the bytes; the VPN grabs packets from the routing table (<code>tun0</code>), so UDP, DNS and apps that ignore proxy settings go in too." },
+        { text: "A proxy works only for websites; a VPN works only for games",
+          explain: "SOCKS5 carries any TCP protocol (and UDP with UDP ASSOCIATE). A VPN carries anything IP." },
+        { text: "There is none: both names mean the same thing",
+          explain: "Apps blur them (v2rayNG's \"VPN mode\" puts a TUN in front of a proxy), but the mechanisms differ, and so do the leaks." },
+      ] },
+    { tag: "what",
+      prompt: "A company joins its Tehran and Isfahan offices so that every PC in each office reaches the other office's servers, without any app on the PCs. What kind of VPN is that?",
+      options: [
+        { text: "Client-to-site (remote access)",
+          explain: "Client-to-site is one device joining a network from outside, with a VPN client app on that device." },
+        { text: "Clientless",
+          explain: "Clientless means a browser using an HTTPS portal page; it doesn't join whole networks." },
+        { text: "Site-to-site: the two offices' routers hold one tunnel between them", correct: true,
+          explain: "Right. The routers encapsulate traffic between <code>10.1.0.0/16</code> and <code>10.2.0.0/16</code>; the PCs don't know a tunnel exists. IPsec (RFC 4301) is the classic choice." },
+        { text: "Split tunnel",
+          explain: "Split vs full tunnel is about <i>how much</i> of one device's traffic goes in, not about who the tunnel ends are." },
+      ] },
+    { tag: "how",
+      prompt: "You run <code>curl --socks5 127.0.0.1:1080 https://blocked.lab.test/</code> through your SSH tunnel. In ④, with L42's <code>dns</code> technique on, it failed with code 97 while <code>--socks5-hostname</code> worked. Why?",
+      options: [
+        { text: "<code>--socks5</code> uses an older, broken version of SOCKS",
+          explain: "Both are SOCKS5. The difference is only who resolves the name." },
+        { text: "With <code>--socks5</code>, curl resolved the name itself, in clear, outside the tunnel; the censor's injector answered <code>10.10.34.36</code> and curl asked the tunnel for that address", correct: true,
+          explain: "Right. That's a DNS leak: the capture showed <code>A blocked.lab.test</code> leaving the client and the fake answer coming back. With <code>--socks5-hostname</code> the name goes to the proxy (ATYP 03) and is resolved on the far side." },
+        { text: "The SSH server refuses IP addresses and only accepts names",
+          explain: "sshd accepts both; it tried <code>10.10.34.36</code> and logged <code>connect failed: Network is unreachable</code>, because that private address doesn't exist abroad." },
+        { text: "The censor read the destination inside the SSH packets",
+          explain: "The tunnel's contents stayed encrypted (0 matches in the capture). What leaked was the DNS <i>question</i>, sent before anything entered the tunnel." },
+      ] },
+    { tag: "how",
+      prompt: "Where does an <code>ssh -D</code> tunnel write the real destination, and who can read it?",
+      options: [
+        { text: "In the SSH version banner, readable by anyone",
+          explain: "The banner (<code>SSH-2.0-OpenSSH_10.0</code>) names only the software. It's in clear, but has no destination in it." },
+        { text: "In the TCP header's destination port",
+          explain: "The TCP header says port 2222 (the SSH server), never the real site's port." },
+        { text: "In a <code>direct-tcpip</code> channel-open message inside the encrypted SSH connection: only the ssh client and sshd can read it", correct: true,
+          explain: "Right (RFC 4254 §7.2). The client's <code>-vvv</code> log shows <code>dynamic request: socks5 host blocked.lab.test port 443</code>; on the wire it's one more \"Encrypted packet\"." },
+        { text: "In a DNS query sent before each connection",
+          explain: "Only if you use <code>--socks5</code> (the leak). With <code>--socks5-hostname</code> no DNS query leaves the client at all." },
+      ] },
+    { tag: "why",
+      prompt: "Why was SOCKS invented in the first place (Koblas, 1992; RFC 1928, 1996)?",
+      options: [
+        { text: "To let censored users hide their traffic from governments",
+          explain: "Circumvention tools reuse SOCKS, but it has no encryption: it hides nothing from the network." },
+        { text: "To give machines behind a company firewall one generic, controlled way to reach outside services, for any TCP protocol", correct: true,
+          explain: "Right. RFC 1928 wants \"a general framework for these protocols to transparently and securely traverse a firewall\". \"Securely\" means authenticated and controlled, not hidden." },
+        { text: "To speed up web browsing with a cache",
+          explain: "That's a caching HTTP proxy (L25). SOCKS just relays bytes and caches nothing." },
+        { text: "To replace DNS",
+          explain: "SOCKS can carry a name for the proxy to resolve (ATYP 03), but it isn't a name system." },
+      ] },
+    { tag: "why",
+      prompt: "Why does a Trojan server hand failed logins to an ordinary web server instead of just closing the connection?",
+      options: [
+        { text: "To save memory on the server",
+          explain: "Running a second web server costs more, not less. The reason is how it looks to an outsider." },
+        { text: "Because TLS requires every server to serve a web page",
+          explain: "TLS carries any protocol. Nothing requires a web page." },
+        { text: "Because censors probe suspicious servers; a server that reacts oddly to strangers is flagged, so it must behave exactly like a real website", correct: true,
+          explain: "Right. Active probing (L41) looks for behaviour no ordinary server has. With the fallback, a prober gets a cooking blog or a normal nginx 400, as in the lab 06 demo." },
+        { text: "So the real user can read a blog while waiting",
+          explain: "Real users have the token and never see the fallback." },
+      ] },
+    { tag: "where",
+      prompt: "Where is a <b>split tunnel</b> typically used today?",
+      options: [
+        { text: "A company VPN that sends only the company's subnets (say <code>10.0.0.0/8</code>) into the tunnel, while video calls and the web go straight out", correct: true,
+          explain: "Right. It saves the company's bandwidth. The cost: the traffic that goes straight out is seen as if there were no VPN. A browser set to <code>ssh -D</code> is a split tunnel too, by app instead of by subnet." },
+        { text: "Between two data-center routers that must carry every packet",
+          explain: "That's a site-to-site tunnel carrying everything between the two networks." },
+        { text: "On a phone that must hide every app's traffic",
+          explain: "That needs a <b>full</b> tunnel: everything (including DNS) into the tunnel." },
+        { text: "Only in Tor",
+          explain: "Tor's SOCKS port is used per app, but split tunnelling is a general VPN setting, very common in companies." },
+      ] },
+    { tag: "notfor",
+      prompt: "What is plain SOCKS5 (no SSH, no TLS around it) NOT suited for?",
+      options: [
+        { text: "Connecting two programs on the same phone (127.0.0.1)",
+          explain: "That's exactly what it's good at: v2rayNG, Xray and <code>ssh -D</code> all accept apps over local SOCKS5." },
+        { text: "Carrying traffic across a hostile network: the greeting <code>05 01 00</code> and the destination name are readable by anyone on the path", correct: true,
+          explain: "Right. ④'s capture shows <code>Remote name: blocked.lab.test</code> and the inner SNI, 2 matches for the name. It was built for trusted networks; wrappers like SSH and TLS came later." },
+        { text: "Carrying HTTPS",
+          explain: "It carries HTTPS fine (curl did, with the certificate verified). The problem is that the CONNECT before it is in clear." },
+        { text: "Letting the proxy resolve names",
+          explain: "ATYP 03 does exactly that, and it's how you avoid DNS leaks." },
+      ] },
+    { tag: "notfor",
+      prompt: "Your friend runs OpenVPN in <b>TCP</b> mode inside a TCP-based tunnel to get through, on a line that loses packets. Speed collapses. What is this design NOT good for, and why?",
+      options: [
+        { text: "It isn't good for lossy links: two TCP layers retransmit at once and their timers make each other worse (TCP-over-TCP meltdown)", correct: true,
+          explain: "Right (Titz, 2001). The outer TCP stalls on a loss; the inner TCP times out and adds duplicates. Packet VPNs prefer UDP (WireGuard is UDP-only); stream proxies end the app's TCP locally to avoid the stacking." },
+        { text: "It isn't good for websites, only for games",
+          explain: "The problem isn't the kind of traffic but the two stacked retransmission systems." },
+        { text: "It isn't encrypted",
+          explain: "OpenVPN is encrypted. Encryption isn't the issue here, speed is." },
+        { text: "TCP can't carry IP packets",
+          explain: "It can (that's what OpenVPN TCP mode does); it just behaves badly when packets are lost." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran runs <code>ssh -D 1080</code> to their VPS abroad and browses all day through it. Based on ④, what can the national filter see?",
+      options: [
+        { text: "Every site they visit, because SSH sends the names in clear",
+          explain: "In ④ the name appeared 0 times in the SSH capture. Names travel inside encrypted channel-open messages." },
+        { text: "Nothing at all: SSH looks like random noise",
+          explain: "The very first packets say <code>SSH-2.0-OpenSSH_…</code> in clear, and the session is one long flow to one IP." },
+        { text: "\"SSH to one server\": the VPS IP and port, the version banners, one long-lived flow with web-sized bursts and lots of bytes, but not the destinations (unless their DNS leaks)", correct: true,
+          explain: "Right. IP, DNS and SNI filters never meet the real destination, which is what ④'s table showed. But an allow-list (like the one reported in Iran in 2020) drops SSH without knowing any destination, and the VPS's IP can simply be blocked once noticed." },
+        { text: "Only their password",
+          explain: "The login happens after the key exchange, encrypted. The password (or key) isn't visible." },
+      ] },
+    { tag: "scenario",
+      prompt: "In ④'s table, under L42's <code>sni</code> technique, <b>plain</b> SOCKS abroad still worked, although the capture shows <code>blocked.lab.test</code> on the wire twice. What does that tell you?",
+      options: [
+        { text: "Plain SOCKS encrypts the name",
+          explain: "It doesn't: tshark printed <code>Remote name: blocked.lab.test</code> in clear." },
+        { text: "The lab rule only matches TCP to port 443 (<code>--dport 443</code>), and the SOCKS flow used port 1080: the name was visible, the rule just wasn't looking there", correct: true,
+          explain: "Right. A classifier sees only what its rule looks at. The same string match without the port condition would have caught it (twice). Never confuse \"got through a lab rule\" with \"hidden\"." },
+        { text: "The censor's iptables was broken",
+          explain: "Its counter rose to 4 packets on the direct attempt, so the rule worked as written." },
+        { text: "SNI filters can never see SOCKS",
+          explain: "They see any bytes on the ports they inspect; the inner ClientHello was in clear on port 1080." },
+      ] },
+    { tag: "how",
+      prompt: "Think, then reveal: your tunnel uses TLS, so \"everything is encrypted\". Name what the censor can still see.",
+      hint: "Think of the outside of the envelope, the handwriting, and the weight of the letters.",
+      reveal: "<p>The exit server's <b>IP address and port</b>; the <b>SNI</b> (your server's domain); the <b>ClientHello fingerprint</b> (Python or Go look different from Chrome, <a href='06-fingerprints.html'>L44</a>); the <b>certificate</b> if it probes; and the <b>sizes and timing</b> of records, including the shape of the browser's own TLS handshake running inside your tunnel (the 1620-byte packet in ④'s SSH capture is the same effect). For SSH, add the clear-text <b>version banners</b>. And if your device resolves names itself, the <b>DNS questions</b>.</p>" },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

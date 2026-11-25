@@ -1,0 +1,1271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CDNs &amp; domain fronting</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    figure.fig { margin: 12px 0; }
+    .fig svg { width: 100%; height: auto; display: block; max-width: 620px; margin: 0 auto;
+      background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    svg text { font-family: sans-serif; }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .widget button, .widget select, .widget input[type=range] { min-height: 44px; max-width: 100%; }
+    .widget button[aria-pressed=true] { outline: 3px solid var(--warn); }
+    .widget .readout { font-size: 14.5px; margin: 8px 0 0; min-height: 3em; }
+    .cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .cmp th, .cmp td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .cmp th { font-size: 12.5px; color: var(--text-dim); }
+    .cmp td:first-child { font-weight: 700; color: var(--l7); }
+    @media (max-width: 640px) {
+      .cmp thead { display: none; }
+      .cmp tr, .cmp td { display: block; }
+      .cmp tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .cmp td { border: 0; padding: 2px 4px; }
+      .cmp td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; font-size: 12.5px; }
+    }
+    .blocks { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; margin: 10px 0; }
+    .blocks span { display: block; border: 1px solid var(--line); border-radius: 4px; padding: 6px 2px; text-align: center;
+      font: 11px/1.2 var(--mono); background: #12263a; color: var(--text); overflow-wrap: anywhere; transition: background .3s; }
+    .blocks span.dead { background: #4a1414; border-color: var(--censor); color: #ffd7d5; }
+    @media (max-width: 520px) { .blocks { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    #map-svg .pop { fill: #3fb950; } #map-svg .city { fill: #58a6ff; }
+    #map-svg .route { stroke: #d29922; stroke-width: 3; fill: none; stroke-dasharray: 7 5; opacity: 0; transition: opacity .3s; }
+    #map-svg .route.on { opacity: 1; }
+    #map-svg .pop-ring { fill: none; stroke: #d29922; stroke-width: 3; opacity: 0; transition: opacity .3s; }
+    #map-svg .pop-ring.on { opacity: 1; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L50 · Ch 12 · CDNs &amp; domain fronting · ~60 min (30 reading + 30 hands-on)</span>
+  <h1>CDNs &amp; domain fronting</h1>
+  <p class="lede">When you open a big website you almost never talk to "its" server. You talk to a <b>CDN edge</b>: a reverse proxy in a city
+    near you that shares one IP address with thousands of other websites, decrypts your TLS, answers from its cache, and only sometimes asks
+    the real server. In this lesson you see how the same IP is answered in Frankfurt for you and in Singapore for someone else, how the edge
+    picks a site by the <b>SNI</b> and the <code>Host</code> header, why blocking a CDN range breaks thousands of innocent sites, and the story
+    of <b>domain fronting</b>: the trick that hid one site behind another from 2014 to 2018, and why it was switched off. Then you build a
+    tiny two-site edge yourself and make it refuse a mismatch with <code>421 Misdirected Request</code>. The question we keep asking:
+    <b>which name does the censor see, and which name does the edge obey?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>explain</b> how a CDN works: anycast and DNS steering to a nearby PoP, TLS termination, caching, origin and origin shield</li>
+        <li><b>tell apart</b> the SNI (outside, visible) and the <code>Host</code> header (inside, encrypted), and say which one an edge uses for what</li>
+        <li><b>read</b> real CDN fingerprints: <code>cf-ray</code>, <code>/cdn-cgi/trace</code>, <code>x-cache</code>, <code>x-served-by</code>, a traceroute ending in an exchange point</li>
+        <li><b>reason</b> about collateral damage: what blocking a <code>/20</code> of a CDN does, and why censors prefer SNI filters</li>
+        <li><b>describe</b> domain fronting as history: what it was, who used it, and why Google, Amazon and Microsoft disabled it; and enforce the SNI = Host rule on your own lab edge</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>dig</code> 9.18 (CDN addresses, CNAME chains), <code>curl</code> 8.15 (<code>-sI</code>, <code>--resolve</code>, <code>-H Host:</code>)</li>
+        <li><code>traceroute</code>, <code>dig -x</code> and <code>whois</code> (where the path enters the CDN)</li>
+        <li><code>nginx</code> 1.30 as a two-site "CDN edge", <code>openssl</code> 3.5 (lab CA, <code>s_client -servername</code>)</li>
+        <li><code>tcpdump</code> + <code>tshark</code> 4.6 (what the censor sees on the wire)</li>
+        <li>the rootless bench <code>labs/bench/proxy-farm.sh</code> from L25 (no sudo)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L25-proxies-load-balancers.html">L25 Proxies, load balancers &amp; caches</a> (reverse proxy, SNI routing, caching)</li>
+        <li><a href="L23-tls-certificates.html">L23 TLS &amp; certificates</a> (ClientHello, SNI, a lab CA)</li>
+        <li><a href="L49-doh-dot-ech.html">L49 DoH, DoT &amp; ECH</a> (ECH is previewed here), <a href="L18-bgp.html">L18 BGP</a> (anycast is a BGP trick), <a href="L11-subnetting.html#summary">L11 CIDR blocks</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li><li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li><li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═══════════════════════════ ① SEE IT ═══════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">one IP in many cities, two names in one request</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>CDN</b> (content delivery network): a company that runs reverse proxies (L25) in many cities and puts customers' websites behind them. ·
+    <b>PoP</b> (point of presence) / <b>edge</b>: one CDN site in one city, full of edge servers. ·
+    <b>Origin</b>: the customer's real server, where the content really lives. ·
+    <b>Anycast</b>: the <i>same</i> IP prefix announced by BGP (L18) from many places; the internet's routing carries you to the nearest one. ·
+    <b>DNS steering</b>: the CDN's DNS server gives different IPs to people in different places. ·
+    <b>TLS termination</b>: the edge, not the origin, holds the site's certificate and decrypts your HTTPS. ·
+    <b>SNI</b>: the site name in the clear ClientHello (L23). <b><code>Host</code> header</b>: the site name inside the HTTP request, encrypted by TLS
+    (in HTTP/2 and 3 it's called <code>:authority</code>). ·
+    <b>Origin shield</b>: one extra cache layer between all edges and the origin. ·
+    <b>Edge compute</b>: customers' small programs running inside the edge (Cloudflare Workers, Lambda@Edge). ·
+    <b>Collateral damage</b>: innocent sites broken by a block aimed at someone else. ·
+    <b>Domain fronting</b>: an allowed name in the SNI, a different (blocked) name in the encrypted <code>Host</code>. ·
+    <b>421 Misdirected Request</b>: the HTTP answer "this connection can't serve that name".
+  </div>
+
+  <h3 id="anycast">1 · One IP, many cities: anycast</h3>
+  <p>Cloudflare's <code>www.cloudflare.com</code> resolved to <code>104.16.124.96</code> on this machine (④). Someone in São Paulo gets the same
+    address. Both packets are correct, and both reach a Cloudflare server, but <b>different</b> ones: every PoP announces
+    <code>104.16.0.0/13</code> through BGP, and each network on the way picks the shortest path it knows. Pick a city:</p>
+  <div class="widget" id="map-widget">
+    <div class="controls" id="map-buttons" role="group" aria-label="Choose the client city">
+      <button type="button" data-city="thr" aria-pressed="true">🇮🇷 Tehran (this machine)</button>
+      <button type="button" data-city="ber" aria-pressed="false">Berlin</button>
+      <button type="button" data-city="nyc" aria-pressed="false">New York</button>
+      <button type="button" data-city="sao" aria-pressed="false">São Paulo</button>
+      <button type="button" data-city="sgp" aria-pressed="false">Jakarta</button>
+    </div>
+    <figure class="fig" style="margin:0">
+      <svg id="map-svg" viewBox="0 0 600 300" role="img" aria-label="A schematic world map. Green dots are CDN PoPs in Frankfurt, London, Ashburn near Washington, São Paulo and Singapore, all announcing the same IP 104.16.124.96. A blue dot marks the chosen client city; an orange dashed line shows the PoP its packets reach. From Tehran the path measured on this machine goes to Frankfurt.">
+        <g fill="#1d2a36" stroke="#2a3441">
+          <path d="M40 60 Q90 30 170 45 L200 90 Q180 140 150 150 L120 130 Q80 120 60 100 Z"/>
+          <path d="M150 165 Q190 160 205 200 L185 270 Q165 280 160 250 L145 200 Z"/>
+          <path d="M270 50 Q320 35 350 55 L340 90 Q300 100 280 90 Z"/>
+          <path d="M285 110 Q330 100 350 130 L340 210 Q320 240 300 215 L280 150 Z"/>
+          <path d="M350 45 Q450 30 540 60 L545 110 Q500 150 450 140 L400 120 Q360 110 355 80 Z"/>
+          <path d="M470 200 Q520 190 545 215 L530 250 Q490 255 475 235 Z"/>
+        </g>
+        <g font-size="12" fill="#e6edf3">
+          <circle class="pop" cx="305" cy="70" r="7"/><text x="300" y="92">FRA</text>
+          <circle class="pop" cx="282" cy="62" r="7"/><text x="248" y="52">LHR</text>
+          <circle class="pop" cx="160" cy="85" r="7"/><text x="168" y="82">IAD</text>
+          <circle class="pop" cx="185" cy="225" r="7"/><text x="194" y="230">GRU</text>
+          <circle class="pop" cx="470" cy="160" r="7"/><text x="480" y="160">SIN</text>
+          <circle class="pop-ring" data-pop="FRA" cx="305" cy="70" r="13"/>
+          <circle class="pop-ring" data-pop="IAD" cx="160" cy="85" r="13"/>
+          <circle class="pop-ring" data-pop="GRU" cx="185" cy="225" r="13"/>
+          <circle class="pop-ring" data-pop="SIN" cx="470" cy="160" r="13"/>
+          <circle class="city" cx="372" cy="98" r="5"/><text x="380" y="104">Tehran</text>
+          <circle class="city" cx="315" cy="60" r="4"/>
+          <circle class="city" cx="150" cy="70" r="4"/>
+          <circle class="city" cx="190" cy="240" r="4"/>
+          <circle class="city" cx="482" cy="180" r="4"/>
+          <path class="route" data-city="thr" d="M372 98 Q345 70 305 70"/>
+          <path class="route" data-city="ber" d="M315 60 L305 70"/>
+          <path class="route" data-city="nyc" d="M150 70 L160 85"/>
+          <path class="route" data-city="sao" d="M190 240 L185 225"/>
+          <path class="route" data-city="sgp" d="M482 180 L470 160"/>
+          <text x="300" y="290" text-anchor="middle" fill="#3fb950" font-size="13">every green dot answers 104.16.124.96 (part of 104.16.0.0/13)</text>
+        </g>
+      </svg>
+    </figure>
+    <p class="readout" id="map-readout" aria-live="polite"></p>
+  </div>
+  <div class="censor-view">a censor in Iran sees packets to <code>104.16.124.96</code>, the same address used for millions of requests to
+    unrelated sites. The IP says "Cloudflare", not which site. That's why the SNI (section 3) is what gets filtered.</div>
+  <p id="trace-story"><b>The Tehran route, hop by hop.</b> The map says “Frankfurt”; here is how the packets got there, replayed from the
+    <code>traceroute</code> in ④ (tool tour 3). Watch the round-trip time on top: it barely moves inside Iran, then jumps once, at the border.</p>
+  <div id="trace-scene"></div>
+  <p class="muted" style="font-size:13px">Source: <code>traceroute -n -q 1 -w 2 -m 20 104.16.124.96</code>, <code>dig -x</code> and <code>whois</code>, one
+    run on this machine on 2026-11-16 (④ tool tour 3). One probe per hop, so each number is a single sample. Hops 3–7 are drawn as one cloud;
+    the 👁 filter's position inside them is not visible in a traceroute.</p>
+  <p>Anycast isn't the only way. Many CDNs (Akamai is the classic example) use <b>DNS steering</b>: their DNS server looks at where your resolver
+    (or your subnet, via the EDNS Client Subnet option) is, and answers with the IP of a nearby edge, usually with a very short TTL so it can change
+    its mind. A site joins a CDN with a <b>CNAME</b>: <code>www.apple.com</code> → <code>…edgekey.net</code> → <code>e6858.dsce9.akamaiedge.net</code> (real, ④).</p>
+  <table class="cmp">
+    <thead><tr><th></th><th>Anycast</th><th>DNS steering</th></tr></thead>
+    <tbody>
+      <tr><td>Who picks the PoP</td><td data-h="Anycast">BGP routing, hop by hop</td><td data-h="DNS steering">the CDN's DNS server, per query</td></tr>
+      <tr><td>Same IP everywhere?</td><td data-h="Anycast">yes</td><td data-h="DNS steering">no: different answers in different places</td></tr>
+      <tr><td>Telltale</td><td data-h="Anycast">a few fixed IPs; traceroute ends at a nearby PoP</td><td data-h="DNS steering">CNAME chain into the CDN, TTLs of seconds</td></tr>
+      <tr><td>Examples</td><td data-h="Anycast">Cloudflare, root DNS servers, 1.1.1.1, 8.8.8.8</td><td data-h="DNS steering">Akamai, many CloudFront setups (many CDNs mix both)</td></tr>
+      <tr><td>Fails how</td><td data-h="Anycast">a PoP drops its BGP announcement and traffic flows to the next nearest</td><td data-h="DNS steering">a wrong guess sends you far away (e.g. you use a resolver abroad)</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="edge">2 · Inside the edge: one IP, thousands of sites</h3>
+  <p>Your connection to the edge carries the site name <b>twice</b>. The edge uses them in two different jobs (same as the nginx you built in
+    <a href="L25-proxies-load-balancers.html#sni">L25 section 5</a>, but now it also terminates TLS):</p>
+  <figure class="fig">
+    <svg viewBox="0 0 600 330" role="img" aria-label="Inside a CDN edge. A client sends a ClientHello with SNI news.example in clear, then an encrypted request with Host news.example. Step 1 at the edge: the SNI picks the certificate. Step 2: TLS is decrypted. Step 3: the Host header picks the customer configuration and cache. Step 4: on a cache miss the edge fetches from that customer's origin. Two origins are drawn, news and chat.">
+      <g font-size="13" fill="#e6edf3">
+        <text x="14" y="40" font-size="28">💻</text><text x="10" y="62" font-weight="700">client</text>
+        <rect x="70" y="20" width="150" height="26" rx="4" fill="#3a2410" stroke="#f0883e"/><text x="145" y="38" text-anchor="middle" font-size="12">SNI: news.example</text>
+        <rect x="70" y="52" width="150" height="26" rx="4" fill="#20262d" stroke="#6e7681"/><text x="145" y="70" text-anchor="middle" font-size="12">🔒 Host: news.example</text>
+        <text x="145" y="96" text-anchor="middle" font-size="11" fill="#9aa7b4">outside: anyone reads it · inside: only the edge</text>
+        <line x1="222" y1="50" x2="262" y2="50" stroke="#58a6ff" stroke-width="2"/>
+        <rect x="262" y="12" width="200" height="300" rx="10" fill="#171e26" stroke="#58a6ff"/>
+        <text x="362" y="32" text-anchor="middle" font-weight="700">CDN edge · 104.16.124.96</text>
+        <rect x="276" y="46" width="172" height="44" rx="6" fill="#3a2410" stroke="#f0883e"/>
+        <text x="362" y="64" text-anchor="middle" font-size="12">① SNI → which certificate</text><text x="362" y="81" text-anchor="middle" font-size="11" fill="#9aa7b4">(thousands of certs on one IP)</text>
+        <rect x="276" y="100" width="172" height="36" rx="6" fill="#20262d" stroke="#6e7681"/>
+        <text x="362" y="123" text-anchor="middle" font-size="12">② TLS terminated: 🔑 decrypt</text>
+        <rect x="276" y="146" width="172" height="44" rx="6" fill="#2a1d3a" stroke="#b083f0"/>
+        <text x="362" y="164" text-anchor="middle" font-size="12">③ Host → which customer,</text><text x="362" y="181" text-anchor="middle" font-size="12">which rules, which cache</text>
+        <rect x="276" y="200" width="172" height="44" rx="6" fill="#12263a" stroke="#58a6ff"/>
+        <text x="362" y="218" text-anchor="middle" font-size="12">④ cache HIT → answer now</text><text x="362" y="235" text-anchor="middle" font-size="12">MISS → ask the origin</text>
+        <rect x="276" y="254" width="172" height="44" rx="6" fill="#132a17" stroke="#3fb950"/>
+        <text x="362" y="272" text-anchor="middle" font-size="12">edge code (Workers) may</text><text x="362" y="289" text-anchor="middle" font-size="12">run here, per request</text>
+        <line x1="462" y1="222" x2="520" y2="190" stroke="#3fb950" stroke-width="2"/><line x1="462" y1="222" x2="520" y2="260" stroke="#3fb950" stroke-width="2" stroke-dasharray="5 4"/>
+        <g><rect x="522" y="172" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><circle cx="541" cy="199" r="2" fill="#3fb950"/></g>
+        <text x="535" y="222" text-anchor="middle" font-size="12">news origin</text>
+        <g><rect x="522" y="244" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><circle cx="541" cy="271" r="2" fill="#3fb950"/></g>
+        <text x="535" y="294" text-anchor="middle" font-size="12">chat origin</text>
+      </g>
+    </svg>
+    <figcaption>The SNI is read <b>before</b> decryption (to choose a certificate); the <code>Host</code> is read <b>after</b> (to choose the
+      customer). Nothing forces them to be equal, unless the edge checks. That gap is domain fronting (section 5).</figcaption>
+  </figure>
+  <p>Every step mirrors a real request against the lab edge you build in ④ (<code>news.lab.test</code> and
+    <code>chat.lab.test</code> on one IP, <code>10.0.6.1</code>). The first three steps are normal visits; the three <b>cases</b> change one
+    thing each (the <code>Host</code>, the edge's rule, the name). Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="edge-scene"></div>
+  <p class="muted" style="font-size:13px">Where it comes from: the edge log, <code>curl</code>, <code>openssl s_client</code> and <code>tshark</code> output of
+    the build scenario in ④ (steps 3–5), captured on this machine on 2026-11-16. The lab has no real censor: the 👁 box says what one on that
+    link would see (the capture was taken on the client's <code>eth0</code>).</p>
+
+  <h3 id="cache">3 · Caching at the edge, and the origin shield</h3>
+  <p>Caching follows the HTTP rules you saw in <a href="L25-proxies-load-balancers.html#cache">L25 section 9</a> (RFC 9111). The CDN twist is
+    <b>scale</b>: hundreds of edges would each miss and each ask the origin. An <b>origin shield</b> (Fastly: "shielding", CloudFront: "Origin Shield",
+    Cloudflare: "Tiered Cache") is one chosen PoP near the origin that all edges ask first, so the origin sees one request instead of hundreds.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 600 210" role="img" aria-label="Three tiers. Left: clients in many cities reach their nearest edges (London, Frankfurt, Singapore). Middle: all edges ask one shield PoP near the origin (Ashburn, IAD). Right: only the shield asks the origin. The real python.org answer showed x-served-by cache-iad (shield) and cache-lhr (edge), with x-cache MISS, HIT, HIT.">
+      <g font-size="13" fill="#e6edf3">
+        <text x="20" y="40" font-size="20">💻</text><text x="20" y="110" font-size="20">💻</text><text x="20" y="180" font-size="20">💻</text>
+        <rect x="70" y="20" width="110" height="30" rx="6" fill="#12263a" stroke="#58a6ff"/><text x="125" y="40" text-anchor="middle">edge LHR</text>
+        <rect x="70" y="90" width="110" height="30" rx="6" fill="#12263a" stroke="#58a6ff"/><text x="125" y="110" text-anchor="middle">edge FRA</text>
+        <rect x="70" y="160" width="110" height="30" rx="6" fill="#12263a" stroke="#58a6ff"/><text x="125" y="180" text-anchor="middle">edge SIN</text>
+        <line x1="44" y1="35" x2="70" y2="35" stroke="#58a6ff"/><line x1="44" y1="105" x2="70" y2="105" stroke="#58a6ff"/><line x1="44" y1="175" x2="70" y2="175" stroke="#58a6ff"/>
+        <line x1="180" y1="35" x2="290" y2="100" stroke="#d29922" stroke-width="2"/><line x1="180" y1="105" x2="290" y2="105" stroke="#d29922" stroke-width="2"/><line x1="180" y1="175" x2="290" y2="110" stroke="#d29922" stroke-width="2"/>
+        <rect x="290" y="85" width="140" height="40" rx="6" fill="#3a2a10" stroke="#d29922"/><text x="360" y="102" text-anchor="middle">shield IAD</text><text x="360" y="118" text-anchor="middle" font-size="11" fill="#9aa7b4">near the origin</text>
+        <line x1="430" y1="105" x2="510" y2="105" stroke="#3fb950" stroke-width="3"/>
+        <g><rect x="512" y="88" width="26" height="34" rx="3" fill="#21262d" stroke="#8b949e" stroke-width="1.5"/><circle cx="531" cy="115" r="2" fill="#3fb950"/></g>
+        <text x="525" y="142" text-anchor="middle">origin</text>
+        <text x="300" y="200" text-anchor="middle" font-size="12" fill="#9aa7b4">misses at many edges → one request at the shield → (maybe) one at the origin</text>
+      </g>
+    </svg>
+    <figcaption>Measured in ④ on <code>www.python.org</code> (behind Fastly): <code>x-served-by: cache-iad-…, cache-lhr-…</code> and
+      <code>x-cache: MISS, HIT, HIT</code>. Each cache on the path adds its name; the last ones are nearest to you.</figcaption>
+  </figure>
+  <p><b>Edge compute</b> (concept only): a CDN can also run a customer's small program inside the edge on every request: rewrite headers, check
+    a login, answer an API call without any origin at all (Cloudflare Workers, AWS Lambda@Edge and CloudFront Functions, Fastly Compute). For a
+    censor that's important in one way only: a Worker's traffic looks exactly like any other site on the same edge. How tunnels are built on top
+    of that is a different topic: the tunnels chapter (<a href="08-tiny-tunnel.html">L51</a>, then L52–L53) covers it.</p>
+
+  <h3 id="collateral">4 · Collateral damage: what blocking one range breaks</h3>
+  <p>Censors and firewalls think in CIDR blocks (<a href="L11-subnetting.html#summary">L11's censor box</a>). A <code>/20</code> is 16 <code>/24</code>s,
+    4,096 addresses. On a normal hosting network that's a few thousand servers. On a CDN every one of those addresses serves <b>many</b> sites
+    at once. Click to block it:</p>
+  <div class="widget" id="coll-widget">
+    <div class="controls">
+      <button type="button" class="primary" id="coll-block" aria-pressed="false">⛔ Block 104.16.0.0/20</button>
+      <button type="button" id="coll-sni" aria-pressed="false">🎯 Block one SNI instead</button>
+      <label>Sites per address (your assumption)
+        <input type="range" id="coll-sites" min="1" max="2000" step="1" value="100" aria-describedby="coll-sites-val">
+      </label>
+      <output id="coll-sites-val">100</output>
+    </div>
+    <div class="blocks" id="coll-blocks" aria-hidden="true"></div>
+    <p class="readout" id="coll-readout" aria-live="polite"></p>
+  </div>
+  <p class="muted">The "sites per address" number is <b>yours to choose</b>: CDNs don't publish how many sites share each IP, and it changes all
+    the time. What's certain: 4,096 addresses (counted, L11), and that on a CDN many unrelated sites share each one.</p>
+  <div class="callout censor">
+    <strong>👁 Real cases (reported, with sources)</strong>
+    <b>Russia, April 2018</b>: to block Telegram, Roskomnadzor blocked between ~15 and ~19 million IP addresses of Amazon and Google (counts differ by
+    source); unrelated services broke, from Google's reCAPTCHA to payments and ticket sites, and the regulator later scaled back
+    (<a href="https://meduza.io/en/feature/2018/04/26/the-damage-done">Meduza</a>,
+    <a href="https://www.hrw.org/news/2018/04/24/russias-internet-war-and-its-collateral-damage">Human Rights Watch</a>). Telegram was using
+    those clouds, partly with domain fronting. <b>Iran</b>: during the June 2025 shutdown, traffic that still got through was reported to be
+    heavily throttled (<a href="https://filter.watch/english/2025/10/02/irans-stealth-blackout-a-multi-stakeholder-analysis-of-the-june-2025-internet-shutdown/">Filterwatch, Oct 2025</a>);
+    community reports from 2025–2026 describe Cloudflare addresses where the TCP handshake completes but DPI kills the session before data moves
+    (<a href="https://ntc.party/t/network-shutdown-in-iran-since-2025-06-18/17068">ntc.party thread</a>). Both are <b>reported</b>, not measured here.
+    The pattern in both countries: a whole-range block is loud and expensive, so censors move to SNI filtering, DPI and throttling
+    (the <a href="03-censor-toolbox.html">L41 toolbox</a>).
+  </div>
+
+  <h3 id="fronting">5 · Domain fronting: the name on the envelope vs the name in the letter (history)</h3>
+  <p>If the edge uses the SNI only for the certificate and the <code>Host</code> for everything else, a client can put an <b>allowed</b> name in the
+    SNI (and in DNS) and a <b>different</b> name in the encrypted <code>Host</code>. The censor sees only the allowed name. To block it, it must block
+    the allowed site too, e.g. all of Google. That was the idea of the 2015 paper by Fifield, Lan, Hynes, Wegmann and Paxson.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 600 260" role="img" aria-label="Two panels. Top, open edge (2014 to 2018 on Google, Amazon, Azure): outer SNI allowed.example, inner encrypted Host hidden.example; the edge routes by Host to the hidden origin; the censor saw only allowed.example. Bottom, strict edge (today): same request, the edge compares SNI and Host, finds a mismatch, and answers 421 Misdirected Request or a 403 error.">
+      <g font-size="13" fill="#e6edf3">
+        <text x="10" y="24" font-weight="700" fill="#3fb950">Open edge (2014–2018, most big clouds)</text>
+        <rect x="10" y="36" width="190" height="66" rx="6" fill="#3a2410" stroke="#f0883e"/>
+        <text x="105" y="56" text-anchor="middle" font-size="12">✉ SNI + DNS: allowed.example</text>
+        <rect x="26" y="64" width="158" height="28" rx="4" fill="#20262d" stroke="#6e7681"/><text x="105" y="83" text-anchor="middle" font-size="12">🔒 Host: hidden.example</text>
+        <line x1="200" y1="70" x2="300" y2="70" stroke="#58a6ff" stroke-width="2"/><text x="250" y="62" text-anchor="middle" font-size="18">👁</text>
+        <text x="250" y="92" text-anchor="middle" font-size="11" fill="#f85149">sees "allowed"</text>
+        <rect x="300" y="46" width="120" height="48" rx="6" fill="#171e26" stroke="#58a6ff"/><text x="360" y="66" text-anchor="middle" font-size="12">edge: route</text><text x="360" y="83" text-anchor="middle" font-size="12">by Host</text>
+        <line x1="420" y1="70" x2="480" y2="70" stroke="#3fb950" stroke-width="3"/><text x="540" y="75" text-anchor="middle" font-size="12">hidden origin ✔</text>
+        <text x="10" y="148" font-weight="700" fill="#f85149">Strict edge (today: Google, AWS, Azure, …)</text>
+        <rect x="10" y="160" width="190" height="66" rx="6" fill="#3a2410" stroke="#f0883e"/>
+        <text x="105" y="180" text-anchor="middle" font-size="12">✉ SNI + DNS: allowed.example</text>
+        <rect x="26" y="188" width="158" height="28" rx="4" fill="#20262d" stroke="#6e7681"/><text x="105" y="207" text-anchor="middle" font-size="12">🔒 Host: hidden.example</text>
+        <line x1="200" y1="194" x2="300" y2="194" stroke="#58a6ff" stroke-width="2"/>
+        <rect x="300" y="170" width="120" height="48" rx="6" fill="#171e26" stroke="#f85149"/><text x="360" y="190" text-anchor="middle" font-size="12">SNI ≟ Host</text><text x="360" y="207" text-anchor="middle" font-size="12">(same customer?)</text>
+        <line x1="420" y1="194" x2="470" y2="194" stroke="#f85149" stroke-width="3"/><text x="535" y="190" text-anchor="middle" font-size="12" fill="#f85149">421 / 403 ✗</text>
+        <text x="535" y="207" text-anchor="middle" font-size="11" fill="#9aa7b4">e.g. SSLMismatchedSNI</text>
+        <text x="300" y="250" text-anchor="middle" font-size="12" fill="#9aa7b4">Same bytes on the wire. The only difference is a rule inside the edge.</text>
+      </g>
+    </svg>
+  </figure>
+  <ul class="timeline">
+    <li class="l7">2014 Tor meek (Google, Amazon, Azure fronts)</li>
+    <li class="l7">2015 Fifield et al. paper (PoPETs)</li>
+    <li class="l7">Dec 2016 Signal fronts via Google (Egypt, UAE…)</li>
+    <li class="censor">Apr 2018 Google App Engine stops it</li>
+    <li class="censor">27 Apr 2018 Amazon CloudFront stops it</li>
+    <li class="censor">2022–2024 Azure Front Door / CDN block it</li>
+  </ul>
+  <p>Why the providers stopped it: it was never a promised feature, it lets one customer's traffic wear another customer's name (Amazon cited its
+    terms: you must have the rights to every domain you use), malware used it to hide command-and-control traffic, and censors answered by
+    threatening to block the whole cloud, as Russia did. Today it fails on most big CDNs; the modern, <b>designed</b> answer to "hide the
+    real name" is <b>ECH</b> (Encrypted Client Hello, RFC 9849): the outer SNI is a shared public name on purpose, and the edge checks
+    the inner one cryptographically. L49 covers it.</p>
+  <div class="censor-view">with fronting, the censor saw DNS + SNI = the allowed name, the shared CDN IP, and only encrypted bytes after. Its only
+    choices were "allow" or "block the big site too". A strict edge takes the choice away from the client, not from the censor: the same SNI filter
+    still works on everything else.</div>
+
+  <h3 id="hook">🧠 Memory hook: one mall, one street address</h3>
+  <div class="memory-hook">
+    <strong>The CDN is a shopping mall chain · same street address in every city · the envelope names the shop · the letter inside names the shop again</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 360 280" role="img" aria-label="A mall labelled 104.16.124.96 with copies in three cities (anycast). At the door a guard reads the shop name written on the envelope (SNI) and hands you that shop's ID badge (certificate). Inside, a clerk opens the envelope and reads the letter's shop name (Host) to pick the counter. Shop windows hold copies (cache); the warehouse is the origin. If envelope and letter disagree, a strict clerk says wrong counter, 421.">
+        <g font-size="13" fill="#e6edf3">
+          <text x="6" y="40" font-size="30">🏬</text><text x="44" y="40" font-size="22">🏬</text><text x="74" y="40" font-size="16">🏬</text>
+          <text x="110" y="26" font-weight="700" fill="#3fb950">same address, every city</text><text x="110" y="44" font-size="12">= anycast IP, nearest PoP</text>
+          <text x="6" y="100" font-size="28">✉</text><text x="44" y="100" font-size="26">💂</text>
+          <text x="110" y="86" font-weight="700" fill="#f0883e">envelope = SNI</text><text x="110" y="104" font-size="12">guard reads it, gives the shop's badge (cert)</text>
+          <text x="6" y="160" font-size="28">📄</text><text x="44" y="160" font-size="26">🧑‍💼</text>
+          <text x="110" y="146" font-weight="700" fill="#b083f0">letter inside = Host</text><text x="110" y="164" font-size="12">clerk reads it after opening (TLS ends)</text>
+          <text x="6" y="220" font-size="28">🪟</text><text x="44" y="220" font-size="26">🏭</text>
+          <text x="110" y="206" font-weight="700" fill="#58a6ff">window = cache, warehouse = origin</text><text x="110" y="224" font-size="12">shield = one central warehouse door</text>
+          <text x="6" y="268" font-size="13" fill="#f85149">envelope ≠ letter → strict clerk: "wrong counter" (421)</text>
+        </g>
+      </svg>
+      <ul>
+        <li><b>Same address in every city</b> = anycast (or DNS steering) to the nearest PoP</li>
+        <li><b>Envelope</b> (anyone can read) = DNS name + SNI → certificate</li>
+        <li><b>Letter inside</b> (sealed) = <code>Host</code> → customer, rules, cache</li>
+        <li><b>Shop window / warehouse</b> = edge cache / origin; one central door = origin shield</li>
+        <li><b>Closing the street</b> = blocking the IP range: every shop in the mall closes (collateral)</li>
+        <li><b>Envelope ≠ letter</b> = domain fronting; a strict clerk answers 421</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ ② WHY ═══════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">who built each piece, and what it was never for</span></h2>
+  <ul class="timeline">
+    <li class="l3">1993 RFC 1546 anycast</li>
+    <li class="l7">1998 Akamai founded</li>
+    <li class="l7">2003 SNI (RFC 3546)</li>
+    <li class="l3">2006 RFC 4786 anycast operations</li>
+    <li class="l7">2015 421 status (RFC 7540)</li>
+    <li class="l7">2017 Workers, Lambda@Edge</li>
+    <li class="l7">2022 RFC 9110 / 9111</li>
+    <li class="l7">2026 ECH (RFC 9849)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-cdn">
+    <h3>📖 Content delivery networks <span class="year">1998 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>In the late 1990s popular sites collapsed under "flash crowds": every visitor in the world hit one server over long,
+        congested paths. Buying more servers in one place didn't fix the distance.</dd>
+      <dt>🔧 Fix</dt><dd>Akamai (incorporated 20 Aug 1998 by MIT's Tom Leighton and Danny Lewin) put caching reverse proxies inside many networks and steered each
+        user to a nearby one with DNS. Later CDNs (Cloudflare, Fastly, Amazon CloudFront…) added anycast, TLS at the edge, security and code.</dd>
+      <dt>🌍 Used today</dt><dd>Most big sites, software updates and video; Iranian sites use domestic CDNs such as ArvanCloud, and international ones
+        use Cloudflare, Akamai, Fastly, CloudFront. Your <code>cf-ray … -FRA</code> in ④ is one.</dd>
+      <dt>🚫 NOT for</dt><dd>Privacy from the CDN: it terminates TLS, so it reads everything (L25's termination box). Not a promise to stay
+        reachable: a censor can block or throttle the CDN's ranges, at a price. Not a hiding place by design: fronting was a side effect, later closed.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.akamai.com/company/company-history">Akamai company history</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9111">RFC 9111 (HTTP caching)</a> · <a href="L25-proxies-load-balancers.html#why-cdn">L25 CDN card</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-anycast">
+    <h3>📖 Anycast <span class="year">1993 → 2006</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A service (DNS, a web front) wants one address that is always "near" and survives a site going down.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 1546 (Partridge, Mendez, Milliken, Nov 1993) described "host anycasting": one address, many hosts, delivered to "at least one,
+        and preferably only one" of them. RFC 4786 (BCP 126, 2006) is how operators run it in practice: announce the same prefix with BGP from every site.</dd>
+      <dt>🌍 Used today</dt><dd>The DNS root servers, public resolvers (1.1.1.1, 8.8.8.8), Cloudflare's whole network, DDoS absorption (an attack is spread over every PoP).</dd>
+      <dt>🚫 NOT for</dt><dd>Precise geography: BGP picks the shortest <i>routing</i> path, not the closest city. Your Tehran traffic lands in Frankfurt
+        because that's where your ISP's international links meet the CDN (④), not because Frankfurt is nearest. Long TCP sessions can break if routing
+        shifts mid-connection to another PoP.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1546">RFC 1546</a> · <a href="https://www.rfc-editor.org/rfc/rfc4786">RFC 4786</a> ·
+      <a href="L18-bgp.html">L18 BGP</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-sni-host">
+    <h3>📖 SNI + Host routing at a shared edge <span class="year">2003 → 2011</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>HTTP/1.1's <code>Host</code> header (RFC 2068, 1997) let many plain-HTTP sites share an IP, but HTTPS needs the certificate <b>before</b>
+        the encrypted <code>Host</code> arrives, so every HTTPS site needed its own IP.</dd>
+      <dt>🔧 Fix</dt><dd>SNI (RFC 3546 in 2003, current text RFC 6066, 2011) names the site in the ClientHello. The edge picks the certificate by SNI, then
+        the customer by <code>Host</code>.</dd>
+      <dt>🌍 Used today</dt><dd>Every CDN and every multi-site nginx/haproxy; the lab edge in ④.</dd>
+      <dt>🚫 NOT for</dt><dd>Secrecy: SNI is plain text and is the censor's favourite field. Nothing in TLS or HTTP/1.1 forces SNI = Host; that gap enabled
+        domain fronting. ECH (RFC 9849) is the designed fix for the leak.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2068">RFC 2068</a> · <a href="https://www.rfc-editor.org/rfc/rfc3546">RFC 3546</a> · <a href="https://www.rfc-editor.org/rfc/rfc6066#section-3">RFC 6066 §3</a> · <a href="https://www.rfc-editor.org/rfc/rfc9849">RFC 9849 (ECH)</a> ·
+      <a href="L23-tls-certificates.html">L23</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-shield">
+    <h3>📖 Origin shield and edge compute <span class="year">2010s</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Hundreds of edges missing at once can flatten an origin. And customers wanted logic (redirects, auth, A/B tests) without a round trip to the origin.</dd>
+      <dt>🔧 Fix</dt><dd>A shield tier (Fastly shielding, CloudFront Origin Shield, Cloudflare Tiered Cache) funnels misses through one PoP. Edge compute
+        runs customer code in the edge: Cloudflare Workers (announced 2017), AWS Lambda@Edge (generally available 2017).</dd>
+      <dt>🌍 Used today</dt><dd>python.org's <code>cache-iad…, cache-lhr…</code> chain in ④; many sites run entirely as edge code.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding from the CDN (the code runs on its machines) or from the censor (the SNI is still the customer's name). Providers'
+        terms limit what edge code may do; using it to carry other traffic can get an account closed (see Amazon's 2018 letter to Signal).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://blog.cloudflare.com/introducing-cloudflare-workers/">Introducing Cloudflare Workers</a> ·
+      <a href="https://aws.amazon.com/about-aws/whats-new/2017/07/lambda-at-edge-now-generally-available/">Lambda@Edge GA (AWS, 2017)</a> ·
+      <a href="https://docs.fastly.com/documentation/guides/concepts/shielding">Fastly shielding</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-fronting">
+    <h3>📖 Domain fronting <span class="year">2014 → 2018 (→ 2024 on Azure)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Censors block by DNS name, IP and SNI. Circumvention tools needed a destination the censor couldn't afford to block.</dd>
+      <dt>🔧 Fix</dt><dd>Use a big site's name outside (DNS, SNI) and the tool's own name inside (<code>Host</code>), on a CDN that routes by <code>Host</code>.
+        Described by Fifield et al. (PoPETs 2015); deployed in Tor's meek (2014), Lantern, Psiphon and Signal (21 Dec 2016, fronting through Google for users in Egypt and the UAE; OONI later lists Iran, Oman and Qatar too).</dd>
+      <dt>🌍 Used today</dt><dd>Mostly history. Google (April 2018) and Amazon CloudFront (27 April 2018) closed it; in May 2018 Amazon told Signal to stop or leave CloudFront. Azure Front Door and Azure CDN block it for new resources since 8 Nov 2022 and rolled the block out to existing ones through 2023–2024
+        (Microsoft's own posts give different final dates). Logs call it <code>SSLMismatchedSNI</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Relying on it: it no longer works on most CDNs, edges check the mismatch (you build that check in ④), and using another
+        customer's name breaks the provider's terms. It never hid traffic <i>volume</i> or timing, and the censor could still block the front site
+        entirely (Russia 2018 did, at huge cost).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.petsymposium.org/popets/2015/popets-2015-0009.php">Fifield et al., PoPETs 2015</a> ·
+      <a href="https://signal.org/blog/doodles-stickers-censorship/">Signal, Dec 2016</a> ·
+      <a href="https://signal.org/blog/looking-back-on-the-front/">Signal, "A letter from Amazon" (2018)</a> · <a href="https://labs.ooni.io/post/2021-how-signal-private-messenger-blocked-around-the-world">OONI 2021</a> ·
+      <a href="https://aws.amazon.com/blogs/security/enhanced-domain-protections-for-amazon-cloudfront-requests/">AWS, Apr 2018</a> ·
+      <a href="https://azure.microsoft.com/updates/general-availability-domain-fronting-update-on-azure-front-door-and-azure-cdn/">Azure update</a> ·
+      <a href="https://techcommunity.microsoft.com/t5/azure-networking-blog/prohibiting-domain-fronting-with-azure-front-door-and-azure-cdn/ba-p/4006619">Microsoft Tech Community</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-421">
+    <h3>📖 421 Misdirected Request <span class="year">2015 → 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>HTTP/2 lets a browser reuse one connection for several names whose certificate covers them ("connection coalescing"). If the
+        server behind that connection can't actually serve one of those names, it needs a way to say "not here, open a new connection".</dd>
+      <dt>🔧 Fix</dt><dd>RFC 7540 (HTTP/2, May 2015) introduced status 421; RFC 9110 §15.5.20 (June 2022) defines it for all HTTP versions: "the request
+        was directed at a server that is unable or unwilling to produce an authoritative response for the target URI".</dd>
+      <dt>🌍 Used today</dt><dd>CDNs and nginx/haproxy setups that require the SNI and <code>Host</code> to match; browsers retry on a fresh connection when they get it.</dd>
+      <dt>🚫 NOT for</dt><dd>A censorship signal: a 421 comes from the <i>server</i>, encrypted inside TLS; a censor on the path never sees it. Not an
+        authentication method either.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20">RFC 9110 §15.5.20</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7540#section-9.1.2">RFC 7540 §9.1.2</a></p>
+  </div>
+
+  <!-- ═══════════════════════════ ③ CHECK ═══════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">10 questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═══════════════════════════ ④ DO ═══════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">look at real CDNs, then build a two-site edge</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    The real-internet part is <b>tiny</b>: one <code>dig</code>, a few <code>curl -sI</code> to big public sites, one <code>traceroute</code>. Nothing
+    else touches other people's networks: no scanning of CDN ranges, no mass probing (from inside Iran, keep it small and quiet). The edge build runs in
+    the rootless <code>proxy-farm.sh</code> namespaces with no internet route, on names that don't exist (<code>*.lab.test</code>) and your own lab CA.
+    This lesson does not show how to build circumvention infrastructure; that's the tunnels chapter. All output was captured on this machine on
+    2026-11-16 (Fedora 43, kernel 7.3, nginx 1.30.6, curl 8.15.0, OpenSSL 3.5, tshark 4.6.9). The machine is in Iran: Cloudflare reported
+    <code>loc=IR</code>. Trimming is marked.
+  </div>
+
+  <h3 id="tool-dig">🛠 Tool tour 1 · <code>dig</code>: a CDN's addresses and the CNAME into a CDN</h3>
+  <div class="term">
+    <pre class="cmd">dig www.cloudflare.com A +noall +answer +stats</pre>
+    <pre class="out">www.cloudflare.com.	210	IN	A	<mark>104.16.124.96</mark>
+www.cloudflare.com.	210	IN	A	<mark>104.16.123.96</mark>
+;; Query time: 127 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+;; MSG SIZE  rcvd: 79</pre>
+    <pre class="cmd">dig @8.8.8.8 www.apple.com A +subnet=81.169.145.0/24 +noall +answer</pre>
+    <pre class="out">www.apple.com.		49	IN	CNAME	www-apple-com.v.aaplimg.com.
+www-apple-com.v.aaplimg.com. 38	IN	CNAME	<mark>www.apple.com.edgekey.net.</mark>
+www.apple.com.edgekey.net. 249	IN	CNAME	<mark>e6858.dsce9.akamaiedge.net.</mark>
+e6858.dsce9.akamaiedge.net. <mark>2</mark>	IN	A	2.20.33.47</pre>
+  </div>
+  <p class="muted">One line (<code>;; WHEN</code>) trimmed from the first output.</p>
+  <table class="parts">
+    <tr><td><code>A</code></td><td>ask for IPv4 addresses</td></tr>
+    <tr><td><code>+noall +answer</code></td><td>hide everything, then show only the answer section</td></tr>
+    <tr><td><code>+stats</code></td><td>add query time and which server answered (here systemd-resolved on 127.0.0.53)</td></tr>
+    <tr><td><code>@8.8.8.8</code></td><td>ask Google Public DNS directly instead of your system resolver</td></tr>
+    <tr><td><code>+subnet=81.169.145.0/24</code></td><td>send an EDNS Client Subnet option: "pretend the user is in this subnet" (a German hosting range). This is what DNS steering reads</td></tr>
+    <tr><td>CNAME chain</td><td>Apple's name points into Akamai (<code>edgekey.net</code> → <code>akamaiedge.net</code>): that's how a site "joins" a CDN</td></tr>
+    <tr><td>TTL <code>2</code></td><td>the last record lives only 2 s: the CDN wants to re-decide often. Trying a second subnet (<code>203.0.178.0/24</code>) gave the same IP on this run: steering doesn't always differ, and caches can hide it</td></tr>
+  </table>
+  <div class="censor-view">the DNS query names the site (L22), unless DoH/DoT is used (L49). The answer is a CDN address shared with many sites.</div>
+
+  <h3 id="tool-curl">🛠 Tool tour 2 · <code>curl -sI</code>: which PoP answered, and did the cache hit?</h3>
+  <div class="term">
+    <pre class="cmd">curl -sI https://www.cloudflare.com/ | grep -iE '^(HTTP/2 200|server|cf-ray|cache-control|alt-svc)'</pre>
+    <pre class="out">HTTP/2 200
+cache-control: no-store
+server: cloudflare
+cf-ray: a5b9a8182dffe7ba-<mark>FRA</mark>
+alt-svc: h3=":443"; ma=86400</pre>
+    <pre class="cmd">curl -s https://www.cloudflare.com/cdn-cgi/trace | grep -v '^ip='</pre>
+    <pre class="out">fl=932f15
+h=www.cloudflare.com
+ts=1794865260.000
+visit_scheme=https
+uag=curl/8.15.0
+colo=<mark>FRA</mark>
+sliver=none
+http=http/2
+loc=<mark>IR</mark>
+tls=TLSv1.3
+sni=<mark class="leak">plaintext</mark>
+warp=off
+gateway=off
+rbi=off
+kex=X25519MLKEM768</pre>
+    <pre class="cmd">curl -sI https://www.python.org/ | grep -iE '^(HTTP|via|age|x-served-by|x-cache)'</pre>
+    <pre class="out">HTTP/2 200
+via: 1.1 varnish, 1.1 varnish, 1.1 varnish
+age: 2461
+x-served-by: cache-iad-kcgs7200143-IAD, cache-iad-kcgs7200143-IAD, cache-iad-kcgs7270046-IAD, <mark>cache-lhr-egwu1540031-LHR</mark>
+x-cache: MISS, HIT, <mark>HIT</mark>
+x-cache-hits: 0, 43, 171</pre>
+  </div>
+  <p class="muted">The first answer was much longer (a <code>103 Early Hints</code>, a long CSP, cookies): filtered with <code>grep</code>. The
+    <code>ip=</code> line of the trace (your public address) is removed on purpose.</p>
+  <table class="parts">
+    <tr><td><code>-s</code> / <code>-I</code></td><td>silent (no progress bar) / HEAD request: headers only</td></tr>
+    <tr><td><code>cf-ray: …-FRA</code></td><td>Cloudflare's request ID; the suffix is the PoP's airport code: Frankfurt</td></tr>
+    <tr><td><code>/cdn-cgi/trace</code></td><td>a debug page every Cloudflare site serves: <code>colo</code> = PoP, <code>loc</code> = the country Cloudflare thinks you're in, <code>sni=plaintext</code> = no ECH on this connection</td></tr>
+    <tr><td><code>age: 2461</code></td><td>the cached copy is 2,461 s old (RFC 9111)</td></tr>
+    <tr><td><code>x-served-by</code> / <code>x-cache</code></td><td>Fastly's list of caches on the path, nearest to you last: shield caches in IAD (Ashburn, near the origin), then the LHR (London) edge, which had it: <code>HIT</code></td></tr>
+    <tr><td><code>via: 1.1 varnish</code></td><td>each Varnish proxy layer adds itself (L25 <code>Via</code>)</td></tr>
+  </table>
+  <div class="censor-view"><code>sni=plaintext</code> says it out loud: the name <code>www.cloudflare.com</code> crossed Iran's networks in clear.
+    Headers like <code>cf-ray</code> are inside TLS: only you and the edge see them.</div>
+
+  <h3 id="tool-trace">🛠 Tool tour 3 · <code>traceroute</code>: where the path meets the CDN</h3>
+  <div class="term">
+    <pre class="cmd">traceroute -n -q 1 -w 2 -m 20 104.16.124.96</pre>
+    <pre class="out">traceroute to 104.16.124.96 (104.16.124.96), 20 hops max, 60 byte packets
+ 1  192.168.1.1  0.862 ms
+ 2  *
+ 3  [ISP hop redacted]  58.252 ms
+ 4  [ISP hop redacted]  56.235 ms
+ 5  [ISP hop redacted]  64.057 ms
+ 6  [ISP hop redacted]  57.922 ms
+ 7  [ISP hop redacted]  58.105 ms
+ 8  <mark>80.81.194.180</mark>  137.998 ms
+ 9  162.158.84.15  143.972 ms
+10  104.16.124.96  132.838 ms</pre>
+    <pre class="cmd">dig +short -x 80.81.194.180
+whois 80.81.194.180 | grep -iE '^(inetnum|netname|descr|country)'</pre>
+    <pre class="out">de-cix-frankfurt.as13335.net.
+inetnum:        80.81.192.0 - 80.81.199.255
+netname:        <mark>DE-CIX-FRA-IXP</mark>
+country:        DE
+descr:          DE-CIX Frankfurt IPv4 Peering LAN</pre>
+  </div>
+  <p class="muted">The whois output was filtered with <code>grep</code>; one duplicate <code>country</code> and the <code>org-name</code> line removed.</p>
+  <table class="parts">
+    <tr><td><code>-n</code></td><td>no reverse-DNS lookups (faster, no extra queries)</td></tr>
+    <tr><td><code>-q 1</code> / <code>-w 2</code> / <code>-m 20</code></td><td>one probe per hop / wait 2 s for each / stop after 20 hops</td></tr>
+    <tr><td>hops 3–7 (redacted)</td><td>private <code>10.x</code> and <code>172.16.x</code> addresses inside the ISP and national network (L10); they don't tell you the city, but they do identify the ISP, so they're hidden here (the times are real)</td></tr>
+    <tr><td>hop 8, +80 ms</td><td>the jump abroad: <code>de-cix-frankfurt.as13335.net</code> is Cloudflare's (AS13335) port on the DE-CIX exchange in Frankfurt</td></tr>
+    <tr><td>hop 9 <code>162.158.x</code></td><td>a Cloudflare router; hop 10 is the anycast address itself, answered by the Frankfurt PoP</td></tr>
+  </table>
+  <div class="censor-view">every hop up to 7 is inside Iran: that's where the national filter sits. Blocking happens before hop 8; once you're in Frankfurt, the CDN is just a CDN.</div>
+
+  <h3 id="build">🏗 Build scenario · a tiny two-site "CDN edge", then fronting in your own lab</h3>
+  <p>One IP (<code>10.0.6.1</code>), two sites: <code>news.lab.test</code> (origin web1) and <code>chat.lab.test</code> (origin web2). The edge holds
+    both certificates (TLS termination), routes by <code>Host</code>, caches, and later enforces SNI = Host. Bench and nginx tricks come from
+    <a href="L25-proxies-load-balancers.html#tool-nginx">L25 tour 3</a>.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 600 170" role="img" aria-label="client 10.0.6.2 connects to the edge 10.0.6.1 on port 443, which holds certificates for news.lab.test and chat.lab.test. Behind it, on 10.0.5.0/24, web1 10.0.5.11:8000 serves news and web2 10.0.5.12:8000 serves chat over plain HTTP.">
+      <g font-size="13" fill="#e6edf3">
+        <text x="20" y="70" font-size="28">💻</text><text x="10" y="96" font-weight="700">client</text><text x="10" y="112" font-size="12">10.0.6.2</text>
+        <line x1="60" y1="62" x2="210" y2="62" stroke="#58a6ff" stroke-width="2"/><text x="135" y="52" text-anchor="middle" font-size="11" fill="#9aa7b4">TLS :443 (SNI + 🔒Host)</text>
+        <rect x="210" y="30" width="170" height="70" rx="8" fill="#171e26" stroke="#d29922"/>
+        <text x="295" y="52" text-anchor="middle" font-weight="700">edge (nginx) 10.0.6.1</text>
+        <text x="295" y="70" text-anchor="middle" font-size="11">🔑 news + chat certs · cache</text>
+        <text x="295" y="88" text-anchor="middle" font-size="11">10.0.5.1 → farm</text>
+        <line x1="380" y1="55" x2="470" y2="40" stroke="#3fb950" stroke-width="2"/><line x1="380" y1="75" x2="470" y2="120" stroke="#3fb950" stroke-width="2"/>
+        <text x="425" y="78" text-anchor="middle" font-size="11" fill="#f85149">plain HTTP</text>
+        <text x="480" y="44" font-weight="700">web1</text><text x="480" y="60" font-size="12">10.0.5.11:8000 news</text>
+        <text x="480" y="124" font-weight="700">web2</text><text x="480" y="140" font-size="12">10.0.5.12:8000 chat</text>
+      </g>
+    </svg>
+  </figure>
+
+  <h4>Step 1 · bench, origins, lab CA, two certificates</h4>
+  <div class="term">
+    <pre class="cmd">sudo dnf install nginx          # once; the bench itself needs no sudo
+B=$PWD/labs/bench/proxy-farm.sh
+export BENCH_STATE_DIR=~/l50-lab/state
+LAB=~/l50-lab; mkdir -p $LAB/{www1,www2,logs,nginx/tmp,pki}; cd $LAB
+echo "news site, served by origin web1 (10.0.5.11)" &gt; www1/index.html
+echo "chat site, served by origin web2 (10.0.5.12)" &gt; www2/index.html
+cd pki
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=L50 Lab CA"
+for n in news chat; do
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $n.key -out $n.csr -subj "/CN=$n.lab.test"
+  openssl x509 -req -in $n.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out $n.pem -days 30 -extfile &lt;(printf "subjectAltName=DNS:$n.lab.test")
+done; cd ..
+$B up | tail -1
+$B exec web1 python3 -m http.server --bind 10.0.5.11 8000 --directory www1 &amp;
+$B exec web2 python3 -m http.server --bind 10.0.5.12 8000 --directory www2 &amp;</pre>
+    <pre class="out">Certificate request self-signature ok
+subject=CN=news.lab.test
+Certificate request self-signature ok
+subject=CN=chat.lab.test
+[farm] try: proxy-farm.sh exec client ping -c 1 10.0.5.11</pre>
+  </div>
+  <p class="muted">The agent that wrote this page can't use <code>sudo</code>: it ran the same Fedora 43 <code>nginx</code> 1.30.6 package unpacked into a
+    private folder (<code>dnf download</code> + <code>rpm2cpio | cpio -id</code>, plus <code>gperftools-libs</code>), via a tiny wrapper called <code>nginx</code>.
+    The commands and outputs are the same. In the agent's zsh, the <code>for</code>/<code>$R</code> lines below were run with <code>bash</code>.</p>
+  <table class="parts">
+    <tr><td><code>BENCH_STATE_DIR</code></td><td>the bench keeps its holder PID and state in <i>your</i> folder</td></tr>
+    <tr><td><code>subjectAltName=DNS:…</code></td><td>the name the certificate is valid for (browsers and curl check SAN, not CN; L23)</td></tr>
+    <tr><td><code>http.server --bind IP 8000 --directory D</code></td><td>the two "origins": plain HTTP, like many origins behind a CDN</td></tr>
+  </table>
+
+  <h4>Step 2 · the edge config</h4>
+  <div class="term">
+    <pre class="cmd">cat nginx/edge.conf</pre>
+    <pre class="out">worker_processes 1;
+pid nginx/nginx.pid;
+error_log logs/edge-error.log notice;
+events { worker_connections 64; }
+
+http {
+    client_body_temp_path nginx/tmp/body;
+    proxy_temp_path       nginx/tmp/proxy;
+    fastcgi_temp_path nginx/tmp/f; uwsgi_temp_path nginx/tmp/u; scgi_temp_path nginx/tmp/s;
+    log_format edge 'sni=$ssl_server_name host=$host -&gt; $upstream_addr $status cache=$upstream_cache_status';
+    access_log logs/edge.log edge;
+    proxy_cache_path nginx/cache keys_zone=edge:1m max_size=10m inactive=10m;
+
+    server {                                  # unknown or missing SNI: refuse the TLS handshake
+        listen 10.0.6.1:443 ssl default_server;
+        ssl_reject_handshake on;
+    }
+    server {                                  # site 1: news.lab.test, origin web1
+        listen 10.0.6.1:443 ssl;
+        server_name news.lab.test;
+        ssl_certificate     ../pki/news.pem;
+        ssl_certificate_key ../pki/news.key;
+        include sni-host-check.conf;          # empty = "open" edge; filled = strict edge
+        location / {
+            proxy_pass http://10.0.5.11:8000;
+            proxy_set_header Host $host;
+            proxy_cache edge;
+            proxy_cache_valid 200 60s;
+            add_header X-Cache $upstream_cache_status;
+            add_header X-Edge "lab-edge-1";
+        }
+    }
+    server {                                  # site 2: chat.lab.test, origin web2
+        … the same, with chat.pem / chat.key and proxy_pass http://10.0.5.12:8000 …
+    }
+}</pre>
+    <pre class="cmd">: &gt; nginx/sni-host-check.conf                                   # start "open": the check file is empty
+$B exec proxy sysctl -w net.ipv4.ip_unprivileged_port_start=0
+$B exec proxy unshare -U --map-user=$(id -u) --map-group=$(id -g) nginx -p $LAB -c nginx/edge.conf -e logs/edge-error.log
+$B exec proxy ss -tln</pre>
+    <pre class="out">net.ipv4.ip_unprivileged_port_start = 0
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      511         10.0.6.1:443       0.0.0.0:*</pre>
+  </div>
+  <p class="muted">The second <code>server</code> block is shortened in the listing above (marked with …); the real file has it in full.</p>
+  <table class="parts">
+    <tr><td><code>$ssl_server_name</code> / <code>$host</code></td><td>the SNI the client sent / the <code>Host</code> header (lower-cased). Logging both is the whole point of this lab</td></tr>
+    <tr><td><code>ssl_reject_handshake on</code></td><td>for a name we don't host (or no SNI), abort the handshake with a TLS alert instead of showing a wrong certificate</td></tr>
+    <tr><td><code>listen … ssl</code> + <code>ssl_certificate</code></td><td>TLS termination: the edge holds the site's key (a real CDN holds yours too)</td></tr>
+    <tr><td><code>server_name</code></td><td>nginx picks the certificate's block by SNI, and then the request's block by <code>Host</code></td></tr>
+    <tr><td><code>proxy_cache</code> + <code>proxy_cache_valid 200 60s</code></td><td>cache good answers for 60 s; <code>X-Cache</code> says MISS / HIT / EXPIRED</td></tr>
+    <tr><td><code>include sni-host-check.conf</code></td><td>our switch between an "open" edge (empty file) and a strict one (step 5)</td></tr>
+    <tr><td><code>unshare -U --map-user=…</code></td><td>run nginx as yourself in a nested user namespace so its workers don't try to switch user (L25 tour 3)</td></tr>
+  </table>
+
+  <h4>Step 3 · one IP, two sites, a cache</h4>
+  <div class="term">
+    <pre class="cmd">R="--resolve news.lab.test:443:10.0.6.1 --resolve chat.lab.test:443:10.0.6.1"
+for n in news chat; do $B exec client curl -s --cacert pki/ca.pem $R https://$n.lab.test/; done
+for i in 1 2 3; do $B exec client curl -s -D - -o /dev/null --cacert pki/ca.pem $R https://news.lab.test/ | grep -iE '^(HTTP|x-cache|x-edge)'; done</pre>
+    <pre class="out">news site, served by origin web1 (10.0.5.11)
+chat site, served by origin web2 (10.0.5.12)
+HTTP/1.1 200 OK
+X-Cache: HIT
+X-Edge: lab-edge-1
+HTTP/1.1 200 OK
+X-Cache: HIT
+X-Edge: lab-edge-1
+HTTP/1.1 200 OK
+X-Cache: HIT
+X-Edge: lab-edge-1</pre>
+    <pre class="cmd">cat logs/edge.log</pre>
+    <pre class="out">sni=news.lab.test host=news.lab.test -&gt; 10.0.5.11:8000 200 cache=<mark>MISS</mark>
+sni=chat.lab.test host=chat.lab.test -&gt; 10.0.5.12:8000 200 cache=MISS
+sni=news.lab.test host=news.lab.test -&gt; <mark>-</mark> 200 cache=HIT
+sni=news.lab.test host=news.lab.test -&gt; - 200 cache=HIT
+sni=news.lab.test host=news.lab.test -&gt; - 200 cache=HIT</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--resolve NAME:443:10.0.6.1</code></td><td>"this name lives at this IP": both names → the same IP, like two sites on one CDN edge</td></tr>
+    <tr><td><code>--cacert pki/ca.pem</code></td><td>trust the lab CA for this command only</td></tr>
+    <tr><td><code>-D - -o /dev/null</code></td><td>print the response headers to stdout, throw the body away</td></tr>
+    <tr><td><code>-&gt; -</code> in the log</td><td>no upstream contacted: the edge answered from cache. The origin never saw requests 3–5</td></tr>
+  </table>
+  <p>And the edge→origin leg (a new page, so it misses once):</p>
+  <div class="term">
+    <pre class="cmd">echo "breaking news" &gt; www1/page2.html
+$B exec proxy timeout 4 tcpdump -Z root -i to-farm -nn -w origin.pcap 'tcp port 8000' &amp;
+for i in 1 2; do $B exec client curl -s -D - -o /dev/null --cacert pki/ca.pem $R https://news.lab.test/page2.html | grep -i '^x-cache'; done
+tshark -r origin.pcap -Y http.request -T fields -e ip.src -e ip.dst -e http.request.method -e http.request.uri -e http.host</pre>
+    <pre class="out">X-Cache: MISS
+X-Cache: HIT
+<mark class="leak">10.0.5.1	10.0.5.11	GET	/page2.html	news.lab.test</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-i to-farm</code></td><td>capture on the edge's origin-side interface only</td></tr>
+    <tr><td>one request for two fetches</td><td>MISS went to the origin; the HIT didn't. The request is in <b>plain HTTP</b> here: TLS ended at the edge. Real CDNs can re-encrypt to the origin, but they always see it decrypted</td></tr>
+  </table>
+
+  <h4>Step 4 · SNI says news, Host says chat (an "open" edge)</h4>
+  <div class="term">
+    <pre class="cmd">$B exec client curl -s -i --cacert pki/ca.pem $R -H "Host: chat.lab.test" https://news.lab.test/ | grep -iE '^(HTTP|x-cache)|site'
+tail -1 logs/edge.log</pre>
+    <pre class="out">HTTP/1.1 200 OK
+X-Cache: HIT
+<mark class="leak">chat site, served by origin web2 (10.0.5.12)</mark>
+sni=<mark>news.lab.test</mark> host=<mark>chat.lab.test</mark> -&gt; - 200 cache=HIT</pre>
+    <pre class="cmd">$B exec client timeout 4 tcpdump -Z root -i eth0 -nn -w front.pcap 'tcp port 443' &amp;
+$B exec client curl -s --cacert pki/ca.pem $R -H "Host: chat.lab.test" https://news.lab.test/
+tshark -r front.pcap -Y tls.handshake.type==1 -T fields -e ip.src -e ip.dst -e tls.handshake.extensions_server_name
+tshark -r front.pcap -Y 'frame contains "chat.lab.test"' | wc -l</pre>
+    <pre class="out">chat site, served by origin web2 (10.0.5.12)
+10.0.6.2	10.0.6.1	<mark>news.lab.test</mark>
+<mark>0</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-H "Host: chat.lab.test"</code> with URL <code>https://news.lab.test/</code></td><td>curl takes the SNI (and certificate check) from the URL and sends your <code>Host</code> header inside TLS: a mismatch on purpose</td></tr>
+    <tr><td>answer: the chat site</td><td>nginx chose the certificate by SNI, then the site by <code>Host</code>. By default it doesn't compare them (we tried HTTP/2 too, with <code>http2 on;</code>: same <code>200</code>, chat site)</td></tr>
+    <tr><td><code>-i eth0</code> on the client</td><td>the link a censor would watch</td></tr>
+    <tr><td><code>frame contains "chat.lab.test"</code> → 0</td><td>the real name never appeared in clear in any frame: only <code>news.lab.test</code> (in the ClientHello)</td></tr>
+  </table>
+  <div class="censor-view">IP <code>10.0.6.1</code> + SNI <code>news.lab.test</code>, then encrypted records. Exactly the 2014–2018 picture, in your own lab.</div>
+
+  <h4>Step 5 · make the edge strict: 421 Misdirected Request</h4>
+  <div class="term">
+    <pre class="cmd">cat &gt; nginx/sni-host-check.conf &lt;&lt;'EOF'
+if ($ssl_server_name != $host) {   # the name in the ClientHello must equal the Host header
+    return 421;                    # 421 Misdirected Request (RFC 9110 section 15.5.20)
+}
+EOF
+$B exec proxy unshare -U --map-user=$(id -u) --map-group=$(id -g) nginx -p $LAB -c nginx/edge.conf -e logs/edge-error.log -s reload
+$B exec client curl -s -o /dev/null -w '%{http_code}\n' --cacert pki/ca.pem $R https://news.lab.test/
+$B exec client curl -s -i --cacert pki/ca.pem $R -H "Host: chat.lab.test" https://news.lab.test/ | head -12
+tail -2 logs/edge.log</pre>
+    <pre class="out">200
+HTTP/1.1 <mark>421 Misdirected Request</mark>
+Server: nginx/1.30.6
+Date: Mon, 16 Nov 2026 21:44:11 GMT
+Content-Type: text/html
+Content-Length: 173
+Connection: keep-alive
+
+&lt;html&gt;
+&lt;head&gt;&lt;title&gt;421 Misdirected Request&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+&lt;center&gt;&lt;h1&gt;421 Misdirected Request&lt;/h1&gt;&lt;/center&gt;
+&lt;hr&gt;&lt;center&gt;nginx/1.30.6&lt;/center&gt;
+sni=news.lab.test host=news.lab.test -&gt; - 200 cache=HIT
+sni=news.lab.test host=chat.lab.test -&gt; - <mark>421</mark> cache=-</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>if ($ssl_server_name != $host)</code></td><td>compare the outer name and the inner name, per request (nginx <code>if</code> with a plain <code>return</code> is a safe use of <code>if</code>)</td></tr>
+    <tr><td><code>-s reload</code></td><td>re-read the config without dropping the listening socket</td></tr>
+    <tr><td><code>-w '%{http_code}\n'</code></td><td>print only the status code</td></tr>
+    <tr><td><code>cache=-</code></td><td>rejected before routing: no cache, no origin</td></tr>
+  </table>
+  <p>The same thing with <code>openssl s_client</code>, which lets you type the SNI and the HTTP request separately:</p>
+  <div class="term">
+    <pre class="cmd">$B exec client openssl s_client -connect 10.0.6.1:443 -servername chat.lab.test -CAfile pki/ca.pem -brief &lt;/dev/null 2&gt;&amp;1 | head -8
+printf 'GET / HTTP/1.1\r\nHost: news.lab.test\r\nConnection: close\r\n\r\n' | $B exec client openssl s_client -quiet -connect 10.0.6.1:443 -servername chat.lab.test -CAfile pki/ca.pem 2&gt;/dev/null | grep -E '^HTTP|title'
+$B exec client openssl s_client -connect 10.0.6.1:443 -servername mail.lab.test -CAfile pki/ca.pem -brief &lt;/dev/null 2&gt;&amp;1 | tail -1</pre>
+    <pre class="out">Connecting to 10.0.6.1
+CONNECTION ESTABLISHED
+Protocol version: TLSv1.3
+Ciphersuite: TLS_AES_256_GCM_SHA384
+Peer certificate: <mark>CN=chat.lab.test</mark>
+Hash used: SHA256
+Signature type: ecdsa_secp256r1_sha256
+Verification: OK
+HTTP/1.1 <mark>421 Misdirected Request</mark>
+&lt;head&gt;&lt;title&gt;421 Misdirected Request&lt;/title&gt;&lt;/head&gt;
+00D34824537F0000:error:0A000458:SSL routines:ssl3_read_bytes:<mark class="leak">tlsv1 unrecognized name</mark>:ssl/record/rec_layer_s3.c:918:SSL alert number 112</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-servername chat.lab.test</code></td><td>the SNI to send (separate from what you type afterwards)</td></tr>
+    <tr><td><code>-brief</code> / <code>-quiet</code></td><td>short connection summary / no summary, just pass stdin and stdout through the TLS connection</td></tr>
+    <tr><td><code>-CAfile pki/ca.pem</code></td><td>verify the edge's certificate with the lab CA (<code>Verification: OK</code>)</td></tr>
+    <tr><td><code>printf 'GET … Host: news…'</code></td><td>a hand-typed request: SNI chat, Host news → 421 (mismatch the other way round)</td></tr>
+    <tr><td><code>unrecognized name</code>, alert 112</td><td><code>ssl_reject_handshake</code> at work: the edge hosts no <code>mail.lab.test</code>. A bare IP (no SNI) got the same alert from curl: <code>curl: (35) … tlsv1 unrecognized name</code></td></tr>
+  </table>
+
+  <h4>Step 6 · clean up</h4>
+  <div class="term">
+    <pre class="cmd">kill $(cat nginx/nginx.pid)                   # the nginx master, by its PID
+$B exec web1 ss -tlnp; $B exec web2 ss -tlnp      # read the two python PIDs, then: kill PID1 PID2
+$B down; $B status
+diff &lt;(grep -v '^#' /etc/resolv.conf) resolv.before &amp;&amp; echo "/etc/resolv.conf unchanged"</pre>
+    <pre class="out">[farm] stopping holder pid 1197767; the kernel frees every namespace, bridge and cable
+[farm] bench is down
+[farm] status: DOWN
+/etc/resolv.conf unchanged</pre>
+  </div>
+  <p class="muted">Lesson learned on this run: killing the <code>$B exec … &amp;</code> job's PID kills the wrapper shell, not <code>python3</code>; the two
+    <code>http.server</code>s kept running until killed by their own PIDs. <code>resolv.before</code> was saved before step 1.</p>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><code>dig</code>: <code>www.cloudflare.com</code> → <code>104.16.124.96</code>, <code>104.16.123.96</code>; Apple → CNAME into <code>akamaiedge.net</code>, TTL 2 s</span></label></li>
+    <li><label><input type="checkbox"> <span><code>cf-ray …-FRA</code>, trace <code>colo=FRA</code>, <code>loc=IR</code>, <code>sni=plaintext</code></span></label></li>
+    <li><label><input type="checkbox"> <span>python.org: <code>x-served-by … cache-lhr…</code>, <code>x-cache: MISS, HIT, HIT</code>, <code>age: 2461</code></span></label></li>
+    <li><label><input type="checkbox"> <span>traceroute: private hops 3–7, then <code>80.81.194.180</code> = <code>de-cix-frankfurt.as13335.net</code> (+80 ms), then the anycast IP</span></label></li>
+    <li><label><input type="checkbox"> <span>Lab edge: one IP serves news (web1) and chat (web2); log MISS then <code>-&gt; -</code> HITs</span></label></li>
+    <li><label><input type="checkbox"> <span>Origin leg: one plain-HTTP <code>GET /page2.html</code> from <code>10.0.5.1</code> for a MISS + HIT</span></label></li>
+    <li><label><input type="checkbox"> <span>Open edge: SNI news + Host chat → <code>200</code> chat site; capture: SNI <code>news.lab.test</code>, 0 frames with <code>chat.lab.test</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Strict edge: same request → <code>421 Misdirected Request</code>; log <code>sni=news… host=chat… 421 cache=-</code>; matching → <code>200</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Unknown SNI <code>mail.lab.test</code> / bare IP → <code>tlsv1 unrecognized name</code> (alert 112)</span></label></li>
+    <li><label><input type="checkbox"> <span>Bench down, <code>/etc/resolv.conf unchanged</code></span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>cf-ray</code> ends in a far-away city</strong>Normal for anycast: BGP picks the shortest routing path, which depends on where your
+      ISP connects abroad (here Frankfurt via DE-CIX), not on map distance.</div>
+    <div class="card"><strong>Two different IPs for the same name in two places</strong>DNS steering, or the CDN load-balancing over several anycast IPs.
+      Short TTLs and CNAMEs into <code>…edgekey.net</code>, <code>…cloudfront.net</code>, <code>…fastly.net</code> give it away.</div>
+    <div class="card"><strong><code>x-cache: MISS</code> every time</strong>The page isn't cacheable (<code>cache-control: no-store</code>/<code>private</code>), a cookie
+      bypasses the cache, or each request lands on a different edge server.</div>
+    <div class="card"><strong><code>421 Misdirected Request</code></strong>The edge (or your lab nginx) refuses because the SNI/connection doesn't match the
+      <code>Host</code>. A browser retries on a new connection; a hand-made mismatch just fails.</div>
+    <div class="card"><strong><code>403</code> / "SSLMismatchedSNI" / an error page from a big CDN when names differ</strong>That's the 2018+ anti-fronting check
+      in a real CDN. Expected; it's the history part of this lesson.</div>
+    <div class="card"><strong><code>tlsv1 unrecognized name</code> (alert 112)</strong>The edge doesn't host that SNI, or you sent none (bare IP).
+      <code>ssl_reject_handshake</code> in nginx; real CDNs do similar.</div>
+    <div class="card"><strong><code>curl: (60) … no alternative certificate subject name matches</code></strong>You reached an edge block whose certificate
+      isn't for that name: a typo in <code>--resolve</code> or a missing <code>server_name</code>.</div>
+    <div class="card"><strong>Traceroute dies inside the private hops</strong>Many networks drop or don't answer the probes; it doesn't mean the site is
+      blocked. Compare with <code>curl</code>, and with <code>traceroute -T -p 443</code> (TCP probes).</div>
+    <div class="card"><strong><code>initgroups(root, 0) failed</code> from nginx</strong>You started it as namespace-root; use the nested
+      <code>unshare -U --map-user=$(id -u)</code> (L25 tour 3).</div>
+  </div>
+  <p>Next in the course, the tunnels chapter (<a href="08-tiny-tunnel.html">L51</a>, then <a href="L52-vpn-protocols.html">L52 VPN protocols</a> and <a href="L53-proxy-protocols.html">L53 proxy protocols</a>) is where
+    carrying traffic through servers abroad is taught; this lesson stays with how CDNs see and route names.</p>
+
+  <!-- ═══════════════════════════ FOOTER ═══════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: CDNs &amp; domain fronting</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>How a CDN answers</h3>
+        <ul>
+          <li>site CNAMEs into the CDN → <b>anycast</b> (same IP, BGP picks the PoP) or <b>DNS steering</b> (different IP per place, short TTL)</li>
+          <li>edge: <b>SNI → certificate</b> · TLS terminated · <b>Host → customer, rules, cache</b> · MISS → shield → origin</li>
+          <li>edge sees everything decrypted; origin sees the edge's IP</li>
+          <li>edge compute (Workers, Lambda@Edge) = customer code inside the edge</li>
+        </ul>
+        <h3>Censor's view</h3>
+        <ul>
+          <li>sees: DNS name (unless DoH), shared CDN IP, SNI (unless ECH), sizes and timing</li>
+          <li>blocking a range = collateral damage (a /20 = 4,096 shared addresses; Russia 2018: ~15–19 M IPs)</li>
+          <li>so: SNI filters, DPI, throttling (reported in Iran)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Domain fronting (history)</h3>
+        <ul>
+          <li>outer SNI/DNS = allowed name · inner Host = other name · edge routed by Host</li>
+          <li>meek 2014 · paper 2015 · Signal 2016 · Google + Amazon off Apr 2018 · Azure 2022–2024</li>
+          <li>now: mismatch checks (421 / 403 / SSLMismatchedSNI), provider terms; designed successor: <b>ECH</b> (RFC 9849)</li>
+        </ul>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>dig NAME +noall +answer</code> · <code>dig @8.8.8.8 NAME +subnet=X/24</code></li>
+          <li><code>curl -sI URL</code> → <code>cf-ray</code>, <code>x-cache</code>, <code>x-served-by</code>, <code>age</code>, <code>via</code> · <code>/cdn-cgi/trace</code></li>
+          <li><code>traceroute -n -q 1 IP</code> · <code>dig -x IP</code> · <code>whois IP</code></li>
+          <li><code>curl --resolve N:443:IP -H "Host: M" https://N/</code> (lab) · <code>openssl s_client -servername N</code></li>
+          <li>nginx: <code>$ssl_server_name</code>, <code>$host</code>, <code>ssl_reject_handshake on</code>, <code>if ($ssl_server_name != $host) { return 421; }</code></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.petsymposium.org/popets/2015/popets-2015-0009.php">Fifield et al., "Blocking-resistant communication through domain fronting" (2015)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4786">RFC 4786 (anycast operations)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9111">RFC 9111 (caching)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20">RFC 9110 §15.5.20 (421)</a> ·
+    <a href="https://www.cloudflare.com/ips-v4">Cloudflare's IPv4 ranges</a> ·
+    <a href="https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_reject_handshake">nginx <code>ssl_reject_handshake</code></a> ·
+    <code>man 1 curl</code> (<code>--resolve</code>, <code>-H</code>) · <code>man 8 traceroute</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="09-quic-and-udp.html"><small>← previous</small>L48 · QUIC &amp; UDP</a>
+    <a href="08-tiny-tunnel.html"><small>next →</small>L51 · Tiny tunnel</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+
+/* ══════════ ① section 1: anycast map ══════════ */
+(() => {
+  const CITIES = {
+    thr: { pop: "FRA", text: "<b>Tehran → Frankfurt (FRA)</b>, measured on this machine: <code>cf-ray …-FRA</code>, <code>colo=FRA</code>, and a traceroute whose jump abroad lands on <code>de-cix-frankfurt.as13335.net</code> about 80 ms after the last Iranian hop. Not the closest city on a map, but where the international links meet Cloudflare." },
+    ber: { pop: "FRA", text: "<b>Berlin → usually Frankfurt or Berlin's own PoP.</b> Same IP, short path. (Not measured here: an illustration of how anycast works.)" },
+    nyc: { pop: "IAD", text: "<b>New York → a US East PoP</b> (drawn as IAD; often NYC/EWR itself). Same address 104.16.124.96, a different building. (Illustration.)" },
+    sao: { pop: "GRU", text: "<b>São Paulo → GRU.</b> The packet never crosses an ocean, although the IP is the same as yours. (Illustration.)" },
+    sgp: { pop: "SIN", text: "<b>Jakarta → Singapore (SIN) or a local PoP.</b> If SIN withdrew its BGP route, traffic would quietly flow to the next nearest. (Illustration.)" },
+  };
+  const svg = document.getElementById("map-svg");
+  const readout = document.getElementById("map-readout");
+  const buttons = document.querySelectorAll("#map-buttons button");
+  function choose(city) {
+    buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.city === city)));
+    svg.querySelectorAll(".route").forEach((r) => r.classList.toggle("on", r.dataset.city === city));
+    svg.querySelectorAll(".pop-ring").forEach((r) => r.classList.toggle("on", r.dataset.pop === CITIES[city].pop));
+    readout.innerHTML = CITIES[city].text;
+  }
+  buttons.forEach((b) => b.addEventListener("click", () => choose(b.dataset.city)));
+  choose("thr");
+})();
+
+/* ══════════ ① section 1: Tehran → Frankfurt, hop by hop (story scene, measured traceroute) ══════════ */
+const TRACE_RUN = { kind: "measured", text: "traceroute + whois, this machine, 2026-11-16" };
+PacketLab.createScene(document.getElementById("trace-scene"), {
+  title: "From a home line in Tehran through the home router, the Iranian ISP and national network, the DE-CIX exchange in Frankfurt, a Cloudflare router, to the Cloudflare PoP that answers 104.16.124.96",
+  nodes: [
+    { id: "you", kind: "laptop", label: "You", sub: "Tehran", x: 60, y: 320, compact: { x: 40, y: 420 } },
+    { id: "home", kind: "router", label: "Home router", sub: "hop 1", x: 180, y: 220, compact: { x: 130, y: 300 } },
+    { id: "iran", kind: "isp", label: "ISP + national", sub: "hops 3–7 · private", x: 320, y: 320, compact: { x: 230, y: 420 } },
+    { id: "filter", kind: "censor", label: "Filter", sub: "inside Iran", x: 320, y: 140, compact: { x: 310, y: 280 } },
+    { id: "decix", kind: "box", label: "DE-CIX FRA", sub: "hop 8", x: 470, y: 220, compact: { x: 120, y: 560 } },
+    { id: "cfr", kind: "router", label: "CF router", sub: "hop 9", x: 600, y: 320, compact: { x: 240, y: 640 } },
+    { id: "pop", kind: "cloud", label: "Cloudflare FRA", sub: "104.16.124.96", x: 740, y: 220, compact: { x: 350, y: 560 } },
+  ],
+  links: [["you", "home"], ["home", "iran"], { from: "iran", to: "filter", style: "tap" }, ["iran", "decix"], ["decix", "cfr"], ["cfr", "pop"]],
+  metrics: [
+    { id: "rtt", label: "Round trip", unit: "ms" },
+    { id: "hop", label: "Hop" },
+    { id: "where", label: "Where" },
+  ],
+  steps: [
+    { title: "Hop 1: your home router", short: "Hop 1", highlight: ["home"], camera: { fit: ["you", "home", "iran"] }, badge: TRACE_RUN,
+      text: "<p><code>traceroute</code> sends probes with a growing <b>TTL</b> (time to live, L16): TTL 1 dies at the first router, which sends back an ICMP “time exceeded”, and that reply tells you the router's address and the round-trip time. Then TTL 2, 3…</p><p>Hop 1 is your home router, <code>192.168.1.1</code>: under a millisecond.</p>",
+      censor: "nothing yet: this is your own network.",
+      packets: [
+        { from: "you", to: "home", type: "request", layers: [["UDP probe", "l4"], ["TTL 1", "l3"]] },
+        { from: "home", to: "you", type: "response", layers: [["ICMP time exceeded", "l3"]] }],
+      metrics: { rtt: { value: 0.862, note: "192.168.1.1" }, hop: "1", where: "home" },
+      changed: [["+", "hop 1: <code>192.168.1.1</code>, 0.862 ms"]] },
+    { title: "Hops 3–7: inside Iran, private addresses", short: "Iran", highlight: ["iran", "filter"], badge: TRACE_RUN,
+      text: "<p>Hop 2 didn't answer (<code>*</code>). Hops 3–7 are <code>10.x</code> and <code>172.16.x</code> addresses: private ranges (L10) used inside the ISP and the national network. They don't tell you the city. All five sit around <b>56–64 ms</b>.</p>",
+      censor: "this stretch is where it sits: every hop up to 7 is inside Iran, and blocking happens before the path leaves the country.",
+      notes: { filter: "watches hops 3–7" },
+      packets: [
+        { from: "you", to: "iran", type: "request", layers: [["UDP probe", "l4"], ["TTL 3…7", "l3"]] },
+        { from: "iran", to: "filter", type: "copy", label: "copy", parallel: true },
+        { from: "iran", to: "you", type: "response", layers: [["time exceeded from 10.x", "l3"]] }],
+      metrics: { rtt: { value: 58, note: "hop 7: 58.105 ms" }, hop: "3–7", where: "Iran (private IPs)" },
+      changed: [["~", "round trip: 0.9 → <b>~58 ms</b>"], ["+", "five private hops, no city names"]] },
+    { title: "Hop 8: the jump abroad, DE-CIX Frankfurt", short: "DE-CIX", highlight: ["decix"], badge: TRACE_RUN,
+      text: "<p>Hop 8 is <code>80.81.194.180</code>. Reverse DNS: <code>de-cix-frankfurt.as13335.net</code>; whois: <code>DE-CIX-FRA-IXP</code>, the DE-CIX Frankfurt peering LAN. That's Cloudflare's (AS13335) port on the Frankfurt internet exchange.</p><p>The round trip jumps by about <b>80 ms</b>: this is the international link.</p>",
+      censor: "the packet has already left Iran's networks: no Iranian box sees anything after this point.",
+      packets: [
+        { from: "you", to: "decix", type: "request", layers: [["UDP probe", "l4"], ["TTL 8", "l3"]] },
+        { from: "decix", to: "you", type: "response", layers: [["time exceeded", "l3"], ["80.81.194.180", "l3"]] }],
+      metrics: { rtt: { value: 138, note: "137.998 ms (+80)" }, hop: "8", where: "DE-CIX Frankfurt" },
+      keyIdea: "The PoP you reach depends on where your ISP's international links meet the CDN, not on map distance.",
+      changed: [["~", "round trip: 58 → <b>138 ms</b> (+80)"], ["+", "first public hop: an exchange in Germany"]] },
+    { title: "Hops 9–10: Cloudflare's router, then the anycast address", short: "PoP", highlight: ["pop"], badge: TRACE_RUN,
+      text: "<p>Hop 9, <code>162.158.84.15</code>, is a Cloudflare router; hop 10 is <code>104.16.124.96</code> itself, answered by the <b>Frankfurt PoP</b>. Tool tour 2 agrees: <code>cf-ray …-FRA</code> and <code>colo=FRA</code>.</p><p>The last hop (133 ms) answered a little faster than hop 9 (144 ms): each hop is a separate single probe, and routers answer traceroute at low priority. Read the trend, not every digit.</p>",
+      censor: "packets to <code>104.16.124.96</code>, an address that millions of unrelated sites share. The IP says “Cloudflare”, not which site.",
+      packets: [
+        { from: "you", to: "pop", type: "request", layers: [["UDP probe", "l4"], ["TTL 10", "l3"]] },
+        { from: "pop", to: "you", type: "response", layers: [["reply from 104.16.124.96", "l3"]] }],
+      metrics: { rtt: { value: 133, note: "hop 10: 132.838 ms" }, hop: "9–10", where: "Cloudflare FRA" },
+      changed: [["+", "hop 9: <code>162.158.84.15</code>, 143.972 ms"], ["+", "hop 10: the anycast IP, 132.838 ms"]] },
+  ],
+});
+
+/* ══════════ ① section 2: inside the edge (story scene; the lab edge built in ④) ══════════ */
+const EDGE_RUN = { kind: "measured", text: "lab edge (nginx 1.30.6) logs + tshark, 2026-11-16" };
+const TO_EDGE = (sni, host) => [["IP → 10.0.6.1", "l3"], [`SNI ${sni}`, "l7"], [`🔒 Host ${host}`, "secret"]];
+PacketLab.createScene(document.getElementById("edge-scene"), {
+  title: "A client, an on-path censor, the lab CDN edge 10.0.6.1 holding two certificates, and two origins: web1 (news) and web2 (chat)",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Client", sub: "10.0.6.2", x: 60, y: 320, compact: { x: 40, y: 420 } },
+    { id: "x", kind: "censor", label: "Censor", sub: "on the path", x: 220, y: 190, compact: { x: 130, y: 260 } },
+    { id: "e", kind: "cloud", label: "Edge", sub: "10.0.6.1 · 2 certs", x: 380, y: 320, compact: { x: 230, y: 420 } },
+    { id: "w1", kind: "server", label: "web1", sub: "news · 10.0.5.11", x: 560, y: 200, compact: { x: 340, y: 290 } },
+    { id: "w2", kind: "server", label: "web2", sub: "chat · 10.0.5.12", x: 560, y: 440, compact: { x: 340, y: 560 } },
+  ],
+  links: [["c", "x"], ["x", "e"], ["e", "w1"], ["e", "w2"]],
+  metrics: [
+    { id: "sni", label: "SNI (clear)" },
+    { id: "host", label: "Host (🔒)" },
+    { id: "cache", label: "Cache" },
+    { id: "answer", label: "Answer" },
+  ],
+  steps: [
+    { title: "SNI news, Host news → MISS → origin web1", short: "MISS", highlight: ["e", "w1"], badge: EDGE_RUN,
+      text: "<p>The SNI picks the <code>news.lab.test</code> certificate; after decryption the <code>Host</code> picks the news site. Not in cache, so the edge asks web1 in plain HTTP, and stores the answer on the way back.</p><p>Log: <code>sni=news.lab.test host=news.lab.test -&gt; 10.0.5.11:8000 200 cache=MISS</code>.</p>",
+      censor: "IP <code>10.0.6.1</code> (shared) and SNI <code>news.lab.test</code>.",
+      notes: { e: "SNI→cert, Host→site" },
+      packets: [
+        { from: "c", to: "e", type: "request", layers: TO_EDGE("news.lab.test", "news") },
+        { from: "e", to: "w1", type: "request", layers: [["IP → 10.0.5.11", "l3"], ["GET / Host: news", "l7"]] },
+        { from: "w1", to: "c", type: "response", layers: [["200 news site", "secret"]] }],
+      metrics: { sni: "news.lab.test", host: "news.lab.test", cache: { value: "MISS", note: "→ 10.0.5.11:8000" }, answer: "200 · news site" },
+      keyIdea: "The SNI is read <b>before</b> decryption (to pick a certificate); the <code>Host</code> <b>after</b> (to pick the customer).",
+      changed: [["+", "a TLS connection to the edge"], ["+", "a plain-HTTP fetch from web1, now cached"]] },
+    { title: "Same request again → HIT, origin untouched", short: "HIT", highlight: ["e"], badge: EDGE_RUN,
+      text: "<p>The edge answers from its cache. Log: <code>-&gt; - 200 cache=HIT</code>: no upstream at all. web1 never sees the request.</p>",
+      censor: "exactly the same as the step before. A censor can't tell a cache hit from a miss.",
+      packets: [
+        { from: "c", to: "e", type: "request", layers: TO_EDGE("news.lab.test", "news") },
+        { from: "e", to: "c", type: "response", layers: [["200 X-Cache: HIT", "secret"]] }],
+      metrics: { cache: { value: "HIT", note: "upstream: -" } },
+      changed: [["~", "cache: MISS → HIT"], ["-", "the trip to web1"]] },
+    { title: "SNI chat, Host chat → web2, same IP", short: "2nd site", highlight: ["w2"], badge: EDGE_RUN,
+      text: "<p>Different name, same IP and port, different certificate and origin. Log: <code>sni=chat.lab.test host=chat.lab.test -&gt; 10.0.5.12:8000 200 cache=MISS</code>. Thousands of names work like this on one real CDN address.</p>",
+      censor: "IP <code>10.0.6.1</code> again; only the SNI <code>chat.lab.test</code> differs.",
+      packets: [
+        { from: "c", to: "e", type: "request", layers: TO_EDGE("chat.lab.test", "chat") },
+        { from: "e", to: "w2", type: "request", layers: [["IP → 10.0.5.12", "l3"], ["GET / Host: chat", "l7"]] },
+        { from: "w2", to: "c", type: "response", layers: [["200 chat site", "secret"]] }],
+      metrics: { sni: "chat.lab.test", host: "chat.lab.test", cache: { value: "MISS", note: "→ 10.0.5.12:8000" }, answer: "200 · chat site" },
+      changed: [["~", "name: news → chat (same IP, same port)"], ["~", "certificate and origin: web1 → web2"]] },
+    { kind: "case", title: "Open edge: SNI news, Host chat → chat site (fronting)", short: "Open", reset: true, highlight: ["e"], badge: EDGE_RUN,
+      text: "<p>Change one thing: the <code>Host</code> no longer matches the SNI. The certificate comes from the SNI (news), the site from the <code>Host</code> (chat). Our lab nginx did exactly this: <code>200</code>, chat site (from cache: <code>sni=news.lab.test host=chat.lab.test -&gt; - 200 cache=HIT</code>). This is the 2014–2018 behaviour of big clouds.</p>",
+      censor: "SNI <code>news.lab.test</code>. In the capture, <b>0 frames</b> contained <code>chat.lab.test</code>.",
+      notes: { x: "sees: news.lab.test" },
+      packets: [
+        { from: "c", to: "e", type: "request", layers: TO_EDGE("news.lab.test", "chat") },
+        { from: "e", to: "c", type: "response", layers: [["200 chat site", "secret"]] }],
+      metrics: { sni: "news.lab.test", host: { value: "chat.lab.test", note: "≠ SNI" }, cache: "HIT", answer: { value: "200 · chat site", note: "routed by Host" } },
+      keyIdea: "The outer name (SNI) and the inner name (<code>Host</code>) are separate fields. Nothing makes them equal unless the edge checks.",
+      changed: [["~", "Host: news → <b>chat</b> (SNI still news)"], ["~", "answer: news site → chat site"]] },
+    { kind: "case", title: "Strict edge: the same mismatch → 421", short: "Strict 421", reset: true, highlight: ["e"], badge: EDGE_RUN,
+      text: "<p>Now the edge compares them: <code>if ($ssl_server_name != $host) { return 421; }</code>. It refuses before routing or caching: <code>421 Misdirected Request</code>, log <code>cache=-</code>. Today's big CDNs do an equivalent check.</p>",
+      censor: "the same bytes as the open-edge case. The 421 is inside TLS: the censor can't see it either.",
+      notes: { e: "SNI ≠ Host → 421" },
+      packets: [
+        { from: "c", to: "e", type: "request", layers: TO_EDGE("news.lab.test", "chat") },
+        { from: "e", to: "c", type: "refusal", layers: [["🔒 421 Misdirected", "warn"]] }],
+      metrics: { sni: "news.lab.test", host: { value: "chat.lab.test", note: "≠ SNI" }, cache: { value: "–", note: "rejected before the cache" },
+                 answer: { value: "421", tone: "censor", note: "Misdirected Request" } },
+      changed: [["+", "edge rule: SNI must equal Host"], ["~", "answer: 200 chat → <b>421</b>"], ["-", "cache and origin never consulted"]] },
+    { kind: "case", title: "Unknown SNI → TLS alert, no certificate at all", short: "Unknown SNI", reset: true, highlight: ["e"], badge: EDGE_RUN,
+      text: "<p><code>ssl_reject_handshake on</code> in the default server: for <code>mail.lab.test</code> (or no SNI at all) the edge sends alert 112 <i>unrecognized_name</i> instead of a wrong certificate. TLS never finishes, so there is no <code>Host</code> to read.</p>",
+      censor: "SNI <code>mail.lab.test</code> and a short TLS alert, in clear.",
+      notes: { e: "no such name here" },
+      packets: [
+        { from: "c", to: "e", type: "handshake", layers: [["IP → 10.0.6.1", "l3"], ["SNI mail.lab.test", "l7"]] },
+        { from: "e", to: "c", type: "refusal", layers: [["alert 112 unrecognized_name", "warn"]] }],
+      metrics: { sni: "mail.lab.test", host: { value: "never sent", note: "TLS aborted" }, cache: "–",
+                 answer: { value: "alert 112", tone: "censor", note: "unrecognized_name" } },
+      changed: [["~", "SNI: a name the edge doesn't host"], ["-", "no certificate, no HTTP at all"]] },
+  ],
+});
+
+/* ══════════ ① section 4: collateral damage ══════════ */
+(() => {
+  const ADDRESSES_PER_SLASH20 = 4096;
+  const blocksEl = document.getElementById("coll-blocks");
+  const blockButton = document.getElementById("coll-block");
+  const sniButton = document.getElementById("coll-sni");
+  const slider = document.getElementById("coll-sites");
+  const sliderValue = document.getElementById("coll-sites-val");
+  const readout = document.getElementById("coll-readout");
+  const cells = [];
+  for (let i = 0; i < 16; i += 1) {
+    const cell = document.createElement("span");
+    cell.textContent = `104.16.${i}.0/24`;
+    blocksEl.append(cell);
+    cells.push(cell);
+  }
+  let mode = "none";
+  const fmt = (n) => n.toLocaleString("en-US");
+  function render() {
+    const perAddress = Number(slider.value);
+    sliderValue.textContent = fmt(perAddress);
+    cells.forEach((c) => c.classList.toggle("dead", mode === "range"));
+    blockButton.setAttribute("aria-pressed", String(mode === "range"));
+    sniButton.setAttribute("aria-pressed", String(mode === "sni"));
+    if (mode === "range") {
+      readout.innerHTML = `⛔ 16 × /24 = <b>${fmt(ADDRESSES_PER_SLASH20)}</b> addresses dropped. With your assumption of ${fmt(perAddress)} sites per address, up to <b>${fmt(ADDRESSES_PER_SLASH20 * perAddress)}</b> site-addresses are unreachable, to hit one target. Shops, banks, news and update servers go down with it.`;
+    } else if (mode === "sni") {
+      readout.innerHTML = "🎯 One rule on one name: the CDN range stays up, only connections whose SNI is the target are reset or dropped. Cheaper for the censor, which is why SNI filtering won (and why ECH worries censors).";
+    } else {
+      readout.innerHTML = "All 16 /24s up. Each square is 256 addresses, and on a CDN each address serves many sites at once.";
+    }
+  }
+  blockButton.addEventListener("click", () => { mode = mode === "range" ? "none" : "range"; render(); });
+  sniButton.addEventListener("click", () => { mode = mode === "sni" ? "none" : "sni"; render(); });
+  slider.addEventListener("input", render);
+  render();
+})();
+
+/* ══════════ ③ quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What is an <b>origin shield</b>?",
+    options: [
+      { text: "A firewall in front of the origin that blocks censors.",
+        explain: "No: it's about caching, not filtering. Censors aren't on the CDN↔origin path at all." },
+      { text: "One chosen cache layer (often a PoP near the origin) that all edges ask on a miss, so the origin gets one request instead of hundreds.", correct: true,
+        explain: "Right. python.org's <code>x-served-by</code> showed it: <code>cache-iad…</code> (shield) before <code>cache-lhr…</code> (your edge)." },
+      { text: "The TLS certificate the edge shows instead of the origin's.",
+        explain: "The edge does show a certificate for the site, but that's TLS termination, not shielding." },
+      { text: "Encryption between the edge and the origin.",
+        explain: "That's re-encryption to the origin (L25 section 8). A shield can use it, but the shield is the extra cache tier." },
+    ] },
+  { tag: "why",
+    prompt: "Why did CDNs appear in the late 1990s?",
+    options: [
+      { text: "To hide websites from censors.",
+        explain: "Hiding was never the goal; domain fronting was a later side effect, and it was switched off." },
+      { text: "Because TLS required one IP per site.",
+        explain: "That was a real problem, but SNI (2003) fixed it, not CDNs. And early CDNs mostly served plain HTTP." },
+      { text: "Because BGP couldn't carry routes to big sites.",
+        explain: "BGP carried them fine. The problem was load and distance, not reachability." },
+      { text: "Because one server far away couldn't handle flash crowds or long, congested paths; copies near users fixed both.", correct: true,
+        explain: "Right. Akamai (1998) put caches near users and steered them there with DNS." },
+    ] },
+  { tag: "how",
+    prompt: "Inside a CDN edge, which name chooses what?",
+    options: [
+      { text: "The SNI chooses the certificate (before decryption); the Host header chooses the customer, rules and cache (after decryption).", correct: true,
+        explain: "Right: two lookups at two moments. Unless the edge compares them, they can differ: the root of domain fronting." },
+      { text: "The IP address chooses the site; names are only logged.",
+        explain: "One IP serves thousands of sites (your lab: two on 10.0.6.1). The IP can't choose." },
+      { text: "The Host header chooses the certificate.",
+        explain: "Impossible: the Host is encrypted, so it arrives after the certificate was already sent." },
+      { text: "The DNS query chooses both.",
+        explain: "The edge never sees your DNS query; it only sees what arrives in the connection." },
+    ] },
+  { tag: "how",
+    prompt: "How does anycast send a user in Tehran and a user in São Paulo to different servers with the same IP?",
+    options: [
+      { text: "The CDN's DNS server gives them different IPs.",
+        explain: "That's DNS steering. With anycast the IP is the same for both (<code>104.16.124.96</code>)." },
+      { text: "The edge server redirects each user with HTTP 302.",
+        explain: "No redirect happened: <code>curl</code> got <code>200</code> straight from FRA." },
+      { text: "Every PoP announces the same prefix with BGP; each network forwards toward the path it thinks is shortest, so each user lands at a different PoP.", correct: true,
+        explain: "Right. RFC 1546 / RFC 4786. Your traceroute showed the result: Frankfurt, via DE-CIX." },
+      { text: "GPS coordinates in the TCP header.",
+        explain: "There's no location in TCP/IP headers. Routing decides." },
+    ] },
+  { tag: "where",
+    prompt: "Where would you look to learn which PoP answered your request?",
+    options: [
+      { text: "<code>cf-ray</code> suffix, <code>/cdn-cgi/trace</code> <code>colo=</code>, Fastly's <code>x-served-by</code>, and the last hops of a traceroute.", correct: true,
+        explain: "Right: you saw <code>-FRA</code>, <code>colo=FRA</code>, <code>cache-lhr…</code> and <code>de-cix-frankfurt.as13335.net</code>." },
+      { text: "The IP address: each PoP has its own.",
+        explain: "Not with anycast: the same IP is answered by every PoP." },
+      { text: "The certificate's issuer.",
+        explain: "The issuer is a CA (e.g. a public CA), the same at every PoP." },
+      { text: "The TTL in the IP header of the reply.",
+        explain: "It hints at hop count, not which city. Headers and traceroute are far clearer." },
+    ] },
+  { tag: "notfor",
+    prompt: "What is a CDN <b>not</b> for?",
+    options: [
+      { text: "Serving cached copies close to users.",
+        explain: "That's its core job." },
+      { text: "Absorbing DDoS attacks.",
+        explain: "Anycast spreads an attack over every PoP; that's a main selling point today." },
+      { text: "Running small pieces of customer code.",
+        explain: "Edge compute (Workers, Lambda@Edge) is a real CDN product." },
+      { text: "Keeping your traffic private from the CDN itself.",
+        correct: true,
+        explain: "Right. The edge terminates TLS: it reads requests, cookies and pages in clear (step 3's origin leg was plain HTTP)." },
+    ] },
+  { tag: "notfor",
+    prompt: "Why is domain fronting <b>not</b> something to rely on today?",
+    options: [
+      { text: "Because TLS 1.3 encrypts the SNI.",
+        explain: "It doesn't: SNI is still in clear (<code>sni=plaintext</code> in the trace). Only ECH hides it." },
+      { text: "Because most big CDNs now reject SNI/Host mismatches (Google and Amazon in 2018, Azure 2022–2024), and using another customer's name breaks their terms.", correct: true,
+        explain: "Right. Your strict lab edge showed the mechanism: same bytes on the wire, <code>421</code> from the edge." },
+      { text: "Because censors can read the Host header.",
+        explain: "They can't: it's inside TLS (0 frames contained <code>chat.lab.test</code>)." },
+      { text: "Because HTTP/2 removed the Host header.",
+        explain: "HTTP/2 renamed it <code>:authority</code>; our HTTP/2 test still routed by it." },
+    ] },
+  { tag: "why",
+    prompt: "Why do censors usually filter CDN sites by SNI rather than by IP range?",
+    options: [
+      { text: "Because SNI filtering is required by RFC 6066.",
+        explain: "RFCs don't require censorship; SNI was meant for routing." },
+      { text: "Because CDN IPs change every second.",
+        explain: "Anycast IPs are very stable; <code>104.16.0.0/13</code> has been Cloudflare's for years." },
+      { text: "Because blocking a CDN range breaks thousands of unrelated sites (collateral damage), while an SNI rule hits only one name.", correct: true,
+        explain: "Right. Russia's 2018 block of ~15–19 million Amazon/Google IPs broke payments, tickets and reCAPTCHA, and was scaled back." },
+      { text: "Because IP blocking doesn't work on TCP.",
+        explain: "It works fine on TCP; it's just too broad on shared addresses." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran runs <code>curl -sI</code> on a site and sees <code>cf-ray: …-FRA</code>. They say: \"So the site's server is in Frankfurt.\" Best reply?",
+    options: [
+      { text: "\"Yes, cf-ray is the origin's location.\"",
+        explain: "No: it's the PoP that answered you. The origin could be anywhere; the edge may not even have asked it (cache HIT)." },
+      { text: "\"That's the Cloudflare PoP that answered you via anycast. The origin is somewhere else, and someone in Asia hitting the same IP gets another PoP.\"", correct: true,
+        explain: "Right. Same IP, nearest PoP by routing; your traceroute ended at DE-CIX Frankfurt." },
+      { text: "\"It means your traffic went through a VPN in Germany.\"",
+        explain: "No VPN needed: Iranian international links meeting Cloudflare in Frankfurt is enough (loc=IR, colo=FRA)." },
+      { text: "\"FRA means the request was filtered.\"",
+        explain: "It's an airport code for the PoP; the request worked (<code>200</code>)." },
+    ] },
+  { tag: "scenario",
+    prompt: "On your lab edge, <code>curl … -H \"Host: chat.lab.test\" https://news.lab.test/</code> returns the chat page. You add <code>if ($ssl_server_name != $host) { return 421; }</code> and reload. What does a censor watching the client link see differently afterwards?",
+    options: [
+      { text: "It now sees the 421 status and knows fronting was tried.",
+        explain: "The 421 is inside TLS; the censor can't read it." },
+      { text: "It now sees <code>chat.lab.test</code> in clear.",
+        explain: "No: the Host stays encrypted either way." },
+      { text: "The TLS handshake now fails, so the censor sees an alert.",
+        explain: "The handshake succeeds (the SNI is valid); the refusal is at the HTTP layer. An alert only appears for unknown SNIs (<code>mail.lab.test</code>)." },
+      { text: "Nothing: the same SNI (<code>news.lab.test</code>), IP and encrypted records. The change is a rule inside the edge.", correct: true,
+        explain: "Right. That's why fronting ended through providers changing policy, not through censors getting smarter." },
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

@@ -1,0 +1,1622 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>L54 Capstone: Think Like a Censor</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── Leak map ── */
+    .leak-stages { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+    .leak-stage { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 9px; padding: 8px; min-width: 0; }
+    .leak-stage h4 { margin: 0 0 6px; font: 600 11.5px var(--mono); color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; }
+    .leak-stage button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 6px 9px; font-size: 13px; min-height: 44px;
+      border-left: 4px solid var(--c, var(--line)); overflow-wrap: anywhere; }
+    .leak-stage button[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 22%, #21262d); border-color: var(--c); }
+    .leak-stage button .num { font: 700 12px var(--mono); color: var(--text-dim); margin-right: 4px; }
+    .leak-detail { margin-top: 12px; border-left: 4px solid var(--c, var(--accent)); padding: 10px 14px; background: var(--bg-raised);
+      border-radius: 0 var(--radius) var(--radius) 0; min-height: 150px; }
+    .leak-detail h3 { margin: 0 0 4px; color: var(--c, var(--text)); }
+    .leak-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: 14px; }
+    .leak-detail dt { color: var(--text-dim); }
+    .leak-detail dd { margin: 0; }
+    @media (max-width: 520px) { .leak-detail dl { grid-template-columns: 1fr; } .leak-detail dd { margin-bottom: 6px; } }
+
+    /* ── Popcount visualizer ── */
+    .bits-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+    .byte-cell { width: 46px; text-align: center; font: 11px var(--mono); background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: 6px; padding: 3px 2px; }
+    .byte-cell.printable { border-color: var(--l4); }
+    .byte-cell .hx { font-weight: 700; font-size: 12.5px; }
+    .byte-cell .ch { color: var(--text-dim); height: 15px; }
+    .byte-cell .dots { display: grid; grid-template-columns: repeat(8, 1fr); gap: 1px; margin: 2px 2px; }
+    .byte-cell .dots i { height: 6px; border-radius: 1px; background: var(--line); }
+    .byte-cell .dots i.on { background: var(--l7); }
+    .byte-cell .cnt { color: var(--l7); font-weight: 700; }
+    .gauge { position: relative; height: 34px; margin: 18px 6px 26px; }
+    .gauge .axis { position: absolute; left: 0; right: 0; top: 14px; height: 8px; border-radius: 99px; background: var(--bg-sunken); border: 1px solid var(--line); }
+    .gauge .band { position: absolute; top: 12px; height: 12px; background: color-mix(in srgb, var(--censor) 45%, transparent);
+      border: 1px solid var(--censor); border-radius: 3px; }
+    .gauge .marker { position: absolute; top: 0; width: 3px; height: 34px; background: var(--text); transform: translateX(-50%);
+      transition: left .4s; border-radius: 2px; }
+    .gauge .marker span { position: absolute; top: -20px; left: 50%; transform: translateX(-50%); font: 700 12px var(--mono); white-space: nowrap; }
+    .gauge .tick { position: absolute; top: 26px; font: 11px var(--mono); color: var(--text-dim); transform: translateX(-50%); padding-top: 4px; }
+    .rule-list { list-style: none; padding: 0; margin: 8px 0; font-size: 14px; }
+    .rule-list li { padding: 5px 8px; border-radius: 6px; margin: 3px 0; background: var(--bg-sunken); overflow-wrap: anywhere; }
+    .rule-list li.hit { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+    .rule-list li b.tag { font-family: var(--mono); margin-right: 6px; }
+    .pc-input { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) 150px; }
+    @media (max-width: 560px) { .pc-input { grid-template-columns: 1fr; } }
+
+    /* ── Traffic shape ── */
+    .shape-chart { position: relative; height: 190px; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); margin: 12px 0 6px; overflow-x: auto; overflow-y: hidden; }
+    .shape-inner { position: relative; height: 100%; display: flex; align-items: center; gap: 5px; padding: 0 12px; width: max-content; min-width: 100%; }
+    .shape-inner::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--line); }
+    .shape-axis-label { position: absolute; left: 8px; font: 11px var(--mono); color: var(--text-dim); z-index: 1; }
+    .bar-slot { position: relative; width: 15px; height: 100%; flex: none; cursor: pointer; }
+    .bar { position: absolute; left: 0; right: 0; border-radius: 3px; background: var(--c); transition: height .4s; }
+    .bar.up { bottom: 50%; } .bar.down { top: 50%; }
+    .bar.inner { outline: 2px solid var(--censor); outline-offset: 1px; }
+    .bar.pad { background: repeating-linear-gradient(45deg, var(--c), var(--c) 3px, transparent 3px, transparent 6px); border: 1px solid var(--c); }
+    .bar-slot.sel .bar { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent); }
+    .gap-slot { width: 22px; flex: none; text-align: center; font: 10px var(--mono); color: var(--text-dim); }
+    .shape-legend { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+    .cost-row { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-top: 8px; }
+    .cost-row .card { margin: 0; padding: 10px 14px; font-size: 14px; }
+
+    /* ── Design worksheet ── */
+    .preset-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 14px; }
+    .preset-row button { min-height: 44px; }
+    .preset-row button[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; }
+    .fam-note { font-size: 14px; margin: 0 0 10px; }
+    .fam-note .chip { margin-right: 4px; }
+    .ws-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .ws-table th, .ws-table td { padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+    .ws-table th.group { background: var(--bg-sunken); font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); }
+    .ws-table td.row-name { width: 32%; }
+    .ws-table td.row-name small { display: block; color: var(--text-dim); font-size: 12px; }
+    .ws-table select { min-height: 40px; font-family: var(--sans); }
+    .ws-table td.model { width: 46%; }
+    .ws-table .model-body[hidden] { display: none; }
+    .ws-table button.show { min-height: 40px; font-size: 13px; padding: 4px 10px; }
+    .ws-table .match { font: 700 12px var(--mono); margin-left: 6px; }
+    .ws-table .match.yes { color: var(--ok); } .ws-table .match.no { color: var(--warn); }
+    @media (max-width: 640px) {
+      .ws-table, .ws-table tbody, .ws-table tr, .ws-table td { display: block; width: auto !important; }
+      .ws-table thead { display: none; }
+      .ws-table tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .ws-table td { border: 0; padding: 4px 2px; }
+      .ws-table th.group { display: block; }
+    }
+    .grade { display: inline-block; font: 700 12px var(--mono); padding: 2px 8px; border-radius: 99px; text-align: center; border: 1px solid; }
+    .grade.caught { color: var(--censor); border-color: var(--censor); background: color-mix(in srgb, var(--censor) 14%, transparent); }
+    .grade.risky { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+    .grade.ok { color: var(--ok); border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+    .ws-summary { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    .ws-summary .btn-row { margin: 0; }
+    .heat-wrap { overflow-x: auto; margin-top: 10px; }
+    .heat { border-collapse: separate; border-spacing: 3px; font: 11.5px var(--mono); }
+    .heat th { color: var(--text-dim); font-weight: 600; padding: 2px 4px; text-align: center; white-space: nowrap; }
+    .heat th.fam { text-align: left; }
+    .heat th.fam button { font: 600 12px var(--sans); padding: 4px 8px; min-height: 32px; text-align: left; white-space: nowrap; }
+    .heat td { width: 24px; height: 24px; border-radius: 4px; text-align: center; color: #0d1117; font-weight: 700; }
+    .heat td.ok { background: var(--ok); } .heat td.risky { background: var(--warn); } .heat td.caught { background: var(--censor); }
+    .heat tr.sel th.fam button { background: #1f6feb; border-color: #1f6feb; }
+
+    /* ── Memory hook ── */
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+    .hook-grid svg { width: 100%; height: auto; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } }
+
+    .quiz-src { font: 600 11px var(--mono); color: var(--text-dim); border: 1px solid var(--line); border-radius: 99px; padding: 0 7px; margin-right: 6px; }
+    .output pre { max-height: 460px; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L54 · Ch 14 · Capstone · ~75 min (40 reading + 35 hands-on)</span>
+  <h1>Capstone: think like a censor, then score your own tunnel design</h1>
+  <p class="lede">You have now met every place a connection leaks (L46's seven leaks) and built a censor with nine techniques (L42). This
+    lesson ties the course together. First you see the three ways censors catch tunnels <i>even when everything is encrypted</i>: bytes
+    that look too random, traffic with a tell-tale shape, and servers that react strangely to strangers. Then you pick a tunnel
+    <b>family</b> from chapters 12–13 and score it, row by row, against all seven leaks and all nine techniques: you guess first, then
+    compare with a model answer. Finally you send lab 08's first packets through L42's censor and watch two different censors disagree.
+    The question we keep asking: <b>for this design, what would the censor still see?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>place</b> any observation (a DNS answer, a reset, a slow download, an odd first byte) on L46's seven-leak map and name the L42 technique that uses it</li>
+        <li><b>explain</b> the three "encrypted but still caught" signals: the 2021 fully-encrypted-traffic rule, traffic shape (TLS-in-TLS), and active probing</li>
+        <li><b>score</b> a tunnel family against 7 leaks × 9 techniques and say, in one sentence each, what the censor still sees</li>
+        <li><b>observe</b> real first packets passing or dying in L42's protocol allow-list, and explain why it disagrees with the GFW-style rule</li>
+        <li><b>recall</b> the key ideas of the whole course in a mixed review drill</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>python3 labs/08_shape_detector.py</code> (lab 08) and <code>labs/packet_tools/entropy_rules.py</code></li>
+        <li>L42's bench <code>labs/bench/censor.sh</code>: <code>up</code>, <code>diagnose</code>, <code>only whitelist</code>, <code>rules</code>, <code>client</code>, <code>down</code> (used as it is, nothing changed)</li>
+        <li><code>ncat</code> 7.92, <code>jq</code> 1.8.1, <code>xxd</code>; Python 3.14</li>
+      </ul>
+      <h3>📚 Needs</h3>
+      <ul>
+        <li><a href="04-evasion-ideas.html">L46 Evasion map</a> (the seven leaks, four kinds of fix) and <a href="L42-build-a-censor.html">L42 Build your own censor</a> (the bench)</li>
+        <li>The tunnel lessons: <a href="08-tiny-tunnel.html">L51</a>, <a href="L52-vpn-protocols.html">L52</a>, <a href="09-quic-and-udp.html">L48</a>, <a href="L50-cdns-fronting.html">L50</a>; <a href="L53-proxy-protocols.html">L53</a> (proxy protocols) helps but isn't required</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li><li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li><li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═══════════════════════════ ① SEE ═══════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">the whole leak map, three "encrypted but caught" signals, and the design worksheet</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Leak</b> (from L46): anything on the wire a censor can read and use to decide. ·
+    <b>Tunnel family</b>: a group of designs that face the censor the same way (for example "TLS with your own domain"), whatever the brand name. ·
+    <b>Bit</b>: one 0 or 1; a <b>byte</b> is 8 bits, a number from 0 to 255. ·
+    <b>Popcount</b> ("population count"): how many of a byte's 8 bits are 1. <code>A</code> = <code>0x41</code> = <code>01000001</code>, popcount 2. ·
+    <b>Printable ASCII</b>: bytes <code>0x20</code>–<code>0x7e</code>, the ones that show as letters, digits, spaces and punctuation. ·
+    <b>Entropy</b>: how unpredictable data is, in bits of "surprise" per byte (0 for <code>aaaa…</code>, 8 for perfect randomness). Encrypted data is close to 8.
+    Average popcount is a cheap stand-in a firewall can compute at line speed. ·
+    <b>Fully encrypted protocol</b>: one whose bytes are random-looking from the very first byte, with no readable header at all. ·
+    <b>Traffic shape</b>: packet sizes, directions and timing, which encryption doesn't hide. ·
+    <b>TLS-in-TLS</b>: your browser's own TLS handshake running inside your tunnel's TLS. ·
+    <b>Active probing</b>: the censor connects to a suspected server itself and watches how it reacts. ·
+    <b>Allow-list</b> (whitelist): only listed things pass; everything else is dropped. ·
+    <b>Collateral damage</b>: ordinary users and sites a block hurts by accident. ·
+    <b>Padding</b>: junk bytes added to change sizes. <b>Multiplexing</b>: many streams sharing one connection.
+  </div>
+
+  <h3 id="leak-map">1 · The leak map: the whole course on one card</h3>
+  <p>These are L46's seven leaks, in the order a connection shows them, split into the ten things a censor actually reads. Click one to
+    see what the censor reads there, which kind of fix applies (L46's <i>hide · break the parser · disguise · go around</i>), and which lessons
+    teach it. The tour plays them all in order.</p>
+  <div class="card">
+    <div class="leak-stages" id="leak-stages"></div>
+    <div class="btn-row"><button class="primary" id="leak-tour">▶ Tour all leaks</button></div>
+    <div class="leak-detail" id="leak-detail" aria-live="polite"></div>
+  </div>
+
+  <h3 id="random">2 · "Looks too random": catching fully encrypted traffic (part of leak ⑥)</h3>
+  <p>Some tunnels (Shadowsocks, VMess, obfs4) don't pretend to be anything. From their very first byte they send random-looking encrypted
+    bytes. The idea was: <i>if nothing is readable, there is nothing to match.</i> In November 2021 (users reported it from 6 November) China's
+    Great Firewall (GFW) turned that around: <b>"nothing readable" became the thing to match.</b></p>
+  <p>Why does popcount work? Good encryption makes every bit a coin flip, so a random byte has <b>4 ones on average</b>. Text is different:
+    letters live in <code>0x41</code>–<code>0x7a</code>, where the top bit is always 0, and many protocols contain long runs of zeros. Only
+    95 of the 256 byte values are printable, so random data is only about 37% printable, scattered in short runs.</p>
+
+  <h4>The published rule</h4>
+  <p>Wu et al. (USENIX Security 2023) measured the GFW for months and inferred this rule. The firewall looks at the <b>first data packet a
+    client sends</b> on a TCP connection and <b>leaves it alone if any</b> of five exemptions holds. If none holds, it may block it.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Rule</th><th>Exempt if…</th><th>What it lets through</th></tr>
+    <tr><td><code>Ex1</code></td><td>average popcount ≤ 3.4 <b>or</b> ≥ 4.6</td><td>text, zero-heavy binary formats. Only 3.4–4.6 is suspicious.</td></tr>
+    <tr><td><code>Ex2</code></td><td>the <b>first 6 bytes</b> are all printable</td><td>protocols that start with a word: <code>GET /</code>, <code>SSH-2.0</code>, <code>{"id":</code></td></tr>
+    <tr><td><code>Ex3</code></td><td><b>more than 50%</b> of the bytes are printable</td><td>mostly-text payloads, base64</td></tr>
+    <tr><td><code>Ex4</code></td><td><b>more than 20</b> printable bytes in a row</td><td>anything containing a hostname, URL or header line</td></tr>
+    <tr><td><code>Ex5</code></td><td>starts like <b>TLS</b> (<code>16</code> or <code>17</code>, then <code>03</code>, then <code>00</code>–<code>09</code>)
+      or <b>HTTP</b> (a method and a space, any case; lab 08 checks <code>GET </code>, <code>PUT </code>, <code>POST </code>, <code>HEAD </code>)</td><td>the two most common protocols on the internet</td></tr>
+  </table></div>
+  <div class="callout censor">
+    <strong>Limits the paper measured, and one it admits</strong>
+    ① Only <b>TCP</b>: random UDP did not trigger it. ② Only <b>about 26%</b> (the paper estimates 26.3%) of matching connections were blocked:
+    the firewall seems to sample. ③ Only towards <b>some IP ranges</b>: about 2% of the 5.5 million IPs they scanned, mostly at popular VPS and
+    data-centre providers. ④ The authors say their inferred rules "may not be exhaustive": the GFW is a black box.
+    <br><b>Iran (reported):</b> the paper did not study Iran. It says Iran reportedly also blocks or throttles fully encrypted proxies, and that
+    the countermeasures it describes were "reported to be also working in Iran". Iran's exact rules are not published.
+  </div>
+
+  <h4>▶ Watch the detector judge first packets</h4>
+  <p>These are real first packets made by lab 08 on this machine (the numbers come from its <code>--json</code> output, 2026-11-17).
+    First, one fully encrypted packet walks past the five checks one at a time. Then the <b>cases</b> send other real samples through the same
+    checks: watch which box lights up ✓ and lets the packet go.</p>
+  <div id="detect-scene"></div>
+
+  <h4>🔬 Popcount visualizer</h4>
+  <p>Pick a sample or type your own bytes. Each box is one byte: its hex value, its character, its 8 bits (orange = 1) and its popcount. The
+    gauge shows the average over <b>all</b> bytes; the red zone is the suspicious band. The two transform buttons replay the two stopgaps the
+    paper reports tools shipped in 2022, so you can see <i>why</i> they changed the verdict of this one published rule.</p>
+  <div class="card">
+    <div class="preset-row" id="pc-presets" role="group" aria-label="Samples"></div>
+    <div class="pc-input">
+      <div><label class="muted" for="pc-text" style="font-size:13px">Bytes</label>
+        <input type="text" id="pc-text" spellcheck="false" autocomplete="off"></div>
+      <div><label class="muted" for="pc-mode" style="font-size:13px">Read input as</label>
+        <select id="pc-mode"><option value="text">text</option><option value="hex">hex</option></select></div>
+    </div>
+    <div class="btn-row">
+      <button id="pc-prefix">+ 6 printable bytes in front</button>
+      <button id="pc-base64">base64-encode it</button>
+      <button id="pc-random">fresh random 64 bytes</button>
+    </div>
+    <div class="bits-row" id="pc-bytes"></div>
+    <div class="muted" id="pc-more" style="font-size:13px"></div>
+    <div class="gauge" id="pc-gauge">
+      <div class="axis"></div><div class="band"></div><div class="marker"><span></span></div>
+    </div>
+    <ul class="rule-list" id="pc-rules"></ul>
+    <div class="censor-view" id="pc-verdict"></div>
+  </div>
+  <p>Look at <b>TLS ClientHello</b>: its popcount sits <i>inside</i> the red zone. A real HTTPS hello is "too random" on popcount alone; only
+    <code>Ex5</code> saves it. The rule doesn't target encryption, it targets <b>traffic that looks like no protocol at all</b>. And in ④ you'll
+    see that L42's censor, which uses a <i>different</i> rule (an allow-list), drops both "fixed" packets anyway: a stopgap answers one rule,
+    not every censor.</p>
+
+  <h3 id="shape">3 · Traffic shape: sizes, directions, timing (the rest of leak ⑥)</h3>
+  <p>Encryption hides <i>what</i> you send, not <b>how much</b>, <b>which way</b>, or <b>when</b>. A censor that keeps the list "packet 1:
+    1579 bytes up, packet 2: 2600 bytes down, 30 ms later…" has a fingerprint of the conversation, with zero readable bytes.</p>
+  <p>The sharpest shape signal for tunnels is <b>TLS-in-TLS</b>. Your tunnel is TLS. Inside it, your browser opens <i>its own</i> TLS
+    connection to the real site (L51). That inner handshake keeps a handshake's sizes and back-and-forth: a big packet up (hello), a bigger one
+    down (certificate), a small one up. It's wrapped in "application data" records, but the rhythm shows through. Xue et al. (USENIX Security 2024)
+    built classifiers for exactly this and ran them at a mid-size ISP with over a million users, reporting reliable detection with little
+    collateral damage.</p>
+  <div class="card">
+    <div class="tabs" id="shape-tabs" style="margin:0"></div>
+    <div class="shape-chart" id="shape-chart"></div>
+    <div class="shape-legend">
+      <span class="chip l3">↑ client → server</span><span class="chip l7">↓ server → client</span>
+      <span class="chip censor">outlined = inner handshake</span><span class="chip secret">striped = padding</span>
+    </div>
+    <p class="muted" id="shape-picked" style="font-size:13px;margin:8px 0 0">Tap a bar to read it.</p>
+    <p id="shape-explain"></p>
+    <div class="cost-row" id="shape-costs"></div>
+  </div>
+  <p class="muted" style="font-size:13px">The bar sizes are illustrative, rounded from a typical handshake (the 1579-byte hello is lab 08's real one); they are not a capture.</p>
+  <div class="callout warn">
+    <strong>Shape defences always cost something</strong>
+    <b>Padding</b> changes sizes but costs bandwidth, and it can't remove <i>round trips</i>: a handshake still needs the other side to answer
+    before data flows. <b>Multiplexing</b> mixes many streams in one connection, which blurs any single handshake, but one lost packet now stalls
+    every stream (head-of-line blocking, the problem QUIC was built to fix, L48). Xue et al. found multiplexing the most promising, and argue
+    that padding and multiplexing alone are limited because they can't shrink bursts or cut the number of round trips. Honest summary:
+    "harder, not impossible".
+  </div>
+
+  <h3 id="probing">4 · Active probing: the server's reaction is the fingerprint (leak ⑦)</h3>
+  <p>Passive rules (randomness, shape) make a server <i>suspicious</i>. To be sure, a censor connects to it and watches what it does. Alice et
+    al. (IMC 2020) caught the GFW doing this to Shadowsocks servers. It sent:</p>
+  <ul>
+    <li><b>Replays</b>: copies of a real user's first packet (sometimes with bytes changed). The fastest came 0.28 s after the original, more
+      than half within a minute, the slowest after about 570 hours.</li>
+    <li><b>Random probes</b> in trios of lengths: 7–9, 11–13, 15–17, 21–23, 32–34, 40–42, 48–50 bytes, and, about three times as often as all of
+      those together, exactly <b>221 bytes</b>. The trios sit on Shadowsocks' own sizes: stream-cipher IVs of 8, 12, 16 bytes, and AEAD
+      thresholds such as 50 bytes.</li>
+  </ul>
+  <p>The probe's content doesn't matter. What matters is the <b>reaction</b>: does the server answer, close politely (FIN), slam the door
+    (RST), or wait? <b>After how many bytes?</b> A server that needs exactly 50 bytes before it can check a password <i>waits</i> up to 50 and
+    <i>resets</i> above it. That threshold is a fingerprint no ordinary server has. Frolov, Wampler and Wustrow (NDSS 2020) showed that five
+    "probe-resistant" protocols (obfs4, Shadowsocks, Lampshade and others) can be told apart from ordinary servers "with only a handful of probing
+    connections".</p>
+  <p>Watch one suspicious server face the prober. The <b>cases</b> change one thing, how the server reacts to bytes it can't
+    authenticate, and the censor's verdict changes with it.</p>
+  <div id="probe-scene"></div>
+  <div class="callout why">
+    <strong>The rule from L46, made precise</strong>
+    To anyone without the secret, the server must behave <b>exactly like something ordinary</b>, for every input length and every timing. The
+    cleanest way is not to invent a behaviour but to <b>borrow one</b>: hand strangers to a real web server (the fallback idea, <a href="08-tiny-tunnel.html#fallback">L51</a>)
+    or to a real famous site (the REALITY idea, <a href="04-evasion-ideas.html#reality">L46</a>; <a href="L53-proxy-protocols.html">L53</a> goes deep). Replay protection matters too, but
+    even the way you <i>reject</i> a replay must look ordinary.
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: the guard asks three questions</h3>
+  <div class="memory-hook">
+    <strong>Where is it going? · What does it look like? · How does it react when I knock?</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 380 230" role="img" aria-label="A border guard with three signs. Sign one, Where: leaks one to four, the DNS name, IP, port and SNI; techniques ip, prefix, port, dns, sni, sni-rst, rst and throttle. Sign two, Looks like: leaks five and six, fingerprint and shape, including too random; technique whitelist. Sign three, Reacts: leak seven, probing. Below: every costume has a seam.">
+        <g font-family="sans-serif" fill="#e6edf3">
+          <text x="10" y="120" font-size="46">💂</text>
+          <rect x="80" y="10" width="290" height="58" rx="8" fill="none" stroke="#58a6ff" stroke-width="2"/>
+          <text x="92" y="32" font-size="14" font-weight="700" fill="#58a6ff">1 · Where is it going?</text>
+          <text x="92" y="52" font-size="12">① name · ② IP · ③ port · ④ SNI</text>
+          <rect x="80" y="80" width="290" height="58" rx="8" fill="none" stroke="#f0883e" stroke-width="2"/>
+          <text x="92" y="102" font-size="14" font-weight="700" fill="#f0883e">2 · What does it look like?</text>
+          <text x="92" y="122" font-size="12">⑤ fingerprint · ⑥ bytes, randomness, shape</text>
+          <rect x="80" y="150" width="290" height="58" rx="8" fill="none" stroke="#f85149" stroke-width="2"/>
+          <text x="92" y="172" font-size="14" font-weight="700" fill="#f85149">3 · How does it react?</text>
+          <text x="92" y="192" font-size="12">⑦ the answer when he knocks (probing)</text>
+          <text x="10" y="225" font-size="11" fill="#9aa7b4">every costume has a seam: name the seam, then its cost</text>
+        </g>
+      </svg>
+      <ul>
+        <li><b>Where?</b> = leaks ①–④. L42's <code>ip</code>, <code>prefix</code>, <code>port</code>, <code>dns</code>, <code>sni</code>, <code>sni-rst</code>, <code>rst</code>, <code>throttle</code> all answer this one</li>
+        <li><b>Looks like?</b> = leaks ⑤–⑥. L42's <code>whitelist</code>, the 2021 entropy rule, TLS-in-TLS classifiers</li>
+        <li><b>Reacts?</b> = leak ⑦. Probes with replays and odd lengths</li>
+        <li>A design is good when all three answers are "like something ordinary the censor can't afford to block", and you know what each answer costs</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3 id="worksheet">5 · 🧪 The design worksheet: score a tunnel family</h3>
+  <p>Pick a family. Each row is one leak (L46) or one L42 technique. For every row, <b>guess first</b> (ok / risky / caught), then press
+    <b>show</b> to compare with the model answer and read <i>what the censor still sees</i>. The technique rows assume the censor already
+    suspects your server and aims that technique at its IP or name, the way the bench aims at <code>blocked.lab.test</code>.</p>
+  <div class="card">
+    <div class="preset-row" id="ws-families" role="group" aria-label="Tunnel families"></div>
+    <p class="fam-note" id="ws-note"></p>
+    <div class="table-scroll">
+      <table class="ws-table" id="ws-table">
+        <thead><tr><th>Row</th><th>Your guess</th><th>Model answer</th></tr></thead>
+        <tbody id="ws-body"></tbody>
+      </table>
+    </div>
+    <div class="ws-summary">
+      <div class="btn-row"><button id="ws-reveal-all">Show all answers</button><button id="ws-reset">Clear my guesses</button></div>
+      <span id="ws-tally" aria-live="polite"></span>
+    </div>
+    <div class="censor-view" id="ws-sees"></div>
+  </div>
+  <p class="muted">Grades are deliberately coarse. <span class="grade caught">caught</span> = a known, deployed-style rule (or the bench
+    technique as written) stops it; <span class="grade risky">risky</span> = visible and catchable with more effort, once the censor knows your
+    IP or name, or at a price in collateral damage; <span class="grade ok">ok</span> = this leak or technique doesn't apply. Real censors combine
+    signals, so two "risky" rows can add up to a block. Families are concepts: each real tool has many settings and changes often.</p>
+
+  <h4>All families at a glance</h4>
+  <p>The same model answers as a heat map: rows are families, columns are the 7 leaks then the 9 techniques. Click a family to load it above.
+    Notice that <b>no row is all green</b>, and that every family has a ! or ✗ in the <code>ip</code> column: the address is the one leak nobody can encrypt, only make expensive to block (CDN) or move (relay).</p>
+  <div class="heat-wrap"><table class="heat" id="ws-heat" aria-label="Heat map of model grades"></table></div>
+
+  <!-- ═══════════════════════════ ② WHY ═══════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">where these detection ideas, and design scoring itself, came from</span></h2>
+  <ul class="timeline">
+    <li class="censor">2011–12 GFW actively probes Tor bridges</li>
+    <li class="l7">2016 "evaluate against real censors"</li>
+    <li class="censor">2019–20 probes against Shadowsocks measured</li>
+    <li class="censor">2020 probe-resistant proxies still detectable</li>
+    <li class="censor">Nov 2021 GFW blocks "looks like nothing"</li>
+    <li class="secret">2024 TLS-in-TLS detected at ISP scale</li>
+  </ul>
+
+  <div class="card origin censor" id="why-fet">
+    <h3>📖 Detecting fully encrypted traffic <span class="year">2021 → 2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>For the censor: Shadowsocks, VMess and obfs4 had no header to match, so blocklists of protocol signatures missed them.</dd>
+      <dt>🔧 Fix</dt><dd>From early November 2021 the GFW blocked TCP connections whose first client packet looked like no protocol at all (the
+        five exemptions above). Wu, Sippe, Sivakumar, Burg, Anderson, Wang, Bock, Houmansadr, Levin and Wustrow inferred the rule and published it at
+        USENIX Security 2023.</dd>
+      <dt>🌍 Used today</dt><dd>The paper reports it was applied probabilistically (~26%) to ~2% of scanned IPs, mostly VPS ranges. Tools reacted with
+        customizable prefixes (Shadowsocks-rust, V2Ray, SagerNet, Shadowsocks-go, Outline) and popcount alteration (Shadowsocks-rust/-android; worst-case
+        overhead about 17.6%).</dd>
+      <dt>🚫 NOT for</dt><dd>It doesn't read content, and it isn't a rule against encryption: TLS is exempt by its prefix. It also can't see UDP. Its
+        weakness is the reverse of its strength: anything with a common protocol's first bytes passes, which is why the lasting answer was "look like a
+        common protocol" and why censors keep adding rules (an allow-list like L42's is stricter).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://gfw.report/publications/usenixsecurity23/en/">Wu et al., "How the Great Firewall of China Detects and Blocks Fully Encrypted Traffic" (USENIX Security 2023)</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-probing">
+    <h3>📖 Active probing <span class="year">2011 → 2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Passive signals have false positives. Blocking a real website by mistake angers ordinary users, so censors want proof.</dd>
+      <dt>🔧 Fix</dt><dd>Connect to the suspect and ask. Winter and Lindskog (FOCI 2012) documented the GFW probing Tor bridges after seeing a Tor-like
+        handshake. Alice, Bob, Carol, Beznazwy and Houmansadr (IMC 2020) measured replays and length-trio probes against Shadowsocks and recommended
+        that servers "read forever" on errors. Frolov, Wampler and Wustrow (NDSS 2020) showed five probe-resistant protocols still stand out by
+        their TCP behaviour (timeouts, FIN vs RST, byte thresholds).</dd>
+      <dt>🌍 Used today</dt><dd>Probing is cheap for a censor and confirms passive suspicion. Defences in today's designs: fallback to a real web
+        server, borrowing a real site's handshake (L46's REALITY idea), replay filters.</dd>
+      <dt>🚫 NOT for</dt><dd>Probing only tests a server's reaction to strangers; it can't see inside a working session. A server that behaves exactly
+        like an ordinary one gives it nothing, which pushes the censor back to IP and shape.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.usenix.org/conference/foci12/workshop-program/presentation/winter">Winter &amp; Lindskog, FOCI 2012</a> ·
+      <a href="https://gfw.report/publications/imc20/en/">Alice et al., "How China Detects and Blocks Shadowsocks" (IMC 2020)</a> ·
+      <a href="https://www.ndss-symposium.org/ndss-paper/detecting-probe-resistant-proxies/">Frolov, Wampler, Wustrow, "Detecting Probe-resistant Proxies" (NDSS 2020)</a></p>
+  </div>
+
+  <div class="card origin secret" id="why-shape">
+    <h3>📖 Traffic analysis of tunnels (TLS-in-TLS) <span class="year">2024</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>For the censor: well-disguised proxies look like TLS on the outside, have browser-like fingerprints and answer probes
+        like real sites.</dd>
+      <dt>🔧 Fix</dt><dd>Look for what every proxy shares: a nested protocol stack. Xue, Kallitsis, Houmansadr and Ensafi (USENIX Security 2024)
+        fingerprinted encapsulated TLS handshakes with classifiers over encrypted traffic and deployed them at a mid-size ISP (over one million users).</dd>
+      <dt>🌍 Used today</dt><dd>Research shows it works at scale; whether and how national censors use it is not published (treat claims as reported).
+        Designs answer with inner-handshake padding (XTLS-Vision is one example) and multiplexing.</dd>
+      <dt>🚫 NOT for</dt><dd>It doesn't decrypt anything and needs to watch the flow for a while (more state, more cost). The authors note padding and
+        multiplexing are limited because they can't remove round trips or bursts.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.usenix.org/conference/usenixsecurity24/presentation/xue-fingerprinting">Xue et al., "Fingerprinting Obfuscated Proxy Traffic with Encapsulated TLS Handshakes" (USENIX Security 2024)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-scoring">
+    <h3>📖 Scoring designs against real censors <span class="year">2016</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Circumvention designs were often judged against attacks real censors don't use, and missed the cheap ones they do use.</dd>
+      <dt>🔧 Fix</dt><dd>Tschantz, Afroz, an anonymous co-author and Paxson ("SoK: Towards Grounding Censorship Circumvention in Empiricism", IEEE S&amp;P 2016)
+        compared designers' evaluation criteria with what real censors were seen doing. Their findings: real censors attack how users <b>discover
+        and set up</b> channels rather than channel usage; they prefer <b>cheap passive monitoring or active probing</b>; and they avoid attacks
+        that risk blocking allowed connections. Their advice: "concern themselves more with vulnerabilities of the channel setup".</dd>
+      <dt>🌍 Used today</dt><dd>This worksheet is a small version of that idea: score against the leaks and techniques a real censor uses (most of
+        them read the setup: DNS, IP, port, SNI, fingerprint, first bytes, probes), not against an imagined all-powerful one.</dd>
+      <dt>🚫 NOT for</dt><dd>A score is not a guarantee. Censors change rules (the 2021 rule appeared overnight), so a worksheet is a way to think,
+        not a prediction for tomorrow. Measure your own line (L45) before trusting any grade.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.cs.umd.edu/class/fall2023/cmsc614/papers/sok-censorship.pdf">Tschantz et al., IEEE S&amp;P 2016 (PDF, DOI 10.1109/SP.2016.59)</a></p>
+  </div>
+
+  <!-- ═══════════════════════════ ③ CHECK ═══════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">a review drill across the whole course: 12 questions, each tagged with its lesson</span></h2>
+  <p>These questions pull from the whole course. The grey chip says which lesson teaches the answer, so a miss tells you where to go back.</p>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═══════════════════════════ ④ DO ═══════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">lab 08's first packets, then the same packets through L42's censor</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Lab 08 uses no network at all: every sample is built in memory. The bench runs in <b>rootless network namespaces with no route to the
+    internet</b>; the "server abroad" is a documentation address (<code>198.51.100.0/24</code>) inside the lab. Nothing here probes anyone else's
+    network. The censor part is <b>observational</b>: we switch on one of the bench's existing techniques, send lab 08's fixed samples unchanged,
+    and read what happened. We don't change the bench and don't adjust any packet to get past it. No sudo was used. Output captured on this machine
+    on 2026-11-17 (Fedora 43, Linux 7.3.3, Python 3.14.10, Ncat 7.92, nftables 1.1.3). Trimming is marked.
+  </div>
+
+  <h3 id="perms">🔑 Permissions</h3>
+  <p>None needed. Lab 08 is plain Python. <code>censor.sh</code> uses an <code>unshare -rnm</code> holder process (L42 ④ explains it), so
+    <code>nft</code> and <code>ncat</code> run as "root" only inside the lab. It sets its own state folder with <code>BENCH_STATE_DIR</code>; use one of your own.</p>
+
+  <h3 id="tool-lab08">🛠 Tool tour 1 · <code>08_shape_detector.py</code>: the published rule on eight first packets</h3>
+  <div class="term">
+    <pre class="cmd">python3 labs/08_shape_detector.py</pre>
+    <pre class="out">The published GFW rule (Wu et al., USENIX Security 2023), applied to first packets built on this machine.
+Suspicious band: 3.4 &lt; popcount &lt; 4.6, AND none of Ex2-Ex5.
+
+sample              bytes popcnt   print   run  rule all exempting   verdict
+--------------------------------------------------------------------------------------------------------
+tls_client_hello     1579   3.53   36.3%    15  Ex5  Ex5             exempt: looks like TLS/HTTP
+http_get               79   3.57   87.3%    23  Ex2  Ex2,Ex3,Ex4,Ex5 exempt: first 6 bytes printable
+socks5_greeting         3   1.00    0.0%     0  Ex1  Ex1             exempt: popcount outside 3.4-4.6
+trojan_header          96   3.32   79.2%    56  Ex1  Ex1,Ex2,Ex3,Ex4 exempt: popcount outside 3.4-4.6
+shadowsocks_like      230   4.12   36.5%     5  none -               <mark class="leak">SUSPICIOUS: random-looking, no exemption</mark>
+random_with_prefix    230   4.13   37.8%     6  Ex2  Ex2             exempt: first 6 bytes printable
+base64_random         308   3.84  100.0%   308  Ex2  Ex2,Ex3,Ex4     exempt: first 6 bytes printable
+tls_app_record        172   3.88   39.0%     5  Ex5  Ex5             exempt: looks like TLS/HTTP
+
+rule = the first exemption in the paper's order that applies (Ex1 popcount, Ex2 first 6 printable,
+Ex3 &gt;50% printable, Ex4 &gt;20 printable in a row, Ex5 TLS/HTTP prefix). 'all exempting' lists every one.
+Even a SUSPICIOUS packet was blocked only ~26% of the time, and only towards some IP ranges.</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>python3</code></td><td>run with the system Python (standard library only)</td></tr>
+    <tr><td><code>labs/08_shape_detector.py</code></td><td>builds eight first packets in memory and judges each with <code>judge_first_packet()</code> from <code>labs/packet_tools/entropy_rules.py</code></td></tr>
+    <tr><td><i>(no flags)</i></td><td>print the table. <code>--hexdump NAME</code> one sample with printable runs marked · <code>--hex HEX</code> judge your own bytes ·
+      <code>--json</code> all samples as JSON (the data this page uses) · <code>--max-bytes N</code> how much <code>--hexdump</code> shows · <code>-v</code> debug logs</td></tr>
+  </table>
+  <ul>
+    <li><b>tls_client_hello</b> is a real ClientHello from Python's OpenSSL (SNI <code>www.youtube.com</code>). Popcount ~3.5 is <i>inside</i> the band;
+      the longest printable run is 15 (<code>www.youtube.com</code>), short of Ex4's 21. Only Ex5 saves it. Its random fields change every run: over
+      100 runs here its popcount moved between 3.44 and 3.59, always in the band. (Once, in about 460 runs, it also had a 24-byte printable run and Ex4
+      fired too; we didn't catch which bytes.)</li>
+    <li><b>shadowsocks_like</b> is the only suspicious row. <b>random_with_prefix</b> is the <i>same</i> body with 6 printable bytes in front;
+      <b>base64_random</b> is the same body base64-encoded (308 bytes instead of 230). Both pass <i>this</i> rule. Hold that thought for tour 4.</li>
+    <li><b>trojan_header</b> would pass even in the clear, but it never travels in the clear: it's inside TLS (L51). <b>tls_app_record</b> starts
+      <code>17 03 03</code>, enough for Ex5, although real TLS never opens with an application-data record.</li>
+  </ul>
+  <p>The code uses the <b>Chain of Responsibility</b> pattern: each exemption is a small rule object with one method, <code>applies(stats)</code>,
+    and the judge walks the chain in the paper's order. Modelling a censor update means adding one rule object.</p>
+
+  <h3 id="tool-hexdump">🛠 Tool tour 2 · <code>--hexdump</code>: see what the rule counts</h3>
+  <div class="term">
+    <pre class="cmd">python3 labs/08_shape_detector.py --hexdump shadowsocks_like --max-bytes 48</pre>
+    <pre class="out">shadowsocks_like: fully encrypted first packet (Shadowsocks-like), 230 random bytes
+  does the censor see these bytes? yes, this is what the wire carries
+  ^^ = printable byte (longest run: 5 bytes)
+
+0000  d4 2b 07 62 1d 20 9e b3 3b f4 cb f8 ab 43 52 72  |.+.b. ..;....CRr|
+         ^^    ^^    ^^       ^^             ^^ ^^ ^^
+0010  21 6b 04 d8 11 cd a4 63 6d e9 fd 51 00 8e 78 9c  |!k.....cm..Q..x.|
+      ^^ ^^                ^^ ^^       ^^       ^^
+0020  0d be 2e 92 ed 62 f6 ee fa 0b 55 56 94 54 23 a2  |.....b....UV.T#.|
+            ^^       ^^             ^^ ^^    ^^ ^^
+  ... 182 more bytes (use --max-bytes)
+
+  average popcount   4.117 bits/byte   (suspicious if 3.4 &lt; x &lt; 4.6)
+  printable fraction 36.5%            (exempt if &gt; 50%)
+  first 6 bytes      d4 2b 07 62 1d 20   (exempt if all printable)
+  longest run        5                  (exempt if &gt; 20)
+  verdict            <mark class="leak">SUSPICIOUS: random-looking, no exemption</mark>  [rule none]</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--hexdump shadowsocks_like</code></td><td>show this one sample as hex + ASCII, marking every printable byte with <code>^^</code> (colours in a terminal)</td></tr>
+    <tr><td><code>--max-bytes 48</code></td><td>show only the first 48 bytes (3 rows); the numbers below still use all 230</td></tr>
+  </table>
+  <p>The sample uses a fixed seed (2023), so you get exactly these bytes. Notice 36.5% printable: close to the 95/256 ≈ 37% you'd expect from random bytes.</p>
+
+  <h3 id="tool-up">🛠 Tool tour 3 · <code>censor.sh up</code> + <code>diagnose</code>: the uncensored baseline</h3>
+  <div class="term">
+    <pre class="cmd">export BENCH_STATE_DIR=$HOME/.cache/pl-l54-bench</pre>
+    <pre class="cmd">labs/bench/censor.sh up</pre>
+    <pre class="out">…
+[censor] server https: in server: ncat --ssl --ssl-cert /run/censor-lab/site.pem --ssl-key /run/censor-lab/site.key -lk 443 --sh-exec sh /run/censor-lab/site.sh
+…
+[censor] censor lab up, NO censorship yet. Try: censor.sh diagnose   then: censor.sh on dns</pre>
+    <pre class="cmd">labs/bench/censor.sh diagnose</pre>
+    <pre class="out">## diagnosis from the client (every row is one real tool run; timeout 3 s)
+…
+T3   TCP 198.51.100.10:443 (control site)                 open in 88 ms
+T4   TCP 198.51.100.10:22 (SSH-like)                      open in 89 ms
+U1   UDP 198.51.100.10:51820 echo                         echo came back
+P1   ping 198.51.100.10                                   reply time=80.1 ms
+S4   TLS 198.51.100.10 SNI=ok.lab.test                    verified in 262 ms
+R1   plain text to 198.51.100.10:443 (not TLS)            closed by the server in 181 ms
+…
+## verdict
+  ✔ nothing: every probe matches an uncensored path</pre>
+  </div>
+  <p class="muted">Trimmed: <code>up</code> prints ~40 setup lines; <code>diagnose</code> prints 18 rows, and the 6 rows that matter for the allow-list are kept. (We ran it from a scratch folder; any folder of your own works.)</p>
+  <table class="parts">
+    <tr><td><code>BENCH_STATE_DIR=…</code></td><td>where the bench keeps its holder PID and small state files; one folder per bench so parallel runs never collide</td></tr>
+    <tr><td><code>up</code></td><td>build client, censor and server namespaces, the 40 ms "international" delay, a lab CA, and the servers (HTTPS on 443, an SSH-like banner on 22, a UDP echo on 51820, DNS)</td></tr>
+    <tr><td><code>diagnose</code></td><td>run L42's measurement battery from the client and name the technique(s) it sees</td></tr>
+  </table>
+
+  <h3 id="tool-send">🛠 Tool tour 4 · Send lab 08's first packets through the censor, unchanged</h3>
+  <p>Now the experiment that ties lab 08 to L42: send each sample as the <b>first bytes</b> of a TCP connection to the lab server's port 443,
+    first with no censor, then with <code>whitelist</code> on. The server is an ordinary TLS server, so it answers a real ClientHello with a
+    ServerHello (<code>16 03 03 …</code>), answers a stray record with an alert (<code>15 03 03 …</code>), and hangs up on anything else. The loop:</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/08_shape_detector.py --json &gt; "$BENCH_STATE_DIR/shape.json"
+for name in tls_client_hello http_get shadowsocks_like random_with_prefix base64_random tls_app_record; do
+  jq -r --arg n "$name" '.samples[] | select(.name==$n) | .hex' "$BENCH_STATE_DIR/shape.json" | xxd -r -p &gt; "$BENCH_STATE_DIR/$name.bin"
+  start=$(date +%s%N)
+  reply=$(labs/bench/censor.sh client timeout 3 ncat 198.51.100.10 443 &lt; "$BENCH_STATE_DIR/$name.bin" 2&gt;/dev/null | head -c 5 | xxd -p)
+  ms=$(( ($(date +%s%N) - start) / 1000000 ))
+  printf '%-20s first byte %s  -&gt;  reply %-12s after %5d ms\n' "$name" "$(xxd -p -l1 "$BENCH_STATE_DIR/$name.bin")" "${reply:-(nothing)}" "$ms"
+done</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--json</code></td><td>every sample with its bytes as hex (the same data this page embeds)</td></tr>
+    <tr><td><code>jq -r --arg n "$name" '…select(.name==$n) | .hex'</code></td><td>pick one sample by name and print its <code>hex</code> field raw (<code>-r</code>: no quotes)</td></tr>
+    <tr><td><code>xxd -r -p</code></td><td>turn plain hex back into bytes (<code>-r</code> reverse, <code>-p</code> plain hex with no offsets)</td></tr>
+    <tr><td><code>censor.sh client CMD</code></td><td>run CMD inside the client namespace (behind the censor)</td></tr>
+    <tr><td><code>timeout 3 ncat 198.51.100.10 443 &lt; FILE</code></td><td>open TCP to the lab server's 443, send the file's bytes as the first data, print what comes back; give up after 3 s</td></tr>
+    <tr><td><code>head -c 5 | xxd -p</code></td><td>keep the first 5 reply bytes, as hex: enough to see a TLS record header</td></tr>
+    <tr><td><code>date +%s%N</code></td><td>nanoseconds now; the difference gives the time in ms (it includes the wrapper's own start-up, ~0.1 s)</td></tr>
+  </table>
+  <p>No censor (right after <code>up</code>):</p>
+  <div class="term">
+    <pre class="out">tls_client_hello     first byte 16  -&gt;  reply <mark>16030304ba</mark>   after   200 ms
+http_get             first byte 47  -&gt;  reply (nothing)    after   184 ms
+shadowsocks_like     first byte d4  -&gt;  reply (nothing)    after   188 ms
+random_with_prefix   first byte 75  -&gt;  reply (nothing)    after   211 ms
+base64_random        first byte 31  -&gt;  reply (nothing)    after   193 ms
+tls_app_record       first byte 17  -&gt;  reply <mark>1503030002</mark>   after   218 ms</pre>
+  </div>
+  <p>Everything reaches the server; the TLS server rejects the non-TLS ones within ~0.2 s. Now the allow-list:</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh only whitelist</pre>
+    <pre class="out">[censor] every technique off: the censor forwards everything
+[censor] whitelist: nft -f - (table censor_whitelist)
+[censor] whitelist: ON</pre>
+    <pre class="cmd"># … the same loop again …</pre>
+    <pre class="out">tls_client_hello     first byte 16  -&gt;  reply <mark>16030304ba</mark>   after   191 ms
+http_get             first byte 47  -&gt;  reply (nothing)    after  <mark class="leak">3043</mark> ms
+shadowsocks_like     first byte d4  -&gt;  reply (nothing)    after  <mark class="leak">3029</mark> ms
+random_with_prefix   first byte 75  -&gt;  reply (nothing)    after  <mark class="leak">3044</mark> ms
+base64_random        first byte 31  -&gt;  reply (nothing)    after  <mark class="leak">3046</mark> ms
+tls_app_record       first byte 17  -&gt;  reply (nothing)    after  <mark class="leak">3041</mark> ms</pre>
+    <pre class="cmd">labs/bench/censor.sh rules</pre>
+    <pre class="out">## nft list ruleset (censor)
+table inet censor_whitelist {
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct mark 0x00000001 counter packets 6 bytes 2302 accept comment "a flow already proven to be TLS"
+		tcp dport 443 @ih,0,8 0x16 <mark>counter packets 1 bytes 1631</mark> ct mark set 0x00000001 accept comment "first bytes are a TLS handshake: allow the flow"
+		tcp dport 443 @ih,0,8 != 0x16 <mark class="leak">counter packets 31 bytes 7863</mark> drop comment "bytes on 443 that are not TLS"
+		tcp dport 443 counter packets 17 bytes 932 accept comment "443 segments with no payload yet (SYN, ACK)"
+		tcp sport 443 ct state established counter packets 11 bytes 680 accept comment "the server's side of a 443 flow"
+		…
+	}
+}</pre>
+  </div>
+  <p class="muted">Trimmed: the last four counter lines (all 0) and the empty iptables/tc sections.</p>
+  <table class="parts">
+    <tr><td><code>only whitelist</code></td><td>switch every technique off, then turn on L42's protocol allow-list</td></tr>
+    <tr><td><code>rules</code></td><td>print everything the censor runs, with live counters (read-only)</td></tr>
+    <tr><td><code>@ih,0,8 0x16</code></td><td>nft raw match: the first 8 bits of the <i>inner header</i> (the TCP payload) must be <code>0x16</code>, a TLS handshake record</td></tr>
+    <tr><td><code>ct mark set 0x1</code></td><td>remember this flow as "proven TLS" so its later packets pass the first rule</td></tr>
+  </table>
+  <p><b>How to read it.</b> One packet of 1631 bytes matched "TLS handshake": the 1579-byte hello plus 52 bytes of IP and TCP headers. 31 packets
+    were dropped as "not TLS": five samples, each retransmitted by TCP about six times before <code>timeout</code> gave up at ~3 s. Line it up
+    with tour 1:</p>
+  <div class="table-scroll"><table>
+    <tr><th>sample</th><th>GFW-style rule (lab 08)</th><th>L42 allow-list</th><th>why they differ</th></tr>
+    <tr><td><code>tls_client_hello</code></td><td>exempt (Ex5)</td><td>passes</td><td>agree: a real TLS handshake</td></tr>
+    <tr><td><code>http_get</code></td><td>exempt (Ex2…Ex5)</td><td>dropped</td><td>HTTP is allowed on port 80 only; on 443 only TLS</td></tr>
+    <tr><td><code>shadowsocks_like</code></td><td><b>suspicious</b></td><td>dropped</td><td>agree, for different reasons (random vs not-TLS)</td></tr>
+    <tr><td><code>random_with_prefix</code></td><td>exempt (Ex2)</td><td>dropped</td><td>a printable prefix isn't TLS</td></tr>
+    <tr><td><code>base64_random</code></td><td>exempt (Ex2–Ex4)</td><td>dropped</td><td>text isn't TLS either</td></tr>
+    <tr><td><code>tls_app_record</code></td><td>exempt (Ex5 accepts <code>16</code> <i>or</i> <code>17</code>)</td><td>dropped</td><td>the allow-list demands <code>16</code>: a flow must <i>start</i> with a handshake</td></tr>
+  </table></div>
+  <p>The lesson: a <b>blocklist</b> of "suspicious" looks (2021 GFW) and an <b>allow-list</b> of protocols (L42, and what Iran was reported to run
+    on ports 53/80/443 in 2020, see L46) disagree on four of six packets. A stopgap that answers one rule says nothing about the other.</p>
+
+  <h3 id="tool-diagnose">🛠 Tool tour 5 · <code>diagnose</code> with the allow-list on</h3>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh diagnose</pre>
+    <pre class="out">…
+T3   TCP 198.51.100.10:443 (control site)                 open in 118 ms
+T4   TCP 198.51.100.10:22 (SSH-like)                      <mark class="leak">timeout after 3028 ms</mark>
+T5   TCP 198.51.100.10:444 (closed port: a REAL refusal)  <mark class="leak">timeout after 3029 ms</mark>
+U1   UDP 198.51.100.10:51820 echo                         <mark class="leak">no reply</mark>
+P1   ping 198.51.100.10                                   <mark class="leak">no reply</mark>
+S4   TLS 198.51.100.10 SNI=ok.lab.test                    verified in 271 ms
+R1   plain text to 198.51.100.10:443 (not TLS)            <mark class="leak">stalled for 3006 ms</mark>
+…
+## verdict
+  ✔ whitelist: ping, SSH and non-TLS bytes on 443 all die, while TLS still works: a protocol allow-list</pre>
+    <pre class="cmd">labs/bench/censor.sh off all</pre>
+    <pre class="cmd">labs/bench/censor.sh down</pre>
+    <pre class="out">[censor] stopping holder pid 13847; the kernel frees every namespace, bridge and cable
+[censor] bench is down</pre>
+    <pre class="cmd">md5sum /etc/resolv.conf</pre>
+    <pre class="out">ff910c50ff0efbd373edcaedf4096d39  /etc/resolv.conf</pre>
+  </div>
+  <p class="muted">Trimmed as in tour 3 (same 6 rows). The <code>md5sum</code> is the same before and after: the bench never touched the host's DNS settings.</p>
+  <p>Read it with the worksheet: the UDP row (U1) is why every UDP family scores "caught" on <code>whitelist</code>, T4 is the SSH family,
+    R1 is every "not TLS on 443" family, and S4 is why the TLS families pass this technique (and must be judged on the other rows instead).</p>
+
+  <h3 id="build">🏗 Build scenario · Score one family end to end</h3>
+  <ol>
+    <li><b>Pick a family</b> in the worksheet (①5). Write your 16 guesses down before you press <i>show</i>.</li>
+    <li><b>Find its first packet in lab 08.</b> Which sample is closest to how the family opens a connection? (Fully encrypted → <code>shadowsocks_like</code>;
+      any TLS family → <code>tls_client_hello</code>; a UDP VPN has no TCP first packet at all: that's the point.)</li>
+    <li><b>Predict two verdicts</b> for that sample: the GFW-style rule (run <code>python3 labs/08_shape_detector.py --hexdump NAME</code>) and L42's
+      allow-list (look at its first byte).</li>
+    <li><b>Observe</b>: <code>censor.sh up</code>, <code>only whitelist</code>, run tour 4's loop (or just your one sample), read <code>rules</code>.</li>
+    <li><b>Diagnose</b> as L43 taught: <code>censor.sh diagnose</code>, and match the rows to the family's weak spots.</li>
+    <li><b>Write one sentence per leak</b>: "the censor still sees…". Then name the fix category (L46) and its cost. Finish with <code>off all</code>, <code>down</code>, and the <code>md5sum</code> check.</li>
+  </ol>
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Lab 08 table: only <code>shadowsocks_like</code> is SUSPICIOUS (popcount 4.12, 36.5% printable, run 5)</span></label></li>
+    <li><label><input type="checkbox"> <span>The ClientHello's popcount is inside the band (3.53 in the run shown; 3.44–3.59 over 100 runs) and only Ex5 exempts it</span></label></li>
+    <li><label><input type="checkbox"> <span>Baseline: every sample reaches the server; the hello gets <code>16 03 03 04 ba</code> back, the stray record <code>15 03 03 00 02</code> (a TLS alert)</span></label></li>
+    <li><label><input type="checkbox"> <span><code>whitelist</code>: only the hello passes (<code>counter packets 1 bytes 1631</code>); 5 samples die (<code>packets 31 bytes 7863</code>, ~3.0 s each)</span></label></li>
+    <li><label><input type="checkbox"> <span><code>diagnose</code> verdict: <code>whitelist: ping, SSH and non-TLS bytes on 443 all die, while TLS still works</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Your worksheet: 16 guesses written down, compared, and one sentence of "what the censor still sees" per leak</span></label></li>
+    <li><label><input type="checkbox"> <span>Bench down; <code>/etc/resolv.conf</code> md5 unchanged (<code>ff910c50…</code>)</span></label></li>
+  </ul>
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>The ClientHello row says <code>Ex4</code> (or <code>Ex4,Ex5</code>)</strong>Its random fields happened to form a long
+      printable run this time. It happened once in ~460 runs here. Run it again: the verdict (exempt) doesn't change, only which rule gets credit.</div>
+    <div class="card"><strong>Every sample gets "(nothing)" after ~3 s, even the ClientHello</strong>Another technique is still on (<code>ip</code> or
+      <code>rst</code> on a different address won't do it, but <code>whitelist</code> plus a broken flow mark might), or the bench isn't up:
+      <code>censor.sh list</code>, then <code>off all</code>, then <code>status</code>.</div>
+    <div class="card"><strong><code>the bench is not up. Run: censor.sh up</code></strong>A different <code>BENCH_STATE_DIR</code> in this shell than when you ran
+      <code>up</code>. Export the same one in every terminal.</div>
+    <div class="card"><strong>The rejected samples come back in ~0.2 s with no censor on</strong>That's the server, not a censor: a TLS server hangs up on bytes that
+      aren't TLS. Speed is the tell: a server's refusal is one round trip (~0.2 s here), a censor's drop is silence until your timeout (3 s).</div>
+    <div class="card"><strong>The dropped counter is much bigger than the number of samples</strong>TCP retransmits unacknowledged data (with growing
+      gaps) until <code>timeout</code> kills ncat. Each dropped retry counts once.</div>
+    <div class="card"><strong>Your worksheet guess and the model disagree</strong>Read the reason, then check whether you assumed a different
+      configuration (default port or not, plain or encrypted DNS). The grades are for the family as described; a different setup moves rows, and
+      that's worth writing down.</div>
+  </div>
+
+  <h4>🧪 Optional: model a censor update in lab 08 (censor side only)</h4>
+  <p>Read <code>labs/packet_tools/entropy_rules.py</code>. Then, in a copy of your own, write a sixth rule object that exempts TLS only when the
+    first byte is <code>16</code> (a handshake), put it in a custom chain instead of Ex5, and judge the eight samples again: which one flips?
+    (It should agree with tour 4.) Or move the popcount band to 3.0–5.0: which real protocol becomes "suspicious"? Run the tests afterwards:
+    <code>python3 -m unittest labs/tests/test_entropy_rules.py</code>.</p>
+
+  <!-- ═══════════════════════════ FOOTER ═══════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: think like a censor</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Seven leaks (L46) → three questions</h3>
+        <ul>
+          <li><b>Where?</b> ① DNS name · ② IP · ③ port · ④ SNI (also in QUIC's Initial)</li>
+          <li><b>Looks like?</b> ⑤ fingerprint (JA3/JA4) · ⑥ first bytes, randomness, sizes/timing (TLS-in-TLS)</li>
+          <li><b>Reacts?</b> ⑦ answer to probes: replays, length trios, 221 bytes</li>
+          <li>Fix kinds: hide · break the parser · disguise · go around. Each costs something</li>
+        </ul>
+        <h3>L42's nine techniques</h3>
+        <ul>
+          <li><code>ip</code> <code>prefix</code> <code>rst</code> <code>throttle</code>: read ② (the IP)</li>
+          <li><code>port</code>: ③ (TCP 22, UDP 51820) · <code>dns</code>: ① · <code>sni</code>/<code>sni-rst</code>: ④</li>
+          <li><code>whitelist</code>: ⑥, only DNS 53, HTTP 80, TLS (first byte <code>16</code>) on 443</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The 2021 rule (Wu et al. 2023)</h3>
+        <ul>
+          <li>suspicious if popcount in 3.4–4.6 AND none of: first 6 printable · &gt;50% printable · &gt;20 in a row · TLS <code>16|17 03 00-09</code> / HTTP method</li>
+          <li>TCP only · ~26% sampled · ~2% of IPs (VPS ranges) · "may not be exhaustive"</li>
+        </ul>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>python3 labs/08_shape_detector.py [--hexdump NAME | --hex HEX | --json]</code></li>
+          <li><code>censor.sh up · diagnose · only T · rules · list · client CMD · off all · down</code></li>
+          <li><code>jq -r '.samples[]|select(.name==$n)|.hex' | xxd -r -p</code></li>
+        </ul>
+        <h3>Remember</h3>
+        <ul>
+          <li>no design is all green; the safest leaks are the ones the censor can't afford to block</li>
+          <li>a blocklist and an allow-list disagree: a fix for one rule isn't a fix</li>
+          <li>censors attack setup, cheaply (Tschantz et al. 2016); measure your own line (L45)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more and keep learning</strong>
+    <a href="https://gfw.report/publications/usenixsecurity23/en/">Wu et al., USENIX Security 2023</a> ·
+    <a href="https://www.usenix.org/conference/usenixsecurity24/presentation/xue-fingerprinting">Xue et al., USENIX Security 2024</a> ·
+    <a href="https://www.ndss-symposium.org/ndss-paper/detecting-probe-resistant-proxies/">Frolov et al., NDSS 2020</a> ·
+    <a href="https://gfw.report/publications/imc20/en/">Alice et al., IMC 2020</a> ·
+    <a href="https://www.cs.umd.edu/class/fall2023/cmsc614/papers/sok-censorship.pdf">Tschantz et al., IEEE S&amp;P 2016</a> ·
+    <a href="https://github.com/net4people/bbs/issues">net4people/bbs</a> (for each report ask: which country, ISP, date, protocol, what failed?) ·
+    <a href="https://explorer.ooni.org/">OONI Explorer</a> (an "anomaly" is a hint; "confirmed" has a known blockpage) ·
+    <a href="L45-measuring-censorship.html">L45</a> for measuring safely, and <a href="L55-research-method.html">L55</a> for running your own research.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L52-vpn-protocols.html"><small>← previous</small>L52 · VPN protocols</a>
+    <a class="next" href="../index.html"><small>next →</small>Course home</a>
+  </div>
+</main>
+
+<!-- Real output of: python3 labs/08_shape_detector.py --json  (2026-11-17) -->
+<script type="application/json" id="lab-data">{"source":"Wu et al., USENIX Security 2023","samples":[{"name":"tls_client_hello","description":"TLS 1.3 ClientHello (Python/OpenSSL, SNI www.youtube.com)","seen_by_censor":"yes, first packet of any HTTPS connection","hex":"16030106260100062203038ab8ec866cbea28f34bd6bb3d5f96253ddbaad4e23d6d17fb09273c578d7ddc9206281dd21a741562f3543b9b910e7cf0878b220864129085ec9ba71c0a864ee0700461302130313011304c02cc030cca9cca8c0adc02bc02fc0acc023c027c00ac014c009c013009dc09d009cc09c003d003c0035002f009fccaac09f009ec09e006b00670039003301000593ff0100010000000014001200000f7777772e796f75747562652e636f6d000b000403000102000a001c001a11ec11eb11ed001d0017001e0019001801000101010201030104002300000010000e000c02683208687474702f312e310016000000170000000d00280026090409050906040305030603080708080809080a080b08040805080604010501060103030301002b00050403040303002d00020101003304ea04e811ec04c000e54aeb81c127041213d37ac8419c6dc862cf008317d03b5bf5a051eb79d7e5693180684acb3691a6c9b4599825c7c0a942608a321e1234a24b9c4f98602fbae13cd41212d45b18449624e3b5b612447c6164a734583c05fa4b41e8173cc2a00b54a99d2b0ec633239137076a1230f0f57403cba8a9560df7a33b8b40cfd833bff23c2c454b89aa85a2df711028d021113a6e7b129de2cb0668746ba6a80ab1e3c2613983f56aaf1bf23cdcf035fed714f799c6d9590d9446c7bcc12d1a70c1dd3192e37b87d77c3132219123a11fb5cc8202db54885443b8664fe4bc9f0f804dfa56583747569c832178e69bdb3a3ac48532df53442245a6d9e37432d7a08daabc8b1241875261f97659aa06aa670a228aecbab0c04a99744acc783b9ec5acf9177b693375d818829c02840df4b2ffb9beb53c9b19b590c2b93653cb3d50ac25d106a5f2e53e9fd2bd14434af4623bbea3ce409ac0d2ccb9f2fac2975554cdaa1dc8069118835c3ef021ac1ac5bfd19a89c088bbc8a81a980a375628f536ba6f605e51f808c518be8572b95da3ab54f878dedb800e850ba61a8fc36b731eab0319b05bfc5754f53a939e57c79917b960a2c49e708fce544d87078b654168ce88adce3683d7a6cadc223a62d09e0c616c79d50fdc301b3ec6a0e1c22a0b745d385562ba2271820549c635b29b621c4f2a7843d2cf4db6cb1cf944959359b7ec928ec82e8ac632121b1cb6eb6d91d1b3fb0c32ff5ac571f1c684a993c37995f0540838646d738491bb1660ba667cee1245111c0dce799c02ba01dfc59f9b2615b9f26adfa31c1acc935a3414590bb9ed9489380133a0896505f47e12ea319b9b030917845a355219c25c8079ce16c29cdf9724a5c1b37861ccd5a66c0a60cc4d8bc9e924450ea85a5dc50e5fc1317a127a0b32b55b3302e7c623354619da74c8f6a04bca19396201b945ea940f5907870b1532d4653bc68691550cb65b6d97d878b78453f10ace1fd2beca6082ddc75f366c06e007a5ef00ab3f30c58efba59f501e00c69750daa4689c228d20ab5714b59d018750b4b187d5cf84296b53312689048249901b38106ff756b35d71c2cd359f532154cb67920c371179baa5dc372a14c5142547a4172c8ca436967a1968dadb96cc51a1ea27b47cfb0625677053b36db863ae31522b211acc41672919c2aec0db9e2db082202b3814d84a25dc81740718d7c4716b988d5820c867038210d40e14941b27d93d7ce66052644743ab7e65e47c12faa4b4372800e822e161c6ed38c75d8b0f8a68b797a13407230f77969ad166392e9739dd4422c6577cd8206f7007518c201e5101c0dc05758f0555dbc96c28121818fc0c8f453862668c6e7c438e548bd682903f03560d424fadf9455b2a36146ac638876a30b308ade418ac77c622f0864c91cda9e2167c4066caa86c0bb53321506c236437c66b66724a7937809dcc42a258822387a8513ff36f13fbac8320b94b5c0a3250484f1684bd9550a2a60e32651c9b6ab35de46d4ea7c5889a9495b7a24b11c4b1311b10dcce58756c51e04a871589b8ac66a2a2a355899c4373307cd38132a7a427bb2d3a0a9111647d04e75e8d776888d92679b8aee641b781727b83dd4b6e57eff2a4afed4c552773aa68c630439c572247ac7a66d5656e4be71927237c9555aefe1818cae31cb8d1dc8f66b72e9bc8ece4d8060c001d0020ec16d97d355423b72b420a485b3a69a7f5983318382a3492511b067de30b7257001b0003020001","length":1579,"popcount":3.5073,"printable_fraction":0.3559,"longest_run":15,"outcome":"EXEMPT_PROTOCOL_PREFIX","outcome_text":"exempt: looks like TLS/HTTP","rule":"Ex5","all_exemptions":["Ex5"]},{"name":"http_get","description":"plain HTTP GET request","seen_by_censor":"yes, first packet of plain HTTP","hex":"474554202f20485454502f312e310d0a486f73743a207777772e6578616d706c652e636f6d0d0a557365722d4167656e743a206375726c2f382e31312e310d0a4163636570743a202a2f2a0d0a0d0a","length":79,"popcount":3.5696,"printable_fraction":0.8734,"longest_run":23,"outcome":"EXEMPT_PRINTABLE_PREFIX","outcome_text":"exempt: first 6 bytes printable","rule":"Ex2","all_exemptions":["Ex2","Ex3","Ex4","Ex5"]},{"name":"socks5_greeting","description":"SOCKS5 greeting 05 01 00 (lesson L51)","seen_by_censor":"only if you sent SOCKS5 across the border","hex":"050100","length":3,"popcount":1.0,"printable_fraction":0.0,"longest_run":0,"outcome":"NOT_SUSPICIOUS_POPCOUNT","outcome_text":"exempt: popcount outside 3.4-4.6","rule":"Ex1","all_exemptions":["Ex1"]},{"name":"trojan_header","description":"Trojan header + start of inner hello, BEFORE encryption","seen_by_censor":"no: it travels inside TLS","hex":"36333666303830373039663238376563356335656137393434326663346262393134393234636435633663613866663834653334313063340d0a010314626c6f636b65642d736974652e6578616d706c6501bb0d0a1603010200010001fc0303","length":96,"popcount":3.3229,"printable_fraction":0.7917,"longest_run":56,"outcome":"NOT_SUSPICIOUS_POPCOUNT","outcome_text":"exempt: popcount outside 3.4-4.6","rule":"Ex1","all_exemptions":["Ex1","Ex2","Ex3","Ex4"]},{"name":"shadowsocks_like","description":"fully encrypted first packet (Shadowsocks-like), 230 random bytes","seen_by_censor":"yes, this is what the wire carries","hex":"d42b07621d209eb33bf4cbf8ab435272216b04d811cda4636de9fd51008e789c0dbe2e92ed62f6eefa0b5556945423a2c7b99c19bc3bd4c88693b61fc6f4a9a68fcba94da5fea1d671c760b27ba3238893bce6b71c8910873bb3184df19e922d78eb8f3b8f369beaeb544dfa3c0a73ed5a793b2d5ab039a3d60a5e044efdfe3556b1f05c7c98f8113858879f8d17482043f47bb438ea6dd9585f44c84c24f6096f26273326a790270d45abf891f2de7a37e78fe6e7196a7295881c88af7a66577be5b980f62fc910a9f76f13229bab89e2331ff5d6ff0d7605779c7f5385d207003506cb551f","length":230,"popcount":4.1174,"printable_fraction":0.3652,"longest_run":5,"outcome":"SUSPICIOUS","outcome_text":"SUSPICIOUS: random-looking, no exemption","rule":"none","all_exemptions":[]},{"name":"random_with_prefix","description":"same random body, first 6 bytes made printable","seen_by_censor":"yes","hex":"756a7a5064659eb33bf4cbf8ab435272216b04d811cda4636de9fd51008e789c0dbe2e92ed62f6eefa0b5556945423a2c7b99c19bc3bd4c88693b61fc6f4a9a68fcba94da5fea1d671c760b27ba3238893bce6b71c8910873bb3184df19e922d78eb8f3b8f369beaeb544dfa3c0a73ed5a793b2d5ab039a3d60a5e044efdfe3556b1f05c7c98f8113858879f8d17482043f47bb438ea6dd9585f44c84c24f6096f26273326a790270d45abf891f2de7a37e78fe6e7196a7295881c88af7a66577be5b980f62fc910a9f76f13229bab89e2331ff5d6ff0d7605779c7f5385d207003506cb551f","length":230,"popcount":4.1348,"printable_fraction":0.3783,"longest_run":6,"outcome":"EXEMPT_PRINTABLE_PREFIX","outcome_text":"exempt: first 6 bytes printable","rule":"Ex2","all_exemptions":["Ex2"]},{"name":"base64_random","description":"same random body, base64-encoded","seen_by_censor":"yes","hex":"31437348596830676e724d37394d763471304e5363694672424e67527a61526a62656e395551434f654a774e7669365337574c3237766f4c5656615556434f6978376d6347627737314d69476b37596678765370706f2f4c7155326c2f71485763636467736e756a49346954764f613348496b51687a757a474533786e704974654f75504f3438326d2b7272564533365041707a375670354f79316173446d6a31677065424537392f6a565773664263664a6a344554685968352b4e46306767512f523774446a7162646c5958305449544354324357386d4a7a4d6d7035416e445557722b4a4879336e6f3335342f6d35786c716370574948496976656d5a58652b5735675059767952437039323854497075726965497a482f58572f7731324258656366314f46306763414e51624c5652383d","length":308,"popcount":3.8377,"printable_fraction":1.0,"longest_run":308,"outcome":"EXEMPT_PRINTABLE_PREFIX","outcome_text":"exempt: first 6 bytes printable","rule":"Ex2","all_exemptions":["Ex2","Ex3","Ex4"]},{"name":"tls_app_record","description":"TLS application-data record 17 03 03 (like lab 06's 17(167))","seen_by_censor":"yes, but never as a FIRST packet in real TLS","hex":"17030300a7fe5518cbe8dfe59296946bd26935a014be3a2b7c73a420c339a0f94237376d09889a1d00c7994425347aaea9cfd7239622956278262c2cf7ecb47dc2c13a1ebc3170875f5042c35179e227c5e1919a05a48acf4596b3247d57554acd8f22b732c2ccd5ba2ea35cdf6053fc69d14a1be9f75ece8900510c8a69f19aae0a291e18fe746731c92a3c902cb9b98d7efc13b3179c1cce6a6698ba0c30f943a2d1b3a95759a9cd0a2c9c","length":172,"popcount":3.8837,"printable_fraction":0.3895,"longest_run":5,"outcome":"EXEMPT_PROTOCOL_PREFIX","outcome_text":"exempt: looks like TLS/HTTP","rule":"Ex5","all_exemptions":["Ex5"]}]}</script>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+  const LAB = JSON.parse(document.getElementById("lab-data").textContent);
+  const SAMPLE = Object.fromEntries(LAB.samples.map((sample) => [sample.name, sample]));
+  const hexToBytes = (hex) => PacketLab.hexToBytes(hex);
+
+  /* Lesson id → file, for cross-links. null = planned (shown as text, not a link). */
+  const LESSON_FILES = {
+    L03: "01-packets-and-layers.html", L10: "L10-ipv4.html", L20: "L20-tcp-udp.html", L21: "L21-ports-protocols.html",
+    L22: "L22-dns.html", L23: "L23-tls-certificates.html", L24: "02-journey-to-youtube.html", L41: "03-censor-toolbox.html",
+    L42: "L42-build-a-censor.html", L43: "05-hands-on.html", L44: "06-fingerprints.html", L45: "L45-measuring-censorship.html",
+    L46: "04-evasion-ideas.html", L47: "07-crafting-packets.html", L48: "09-quic-and-udp.html", L49: "L49-doh-dot-ech.html",
+    L50: "L50-cdns-fronting.html", L51: "08-tiny-tunnel.html", L52: "L52-vpn-protocols.html", L53: "L53-proxy-protocols.html", L54: "#",
+  };
+  const lessonLink = (id, hash = "") => {
+    const file = LESSON_FILES[id];
+    if (file === null || file === undefined) return `${id} (planned)`;
+    if (file === "#") return `<a href="#${hash}">this lesson</a>`;
+    return `<a href="${file}${hash ? "#" + hash : ""}">${id}</a>`;
+  };
+
+  /* ── The published rule, ported from labs/packet_tools/entropy_rules.py (same Chain of Responsibility) ── */
+  const isPrintable = (b) => b >= 0x20 && b <= 0x7e;
+  function measure(bytes) {
+    let bits = 0, printable = 0, run = 0, longest = 0;
+    for (const b of bytes) {
+      let x = b; while (x) { bits += x & 1; x >>= 1; }
+      if (isPrintable(b)) { printable += 1; run += 1; longest = Math.max(longest, run); } else run = 0;
+    }
+    return { length: bytes.length, popcount: bits / bytes.length, printableFraction: printable / bytes.length,
+             longestRun: longest, first: bytes.slice(0, 8) };
+  }
+  const startsWithAscii = (first, word) => word.split("").every((ch, i) =>
+    first[i] !== undefined && String.fromCharCode(first[i]).toUpperCase() === ch);
+  const RULES = [
+    { id: "Ex1", text: (s) => `average popcount ≤ 3.4 or ≥ 4.6 (here ${s.popcount.toFixed(2)})`,
+      applies: (s) => s.popcount <= 3.4 || s.popcount >= 4.6 },
+    { id: "Ex2", text: () => "first 6 bytes are all printable",
+      applies: (s) => s.first.length >= 6 && Array.from(s.first.slice(0, 6)).every(isPrintable) },
+    { id: "Ex3", text: (s) => `more than 50% printable (here ${(s.printableFraction * 100).toFixed(1)}%)`,
+      applies: (s) => s.printableFraction > 0.5 },
+    { id: "Ex4", text: (s) => `more than 20 printable in a row (longest here: ${s.longestRun})`,
+      applies: (s) => s.longestRun > 20 },
+    { id: "Ex5", text: () => "starts like TLS (16/17 03 00-09) or HTTP (GET/PUT/POST/HEAD + space)",
+      applies: (s) => (s.first.length >= 3 && (s.first[0] === 0x16 || s.first[0] === 0x17) && s.first[1] === 0x03 && s.first[2] <= 0x09)
+        || ["GET ", "PUT ", "POST ", "HEAD "].some((word) => startsWithAscii(s.first, word)) },
+  ];
+  function judge(bytes) {
+    const stats = measure(bytes);
+    const hits = RULES.filter((rule) => rule.applies(stats)).map((rule) => rule.id);
+    return { stats, hits, suspicious: hits.length === 0, rule: hits[0] || "none" };
+  }
+
+  /* ── 1. Leak map (L46's seven leaks, ten readings) ── */
+  const LEAKS = [
+    { stage: "Before connecting", id: "dns", num: "①", name: "DNS name", cls: "l7", where: "a DNS query, usually plain UDP port 53",
+      sees: "the name you're about to visit", fix: "hide it: encrypted DNS (DoH/DoT/DoQ), or let the proxy resolve names (SOCKS5 address type 03)",
+      tech: "dns", lessons: [["L22"], ["L24"], ["L49"], ["L51"]] },
+    { stage: "Opening", id: "ip", num: "②", name: "IP address", cls: "l3", where: "every single packet's IP header",
+      sees: "who you're talking to: a Google range, a cheap VPS, a CDN", fix: "can't be encrypted. Go around it: a CDN's shared addresses, a domestic relay, an address the censor can't afford to block",
+      tech: "ip, prefix, rst, throttle", lessons: [["L10"], ["L41"], ["L50"]] },
+    { stage: "Opening", id: "port", num: "③", name: "Port & transport", cls: "l4", where: "the TCP/UDP header",
+      sees: "TCP 443 (HTTPS), UDP 443 (QUIC), or a protocol's default port (22, 51820) that names it", fix: "disguise: use what ordinary traffic uses, TCP 443",
+      tech: "port (and whitelist)", lessons: [["L20"], ["L21"], ["L48"], ["L52"]] },
+    { stage: "Handshake", id: "sni", num: "④", name: "SNI hostname", cls: "l7", where: "the TLS ClientHello, in plain text",
+      sees: "the exact site name", fix: "hide it (ECH), break a lazy parser (a split hello, L47), or show a name that's allowed (L46's REALITY idea)",
+      tech: "sni, sni-rst", lessons: [["L23"], ["L47"], ["L49"], ["L46", "reality"]] },
+    { stage: "Handshake", id: "quic", num: "④", name: "SNI in QUIC Initial", cls: "l7", where: "the first UDP packet of HTTP/3",
+      sees: "the SNI again: the Initial is encrypted with keys anyone can compute from its header", fix: "ECH inside QUIC; censors also just block UDP 443 and let browsers fall back to TCP",
+      tech: "(not in the bench; L48 decrypts an Initial and blocks UDP 443 with nft)", lessons: [["L48"]] },
+    { stage: "Handshake", id: "fp", num: "⑤", name: "Client fingerprint", cls: "l7", where: "the ClientHello's lists and their order (JA3/JA4)",
+      sees: "which software made the connection: Chrome, or a Go/Python tool", fix: "disguise: copy a real browser's ClientHello (uTLS), and keep it current",
+      tech: "(not in the bench)", lessons: [["L44"]] },
+    { stage: "First data", id: "proto", num: "⑥", name: "Protocol bytes", cls: "l2", where: "the first bytes of the payload",
+      sees: "a known header: 05 01 00 is SOCKS5, 01 00 00 00 + 148 bytes is WireGuard, SSH-2.0 is SSH", fix: "hide the tunnel's own header inside encryption (Trojan-style, L51), change fixed bytes (AmneziaWG, L52)",
+      tech: "whitelist", lessons: [["L41"], ["L42"], ["L51"], ["L52"]] },
+    { stage: "First data", id: "random", num: "⑥", name: "Too random", cls: "censor", where: "the client's first data packet",
+      sees: "popcount near 4, few readable bytes, no known header: “this is no known protocol”", fix: "disguise as a common protocol; prefixes and popcount changes were stopgaps for one rule",
+      tech: "whitelist (stricter); the 2021 GFW rule", lessons: [["L54", "random"]] },
+    { stage: "Whole session", id: "shape", num: "⑥", name: "Traffic shape", cls: "secret", where: "sizes, directions and timing of all packets",
+      sees: "a TLS handshake rhythm inside an encrypted stream (TLS-in-TLS); WireGuard's 2-minute rekey rhythm", fix: "padding, record splitting, multiplexing. Each costs bandwidth or latency",
+      tech: "throttle is the bench's only shape-like tool (by IP)", lessons: [["L54", "shape"], ["L51"], ["L52"]] },
+    { stage: "When poked", id: "probe", num: "⑦", name: "Probe reaction", cls: "censor", where: "your server, when the censor connects to it",
+      sees: "how it answers strangers: timeouts, RST after N bytes, odd errors", fix: "borrow a real server's behaviour: fallback site (L51) or a real site (L46's REALITY idea)",
+      tech: "(not in the bench: the bench is passive)", lessons: [["L54", "probing"], ["L46"], ["L51", "fallback"]] },
+  ];
+  const leakStages = document.getElementById("leak-stages");
+  const leakDetail = document.getElementById("leak-detail");
+  [...new Set(LEAKS.map((leak) => leak.stage))].forEach((stage) => {
+    const column = document.createElement("div");
+    column.className = "leak-stage";
+    column.innerHTML = `<h4>${stage}</h4>` + LEAKS.filter((leak) => leak.stage === stage).map((leak) =>
+      `<button data-leak="${leak.id}" class="${leak.cls}" aria-pressed="false"><span class="num">${leak.num.charCodeAt(0) - 0x245F}</span>${leak.name}</button>`).join("");
+    leakStages.append(column);
+  });
+  function showLeak(id) {
+    const leak = LEAKS.find((item) => item.id === id);
+    leakStages.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.leak === id)));
+    leakDetail.className = `leak-detail ${leak.cls}`;
+    const links = leak.lessons.map(([lesson, hash]) => lessonLink(lesson, hash)).join(", ");
+    leakDetail.innerHTML = `<h3>${leak.num} ${leak.name}</h3><dl>
+      <dt>Where</dt><dd>${leak.where}</dd>
+      <dt>👁 Censor reads</dt><dd>${leak.sees}</dd>
+      <dt>Kind of fix</dt><dd>${leak.fix}</dd>
+      <dt>L42 technique</dt><dd>${leak.tech}</dd>
+      <dt>Taught in</dt><dd>${links}</dd></dl>`;
+  }
+  let touring = false;
+  leakStages.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-leak]");
+    if (button) { touring = false; showLeak(button.dataset.leak); }
+  });
+  document.getElementById("leak-tour").addEventListener("click", async () => {
+    touring = true;
+    for (const leak of LEAKS) {
+      if (!touring) return;
+      showLeak(leak.id);
+      await PacketLab.pause(1400);
+    }
+    touring = false;
+  });
+  showLeak("dns");
+
+  /* ── 2. Detector scene: one first packet walks past Ex1–Ex5, then other real samples as cases ── */
+  const hello = SAMPLE.tls_client_hello, ss = SAMPLE.shadowsocks_like, prefixed = SAMPLE.random_with_prefix, b64 = SAMPLE.base64_random;
+  const socks = SAMPLE.socks5_greeting;
+  const hexStart = (sample) => sample.hex.slice(0, 8).match(/../g).join(" ");
+  const textStart = (sample, count) => String.fromCharCode(...hexToBytes(sample.hex.slice(0, count * 2)));
+  const pct = (sample) => `${(sample.printable_fraction * 100).toFixed(0)}%`;
+  /* Each rule box's sub-label: the rule itself before a packet is judged, ✓/✗ with the sample's number after. */
+  const RULE_BOXES = ["ex1", "ex2", "ex3", "ex4", "ex5"];
+  const RULE_SUBS = { ex1: "≤3.4 or ≥4.6", ex2: "all printable", ex3: "> 50%", ex4: "> 20 in a row", ex5: "starts like one" };
+  const RULE_RESULT = {
+    ex1: (s, hit) => `${hit ? "✓" : "✗"} ${s.popcount.toFixed(2)}`,
+    ex2: (s, hit) => hit ? `✓ “${textStart(s, 6)}”` : `✗ ${hexStart(s)}`,
+    ex3: (s, hit) => `${hit ? "✓" : "✗"} ${pct(s)}`,
+    ex4: (s, hit) => `${hit ? "✓" : "✗"} run ${s.longest_run}`,
+    ex5: (s, hit) => hit ? `✓ ${s.hex.startsWith("16") || s.hex.startsWith("17") ? "TLS" : "HTTP"}` : "✗ no prefix",
+  };
+  const ruleLabel = (id, sample) => RULE_RESULT[id](sample, sample.all_exemptions.includes(id.replace("ex", "Ex")));
+  const blankLabels = () => Object.fromEntries(RULE_BOXES.map((id) => [id, RULE_SUBS[id]]));
+  const judgedLabels = (sample) => Object.fromEntries(RULE_BOXES.map((id) => [id, ruleLabel(id, sample)]));
+  const sampleMetrics = (sample, verdict, tone) => ({
+    size: `${sample.length} B`, pop: sample.popcount.toFixed(2), print: pct(sample), run: String(sample.longest_run),
+    verdict: tone ? { value: verdict, tone } : verdict,
+  });
+  const exemptNotes = (sample) => Object.fromEntries(sample.all_exemptions.map((rule) => [rule.toLowerCase(), "✓ exempt"]));
+  const LAB08 = { kind: "measured", text: "lab 08 --json, 2026-11-17" };
+  const ssLayers = [["TCP", "l4"], [hexStart(ss) + " … 🎲", "secret"]];
+  const walk = (from, to) => ({ from, to, type: "request", layers: ssLayers });
+  PacketLab.createScene(document.getElementById("detect-scene"), {
+    title: "A client sends its first data packet past five exemption checks (Ex1 to Ex5) of a GFW-style firewall towards a VPS abroad",
+    nodes: [
+      { id: "you", kind: "laptop", label: "Your client", x: 60, y: 330, compact: { x: 40, y: 90 } },
+      { id: "ex1", kind: "box", tone: "censor", glyph: "Ex1", label: "Popcount", sub: RULE_SUBS.ex1, x: 190, y: 230, compact: { x: 170, y: 90 } },
+      { id: "ex2", kind: "box", tone: "censor", glyph: "Ex2", label: "First 6", sub: RULE_SUBS.ex2, x: 320, y: 330, compact: { x: 300, y: 90 } },
+      { id: "ex3", kind: "box", tone: "censor", glyph: "Ex3", label: "Printable", sub: RULE_SUBS.ex3, x: 450, y: 230, compact: { x: 300, y: 260 } },
+      { id: "ex4", kind: "box", tone: "censor", glyph: "Ex4", label: "Readable run", sub: RULE_SUBS.ex4, x: 580, y: 330, compact: { x: 170, y: 260 } },
+      { id: "ex5", kind: "box", tone: "censor", glyph: "Ex5", label: "TLS / HTTP", sub: RULE_SUBS.ex5, x: 710, y: 230, compact: { x: 40, y: 260 } },
+      { id: "fw", kind: "censor", label: "Verdict", sub: "no ✓ = suspicious", x: 840, y: 330, compact: { x: 40, y: 430 } },
+      { id: "vps", kind: "server", label: "Your VPS", sub: "abroad", x: 970, y: 230, compact: { x: 220, y: 430 } },
+    ],
+    links: [["you", "ex1"], ["ex1", "ex2"], ["ex2", "ex3"], ["ex3", "ex4"], ["ex4", "ex5"], ["ex5", "fw"], ["fw", "vps"]],
+    metrics: [
+      { id: "size", label: "Size" }, { id: "pop", label: "Popcount" }, { id: "print", label: "Printable" },
+      { id: "run", label: "Longest run" }, { id: "verdict", label: "Verdict" },
+    ],
+    steps: [
+      { title: "One first packet, five questions", short: "Packet", highlight: ["you"], badge: LAB08, labels: blankLabels(),
+        text: `<p>Your client opens a TCP connection to your VPS and sends its <b>first data packet</b>: 230 random-looking bytes, the way a
+          Shadowsocks-like tunnel starts (lab 08's <code>shadowsocks_like</code> sample). It starts <code>${hexStart(ss)}</code>.</p>
+          <p>The firewall asks five questions (Ex1–Ex5). <b>One “yes” is enough</b> to leave the packet alone. Only a packet that gets five “no”s is suspicious.</p>`,
+        censor: "the first data packet of a new TCP connection. Nothing judged yet.",
+        keyIdea: "The rule doesn't look for a <i>bad</i> pattern. It looks for the <b>absence</b> of every ordinary one.",
+        metrics: { size: "230 B", pop: "?", print: "?", run: "?", verdict: "checking…" },
+        changed: [["+", "a 230-byte first packet, random-looking from byte 1"]] },
+      { title: "Ex1 · Count the 1-bits", short: "Ex1", highlight: ["ex1"], badge: LAB08,
+        text: `<p>Ex1 counts the <b>1-bits</b> in every byte and averages them. Text and zero-heavy formats sit low; random bytes sit near 4.</p>
+          <p>This packet: <b>${ss.popcount.toFixed(2)}</b> ones per byte, inside the 3.4–4.6 band.</p>`,
+        censor: `popcount ${ss.popcount.toFixed(2)}: in the suspicious band → <b>Ex1 ✗</b>, ask the next question.`,
+        packets: [walk("you", "ex1")], labels: { ex1: ruleLabel("ex1", ss) }, notes: { ex1: `${ss.popcount.toFixed(2)}: in the band` },
+        metrics: { pop: ss.popcount.toFixed(2) },
+        changed: [["~", `popcount: ? → <b>${ss.popcount.toFixed(2)}</b> (band 3.4–4.6)`], ["~", "Ex1: ✗"]] },
+      { title: "Ex2 · Are the first 6 bytes printable?", short: "Ex2", highlight: ["ex2"], badge: LAB08,
+        text: `<p>Ex2 reads only the first 6 bytes. A protocol that starts with a word (<code>GET /</code>, <code>SSH-2.0</code>) passes here.</p>
+          <p>This packet starts <code>${hexStart(ss)}</code>: not letters.</p>`,
+        censor: "first 6 bytes not all printable → <b>Ex2 ✗</b>.",
+        packets: [walk("ex1", "ex2")], labels: { ex2: ruleLabel("ex2", ss) }, notes: { ex2: "no word at the start" },
+        changed: [["~", "Ex2: ✗"]] },
+      { title: "Ex3 · Is more than half printable?", short: "Ex3", highlight: ["ex3"], badge: LAB08,
+        text: `<p>Random bytes are about 37% printable (95 of 256 values), so they fail this unless they were encoded as text.</p>
+          <p>This packet: <b>${pct(ss)}</b>.</p>`,
+        censor: `${pct(ss)} printable, not more than 50% → <b>Ex3 ✗</b>.`,
+        packets: [walk("ex2", "ex3")], labels: { ex3: ruleLabel("ex3", ss) }, notes: { ex3: `${pct(ss)} printable` },
+        metrics: { print: pct(ss) },
+        changed: [["~", `printable: ? → <b>${pct(ss)}</b>`], ["~", "Ex3: ✗"]] },
+      { title: "Ex4 · A readable run longer than 20?", short: "Ex4", highlight: ["ex4"], badge: LAB08,
+        text: `<p>A hostname, a URL or a header line is a long run of printable bytes. Random data makes only short runs by chance.</p>
+          <p>Longest run here: <b>${ss.longest_run}</b> bytes.</p>`,
+        censor: `longest printable run ${ss.longest_run} → <b>Ex4 ✗</b>.`,
+        packets: [walk("ex3", "ex4")], labels: { ex4: ruleLabel("ex4", ss) }, notes: { ex4: `longest run: ${ss.longest_run}` },
+        metrics: { run: String(ss.longest_run) },
+        changed: [["~", `longest run: ? → <b>${ss.longest_run}</b>`], ["~", "Ex4: ✗"]] },
+      { title: "Ex5 · Does it start like TLS or HTTP?", short: "Ex5", highlight: ["ex5"], badge: LAB08,
+        text: "<p>TLS records start <code>16 03 0x</code> or <code>17 03 0x</code>; HTTP starts with a method and a space. The two most common protocols get a free pass.</p>",
+        censor: `first bytes <code>${hexStart(ss)}</code> → <b>Ex5 ✗</b>.`,
+        packets: [walk("ex4", "ex5")], labels: { ex5: ruleLabel("ex5", ss) }, notes: { ex5: "not TLS, not HTTP" },
+        changed: [["~", "Ex5: ✗"]] },
+      { title: "Five ✗: suspicious", short: "Verdict", highlight: ["fw"], badge: LAB08,
+        text: "<p>No exemption fired. Under the published rule this connection is <b>suspicious</b>, and if the firewall samples it (and watches the VPS's address range), it is blocked.</p>",
+        censor: `Ex1 ✗ (${ss.popcount.toFixed(2)}) · Ex2 ✗ · Ex3 ✗ · Ex4 ✗ · Ex5 ✗ → <b>suspicious</b>. If this connection is sampled, it's blocked.`,
+        packets: [{ ...walk("ex5", "vps"), fate: "drop", until: "fw" }],
+        notes: { fw: "5 × ✗ → block" }, metrics: { verdict: { value: "blocked", tone: "censor" } },
+        keyIdea: "“Fully encrypted” used to mean “nothing to match”. Here it <b>is</b> the match: looking like no protocol at all.",
+        changed: [["~", "verdict: checking… → <b>suspicious, blocked</b>"]] },
+      { kind: "case", title: "Case · An ordinary HTTPS ClientHello", short: "Case: TLS", reset: true, highlight: ["ex5"], badge: LAB08,
+        labels: judgedLabels(hello), notes: exemptNotes(hello),
+        text: `<p>The first packet of every HTTPS visit, ${hello.length} bytes. Its popcount, <b>${hello.popcount.toFixed(2)}</b>, is <i>inside</i> the band:
+          on bits alone a real ClientHello is “too random”. Only Ex5 saves it: it starts <code>16 03 01</code>.</p>`,
+        censor: "Ex1 ✗ · Ex2 ✗ · Ex3 ✗ · Ex4 ✗ · <b>Ex5 ✓ TLS</b> → leave it alone.",
+        packets: [{ from: "you", to: "vps", type: "handshake", layers: [["TCP", "l4"], ["16 03 01 · ClientHello", "l7"]] }],
+        metrics: sampleMetrics(hello, "exempt (Ex5)"),
+        keyIdea: "The rule doesn't target encryption. It targets traffic that looks like <b>no protocol at all</b>.",
+        changed: [["~", "sample: Shadowsocks-like → TLS ClientHello"], ["~", `popcount ${ss.popcount.toFixed(2)} → ${hello.popcount.toFixed(2)} (still in the band)`], ["~", "Ex5: ✗ → <b>✓</b>"], ["~", "verdict: blocked → exempt"]] },
+      { kind: "case", title: "Case · A SOCKS5 greeting (3 bytes)", short: "Case: SOCKS5", reset: true, highlight: ["ex1"], badge: LAB08,
+        labels: judgedLabels(socks), notes: exemptNotes(socks),
+        text: `<p>The greeting <code>05 01 00</code> from L51: three bytes with almost no 1-bits. Popcount <b>${socks.popcount.toFixed(2)}</b>, far below the band, so Ex1 alone exempts it.</p>
+          <p>(The censor only sees this if SOCKS5 itself crosses the border, which L51 says it shouldn't: it's plain text.)</p>`,
+        censor: `<b>Ex1 ✓</b> popcount ${socks.popcount.toFixed(2)} → leave it alone. Not random-looking at all.`,
+        packets: [{ from: "you", to: "vps", type: "request", layers: [["TCP", "l4"], ["05 01 00", "l7"]] }],
+        metrics: sampleMetrics(socks, "exempt (Ex1)"),
+        changed: [["~", "sample: → SOCKS5 greeting"], ["~", `popcount → <b>${socks.popcount.toFixed(2)}</b>`], ["~", "Ex1: ✗ → <b>✓</b>"]] },
+      { kind: "case", title: "Case · Same random bytes, 6 printable bytes in front", short: "Case: prefix", reset: true, highlight: ["ex2"], badge: LAB08,
+        labels: judgedLabels(prefixed), notes: exemptNotes(prefixed),
+        text: `<p>Only the first 6 bytes changed (<code>${textStart(prefixed, 6)}</code>). Popcount ${prefixed.popcount.toFixed(2)}: it hardly moved. But Ex2 now fires.
+          This is the “customizable prefix” stopgap the paper reports tools shipped. (In ④ you'll see L42's allow-list drop it anyway.)</p>`,
+        censor: "<b>Ex2 ✓</b> first 6 bytes printable → leave it alone, under this rule only.",
+        packets: [{ from: "you", to: "vps", type: "request", layers: [["TCP", "l4"], [textStart(prefixed, 6), "l7"], [prefixed.hex.slice(12, 20).match(/../g).join(" ") + " … 🎲", "secret"]] }],
+        metrics: sampleMetrics(prefixed, "exempt (Ex2)"),
+        changed: [["~", `first 6 bytes: <code>${hexStart(ss)}</code>… → <code>${textStart(prefixed, 6)}</code>`], ["~", "Ex2: ✗ → <b>✓</b>"], ["~", "verdict: blocked → exempt (this rule only)"]] },
+      { kind: "case", title: "Case · Same random bytes, base64-encoded", short: "Case: base64", reset: true, highlight: ["ex2", "ex3", "ex4"], badge: LAB08,
+        labels: judgedLabels(b64), notes: exemptNotes(b64),
+        text: `<p>Encoding the bytes as letters makes all of them printable. Popcount ${b64.popcount.toFixed(2)}, ${pct(b64)} printable, and three exemptions fire.
+          The cost: the packet grows by a third, ${b64.length} bytes instead of ${ss.length}.</p>`,
+        censor: `<b>Ex2 ✓ Ex3 ✓ Ex4 ✓</b> → leave it alone. Cost: ${b64.length} bytes instead of ${ss.length}.`,
+        packets: [{ from: "you", to: "vps", type: "request", layers: [["TCP", "l4"], [textStart(b64, 8) + "… (base64)", "l7"]] }],
+        metrics: sampleMetrics(b64, "exempt (Ex2–4)"),
+        changed: [["~", `size: ${ss.length} → <b>${b64.length} B</b>`], ["~", `printable: ${pct(ss)} → <b>${pct(b64)}</b>`], ["~", "Ex2, Ex3, Ex4: ✗ → <b>✓</b>"]] },
+      { kind: "case", title: "Case · The rule's own limits: sampling, IP ranges, TCP only", short: "Case: sampled", reset: true, highlight: ["fw"],
+        badge: { kind: "reported", text: "Wu et al., USENIX Security 2023" },
+        labels: judgedLabels(ss), notes: { fw: "suspicious… not sampled" },
+        text: "<p>Back to the raw random bytes: five ✗ again. But the paper estimates the firewall blocked only about <b>1 in 4</b> (26.3%) matching connections, only towards some IP ranges (about 2% of scanned IPs, mostly VPS providers), and never UDP.</p><p>So the same packet often gets through, which is why early user reports were confusing: “it works sometimes”.</p>",
+        censor: "a suspicious packet, but this connection wasn't sampled (or the server's range isn't watched) → passes this time.",
+        packets: [{ from: "you", to: "vps", type: "request", layers: ssLayers }],
+        metrics: sampleMetrics(ss, "passed (not sampled)"),
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "Blocking that works “sometimes” is a clue to a <b>probabilistic</b> rule, not to a broken tunnel.",
+        changed: [["~", "sample: back to the Shadowsocks-like bytes (5 × ✗)"], ["~", "verdict: blocked → <b>passed this time</b> (≈ 3 in 4 connections)"]] },
+    ],
+  });
+
+  /* ── 3. Popcount visualizer ── */
+  const PC_PRESETS = [
+    ["TLS ClientHello", "tls_client_hello"], ["HTTP GET", "http_get"], ["Shadowsocks-like", "shadowsocks_like"],
+    ["random + prefix", "random_with_prefix"], ["base64(random)", "base64_random"], ["SOCKS5 greeting", "socks5_greeting"],
+  ];
+  const MAX_CELLS = 40;
+  const pcText = document.getElementById("pc-text"), pcMode = document.getElementById("pc-mode");
+  const pcPresets = document.getElementById("pc-presets");
+  let pcBytes = new Uint8Array();
+  PC_PRESETS.forEach(([label, name]) => {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.dataset.sample = name;
+    button.setAttribute("aria-pressed", "false");
+    pcPresets.append(button);
+  });
+  const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  function setBytes(bytes, pressed) {
+    pcBytes = bytes;
+    pcMode.value = "hex";
+    pcText.value = toHex(bytes);
+    pcPresets.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.sample === pressed)));
+    renderPopcount();
+  }
+  function readInput() {
+    if (pcMode.value === "text") return new TextEncoder().encode(pcText.value);
+    const clean = pcText.value.replace(/[^0-9a-fA-F]/g, "");
+    return hexToBytes(clean.slice(0, clean.length - (clean.length % 2)));
+  }
+  function renderPopcount() {
+    const cells = document.getElementById("pc-bytes");
+    const bytes = pcBytes;
+    if (!bytes.length) {
+      cells.innerHTML = "<span class='muted'>(no bytes)</span>";
+      document.getElementById("pc-rules").innerHTML = "";
+      document.getElementById("pc-verdict").textContent = "nothing yet: an empty packet isn't judged.";
+      document.getElementById("pc-more").textContent = "";
+      return;
+    }
+    cells.innerHTML = Array.from(bytes.slice(0, MAX_CELLS), (b) => {
+      const bits = b.toString(2).padStart(8, "0");
+      return `<div class="byte-cell${isPrintable(b) ? " printable" : ""}"><div class="hx">${b.toString(16).padStart(2, "0")}</div>
+        <div class="ch">${isPrintable(b) ? String.fromCharCode(b).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "·"}</div>
+        <div class="dots">${bits.split("").map((bit) => `<i class="${bit === "1" ? "on" : ""}"></i>`).join("")}</div>
+        <div class="cnt">${bits.split("1").length - 1}</div></div>`;
+    }).join("");
+    document.getElementById("pc-more").textContent = bytes.length > MAX_CELLS
+      ? `showing ${MAX_CELLS} of ${bytes.length} bytes; the numbers below use all of them (green border = printable)` : `${bytes.length} bytes (green border = printable)`;
+    const verdict = judge(bytes);
+    const marker = document.querySelector("#pc-gauge .marker");
+    marker.style.left = `${(verdict.stats.popcount / 8) * 100}%`;
+    marker.querySelector("span").textContent = verdict.stats.popcount.toFixed(2);
+    document.getElementById("pc-rules").innerHTML = RULES.map((rule) =>
+      `<li class="${verdict.hits.includes(rule.id) ? "hit" : ""}"><b class="tag">${verdict.hits.includes(rule.id) ? "✓" : "✗"} ${rule.id}</b>${rule.text(verdict.stats)}</li>`).join("");
+    const allowList = bytes[0] === 0x16 ? "L42's allow-list on 443 would pass it (first byte 16)." : `L42's allow-list on 443 would drop it (first byte ${bytes[0].toString(16).padStart(2, "0")}, not 16).`;
+    document.getElementById("pc-verdict").innerHTML = (verdict.suspicious
+      ? "<b>SUSPICIOUS</b> under the 2021 rule: no exemption applies (blocked if sampled and the server's range is watched). "
+      : `exempt from the 2021 rule by <b>${verdict.hits.join(", ")}</b>. `) + allowList;
+  }
+  (function buildGauge() {
+    const gauge = document.getElementById("pc-gauge");
+    const band = gauge.querySelector(".band");
+    band.style.left = `${(3.4 / 8) * 100}%`;
+    band.style.width = `${((4.6 - 3.4) / 8) * 100}%`;
+    [0, 2, 3.4, 4.6, 6, 8].forEach((value) => {
+      const tick = document.createElement("span");
+      tick.className = "tick";
+      tick.style.left = `${(value / 8) * 100}%`;
+      tick.textContent = value;
+      gauge.append(tick);
+    });
+  })();
+  pcPresets.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-sample]");
+    if (button) setBytes(hexToBytes(SAMPLE[button.dataset.sample].hex), button.dataset.sample);
+  });
+  pcText.addEventListener("input", () => {
+    pcBytes = readInput();
+    pcPresets.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", "false"));
+    renderPopcount();
+  });
+  pcMode.addEventListener("change", () => {
+    if (pcMode.value === "hex") pcText.value = toHex(pcBytes);
+    else pcText.value = new TextDecoder("utf-8", { fatal: false }).decode(pcBytes);
+    pcBytes = readInput();
+    renderPopcount();
+  });
+  document.getElementById("pc-prefix").addEventListener("click", () => {
+    const prefix = new TextEncoder().encode("Hello!");
+    const out = new Uint8Array(prefix.length + pcBytes.length);
+    out.set(prefix); out.set(pcBytes, prefix.length);
+    setBytes(out, null);
+  });
+  document.getElementById("pc-base64").addEventListener("click", () => {
+    setBytes(new TextEncoder().encode(btoa(String.fromCharCode(...pcBytes))), null);
+  });
+  document.getElementById("pc-random").addEventListener("click", () => {
+    setBytes(crypto.getRandomValues(new Uint8Array(64)), null);
+  });
+  setBytes(hexToBytes(SAMPLE.shadowsocks_like.hex), "shadowsocks_like");
+
+  /* ── 4. Traffic shape ── */
+  // [direction, bytes, label, kind]  kind: "inner" = inner handshake, "pad" = padding; ["gap"] = a round trip
+  const SHAPES = [
+    { id: "direct", label: "Browsing directly",
+      bars: [["up", 1579, "ClientHello"], ["down", 2600, "ServerHello + certificate"], ["gap"], ["up", 80, "Finished"], ["up", 420, "GET /"],
+             ["gap"], ["down", 3000, "page data"], ["down", 3000, "page data"], ["down", 1700, "page data"]],
+      explain: "One handshake (big up, bigger down, small up), then the request and the answer. Every HTTPS site looks roughly like this, which is fine: the censor sees an ordinary visit.",
+      costs: [["Overhead", "none"], ["What the censor learns", "a visit to this IP/SNI and roughly how big the page is"]] },
+    { id: "tunnel", label: "Through a tunnel (TLS-in-TLS)",
+      bars: [["up", 1579, "outer ClientHello (to your VPS)"], ["down", 2600, "outer ServerHello + cert"], ["gap"], ["up", 80, "outer Finished"],
+             ["up", 1650, "inner ClientHello, inside a 17 record", "inner"], ["gap"], ["down", 2700, "inner ServerHello + cert, inside 17 records", "inner"], ["gap"],
+             ["up", 110, "inner Finished", "inner"], ["up", 460, "GET / (inner)"], ["gap"], ["down", 3000, "page data"], ["down", 3000, "page data"]],
+      explain: "Two handshakes in a row. The second one is labelled “application data”, but its sizes (about a normal ClientHello plus a little tunnel overhead) and its up-down-up rhythm right after the outer handshake are the fingerprint Xue et al. (2024) detected.",
+      costs: [["Overhead", "small: one tunnel header"], ["What the censor learns", "“an encrypted stream that carries another TLS handshake”: a proxy"]] },
+    { id: "padding", label: "With padding",
+      bars: [["up", 1579, "outer ClientHello"], ["down", 2600, "outer ServerHello + cert"], ["gap"], ["up", 80, "outer Finished"],
+             ["up", 900, "inner hello, part 1 + padding", "pad"], ["up", 1300, "inner hello, part 2 + padding", "pad"], ["gap"],
+             ["down", 1500, "inner reply, padded", "pad"], ["down", 2300, "inner reply, padded", "pad"], ["gap"], ["up", 700, "Finished + GET, padded", "pad"],
+             ["gap"], ["down", 3000, "page data"], ["down", 3000, "page data"]],
+      explain: "Sizes no longer match a textbook handshake: pieces are split and padded with junk. But the round trips are still there (up, wait, down, wait, up), and the total bytes grew.",
+      costs: [["Overhead", "extra bytes; more padding = more cost"], ["Still visible", "timing, bursts and round trips"]] },
+    { id: "mux", label: "With multiplexing",
+      bars: [["up", 1579, "outer ClientHello"], ["down", 2600, "outer ServerHello + cert"], ["gap"], ["up", 80, "outer Finished"],
+             ["up", 1650, "stream A: inner hello", "inner"], ["down", 3000, "stream B: video data"], ["up", 300, "stream C: request"],
+             ["down", 2700, "stream A: inner reply", "inner"], ["down", 3000, "stream B: video data"], ["up", 110, "stream A: Finished", "inner"],
+             ["down", 2400, "stream C: page"], ["down", 3000, "stream B: video data"]],
+      explain: "Many app connections share one tunnel connection, so a new inner handshake is mixed with other streams' data and its rhythm is drowned out. One tunnel connection also replaces dozens of new outer handshakes.",
+      costs: [["Overhead", "a few bytes per frame"], ["Price", "head-of-line blocking: one lost packet stalls every stream (L48)"]] },
+  ];
+  const shapeTabs = document.getElementById("shape-tabs");
+  SHAPES.forEach((shape, index) => {
+    const button = document.createElement("button");
+    button.textContent = shape.label;
+    button.setAttribute("aria-selected", String(index === 0));
+    button.addEventListener("click", () => showShape(index));
+    shapeTabs.append(button);
+  });
+  const barHeight = (bytes) => 6 + Math.round(80 * Math.min(1, bytes / 3000));
+  function showShape(index) {
+    const shape = SHAPES[index];
+    shapeTabs.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-selected", String(i === index)));
+    const chart = document.getElementById("shape-chart");
+    chart.innerHTML = `<span class="shape-axis-label" style="top:6px">↑ up</span><span class="shape-axis-label" style="bottom:6px">↓ down</span>
+      <div class="shape-inner">${shape.bars.map(([direction, bytes, label, kind], barIndex) => direction === "gap"
+        ? `<div class="gap-slot" title="a round trip: waiting for the other side">⋯</div>`
+        : `<div class="bar-slot" data-bar="${barIndex}" title="${label}: ${bytes} bytes"><div class="bar ${direction} ${kind || ""}"
+            style="--c:var(--${direction === "up" ? "l3" : "l7"});height:${barHeight(bytes)}px"></div></div>`).join("")}</div>`;
+    document.getElementById("shape-explain").innerHTML = shape.explain;
+    document.getElementById("shape-costs").innerHTML = shape.costs.map(([name, value]) =>
+      `<div class="card"><b>${name}</b><br><span class="muted">${value}</span></div>`).join("");
+    document.getElementById("shape-picked").textContent = "Tap a bar to read it.";
+    chart.onclick = (event) => {
+      const slot = event.target.closest(".bar-slot");
+      if (!slot) return;
+      chart.querySelectorAll(".bar-slot").forEach((other) => other.classList.toggle("sel", other === slot));
+      const [direction, bytes, label] = shape.bars[Number(slot.dataset.bar)];
+      document.getElementById("shape-picked").innerHTML = `${direction === "up" ? "↑" : "↓"} <b>${bytes} bytes</b>: ${label}`;
+    };
+  }
+  showShape(1);
+
+  /* ── 5. Probe reactions: one scene, the server's three possible behaviours as cases ── */
+  const probe = (text) => ({ from: "fw", to: "srv", type: "forged", layers: [["TCP", "l4"], [text, "censor"]] });
+  const IMC2020 = { kind: "reported", text: "Alice et al., IMC 2020" };
+  PacketLab.createScene(document.getElementById("probe-scene"), {
+    title: "A user connects to a server abroad; the firewall keeps a copy, then sends its own probes to the server and watches how it reacts; a real web server appears in the fallback case",
+    nodes: [
+      { id: "user", kind: "laptop", label: "A user", x: 60, y: 330, compact: { x: 40, y: 320 } },
+      { id: "fw", kind: "censor", label: "Firewall", sub: "prober", x: 230, y: 170, compact: { x: 120, y: 120 } },
+      { id: "srv", kind: "server", label: "Your server", sub: "abroad", x: 430, y: 330, compact: { x: 250, y: 320 } },
+      { id: "web", kind: "server", label: "Real web server", sub: "nginx", x: 640, y: 210, compact: { x: 330, y: 140 } },
+    ],
+    links: [["user", "srv"], { from: "user", to: "fw", style: "tap" }, ["fw", "srv"], ["srv", "web"]],
+    metrics: [
+      { id: "small", label: "49-byte probe" }, { id: "big", label: "221-byte probe" },
+      { id: "third", label: "3rd probe" }, { id: "verdict", label: "Censor's verdict" },
+    ],
+    steps: [
+      { title: "A user connects; the firewall keeps a copy", short: "Copy", highlight: ["fw"], badge: IMC2020,
+        text: "<p>Passive rules (randomness, shape) made this server <i>suspicious</i>. The firewall keeps a copy of the user's first packet. Later it connects to the server <b>itself</b>: with <b>replays</b> of that copy (the fastest 0.28 s after the original, more than half within a minute, the slowest after about 570 hours) and with <b>random probes</b> of chosen lengths.</p>",
+        censor: "a random-looking first packet to this server. Suspicious, not proven.",
+        packets: [
+          { from: "user", to: "srv", type: "encrypted", label: "first packet 🎲" },
+          { from: "user", to: "fw", type: "copy", label: "copy", parallel: true },
+        ],
+        metrics: { small: "–", big: "–", third: "–", verdict: "suspicious" },
+        keyIdea: "The probe's content doesn't matter. The server's <b>reaction</b> is the fingerprint: answer, FIN, RST or silence, and after how many bytes.",
+        changed: [["+", "the firewall holds a copy of the user's first packet"]] },
+      { kind: "case", title: "Case 1 · A 49-byte probe: the server waits", short: "Case: ≤50 B", reset: true, highlight: ["srv"], badge: IMC2020,
+        text: "<p>Like Shadowsocks-libev v3.0.8–v3.2.5 with a 16-byte-salt AEAD cipher, as measured in IMC 2020: it needs <b>50 bytes</b> (salt, encrypted length, length tag, payload tag) before it can check anything.</p><p>The firewall sends 49 random bytes (from the 48–50 trio). Not enough to check the key yet, so the server just waits.</p>",
+        censor: "<b>silence</b>, then its own timeout.",
+        packets: [probe("random · 49 bytes"), { wait: 600 }],
+        notes: { srv: "need 50 bytes… waiting" },
+        metrics: { small: "timeout", big: "–", third: "–", verdict: "measuring…" },
+        changed: [["+", "probe 1: 49 random bytes"], ["~", "49-byte probe: → <b>timeout</b>"]] },
+      { title: "…and a 221-byte probe: an instant reset", short: "RST", highlight: ["srv", "fw"], badge: IMC2020,
+        text: "<p>221 random bytes, the most common probe length (about three times as often as all the trios together). Now the server has enough bytes, the check fails, and it <b>resets at once</b>.</p>",
+        censor: "<b>a timeout up to 50 bytes, an immediate RST at 51 and above</b>. No web server has that threshold. Flagged as a proxy.",
+        packets: [probe("random · 221 bytes"), { from: "srv", to: "fw", type: "response", layers: [["RST", "censor"]] }],
+        notes: { srv: "auth failed → RST", fw: "threshold at 50 → proxy" },
+        metrics: { big: { value: "RST at once", tone: "censor" }, verdict: { value: "proxy", tone: "censor" } },
+        keyIdea: "A <b>byte threshold</b> (wait below, reset above) is a fingerprint no ordinary server has.",
+        changed: [["+", "probe 2: 221 random bytes"], ["~", "221-byte probe: → <b>RST at once</b>"], ["~", "verdict: measuring… → <b>proxy</b>"]] },
+      { kind: "case", title: "Case 2 · Reads forever: the same silence for every probe", short: "Case: silent", reset: true, highlight: ["srv"], badge: IMC2020,
+        text: "<p>The fix recommended in IMC 2020, and how Shadowsocks-libev v3.3.1–v3.3.3 behaved: on any error, keep reading and <b>never answer</b>, so length and timing reveal nothing.</p><p>49 bytes: silence. 221 bytes: silence. A replay of a real user's first packet: the replay filter rejects it… silently.</p>",
+        censor: "<b>the same silence for every probe</b>. No threshold to measure. Much better. But a port-443 server that never answers anything is unusual in itself, and that kind of TCP behaviour is what Frolov et al. (NDSS 2020) measured.",
+        packets: [probe("random · 49 bytes"), { wait: 400 }, probe("random · 221 bytes"), { wait: 400 }, probe("replay of 1st packet"), { wait: 400 }],
+        notes: { srv: "silence… keeps reading" },
+        metrics: { small: "silence", big: "silence", third: "silence (replay)", verdict: "no threshold" },
+        changed: [["~", "49-byte probe: timeout → silence"], ["~", "221-byte probe: <b>RST → silence</b>"], ["+", "probe 3: a replay, also silence"], ["~", "verdict: proxy → no threshold (but odd)"]] },
+      { kind: "case", title: "Case 3 · Falls back to a real web server", short: "Case: fallback", reset: true, show: ["web"], highlight: ["web"],
+        badge: { kind: "illustrative", text: "the idea from L46 / L51, not a measurement" },
+        text: "<p>The fallback idea (L51) or the REALITY idea (L46): anything without the secret is handed to a <b>real web server</b>, so every reaction is a real server's reaction.</p><p>221 random bytes → the web server answers <code>400 Bad Request</code>, as web servers do with garbage. A browser-like <code>GET /</code> → a real page.</p>",
+        censor: "<b>an ordinary website</b>, reacting like an ordinary website to every probe. Nothing to flag here; it has to rely on other signals (IP, shape).",
+        packets: [
+          probe("random · 221 bytes"),
+          { from: "srv", to: "web", type: "request", layers: [["the same 221 bytes", "l7"]] },
+          { from: "web", to: "fw", type: "response", layers: [["HTTP 400 · nginx", "l7"]] },
+          probe("GET / HTTP/1.1"),
+          { from: "srv", to: "web", type: "request", layers: [["GET /", "l7"]] },
+          { from: "web", to: "fw", type: "response", layers: [["200 OK · a real page", "l7"]] },
+        ],
+        notes: { web: "a real server's real answers" },
+        metrics: { small: "–", big: "400 Bad Request", third: "200 OK (GET /)", verdict: "a website" },
+        keyIdea: "Don't invent a behaviour, <b>borrow</b> one: the reaction is a real web server's, for every length and timing.",
+        changed: [["+", "a real web server behind your server"], ["~", "221-byte probe: → <b>HTTP 400</b>, like any website"], ["~", "verdict: → <b>an ordinary website</b>"]] },
+    ],
+  });
+
+  /* ── 6. Design worksheet: families × (7 leaks + 9 techniques) ──
+     Data-driven (Strategy-like table): each family is one record of model grades; the renderer never branches on family. */
+  const ROWS = [
+    { key: "dns", group: "leak", name: "① DNS name", hint: "the name looked up before connecting" },
+    { key: "ip", group: "leak", name: "② IP address", hint: "the server's address on every packet" },
+    { key: "port", group: "leak", name: "③ Port & transport", hint: "TCP/UDP and the port number" },
+    { key: "sni", group: "leak", name: "④ SNI", hint: "the name in the ClientHello (or QUIC Initial)" },
+    { key: "fp", group: "leak", name: "⑤ Fingerprint", hint: "how the client's handshake is built" },
+    { key: "shape", group: "leak", name: "⑥ Protocol shape", hint: "first bytes, randomness, sizes, timing" },
+    { key: "probe", group: "leak", name: "⑦ Probe reaction", hint: "how the server treats strangers" },
+    { key: "t_ip", group: "tech", name: "ip", hint: "drop everything to one address" },
+    { key: "t_prefix", group: "tech", name: "prefix", hint: "drop a whole /28 range" },
+    { key: "t_port", group: "tech", name: "port", hint: "drop TCP 22 and UDP 51820" },
+    { key: "t_dns", group: "tech", name: "dns", hint: "lie about one name, instantly" },
+    { key: "t_sni", group: "tech", name: "sni", hint: "drop ClientHellos naming it" },
+    { key: "t_snirst", group: "tech", name: "sni-rst", hint: "same match, forged reset" },
+    { key: "t_rst", group: "tech", name: "rst", hint: "forged RST for every TCP SYN to the IP" },
+    { key: "t_throttle", group: "tech", name: "throttle", hint: "1 Mbit/s from that IP" },
+    { key: "t_whitelist", group: "tech", name: "whitelist", hint: "only DNS 53, HTTP 80, TLS (16…) on 443" },
+  ];
+  const VPS = ["risky", "A dedicated foreign VPS address. Fine until something else flags it; then one IP block ends it."];
+  const IP_CAUGHT = ["caught", "Your server has its own address, so the rule hits it squarely. Nothing in the design changes that."];
+  const PREFIX_CAUGHT = ["caught", "As with ip, plus every neighbour in the range: moving to the next address in the same block doesn't help."];
+  const THROTTLE = ["risky", "Not blocked, just slowed to 1 Mbit/s from your server's IP. Users see “the tunnel is bad”, not “blocked”: a quiet, deniable tool."];
+  const NO_SNI = ["ok", "There's no TLS ClientHello, so there's no name for the rule to match."];
+  const FAMILIES = [
+    { id: "vpn", label: "Plain VPN (UDP)", eg: "WireGuard; OpenVPN and IPsec behave alike", kind: "hide", lessons: ["L52"],
+      sees: "a UDP flow to one foreign IP whose first packets have a fixed, named shape",
+      g: { dns: ["ok", "Usually configured by IP, so no lookup crosses the border."], ip: VPS,
+        port: ["risky", "UDP, often on the default port (51820 for WireGuard, 1194 OpenVPN, 500 IKE): the port alone names it."],
+        sni: NO_SNI, fp: ["ok", "No ClientHello to fingerprint (OpenVPN carries TLS inside, which L52 shows is readable without tls-crypt)."],
+        shape: ["caught", "WireGuard's 148-byte initiation starting 01 00 00 00 and 92-byte response: one nft rule names it on any port (L52)."],
+        probe: ["ok", "WireGuard stays silent to unauthenticated packets, like a closed UDP port."],
+        t_ip: IP_CAUGHT, t_prefix: PREFIX_CAUGHT, t_port: ["caught", "On its default UDP 51820 it dies (L52 measured it). The lab rule knows only that port; a shape rule (above) doesn't care."],
+        t_dns: ["ok", "No lookup, nothing to lie about."], t_sni: NO_SNI, t_snirst: NO_SNI,
+        t_rst: ["ok", "The rule only hits TCP SYNs. UDP doesn't care, but the ip rule still kills it."],
+        t_throttle: THROTTLE, t_whitelist: ["caught", "UDP that isn't DNS is not on the list. L52: all four VPN protocols died under whitelist."] } },
+    { id: "awg", label: "Obfuscated VPN (UDP)", eg: "AmneziaWG-style junk packets and changed header bytes", kind: "disguise", lessons: ["L52"],
+      sees: "high-entropy UDP to one foreign IP, with bursts before handshakes and a steady rekey rhythm",
+      g: { dns: ["ok", "Configured by IP."], ip: VPS, port: ["risky", "UDP to an unusual port: nothing ordinary, nothing named."],
+        sni: NO_SNI, fp: ["ok", "No ClientHello."],
+        shape: ["risky", "Fixed sizes and bytes are gone, but it's random-looking UDP with junk bursts and a rhythm: catchable by statistics, not one rule."],
+        probe: ["ok", "Silent to strangers, like WireGuard."],
+        t_ip: IP_CAUGHT, t_prefix: PREFIX_CAUGHT, t_port: ["ok", "The lab rule knows only 22 and 51820; on any other port it misses. A port ban is the weakest technique against any design."],
+        t_dns: ["ok", "No lookup."], t_sni: NO_SNI, t_snirst: NO_SNI, t_rst: ["ok", "UDP: the TCP-reset rule doesn't apply."],
+        t_throttle: THROTTLE, t_whitelist: ["caught", "Still UDP that isn't DNS. Obfuscation changes the shape, not the protocol family an allow-list checks."] } },
+    { id: "ssh", label: "SSH tunnel", eg: "ssh -D as a SOCKS proxy", kind: "hide", lessons: ["L51"],
+      sees: "an SSH session (readable banner) carrying far more data, for far longer, than a person typing",
+      g: { dns: ["ok", "Usually by IP or a name you resolve once."], ip: VPS, port: ["risky", "TCP 22 by default: a port many censors restrict."],
+        sni: NO_SNI, fp: ["risky", "SSH's key-exchange lists are readable and fingerprintable (like JA3, but for SSH)."],
+        shape: ["caught", "The first bytes are the plain-text banner SSH-2.0-…: the protocol names itself. Bulk traffic over SSH stands out too."],
+        probe: ["risky", "Any stranger gets the SSH banner. Normal for an SSH server, but it confirms exactly what it is."],
+        t_ip: IP_CAUGHT, t_prefix: PREFIX_CAUGHT, t_port: ["caught", "TCP 22 is in the lab rule (T4 in diagnose)."],
+        t_dns: ["ok", "No lookup to poison."], t_sni: NO_SNI, t_snirst: NO_SNI, t_rst: ["caught", "TCP: every SYN to your server gets a forged reset."],
+        t_throttle: THROTTLE, t_whitelist: ["caught", "SSH isn't on the list on any port (T4 times out under whitelist)."] } },
+    { id: "fe", label: "Fully encrypted proxy", eg: "Shadowsocks-style: random-looking from byte 1", kind: "hide", lessons: ["L46", "L54"],
+      sees: "a TCP flow whose first packet looks like no protocol at all",
+      g: { dns: ["ok", "Usually by IP."], ip: VPS, port: ["ok", "Any TCP port, often 443: nothing special in the header."],
+        sni: NO_SNI, fp: ["ok", "No handshake to fingerprint."],
+        shape: ["caught", "“Too random”: the 2021 GFW rule (lab 08's shadowsocks_like) and an allow-list both catch it."],
+        probe: ["risky", "Depends on how it rejects strangers: byte thresholds are a fingerprint (IMC 2020); “read forever” is better but unusual."],
+        t_ip: IP_CAUGHT, t_prefix: PREFIX_CAUGHT, t_port: ["ok", "Not on 22 or 51820."], t_dns: ["ok", "No lookup."],
+        t_sni: NO_SNI, t_snirst: NO_SNI, t_rst: ["caught", "TCP: forged resets for every connection."], t_throttle: THROTTLE,
+        t_whitelist: ["caught", "First byte isn't 16. Tour 4: shadowsocks_like, and even the prefixed and base64 versions, were dropped."] } },
+    { id: "tlsown", label: "TLS on your own domain", eg: "Trojan-style: real certificate, fallback website", kind: "disguise", lessons: ["L51"],
+      sees: "HTTPS to a young domain on a VPS, carrying a second TLS handshake inside",
+      g: { dns: ["risky", "The client looks up your domain; in plain DNS that's readable and poisonable (encrypted DNS, L49, hides it)."], ip: VPS,
+        port: ["ok", "TCP 443, like most of the web."],
+        sni: ["risky", "Your own domain in plain text. A new name with heavy traffic from one country is easy to add to a blocklist."],
+        fp: ["risky", "Caught at once with a library's default ClientHello; okay only while it mimics a current browser (L44)."],
+        shape: ["risky", "Starts like TLS (passes both rules in tour 4), but TLS-in-TLS rhythm shows through (Xue et al. 2024)."],
+        probe: ["ok", "Strangers get your fallback website. It must look like a real, lived-in site."],
+        t_ip: IP_CAUGHT, t_prefix: PREFIX_CAUGHT, t_port: ["ok", "443 isn't in the lab rule."],
+        t_dns: ["risky", "Caught if the client uses plain DNS for your name (D1 in diagnose); untouched with encrypted DNS or a pinned address."],
+        t_sni: ["caught", "Your name is in the ClientHello, which is exactly what the rule matches (S1)."], t_snirst: ["caught", "Same match, answered with a forged reset."],
+        t_rst: ["caught", "TCP to your IP: forged resets."], t_throttle: THROTTLE,
+        t_whitelist: ["ok", "A real TLS handshake on 443: the allow-list passes it (tour 4's first row). It must be judged on the other rows."] } },
+    { id: "borrow", label: "TLS borrowing a real site", eg: "REALITY-style: strangers see a real site's handshake", kind: "disguise", lessons: ["L46", "L53"],
+      sees: "HTTPS that names a big site, to an IP that doesn't belong to it, carrying a second handshake inside",
+      g: { dns: ["ok", "No lookup of a name of your own."],
+        ip: ["risky", "A VPS address. The SNI names a big site, but the IP isn't in that site's network: a mismatch a censor can check."],
+        port: ["ok", "TCP 443."],
+        sni: ["ok", "A big, allowed name: blocking it breaks the real site for everyone (the mismatch is counted under ②)."],
+        fp: ["ok", "Designed to mimic a current browser (uTLS); it must keep up as browsers change."],
+        shape: ["risky", "Passes first-byte rules, but TLS-in-TLS remains; inner-handshake padding blurs sizes, not round trips."],
+        probe: ["ok", "Strangers are relayed to the real site and get its genuine certificate and pages."],
+        t_ip: IP_CAUGHT, t_prefix: PREFIX_CAUGHT, t_port: ["ok", "443."], t_dns: ["ok", "No lookup of your own name."],
+        t_sni: ["ok", "Matching the borrowed name would block the real site: high collateral damage."], t_snirst: ["ok", "Same reason."],
+        t_rst: ["caught", "TCP to your IP: forged resets. The disguise doesn't change the address."], t_throttle: THROTTLE,
+        t_whitelist: ["ok", "A TLS handshake on 443 passes."] } },
+    { id: "cdn", label: "Through a CDN", eg: "HTTP(S) requests to a CDN edge (WebSocket/XHTTP-style)", kind: "go around", lessons: ["L50"],
+      sees: "HTTPS to a CDN's shared address, for one domain with unusually long or steady traffic",
+      g: { dns: ["risky", "The client looks up your domain on the CDN; readable in plain DNS."],
+        ip: ["ok", "The CDN's shared edge address: blocking it breaks thousands of ordinary sites (collateral damage, L50)."],
+        port: ["ok", "TCP 443."], sni: ["risky", "Your domain on the CDN is in the SNI unless ECH hides it (L49); the name alone can be blocked."],
+        fp: ["risky", "Depends on the client's TLS stack: a library hello stands out, a browser-like one doesn't."],
+        shape: ["risky", "Long-lived or streaming requests to one name, with TLS-in-TLS inside: a statistics problem for the censor."],
+        probe: ["ok", "Probers meet the CDN, which answers like it does for every other site. The origin stays hidden."],
+        t_ip: ["risky", "It works, but it kills every site on that edge address too: an expensive choice (CDN ranges have reportedly been throttled at times)."],
+        t_prefix: ["risky", "Even more collateral: a whole range of the CDN."], t_port: ["ok", "443."],
+        t_dns: ["risky", "Caught if the client uses plain DNS for your name."], t_sni: ["caught", "Your domain in the ClientHello is exactly what the rule matches."],
+        t_snirst: ["caught", "Same, with a reset."], t_rst: ["risky", "Works against the edge IP, with the same collateral as ip."],
+        t_throttle: ["risky", "Slowing a CDN address slows every site behind it."], t_whitelist: ["ok", "A TLS handshake on 443 passes."] } },
+    { id: "quic", label: "QUIC-based tunnel", eg: "Hysteria-style: QUIC/UDP with a masquerade site", kind: "disguise", lessons: ["L48"],
+      sees: "heavy UDP 443 to a VPS, with a readable SNI in its Initial and a non-browser QUIC stack",
+      g: { dns: ["risky", "If it uses your domain, the lookup leaks as for any TLS design."], ip: VPS,
+        port: ["risky", "UDP 443. Iran has reportedly throttled or blocked UDP/QUIC to foreign servers at times; it's a cheap block because browsers fall back to TCP."],
+        sni: ["risky", "Readable from the QUIC Initial by anyone (L48)."],
+        fp: ["risky", "Its QUIC and TLS stack isn't a browser's: transport parameters and hello are fingerprintable."],
+        shape: ["risky", "Bulk UDP with its own congestion behaviour, and inner handshakes inside."],
+        probe: ["ok", "A masquerade web server answers strangers."],
+        t_ip: IP_CAUGHT, t_prefix: PREFIX_CAUGHT, t_port: ["ok", "UDP 443 isn't in the lab rule."], t_dns: ["risky", "Only with a plain-DNS lookup of your name."],
+        t_sni: ["ok", "The lab rule only matches TCP 443. A real censor can decrypt the Initial (L48), so don't count on this."], t_snirst: ["ok", "Same: TCP only in the lab."],
+        t_rst: ["ok", "UDP: the TCP-reset rule doesn't apply."], t_throttle: THROTTLE,
+        t_whitelist: ["caught", "UDP that isn't DNS is dropped by the policy (U1 in diagnose)."] } },
+    { id: "relay", label: "Domestic relay → abroad", eg: "you connect to a server inside the country, which forwards out", kind: "go around", lessons: ["L46"],
+      sees: "your traffic to a domestic address; the relay's own link abroad shows every leak of whatever design it uses",
+      g: { dns: ["ok", "A domestic name or address."], ip: ["ok", "A domestic address. Blocking it is possible (it's inside the censor's reach) but costs domestic collateral."],
+        port: ["ok", "Whatever the domestic link uses."], sni: ["risky", "The relay's own link abroad has its own SNI, IP and shape: you moved the problem, not removed it."],
+        fp: ["risky", "Same: the relay's link abroad is fingerprinted like any other design."], shape: ["risky", "The relay's link abroad carries everything: one heavy flow."],
+        probe: ["risky", "Both the relay and its exit can be probed. And the relay operator sees your IP and metadata: a trust and legal risk."],
+        t_ip: ["risky", "The border box can block the relay's exit address abroad; your hop to the relay is never touched by it."],
+        t_prefix: ["risky", "Same as ip for the relay's link abroad."], t_port: ["ok", "Only if the relay's link uses 22 or 51820."],
+        t_dns: ["ok", "No foreign lookup from the client."], t_sni: ["risky", "Applies to the relay's link abroad if it carries a name the censor knows."],
+        t_snirst: ["risky", "Same as sni."], t_rst: ["risky", "Applies to the relay's TCP link abroad."], t_throttle: ["risky", "The relay's link abroad can be slowed like any other."],
+        t_whitelist: ["risky", "Passes only if the relay's link abroad is TLS on 443; if it's UDP or SSH, it dies there instead."] } },
+  ];
+  const wsFamilies = document.getElementById("ws-families");
+  const wsBody = document.getElementById("ws-body");
+  const wsNote = document.getElementById("ws-note");
+  const wsTally = document.getElementById("ws-tally");
+  const wsSees = document.getElementById("ws-sees");
+  let currentFamily = FAMILIES[0];
+  const guesses = {};   // familyId → { rowKey: grade }
+
+  FAMILIES.forEach((family) => {
+    const button = document.createElement("button");
+    button.textContent = family.label;
+    button.dataset.family = family.id;
+    button.setAttribute("aria-pressed", "false");
+    wsFamilies.append(button);
+  });
+
+  function renderWorksheet() {
+    const family = currentFamily;
+    const mine = guesses[family.id] || (guesses[family.id] = {});
+    wsFamilies.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.family === family.id)));
+    wsNote.innerHTML = `<span class="chip secret">${family.kind}</span> <b>${family.label}</b>: ${family.eg}. Taught in ${family.lessons.map((id) => lessonLink(id)).join(", ")}.`;
+    let html = "";
+    ROWS.forEach((row, index) => {
+      if (index === 0) html += `<tr><th class="group" colspan="3">The seven leaks (L46): what does the censor see here?</th></tr>`;
+      if (index === 7) html += `<tr><th class="group" colspan="3">L42's nine techniques, aimed at this server: does it survive?</th></tr>`;
+      const [grade, reason] = family.g[row.key];
+      const guess = mine[row.key] || "";
+      html += `<tr data-row="${row.key}">
+        <td class="row-name"><b>${row.group === "tech" ? `<code>${row.name}</code>` : row.name}</b><small>${row.hint}</small></td>
+        <td><label class="muted" style="font-size:12px;display:block" for="g-${row.key}">your guess</label>
+          <select id="g-${row.key}" data-row="${row.key}">
+            <option value="">—</option><option value="ok"${guess === "ok" ? " selected" : ""}>ok</option>
+            <option value="risky"${guess === "risky" ? " selected" : ""}>risky</option><option value="caught"${guess === "caught" ? " selected" : ""}>caught</option>
+          </select></td>
+        <td class="model"><button class="show" type="button" aria-expanded="false" aria-controls="m-${row.key}" data-row="${row.key}">show</button>
+          <div class="model-body" id="m-${row.key}" hidden><span class="grade ${grade}">${grade}</span><span class="match"></span> ${reason}</div></td></tr>`;
+    });
+    wsBody.innerHTML = html;
+    wsSees.innerHTML = `with <b>${family.label}</b>, ${family.sees}.`;
+    updateTally();
+  }
+  function updateTally() {
+    const mine = guesses[currentFamily.id] || {};
+    const guessed = ROWS.filter((row) => mine[row.key]);
+    const matched = guessed.filter((row) => mine[row.key] === currentFamily.g[row.key][0]).length;
+    const shown = wsBody.querySelectorAll(".model-body:not([hidden])").length;
+    wsTally.textContent = `${guessed.length} of ${ROWS.length} guessed · ${shown} shown · ${matched} of your guesses match the model`;
+    wsBody.querySelectorAll("tr[data-row]").forEach((tr) => {
+      const key = tr.dataset.row, match = tr.querySelector(".match");
+      if (!mine[key]) { match.textContent = ""; match.className = "match"; return; }
+      const same = mine[key] === currentFamily.g[key][0];
+      match.textContent = same ? "✓ you said the same" : `✗ you said ${mine[key]}`;
+      match.className = `match ${same ? "yes" : "no"}`;
+    });
+  }
+  function setShown(button, shown) {
+    button.setAttribute("aria-expanded", String(shown));
+    button.textContent = shown ? "hide" : "show";
+    document.getElementById(button.getAttribute("aria-controls")).hidden = !shown;
+  }
+  wsBody.addEventListener("change", (event) => {
+    const select = event.target.closest("select[data-row]");
+    if (!select) return;
+    guesses[currentFamily.id][select.dataset.row] = select.value;
+    updateTally();
+  });
+  wsBody.addEventListener("click", (event) => {
+    const button = event.target.closest("button.show");
+    if (!button) return;
+    setShown(button, button.getAttribute("aria-expanded") !== "true");
+    updateTally();
+  });
+  document.getElementById("ws-reveal-all").addEventListener("click", () => {
+    wsBody.querySelectorAll("button.show").forEach((button) => setShown(button, true));
+    updateTally();
+  });
+  document.getElementById("ws-reset").addEventListener("click", () => {
+    guesses[currentFamily.id] = {};
+    renderWorksheet();
+  });
+  function selectFamily(id) {
+    currentFamily = FAMILIES.find((family) => family.id === id);
+    renderWorksheet();
+    document.querySelectorAll("#ws-heat tr[data-family]").forEach((tr) => tr.classList.toggle("sel", tr.dataset.family === id));
+  }
+  wsFamilies.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-family]");
+    if (button) selectFamily(button.dataset.family);
+  });
+
+  (function buildHeatMap() {
+    const heat = document.getElementById("ws-heat");
+    const letter = { ok: "·", risky: "!", caught: "✗" };
+    const head = `<tr><th class="fam">family</th>${ROWS.map((row) => `<th title="${row.hint}">${row.group === "leak" ? row.name.slice(0, 1) : row.name.replace("sni-rst", "s-rst").replace("whitelist", "wl").replace("throttle", "thr").replace("prefix", "pfx")}</th>`).join("")}</tr>`;
+    const body = FAMILIES.map((family) => `<tr data-family="${family.id}"><th class="fam"><button type="button" data-family="${family.id}">${family.label}</button></th>${
+      ROWS.map((row) => { const grade = family.g[row.key][0]; return `<td class="${grade}" title="${family.label} · ${row.name}: ${grade}">${letter[grade]}</td>`; }).join("")}</tr>`).join("");
+    heat.innerHTML = head + body;
+    heat.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-family]");
+      if (!button) return;
+      selectFamily(button.dataset.family);
+      document.getElementById("worksheet").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  })();
+  selectFamily("vpn");
+
+  /* ══════════ ③ Check it: review drill across the course ══════════ */
+  const src = (id) => `<span class="quiz-src">${id}</span>`;
+  PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+    { tag: "what",
+      prompt: `${src("L46")} Which of these is <b>not</b> one of the seven leaks a censor reads?`,
+      options: [
+        { text: "The DNS name you look up", explain: "That's leak ①: a plain DNS question names the site before you even connect (L22, L24)." },
+        { text: "How your server reacts when a stranger connects", explain: "That's leak ⑦: probing. The censor makes this one itself (this lesson's ①4)." },
+        { text: "The words on the HTTPS page you're reading", correct: true,
+          explain: "Right. Inside a working TLS session the content is encrypted; the censor sees its <i>shape</i> (⑥) but not its words. Every leak is about the envelope, not the letter." },
+        { text: "The order of the lists in your ClientHello", explain: "That's leak ⑤, the fingerprint (JA3/JA4, L44): it names the software that built the hello." },
+      ] },
+    { tag: "what",
+      prompt: `${src("L23")} What does a TLS certificate prove to your browser?`,
+      options: [
+        { text: "That the connection can't be seen by a censor", explain: "No. The certificate is about identity. The ClientHello (SNI, fingerprint) and the IP are still visible." },
+        { text: "That a trusted CA vouches this public key belongs to that hostname", correct: true,
+          explain: "Right. The CA's signature binds the name to the key, so a box in the middle can't pretend to be the site without a certificate your browser trusts. That's also why a censor <i>blocks</i> rather than impersonates." },
+        { text: "That the site's IP address is in the right country", explain: "Certificates name hostnames (in the SAN), not locations. Geography isn't part of the check." },
+        { text: "That the server is not a proxy", explain: "A proxy with a valid certificate for its own domain (the Trojan-style family) passes the check perfectly. The certificate says nothing about what the server does next." },
+      ] },
+    { tag: "why",
+      prompt: `${src("L49")} TLS 1.3 already encrypts the server's certificate. Why was ECH still needed?`,
+      options: [
+        { text: "Because the SNI in the ClientHello is still sent in plain text", correct: true,
+          explain: "Right. The hello goes out before any key exists, so the name in it was readable. ECH encrypts the inner hello with a key published in DNS (an HTTPS record)." },
+        { text: "Because TLS 1.3 is slower than TLS 1.2", explain: "TLS 1.3 is faster (one round trip). ECH is about privacy, not speed." },
+        { text: "Because certificates can be forged", explain: "Forging needs a trusted CA's key; that's a different problem (and ECH doesn't solve it)." },
+        { text: "To hide the server's IP address", explain: "Nothing at the TLS layer can hide the IP: every packet's IP header carries it (leak ②). That's why CDNs (L50) matter for ECH." },
+      ] },
+    { tag: "why",
+      prompt: `${src("L41")} Why do many censors forge a TCP reset instead of simply dropping packets?`,
+      options: [
+        { text: "Because dropping packets is illegal", explain: "There's no such rule; L42's ip technique drops packets. It's about what the box <i>can</i> do and what the user sees." },
+        { text: "An on-path box can't drop packets, only add its own, and a reset ends the connection at once", correct: true,
+          explain: "Right. A box that only watches a copy of the traffic (on-path) can't remove packets, but it can inject a forged RST. It's fast and cheap. L42 shows its tell: the TTL differs from a real refusal." },
+        { text: "Because resets are encrypted and can't be traced", explain: "TCP resets are plain headers. L42's diagnose compares their TTL with a real refusal to spot forgeries." },
+        { text: "Because a reset makes the browser retry over QUIC", explain: "A reset just ends the TCP connection. Falling back between QUIC and TCP happens the other way round (blocked UDP → TCP, L48)." },
+      ] },
+    { tag: "where",
+      prompt: `${src("L48")} Where in a QUIC connection can anyone on the path read the SNI?`,
+      options: [
+        { text: "Nowhere: QUIC encrypts everything from the first packet", explain: "It encrypts the Initial, but with keys derived from values in the packet itself, so anyone can undo it (L48 does it like the GFW)." },
+        { text: "In the Initial packet, after deriving its keys from the Destination Connection ID sent in clear", correct: true,
+          explain: "Right. RFC 9001 makes Initial protection deliberately public: it protects against tampering, not against reading. The ClientHello (and its SNI) is inside." },
+        { text: "Only in the server's certificate", explain: "In QUIC (TLS 1.3) the certificate is encrypted with handshake keys. The readable name is in the client's hello." },
+        { text: "In the UDP header", explain: "The UDP header has only ports, length and checksum: no names." },
+      ] },
+    { tag: "where",
+      prompt: `${src("L50")} In the "through a CDN" family, where does leak ② (the IP) point?`,
+      options: [
+        { text: "At your origin server abroad", explain: "Not in the client's packets: the client talks only to the CDN's edge. The origin's address shows only on the CDN's own link." },
+        { text: "At a CDN edge address shared by many ordinary sites", correct: true,
+          explain: "Right. That's the whole point: blocking the address breaks thousands of sites (collateral damage). The censor has to turn to the name (SNI, DNS) or the shape instead." },
+        { text: "At a domestic relay", explain: "That's a different family (go around, domestic). A CDN edge may be near you, but it isn't a domestic relay you control." },
+        { text: "Nowhere: CDNs hide IP addresses", explain: "Every packet has a destination IP. The CDN makes it a <i>shared</i> one, not an invisible one." },
+      ] },
+    { tag: "how",
+      prompt: `${src("L54")} In tour 4, lab 08 says <code>tls_app_record</code> (<code>17 03 03 …</code>) is exempt, but L42's allow-list dropped it. How?`,
+      options: [
+        { text: "The allow-list checks that the first payload byte is 16 (a handshake); the 2021 rule's Ex5 accepts 16 or 17", correct: true,
+          explain: "Right. <code>@ih,0,8 0x16</code> demands a handshake record first; Ex5 only checks the record header looks like TLS. Real TLS always opens with a handshake, so the allow-list is stricter." },
+        { text: "The record was too big", explain: "172 bytes is small. The rule looks at one byte, not the size." },
+        { text: "The popcount was in the suspicious band", explain: "L42's allow-list doesn't compute popcount at all; that's lab 08's model of the GFW." },
+        { text: "The server rejected it", explain: "With no censor, the server <i>answered</i> it with a TLS alert (<code>15 03 03 00 02</code>) in ~0.2 s. Under the allow-list there was no answer for 3 s: the censor dropped it." },
+      ] },
+    { tag: "how",
+      prompt: `${src("L42")} <code>diagnose</code> shows <code>refused … (RST ttl=…)</code> for the blocked IP. How does it decide the reset was forged?`,
+      options: [
+        { text: "It compares that RST's TTL with a real refusal from a closed port on the server (T5)", correct: true,
+          explain: "Right. The real server's RST travels the full path; the censor's forged one starts closer, so its TTL differs. Same symptom, different source: that's the one test." },
+        { text: "It decrypts the reset", explain: "RSTs are plain TCP headers; nothing to decrypt." },
+        { text: "It checks whether DNS gave the right address", explain: "That's the dns check (D0 vs D1). A forged reset is about TCP, after DNS." },
+        { text: "It times how long the download took", explain: "Download speed is the throttle check (B1 vs B2)." },
+      ] },
+    { tag: "notfor",
+      prompt: `${src("L52")} WireGuard is fast and secure. What was it <b>not</b> designed for?`,
+      options: [
+        { text: "Encrypting traffic", explain: "That's exactly what it's for (ChaCha20-Poly1305, Noise IK handshake)." },
+        { text: "Surviving a change of Wi-Fi to mobile", explain: "It handles roaming well: the endpoint follows the latest authenticated packet (L52 measured it)." },
+        { text: "Hiding that it is WireGuard", correct: true,
+          explain: "Right. No negotiation means no variation: a 148-byte initiation starting <code>01 00 00 00</code> and a 92-byte response. Great engineering, a perfect fingerprint. Stealth took forks like AmneziaWG." },
+        { text: "Routing only certain addresses through the tunnel", explain: "Cryptokey routing (<code>allowed-ips</code>) does exactly that." },
+      ] },
+    { tag: "notfor",
+      prompt: `${src("L46")} A design borrows a real, famous site's TLS handshake for strangers (the REALITY idea). What does that <b>not</b> hide?`,
+      options: [
+        { text: "The SNI", explain: "The SNI shows the famous site's name, which the censor can't block without breaking that site. That part is well covered." },
+        { text: "The server's reaction to probes", explain: "Strangers get the real site's certificate and pages: probing finds a real website." },
+        { text: "The server's own IP address and the traffic's shape and volume", correct: true,
+          explain: "Right. The IP is still your VPS (and doesn't belong to the famous site's network), and the TLS-in-TLS rhythm and heavy volume are still there. Disguise covers the handshake, not the address or the shape." },
+        { text: "The fact that the ClientHello is TLS", explain: "It's meant to be TLS: that's what passes allow-lists. Nothing to hide there." },
+      ] },
+    { tag: "scenario",
+      prompt: `${src("L43")} A friend in Tehran: "My tunnel connects fine, but downloads through it crawl at about 1 Mbit/s, while other foreign sites are fast." Best first diagnosis?`,
+      options: [
+        { text: "The SNI is blocked", explain: "An SNI block stops the handshake (silence or a reset). Here everything connects." },
+        { text: "Throttling by the server's IP: compare a download from that server with one from a control server", correct: true,
+          explain: "Right. That's L42's throttle signature (B1 vs B2): connects, but one source is slow. The leak is ② the IP. One variable at a time, with a control, as L43 taught." },
+        { text: "DNS poisoning", explain: "A poisoned name points somewhere wrong; you wouldn't get a working but slow tunnel." },
+        { text: "The whitelist is on", explain: "An allow-list drops what it doesn't allow; it doesn't slow down what it allows." },
+      ] },
+    { tag: "scenario",
+      prompt: `${src("L54")} Another friend designs a tunnel: random-looking bytes from the first byte, on TCP 443, and the server resets any connection that sends more than 50 bytes of garbage. Which two leaks give it away first?`,
+      options: [
+        { text: "① DNS and ④ SNI", explain: "It uses neither a name lookup (by IP) nor TLS, so there's nothing in ① or ④ to read." },
+        { text: "⑥ protocol shape and ⑦ probe reaction", correct: true,
+          explain: "Right. The first packet is “too random” (2021 rule) and not TLS (allow-list, tour 4); and the 50-byte reset threshold is exactly what probers measure (IMC 2020). Fix ideas from this lesson: look like a common protocol, and borrow an ordinary server's reaction." },
+        { text: "③ port only", explain: "443 is the most ordinary port there is; the port is fine. The content and the behaviour are the problem." },
+        { text: "⑤ fingerprint only", explain: "There's no ClientHello to fingerprint. The first bytes do the naming here, which is leak ⑥." },
+      ] },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

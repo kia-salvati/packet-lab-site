@@ -1,0 +1,1465 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attacks on the network</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg, .onion svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .cisco { border-left: 4px solid #049fd9; }
+    .cisco-tag { display: inline-block; font: 700 12px var(--mono); color: #049fd9; border: 1px solid #049fd9; border-radius: 99px; padding: 0 8px; }
+
+    /* attack map */
+    .amap { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .amap-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+    .amap-row:last-child { border-bottom: 0; }
+    .amap-layer { font: 700 13px var(--mono); padding: 6px 8px; border-radius: 8px; background: var(--bg-sunken); border-left: 4px solid var(--secret); }
+    .amap-layer small { display: block; font: 400 12px var(--sans); color: var(--text-dim); }
+    .amap-layer.l1 { border-left-color: #8b949e; } .amap-layer.l2 { border-left-color: var(--l2); } .amap-layer.l3 { border-left-color: var(--l3); }
+    .amap-layer.l4 { border-left-color: var(--l4); } .amap-layer.l7 { border-left-color: var(--l7); } .amap-layer.wl { border-left-color: #39c5cf; }
+    .amap-layer.hu { border-left-color: var(--warn); } .amap-layer.env { border-left-color: var(--censor); }
+    .amap-nodes { display: flex; flex-wrap: wrap; gap: 6px; }
+    .amap-nodes button { min-height: 40px; font-size: 14px; }
+    .amap-nodes button[aria-pressed="true"] { outline: 2px solid var(--warn); background: #2a2410; }
+    .amap-card { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken); padding: 12px; min-height: 9em; }
+    .amap-card h4 { margin: 0 0 6px; }
+    .amap-card dl { margin: 0; display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 10px; }
+    .amap-card dt { color: var(--text-dim); font-weight: 700; }
+    .amap-card dd { margin: 0; }
+    @media (max-width: 600px) {
+      .amap-row { grid-template-columns: 1fr; gap: 4px; }
+      .amap-card dl { grid-template-columns: 1fr; }
+      .amap-card dd { margin-bottom: 6px; }
+    }
+    /* amplification chart */
+    .amp { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .amp-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) 100px; gap: 8px; align-items: center; font-size: 13.5px; padding: 2px 0; }
+    .amp-row .lbl { font-family: var(--mono); overflow-wrap: anywhere; }
+    .amp-row .val { font-family: var(--mono); color: var(--text-dim); text-align: right; }
+    .amp-track { position: relative; height: 14px; border-radius: 4px; background:
+      repeating-linear-gradient(90deg, transparent 0, transparent calc(20% - 1px), var(--line) calc(20% - 1px), var(--line) 20%); }
+    .amp-bar { position: absolute; left: 0; top: 2px; height: 10px; background: var(--l7); border-radius: 0 4px 4px 0; }
+    .amp-range { position: absolute; top: 2px; height: 10px; background: var(--l7); opacity: .4; border-radius: 0 4px 4px 0; }
+    .amp-row:hover .amp-bar, .amp-row:focus .amp-bar { filter: brightness(1.25); }
+    .amp-row:focus { outline: 2px solid var(--warn); outline-offset: 2px; }
+    .amp-axis { display: grid; grid-template-columns: 120px minmax(0, 1fr) 100px; gap: 8px; font: 12px var(--mono); color: var(--text-dim); margin-top: 4px; }
+    .amp-ticks { position: relative; height: 1.4em; }
+    .amp-ticks span { position: absolute; transform: translateX(-50%); }
+    .amp-ticks span:first-child { transform: none; } .amp-ticks span:last-child { transform: translateX(-100%); }
+    .amp-tip { min-height: 1.6em; font-size: 14px; margin: 8px 0 0; }
+    @media (max-width: 600px) {
+      .amp-row, .amp-axis { grid-template-columns: 88px minmax(0, 1fr) 70px; gap: 6px; font-size: 12.5px; }
+      .amp-ticks .minor { display: none; }
+    }
+    /* drill */
+    .drill { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .drill-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .drill-row select { width: 100%; min-height: 40px; font: 14px var(--sans); background: var(--bg-sunken); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+    .drill-fb { grid-column: 1 / -1; font-size: 14px; margin: 0; }
+    .drill-fb.ok { color: var(--ok); } .drill-fb.no { color: var(--censor); }
+    .drill-score { font-weight: 700; margin: 10px 0 0; }
+    @media (max-width: 600px) { .drill-row { grid-template-columns: 1fr; } }
+    .onion { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center; }
+    @media (max-width: 760px) { .onion { grid-template-columns: 1fr; } }
+    .onion ol { margin: 0; padding-left: 1.4em; }
+    .term-file { font: 12px var(--mono); color: var(--text-dim); margin: 6px 0 -4px; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L32 · Ch 8 · Attacks on the network · ~75 min (45 reading + 30 hands-on)</span>
+  <h1>Attacks on the network</h1>
+  <p class="lede">Almost every protocol you met from <a href="L06-ethernet-mac.html">L06</a> to <a href="L22-dns.html">L22</a> was designed for a
+    friendly network: ARP believes any reply, DHCP believes the first server that answers, IP believes any source address, DNS believes the
+    first answer that fits. An <b>attack</b> abuses that trust, or simply overwhelms something, or tricks a person. This lesson is a
+    <b>defender's map</b>: for every kind of attack you'll learn what it is in a few sentences, <b>what it looks like in your logs and
+    counters</b>, and <b>which defence stops it</b> (and which doesn't). We do not run any attacks: the hands-on part turns on real Linux
+    defences in your own lab and reads their counters. The question we keep asking: <b>what trust is being abused, how would I notice, and
+    which layer of defence catches it?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name and place</b> the common network attacks on the OSI layers: DoS/DDoS, on-path, spoofing, poisoning, rogue devices, malware, social engineering, insider and environmental threats</li>
+        <li><b>explain</b> reflection and amplification as an idea, and read published amplification factors</li>
+        <li><b>say how a defender detects</b> each one (which log, counter, alert or anomaly)</li>
+        <li><b>match</b> each attack to the defence that stops it (DAI, DHCP snooping, port security, BPDU guard, RA guard, 802.1X, PMF, rate limits, uRPF/BCP 38, scrubbing, MFA, training, backups, patching, segmentation), and say what each defence does <i>not</i> stop</li>
+        <li><b>turn on and read</b> real defensive counters on Linux: nft rate limits, per-source meters, reverse-path filtering, SYN-cookie and conntrack counters, auth logs</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>nft</code> 1.1.3: <code>limit</code>, dynamic sets (per-source meters), <code>fib</code> (uRPF), counters</li>
+        <li><code>sysctl</code>, <code>nstat</code>, <code>conntrack</code>: the kernel's built-in defences and their counters (read-only on your host)</li>
+        <li><code>ss</code>, <code>firewall-cmd</code>, <code>rpm -V</code>, <code>journalctl</code>: audit your own machine, read-only</li>
+        <li><code>labs/bench/firewall.sh</code> from <a href="L33-firewalls.html">L33</a> (rootless, no sudo) + <code>ping</code>/<code>curl</code> for a few ordinary packets</li>
+        <li>new: <code>labs/17_log_watch.py</code>, a fail2ban-style log watcher (reads logs, decides, prints, never blocks by itself)</li>
+        <li>optional: 🔷 Cisco IOS switch hardening (not run here)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L07-arp.html#security">L07 ARP</a>, <a href="L09-vlans.html#security">L09 VLANs</a>, <a href="L12-dhcp.html#trust">L12 DHCP</a> (the trust problems at Layer 2)</li>
+        <li><a href="L22-dns.html#injection">L22 DNS</a> (poisoning and injection), <a href="L20-tcp-udp.html">L20 TCP &amp; UDP</a> (the handshake)</li>
+        <li><a href="L31-security-aaa.html">L31 Security concepts &amp; AAA</a> (CIA, MFA, 802.1X); <a href="L33-firewalls.html">L33 Firewalls</a> comes next and uses this lesson</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">a defender's map of attacks</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <ul style="margin:6px 0 0;padding-left:1.2em">
+      <li><i>Basics:</i> <b>Threat</b>: something that could cause harm (a person, a program, a flood). <b>Vulnerability</b>: a weakness that a threat can use. <b>Attack</b>: an actual attempt to use it. <b>Attack surface</b>: everything an attacker can reach (open ports, Wi-Fi, people, doors). <b>Mitigation</b>: something that makes an attack fail or hurt less.</li>
+      <li><i>Availability:</i> <b>DoS</b> (denial of service): making a service unusable for real users. <b>DDoS</b> (distributed DoS): the same from many machines at once. <b>Botnet</b>: many infected devices ("bots") controlled together. <b>C2</b> (command and control): the server or channel that gives the bots orders. <b>Volumetric</b>: filling the pipe with bits; <b>protocol</b> / <b>state exhaustion</b>: filling a table (connections, half-open handshakes); <b>application-layer</b>: expensive requests (e.g. HTTP).</li>
+      <li><i>Forging:</i> <b>Spoofing</b>: putting a false address (MAC, IP, caller ID, email sender) in a message. <b>Poisoning</b>: getting false data into a cache (ARP table, DNS cache). <b>Reflection</b>: making innocent servers send their replies to a victim (by forging the victim's address as the source). <b>Amplification</b>: the reply is much bigger than the request; the <b>amplification factor</b> is reply size ÷ request size.</li>
+      <li><i>Position:</i> <b>On-path</b> (older name: man-in-the-middle, MITM): the attacker's device sits between two parties and can read, change or drop traffic. <b>Rogue device</b>: an unauthorised DHCP server, router or access point. <b>Evil twin</b>: a rogue AP that copies a real network's name.</li>
+      <li><i>Software &amp; people:</i> <b>Malware</b>: harmful software (virus, worm, trojan, spyware). <b>Ransomware</b>: malware that encrypts your files and demands payment. <b>Logic bomb</b>: harmful code planted to run when a condition is met (a date, a user being deleted). <b>Social engineering</b>: tricking people instead of computers. <b>Insider threat</b>: harm from someone who already has access.</li>
+      <li><i>Defence words:</i> <b>Defence in depth</b>: several independent layers, so one failure isn't fatal. <b>Rate limiting</b>: allow at most N things per second. <b>uRPF</b> (unicast reverse-path forwarding): drop a packet if its source address couldn't be reached back through the port it arrived on. <b>BCP 38</b>: "ISPs, drop packets with source addresses that aren't yours". <b>Scrubbing</b>: sending traffic through a big filtering network that removes the attack. <b>IDS</b>: a system that watches and raises alerts (details in <a href="L33-firewalls.html#ids">L33</a>).</li>
+    </ul>
+  </div>
+
+  <div class="callout warn">
+    <strong>🛡 How this lesson handles attacks</strong>
+    Every attack here is described as a concept (what it is, in a few sentences), then how it's <b>detected</b> and how it's <b>defended
+    against</b>. There are no attack tools, commands or step-by-step instructions on this page, and none are needed to understand or to
+    defend. Earlier lessons treated their own attacks the same way, and the cards below link to them.
+  </div>
+
+  <h3 id="map">1 · The attack map: every attack has a layer</h3>
+  <p>Attacks line up with the layers you already know. A Layer-2 attack only works on the same LAN (it has to be near you); a Layer-3 or
+    Layer-7 attack can come from anywhere on the internet. People (sometimes called "Layer 8") and the building itself are attack surfaces
+    too. <b>Click any attack</b> to open its card.</p>
+  <div class="amap" id="attack-map" aria-label="Attack map by layer"></div>
+
+  <h3 id="hook">2 · 🧠 Memory hook: five verbs of attack, five verbs of defence</h3>
+  <div class="memory-hook" id="memory-hook">
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 300" role="img" aria-labelledby="hook-title">
+        <title id="hook-title">Five attack verbs each paired with a defence verb: flood-limit, lie-check, listen-encrypt, trick-train, break-restore</title>
+        <g font-family="sans-serif" font-size="17" font-weight="700">
+          <g transform="translate(0,10)"><rect x="10" y="0" width="150" height="44" rx="10" fill="#3a1416" stroke="#f85149"/><text x="85" y="28" text-anchor="middle" fill="#e6edf3">🌊 FLOOD</text>
+            <path d="M168 22 H246" stroke="#9aa7b4" stroke-width="2.5" marker-end="url(#arr)"/>
+            <rect x="256" y="0" width="154" height="44" rx="10" fill="#13301c" stroke="#3fb950"/><text x="333" y="28" text-anchor="middle" fill="#e6edf3">⏱ LIMIT</text></g>
+          <g transform="translate(0,66)"><rect x="10" y="0" width="150" height="44" rx="10" fill="#3a1416" stroke="#f85149"/><text x="85" y="28" text-anchor="middle" fill="#e6edf3">🎭 LIE</text>
+            <path d="M168 22 H246" stroke="#9aa7b4" stroke-width="2.5" marker-end="url(#arr)"/>
+            <rect x="256" y="0" width="154" height="44" rx="10" fill="#13301c" stroke="#3fb950"/><text x="333" y="28" text-anchor="middle" fill="#e6edf3">🔍 CHECK</text></g>
+          <g transform="translate(0,122)"><rect x="10" y="0" width="150" height="44" rx="10" fill="#3a1416" stroke="#f85149"/><text x="85" y="28" text-anchor="middle" fill="#e6edf3">👂 LISTEN</text>
+            <path d="M168 22 H246" stroke="#9aa7b4" stroke-width="2.5" marker-end="url(#arr)"/>
+            <rect x="256" y="0" width="154" height="44" rx="10" fill="#13301c" stroke="#3fb950"/><text x="333" y="28" text-anchor="middle" fill="#e6edf3">🔒 ENCRYPT</text></g>
+          <g transform="translate(0,178)"><rect x="10" y="0" width="150" height="44" rx="10" fill="#3a1416" stroke="#f85149"/><text x="85" y="28" text-anchor="middle" fill="#e6edf3">🪝 TRICK</text>
+            <path d="M168 22 H246" stroke="#9aa7b4" stroke-width="2.5" marker-end="url(#arr)"/>
+            <rect x="256" y="0" width="154" height="44" rx="10" fill="#13301c" stroke="#3fb950"/><text x="333" y="28" text-anchor="middle" fill="#e6edf3">🎓 TRAIN + MFA</text></g>
+          <g transform="translate(0,234)"><rect x="10" y="0" width="150" height="44" rx="10" fill="#3a1416" stroke="#f85149"/><text x="85" y="28" text-anchor="middle" fill="#e6edf3">🔨 BREAK</text>
+            <path d="M168 22 H246" stroke="#9aa7b4" stroke-width="2.5" marker-end="url(#arr)"/>
+            <rect x="256" y="0" width="154" height="44" rx="10" fill="#13301c" stroke="#3fb950"/><text x="333" y="28" text-anchor="middle" fill="#e6edf3">♻ PATCH + BACKUP</text></g>
+        </g>
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9aa7b4"/></marker></defs>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Flood → Limit.</b> DoS, DDoS, amplification, SYN floods, broadcast storms. Defence: rate limits, SYN cookies, scrubbing, more capacity.</li>
+        <li><b>Lie → Check.</b> Spoofing and poisoning (MAC, IP, ARP, DNS, rogue DHCP/RA, VLAN tags). Defence: check claims against a trusted source: DAI, DHCP snooping, RA guard, uRPF, DNSSEC.</li>
+        <li><b>Listen → Encrypt.</b> On-path, evil twin, rogue AP, sniffing. Defence: TLS/VPN, 802.1X, WPA3 + PMF, certificate checks.</li>
+        <li><b>Trick → Train + MFA.</b> Phishing, tailgating, shoulder surfing, password attacks. Defence: training, badges, MFA (best: FIDO2 keys), lockouts.</li>
+        <li><b>Break → Patch + Backup.</b> Malware, ransomware, logic bombs, fire and flood. Defence: patching, least privilege, segmentation, offline backups, UPS, DR plans.</li>
+      </ol>
+    </div>
+  </div>
+
+  <h3 id="dos">3 · Flood: DoS, DDoS, botnets and amplification</h3>
+  <div class="side">
+    <div>
+      <p>A <b>DoS</b> attack doesn't steal anything: it makes a service unavailable (the "A" of the CIA triad). Three families:</p>
+      <ul>
+        <li><b>Volumetric</b>: more bits than the link can carry. Measured in bits per second (Gbps, Tbps).</li>
+        <li><b>Protocol / state exhaustion</b>: fill a table that has a size limit, such as a server's half-open TCP handshakes (a <b>SYN flood</b>), a firewall's conntrack table or a switch's MAC table. Measured in packets per second.</li>
+        <li><b>Application layer</b>: requests that are cheap to send but expensive to answer (a search, a login, a big download). Measured in requests per second.</li>
+      </ul>
+      <p>A <b>DDoS</b> comes from thousands to millions of machines, usually a <b>botnet</b> of hacked routers, cameras and TV boxes
+        directed by a <b>C2</b> server. Because the traffic comes from everywhere, blocking one address doesn't help.</p>
+    </div>
+    <div>
+      <p><b>Reflection and amplification, as an idea.</b> Some UDP services answer a small question with a big answer. Because UDP has no
+        handshake, a server can't tell whether the source address on a request is real. If requests carry a victim's address as their
+        source, many innocent servers send their big answers to the victim. The attacker hides behind the servers (reflection) and
+        multiplies their bandwidth (amplification).</p>
+      <p>The cure is in two places: <b>networks shouldn't let forged source addresses out</b> (BCP 38, uRPF: you'll turn this on in ④), and
+        <b>servers shouldn't answer the whole internet</b> (close open resolvers, disable old services, rate-limit responses).</p>
+      <div class="censor-view"><b>Scale, reported:</b> GitHub was hit at <b>1.35 Tbps</b> on 28 February 2018 by a memcached
+        amplification attack (GitHub's own incident report). Cloudflare reported attacks of <b>7.3 Tbps</b> (May 2025) and
+        <b>31.4 Tbps</b> (late 2025, 35 seconds long). These are company reports, not measurements made here
+        (<a href="https://github.blog/news-insights/company-news/ddos-incident-report/">GitHub</a>,
+        <a href="https://blog.cloudflare.com/defending-the-internet-how-cloudflare-blocked-a-monumental-7-3-tbps-ddos/">Cloudflare 7.3 Tbps</a>,
+        <a href="https://blog.cloudflare.com/ddos-threat-report-2025-q4/">Cloudflare Q4 2025</a>).</div>
+    </div>
+  </div>
+
+  <div class="amp" id="amp-chart">
+    <strong>📊 Published bandwidth amplification factors (log scale)</strong>
+    <p class="muted" style="margin:2px 0 8px;font-size:13.5px">Reply bytes ÷ request bytes, as listed by CISA alert TA14-017A (revised 2019, based mainly on
+      Rossow, NDSS 2014). Solid bar = low end; faded part = the published range. Hover, tap or Tab to a row for details.</p>
+    <div id="amp-rows"></div>
+    <div class="amp-axis" aria-hidden="true"><span></span><div class="amp-ticks"><span style="left:0">1×</span><span class="minor" style="left:20%">10×</span><span style="left:40%">100×</span><span class="minor" style="left:60%">1k×</span><span style="left:80%">10k×</span><span class="minor" style="left:100%">100k×</span></div><span></span></div>
+    <p class="amp-tip" id="amp-tip" aria-live="polite">Memcached's factor is up to 51,000: a 15-byte question could, in theory, produce about 765 kB of answer.</p>
+    <p class="muted" style="font-size:13px;margin:4px 0 0">Source: <a href="https://www.cisa.gov/news-events/alerts/2014/01/17/udp-based-amplification-attacks">CISA TA14-017A "UDP-Based Amplification Attacks"</a>.
+      Numbers only; they explain why these services must never be open to the internet. The same table is printed under the chart as text for screen readers.</p>
+  </div>
+
+  <h3 id="lie">4 · Lie: spoofing and poisoning</h3>
+  <p>The same pattern repeats at every layer: <b>a protocol accepts a claim without checking it</b>, so a forged claim is believed.
+    The defence is always "check the claim against something trusted".</p>
+  <table class="tbl">
+    <thead><tr><th>Attack</th><th>The trusted claim being forged</th><th>Detect</th><th>Defend</th></tr></thead>
+    <tbody>
+      <tr><td>MAC spoofing / MAC flooding</td><td data-h="Claim">"I am this MAC" / thousands of fake MACs fill the switch's table so it floods like a hub (<a href="L08-switches.html#more">L08</a>)</td><td data-h="Detect">MAC moving between ports ("MAC flap" logs), MAC table full, port-security violations</td><td data-h="Defend">port security (max MACs per port), 802.1X</td></tr>
+      <tr><td>ARP poisoning</td><td data-h="Claim">"The gateway's IP is at my MAC" (<a href="L07-arp.html#security">L07</a>)</td><td data-h="Detect">the gateway's MAC changes in <code>ip neigh</code>, arpwatch "flip flop", DAI drop logs</td><td data-h="Defend">DAI (checks ARP against the DHCP snooping table), static ARP for critical hosts, encryption above</td></tr>
+      <tr><td>Rogue DHCP / rogue RA</td><td data-h="Claim">"I am your DHCP server / IPv6 router" (<a href="L12-dhcp.html#trust">L12</a>, <a href="L13-ipv6.html#why-raguard">L13</a>)</td><td data-h="Detect">two DHCP servers answering, unknown router in <code>ip -6 route</code>, snooping drops</td><td data-h="Defend">DHCP snooping (server ports "trusted"), RA guard (RFC 6105)</td></tr>
+      <tr><td>VLAN hopping</td><td data-h="Claim">"This frame belongs to VLAN X" (<a href="L09-vlans.html#security">L09</a>)</td><td data-h="Detect">a trunk negotiated on a user port, double-tagged frames on an IDS</td><td data-h="Defend">access ports fixed as access (no auto-trunking), unused native VLAN, VLAN 1 not used</td></tr>
+      <tr><td>IP spoofing</td><td data-h="Claim">"This packet comes from address A"</td><td data-h="Detect">sources that can't arrive on that port (uRPF drop counter), replies to requests you never sent (backscatter)</td><td data-h="Defend">uRPF / <code>rp_filter</code>, BCP 38 ingress filtering at the edge</td></tr>
+      <tr><td>DNS poisoning / injection</td><td data-h="Claim">"The IP for this name is X" (<a href="L22-dns.html#injection">L22</a>)</td><td data-h="Detect">answers that differ between resolvers, DNSSEC validation failures ("bogus"), two answers to one query</td><td data-h="Defend">DNSSEC validation, source-port + ID randomisation (RFC 5452), encrypted DNS (DoT/DoH) to a trusted resolver</td></tr>
+      <tr><td>Route hijack (BGP)</td><td data-h="Claim">"I own this prefix" (<a href="L18-bgp.html#why-rpki">L18</a>)</td><td data-h="Detect">route monitors see a new origin AS or a more specific prefix</td><td data-h="Defend">RPKI route origin validation, prefix filters</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="onpath">5 · Listen: on-path, rogue APs, evil twins and deauth</h3>
+  <div class="side">
+    <div>
+      <p>An <b>on-path</b> attacker gets between you and the other side. On a LAN they get there by lying (ARP poisoning, rogue DHCP
+        handing out their own gateway). On Wi-Fi they get there with a <b>rogue AP</b> (an unauthorised access point plugged into the
+        company network) or an <b>evil twin</b> (a fake AP with the same name as a real one, see <a href="L27-wifi-security.html#twin">L27</a>).
+        A <b>deauthentication</b> attack forges Wi-Fi "you're disconnected" management frames so clients drop off and maybe reconnect to the
+        twin; WPA3 makes <b>PMF</b> (802.11w, protected management frames) mandatory, which makes those forged frames ignored
+        (<a href="L27-wifi-security.html#pmf">L27</a>).</p>
+      <p>Once on-path, the attacker can read anything unencrypted, change it, or drop it. Against good TLS (<a href="L23-tls-certificates.html">L23</a>)
+        they can only see metadata, and a fake certificate makes the browser warn you: <b>never click through a certificate warning</b>.</p>
+    </div>
+    <div>
+      <div class="censor-view"><b>The biggest on-path box is usually the state.</b> A national filter sits on the path of every
+        international connection, so it can read plaintext, inject forged DNS answers and TCP resets, and drop flows
+        (<a href="03-censor-toolbox.html#on-path">L41 · in-path vs on-path</a>, <a href="L22-dns.html#injection">L22 · DNS injection</a>).
+        It can also be turned outward as a weapon: in 2015 Citizen Lab reported that China's "Great Cannon", co-located with the Great
+        Firewall, injected scripts into unencrypted traffic so that foreign visitors' browsers flooded GreatFire.org and two GitHub pages
+        (<b>reported</b>). Iran's filtering is reported to inject DNS answers and resets in a similar way
+        (<a href="03-censor-toolbox.html#iran-china">L41 · Iran vs China</a>). The defence is the same as against any on-path attacker:
+        encryption with checked certificates, and noticing when answers are forged.</div>
+      <p><b>Detect:</b> wireless IDS (WIDS) counts deauth frames and spots an AP with a known name but an unknown MAC (BSSID); NAC sees an
+        unknown device on a switch port; TLS errors in many users' browsers at once.<br><b>Defend:</b> 802.1X on wired ports, WPA3 with PMF,
+        WIDS/WIPS, TLS everywhere, HSTS, VPNs on untrusted networks.</p>
+    </div>
+  </div>
+
+  <h3 id="malware">6 · Break: malware, ransomware, logic bombs and password attacks</h3>
+  <div class="side">
+    <div>
+      <ul>
+        <li><b>Virus</b>: attaches to files and needs a person to run them. <b>Worm</b>: spreads by itself across the network through an unpatched service (the 1988 Morris worm; WannaCry in 2017 used an SMB flaw). <b>Trojan</b>: looks useful, hides harm. <b>Spyware / keylogger</b>: steals data quietly. <b>Rootkit</b>: hides itself from the operating system.</li>
+        <li><b>Ransomware</b>: encrypts files (and today often steals a copy first, "double extortion"), then demands payment. It spreads over the LAN, so segmentation limits how far it gets.</li>
+        <li><b>Logic bomb</b>: code planted by someone with access, set to run on a trigger ("if my account is deleted, wipe the backups"). Code review and separation of duties are the defence.</li>
+        <li><b>Password attacks</b>: <i>guessing</i> online (many tries against a login), <i>spraying</i> (one common password against many accounts), <i>credential stuffing</i> (passwords leaked from another site), and <i>offline cracking</i> of stolen password hashes (dictionary or brute force).</li>
+      </ul>
+    </div>
+    <div>
+      <p><b>Detect:</b> antivirus/EDR alerts; many files renamed or rewritten in minutes; a host suddenly talking to many others on SMB/RDP;
+        DNS lookups of strange random-looking names (C2 beacons); repeated login failures in the auth log, from one source (guessing) or for
+        many accounts (spraying); logins from new countries.</p>
+      <p><b>Defend:</b> patching (most worms used known, fixed flaws); least privilege; segmentation; application allow-listing;
+        <b>offline or immutable backups that are tested</b> (the only reliable answer to ransomware); MFA; long unique passwords and
+        a password manager; account lockout or slow-down after failures (you'll build a fail2ban-style watcher in ④); strong, salted, slow
+        password hashing on servers so stolen hashes are expensive to crack.</p>
+    </div>
+  </div>
+
+  <h3 id="human">7 · Trick: social engineering, physical access and insiders</h3>
+  <table class="tbl">
+    <thead><tr><th>Threat</th><th>What it is</th><th>Detect</th><th>Defend</th></tr></thead>
+    <tbody>
+      <tr><td>Phishing</td><td data-h="What">A message pretending to be someone trusted, to get a password, a payment or a click. <i>Spear phishing</i> targets one person; <i>whaling</i> targets executives; <i>vishing</i> by voice; <i>smishing</i> by SMS.</td><td data-h="Detect">user reports, mail filters (SPF/DKIM/DMARC failures, look-alike domains), logins right after a click</td><td data-h="Defend">training + an easy "report" button, mail authentication, MFA, best of all phishing-resistant MFA (FIDO2/WebAuthn keys bind to the real site)</td></tr>
+      <tr><td>Tailgating</td><td data-h="What">Following an authorised person through a secured door <b>without</b> their consent.</td><td data-h="Detect">door counts vs badge counts, cameras, guards</td><td data-h="Defend">access vestibule (mantrap), badge-per-person rules, training</td></tr>
+      <tr><td>Piggybacking</td><td data-h="What">The same, but the authorised person <b>knowingly</b> lets them in ("my hands are full, can you hold the door?").</td><td data-h="Detect">as above</td><td data-h="Defend">policy: everyone badges in, staff challenge politely; vestibules</td></tr>
+      <tr><td>Shoulder surfing</td><td data-h="What">Watching someone type a password or read a screen.</td><td data-h="Detect">rarely detected: prevention matters</td><td data-h="Defend">privacy screens, positioning, MFA (a seen password isn't enough)</td></tr>
+      <tr><td>Insider threat</td><td data-h="What">A current or former employee or contractor misusing access, on purpose or by mistake.</td><td data-h="Detect">audit logs, unusual data volumes, access outside normal hours, DLP alerts</td><td data-h="Defend">least privilege, separation of duties, offboarding that removes access the same day, logging that the insider can't erase</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="environment">8 · Nature and accidents: environmental threats</h3>
+  <p>Not every threat is a person. Power cuts, surges, heat (a failed air conditioner in the server room), fire, water (floods, a burst
+    pipe, fire sprinklers), dust and earthquakes take networks down too. <b>Detect:</b> environmental sensors (temperature, humidity,
+    water on the floor, smoke), UPS alarms, device temperature counters (monitoring is <a href="L36-monitoring.html">L36</a>). <b>Defend:</b> UPS + generator, surge protection, HVAC with alarms, clean-agent fire suppression instead of water
+    near equipment, raised floors, a second site (<a href="L19-redundancy-ha.html">L19 redundancy</a>), off-site backups and a tested
+    disaster-recovery plan.</p>
+
+  <h3 id="onion">9 · Defence in depth: the onion</h3>
+  <div class="onion">
+    <svg viewBox="0 0 400 400" role="img" aria-labelledby="onion-title">
+      <title id="onion-title">Seven concentric layers of defence from policy on the outside to data in the centre</title>
+      <g font-family="sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#e6edf3">
+        <circle cx="200" cy="200" r="195" fill="#2a2410" stroke="#d29922"/><text x="200" y="26">👥 Policy, people &amp; training</text>
+        <circle cx="200" cy="200" r="167" fill="#221a2e" stroke="#b083f0"/><text x="200" y="54">🚪 Physical: doors, badges, cameras</text>
+        <circle cx="200" cy="200" r="139" fill="#3a1416" stroke="#f85149"/><text x="200" y="82">🧱 Perimeter: firewall, scrubbing</text>
+        <circle cx="200" cy="200" r="111" fill="#0f2238" stroke="#58a6ff"/><text x="200" y="110">🔀 Network: VLANs, DAI, 802.1X</text>
+        <circle cx="200" cy="200" r="83" fill="#13301c" stroke="#3fb950"/><text x="200" y="138">💻 Host: patches, EDR</text>
+        <circle cx="200" cy="200" r="55" fill="#2d1c10" stroke="#f0883e"/><text x="200" y="166">📱 App: MFA, auth</text>
+        <circle cx="200" cy="200" r="30" fill="#171e26" stroke="#9aa7b4"/><text x="200" y="205">💾 Data</text>
+      </g>
+    </svg>
+    <div>
+      <p>No single defence stops everything, so you stack independent ones. An attacker has to beat <b>every</b> layer between them and the
+        data; a defender only needs <b>one</b> layer to catch them, and the layer that catches them should also <b>log</b> it.</p>
+      <ol>
+        <li><b>Policy &amp; people</b>: training, acceptable-use rules, incident response plans.</li>
+        <li><b>Physical</b>: locks, vestibules, cameras, locked racks.</li>
+        <li><b>Perimeter</b>: edge firewall, BCP 38, DDoS scrubbing, mail filtering.</li>
+        <li><b>Network</b>: segmentation (VLANs, zones, a DMZ), port security, DHCP snooping, DAI, RA guard, BPDU guard, 802.1X, WPA3 + PMF, IDS.</li>
+        <li><b>Host</b>: patching, host firewall, antivirus/EDR, least privilege, disk encryption.</li>
+        <li><b>Application</b>: MFA, rate limits and lockouts, input validation, TLS.</li>
+        <li><b>Data</b>: encryption, access control, and <b>offline backups</b>.</li>
+      </ol>
+    </div>
+  </div>
+
+  <h3 id="detect">10 · What a defender actually sees: counters, logs, alerts</h3>
+  <p>Attacks are rarely "seen" directly. A defender sees a <b>number going up</b> (a counter), a <b>line in a log</b>, an <b>alert</b>
+    from an IDS, or an <b>anomaly</b> (something that differs from the normal baseline). Step through ten attacks and watch what each
+    leaves behind, and which defence stops it. Steps marked 🧪 show real counters from the lab in ④; the others show what the named tool
+    reports (from its documentation). The scene shows only the defender's side: what reaches the defence and what it records.</p>
+  <div id="detect-scene"></div>
+
+  <h3 id="drill">11 · Drill: which defence stops it?</h3>
+  <p>Pick the defence that stops (or best limits) each attack, then press <b>Check</b>. Nothing is saved.</p>
+  <div class="drill" id="drill-box"></div>
+
+  <h3 id="notstop">12 · What each defence does NOT stop</h3>
+  <p>Knowing a defence's blind spot matters as much as knowing what it does: that's where the next layer of the onion must work.</p>
+  <table class="tbl">
+    <thead><tr><th>Defence</th><th>Stops</th><th>Does NOT stop</th></tr></thead>
+    <tbody>
+      <tr><td>Port security</td><td data-h="Stops">MAC flooding, an extra unknown device on a port</td><td data-h="Does NOT stop">a device that copies an allowed MAC; ARP poisoning from an allowed device</td></tr>
+      <tr><td>DHCP snooping</td><td data-h="Stops">rogue DHCP servers on untrusted ports; builds the binding table DAI uses</td><td data-h="Does NOT stop">hosts with static addresses; IPv6 router advertisements (that's RA guard); DNS poisoning further away</td></tr>
+      <tr><td>DAI</td><td data-h="Stops">ARP replies that don't match the snooping table</td><td data-h="Does NOT stop">IPv6 neighbour spoofing (needs ND inspection / RA guard); attacks above Layer 2</td></tr>
+      <tr><td>BPDU guard</td><td data-h="Stops">a device on an access port taking part in spanning tree (a switch plugged in, a fake root bridge)</td><td data-h="Does NOT stop">loops from a dumb hub (that's storm control / loop guard); anything that isn't a BPDU</td></tr>
+      <tr><td>802.1X</td><td data-h="Stops">unauthenticated devices getting on the LAN or Wi-Fi</td><td data-h="Does NOT stop">a legitimate but infected laptop; a hub behind an authenticated port (unless multi-auth limits it)</td></tr>
+      <tr><td>WPA3 + PMF</td><td data-h="Stops">forged deauth/disassoc frames, offline guessing of the Wi-Fi password (SAE)</td><td data-h="Does NOT stop">radio jamming (pure noise); an evil twin that users connect to with the wrong password prompt</td></tr>
+      <tr><td>Rate limiting</td><td data-h="Stops">one source sending too much; limits the damage of a flood to that rule</td><td data-h="Does NOT stop">a DDoS bigger than your link (the pipe is full before your router sees it); slow attacks under the limit</td></tr>
+      <tr><td>uRPF / BCP 38</td><td data-h="Stops">your network sending forged-source packets; impossible sources arriving at your edge</td><td data-h="Does NOT stop">attacks with real source addresses (most botnets); networks elsewhere that don't filter</td></tr>
+      <tr><td>Scrubbing / anycast CDN</td><td data-h="Stops">huge volumetric DDoS (spread over many sites, filtered before it reaches you)</td><td data-h="Does NOT stop">attacks on your origin's real IP if it leaks; app bugs; the provider can see your traffic</td></tr>
+      <tr><td>MFA (codes / push)</td><td data-h="Stops">stolen or guessed passwords alone</td><td data-h="Does NOT stop">real-time phishing proxies that pass your code on, "push fatigue" (FIDO2 keys do stop the proxy)</td></tr>
+      <tr><td>Backups</td><td data-h="Stops">permanent loss from ransomware, deletion, fire (if offline / off-site and tested)</td><td data-h="Does NOT stop">the thief publishing data they stole before encrypting it</td></tr>
+      <tr><td>Patching</td><td data-h="Stops">known, fixed vulnerabilities</td><td data-h="Does NOT stop">zero-days; weak passwords; misconfiguration; people</td></tr>
+      <tr><td>Training</td><td data-h="Stops">many phishing and door tricks</td><td data-h="Does NOT stop">everyone, every time: assume someone will click, and have the other layers</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">every defence was invented after an attack</span></h2>
+  <p>The pattern in this history: a protocol is built for a friendly network; someone abuses its trust; a defence is added later, usually
+    as an option that many networks still don't turn on.</p>
+  <ul class="timeline">
+    <li class="l7">1988 Morris worm</li>
+    <li class="l7">1989 first ransomware (AIDS trojan)</li>
+    <li class="l4">1996 SYN floods → SYN cookies</li>
+    <li class="l3">1998 Smurf reflection</li>
+    <li class="l3">2000 BCP 38 (RFC 2827)</li>
+    <li class="l2">2001 802.1X</li>
+    <li class="l7">2008 Kaminsky DNS poisoning</li>
+    <li class="l2">2009 802.11w PMF</li>
+    <li class="l2">2011 RA guard (RFC 6105)</li>
+    <li class="censor">2015 Great Cannon (reported)</li>
+    <li class="l3">2016 Mirai botnet</li>
+    <li class="l3">2018 memcached 1.35 Tbps</li>
+    <li class="l7">2019 WebAuthn (phishing-resistant MFA)</li>
+  </ul>
+
+  <div class="card origin l4" id="why-syn">
+    <h3>📖 SYN floods and SYN cookies <span class="year">1996 → 2007</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A TCP server keeps a small record for every half-open handshake (SYN received, SYN-ACK sent, waiting for the ACK, <a href="L20-tcp-udp.html">L20</a>). That table is small. In September 1996 the New York ISP Panix was knocked offline by a stream of SYNs from forged addresses that never completed, and CERT published advisory CA-1996-21.</dd>
+      <dt>🔧 Fix</dt><dd>Daniel J. Bernstein and Eric Schenk proposed <b>SYN cookies</b> (1996): when the queue is full, the server stores nothing and instead encodes the connection's details in its own initial sequence number; a real client's ACK carries it back. RFC 4987 (2007) documents SYN flooding and the common mitigations.</dd>
+      <dt>🌍 Used today</dt><dd>Linux turns SYN cookies on automatically when the queue overflows (<code>net.ipv4.tcp_syncookies = 1</code> on this machine, ④); firewalls and DDoS services use the same trick (SYN proxies).</dd>
+      <dt>🚫 NOT for</dt><dd>SYN cookies save the server's table, not your bandwidth: a SYN flood bigger than your link still wins. They also used to lose some TCP options (modern Linux encodes some in the timestamp).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4987">RFC 4987</a> · <a href="https://cr.yp.to/syncookies.html">D. J. Bernstein, SYN cookies</a> · <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl docs (tcp_syncookies)</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-bcp38">
+    <h3>📖 Reflection and BCP 38 <span class="year">1998 → 2000 → 2004</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IP never checks the source address. In January 1998 CERT advisory CA-1998-01 described "Smurf" attacks: ICMP echo requests with a forged source sent to a network's broadcast address, so every host replied to the victim. The same idea, with UDP services, became today's reflection and amplification attacks.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 2827 (May 2000, BCP 38, Ferguson &amp; Senie): networks should drop packets leaving them whose source address isn't theirs ("ingress filtering"). RFC 3704 (2004, BCP 84) adds uRPF modes (strict, loose, feasible) for multihomed networks. Routers stopped forwarding directed broadcasts by default (RFC 2644, 1999).</dd>
+      <dt>🌍 Used today</dt><dd>uRPF on ISP edge routers (Cisco <code>ip verify unicast source reachable-via</code>), Linux <code>rp_filter</code> (Fedora's default here is 2 = loose), the nft <code>fib</code> rule you'll run in ④; the MANRS initiative asks ISPs to commit to it.</dd>
+      <dt>🚫 NOT for</dt><dd>It only helps if networks near the attacker filter: your filtering protects others, not you. Botnets using their own real addresses aren't affected.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2827">RFC 2827 / BCP 38</a> · <a href="https://www.rfc-editor.org/rfc/rfc3704">RFC 3704 / BCP 84</a> · <a href="https://www.rfc-editor.org/rfc/rfc2644">RFC 2644</a> · <a href="https://www.manrs.org/">MANRS</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-amp">
+    <h3>📖 Amplification and botnets <span class="year">2014 → 2016 → 2025</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Open UDP services (DNS resolvers, NTP, memcached, SSDP…) answer anyone. Rossow's "Amplification Hell" (NDSS 2014) measured 14 such protocols; CISA alert TA14-017A lists their factors (the chart in ①). Meanwhile millions of IoT devices with default passwords became bots: Mirai (2016) took down the DNS provider Dyn on 21 October 2016.</dd>
+      <dt>🔧 Fix</dt><dd>Close open services (memcached stopped listening on UDP by default in version 1.5.6, 2018), response rate limiting in DNS servers, BCP 38, and <b>anycast scrubbing</b>: the same IP announced from hundreds of sites (<a href="L18-bgp.html">L18</a>), so a flood is split up and filtered close to its sources.</dd>
+      <dt>🌍 Used today</dt><dd>CDNs and scrubbing services absorb attacks reported at tens of Tbps (Cloudflare reported 31.4 Tbps in late 2025, reported). ISPs offer "remote triggered black hole" routes to drop traffic to an attacked address upstream.</dd>
+      <dt>🚫 NOT for</dt><dd>Scrubbing protects an address, not a whole country's links; a black hole "succeeds" by taking the victim offline. Botnets keep growing because devices keep shipping with weak defaults.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.ndss-symposium.org/ndss2014/programme/amplification-hell-revisiting-network-protocols-ddos-abuse/">Rossow, NDSS 2014</a> · <a href="https://www.cisa.gov/news-events/alerts/2014/01/17/udp-based-amplification-attacks">CISA TA14-017A</a> · <a href="https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/antonakakis">Antonakakis et al., "Understanding the Mirai Botnet", USENIX Security 2017</a> · <a href="https://github.blog/news-insights/company-news/ddos-incident-report/">GitHub DDoS incident report (2018)</a> · <a href="https://blog.cloudflare.com/ddos-threat-report-2025-q4/">Cloudflare DDoS report Q4 2025</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-dns">
+    <h3>📖 DNS cache poisoning <span class="year">2008 → 2009</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A resolver accepts the first answer that matches its question's 16-bit ID and port. In 2008 Dan Kaminsky showed that this made poisoning a whole domain practical in seconds (CERT VU#800113); every major DNS vendor patched on the same day.</dd>
+      <dt>🔧 Fix</dt><dd>Randomised source ports as well as IDs (RFC 5452, 2009) make guessing far harder; <b>DNSSEC</b> (RFC 4033–4035, 2005) signs answers so a validating resolver rejects forgeries; encrypted DNS (DoT/DoH, <a href="L49-doh-dot-ech.html">L49</a>) stops on-path tampering between you and the resolver.</dd>
+      <dt>🌍 Used today</dt><dd>Big public resolvers validate DNSSEC; Fedora's systemd-resolved can (<code>DNSSEC=</code> setting).</dd>
+      <dt>🚫 NOT for</dt><dd>DNSSEC doesn't hide your queries (no encryption), and an on-path censor that injects answers can still make your lookup fail; it just can't make a validating resolver believe the lie (<a href="L22-dns.html#injection">L22</a>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.kb.cert.org/vuls/id/800113">CERT VU#800113</a> · <a href="https://www.rfc-editor.org/rfc/rfc5452">RFC 5452</a> · <a href="https://www.rfc-editor.org/rfc/rfc4033">RFC 4033</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-l2">
+    <h3>📖 Layer-2 trust: snooping, DAI, port security, 802.1X, RA guard, PMF <span class="year">2001 → 2011</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>ARP (RFC 826, 1982), DHCP (RFC 2131) and IPv6 router advertisements were designed for a LAN where everyone is trusted. Anyone plugged in could claim to be the gateway, the DHCP server or the router. Wi-Fi management frames (like deauth) were unauthenticated in the original 802.11.</dd>
+      <dt>🔧 Fix</dt><dd>IEEE 802.1X-2001 (port-based access control: authenticate before the port opens). Switch vendors added DHCP snooping, dynamic ARP inspection, IP source guard and port security (vendor features, not one standard). RFC 6105 (2011) describes IPv6 RA guard. IEEE 802.11w-2009 protects management frames; the Wi-Fi Alliance made PMF mandatory in WPA3 (2018).</dd>
+      <dt>🌍 Used today</dt><dd>Enterprise access switches turn on snooping + DAI + port security + BPDU guard on user ports; corporate Wi-Fi uses 802.1X with RADIUS (<a href="L31-security-aaa.html">L31</a>); <a href="L33-firewalls.html#tool-l2">L33</a> imitates some of this on a Linux bridge.</dd>
+      <dt>🚫 NOT for</dt><dd>These features must be configured; most home and small-office switches have none of them. They protect the LAN only; on someone else's Wi-Fi you need encryption (TLS/VPN).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc826">RFC 826</a> · <a href="https://www.rfc-editor.org/rfc/rfc6105">RFC 6105</a> · <a href="https://standards.ieee.org/ieee/802.1X/7345/">IEEE 802.1X</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-malware">
+    <h3>📖 Malware and ransomware <span class="year">1988 → 1989 → 2017</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>On 2 November 1988 the Morris worm spread across the early internet through known flaws and weak passwords, slowing thousands of machines. In December 1989 the "AIDS" trojan, mailed on floppy disks, hid files and demanded payment: the first known ransomware. In May 2017 WannaCry spread as a worm through an SMB flaw that had been patched two months earlier.</dd>
+      <dt>🔧 Fix</dt><dd>CERT (the first computer emergency response team) was founded after the Morris worm. Today: patch management, EDR, network segmentation (so a worm can't reach every host), and the 3-2-1 backup rule (3 copies, 2 media, 1 off-site/offline).</dd>
+      <dt>🌍 Used today</dt><dd>Ransomware is one of the most common serious incidents for companies and hospitals; CISA's #StopRansomware guide lists offline backups and segmentation first.</dd>
+      <dt>🚫 NOT for</dt><dd>Antivirus doesn't catch everything new; backups don't undo data theft; paying doesn't guarantee the key works.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.fbi.gov/history/famous-cases/morris-worm">FBI: Morris Worm</a> · <a href="https://www.cisa.gov/news-events/alerts/2017/05/12/indicators-associated-wannacry-ransomware">CISA alert on WannaCry (TA17-132A)</a> · <a href="https://www.cisa.gov/stopransomware/ransomware-guide">CISA #StopRansomware Guide</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-phish">
+    <h3>📖 Phishing and phishing-resistant MFA <span class="year">1990s → 2019</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>The word "phishing" appeared in the mid-1990s among people stealing AOL accounts. Passwords alone fail when people type them into a fake site, reuse them, or choose weak ones; one-time codes help but a fake site can ask for the code too and pass it on in real time.</dd>
+      <dt>🔧 Fix</dt><dd>FIDO2: the W3C Web Authentication (WebAuthn) Recommendation, March 2019, plus FIDO's CTAP. The key signs a challenge that includes the site's real origin, so a look-alike domain gets nothing usable. Mail authentication (SPF, DKIM, DMARC: RFC 7208, 6376, 7489) makes forged senders easier to filter.</dd>
+      <dt>🌍 Used today</dt><dd>Security keys and passkeys at big providers; US federal guidance (OMB M-22-09) requires phishing-resistant MFA.</dd>
+      <dt>🚫 NOT for</dt><dd>MFA doesn't stop a person from being talked into approving a payment, or tailgating, or an insider. Training and process are still needed.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.w3.org/TR/2019/REC-webauthn-1-20190304/">W3C WebAuthn Level 1 (2019)</a> · <a href="https://www.rfc-editor.org/rfc/rfc7489">RFC 7489 (DMARC)</a> · <a href="https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf">CISA: Implementing phishing-resistant MFA</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-state">
+    <h3>📖 The state as an on-path attacker <span class="year">2015 (reported)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A national filter already sits on the path, reads plaintext and can inject packets (<a href="03-censor-toolbox.html#on-path">L41</a>). Citizen Lab reported in April 2015 that China used a separate in-path system they named the "Great Cannon" to inject attack scripts into unencrypted web traffic, turning visitors' browsers into a DDoS against GreatFire.org and GitHub.</dd>
+      <dt>🔧 Fix</dt><dd>The defence was HTTPS: the injected scripts rode on plain HTTP. Today's push for encryption everywhere (TLS 1.3, HSTS, DoH, ECH, <a href="L49-doh-dot-ech.html">L49</a>) is partly a response.</dd>
+      <dt>🌍 Used today</dt><dd>Researchers measure injection by national filters, including Iran's DNS and reset injection (reported, <a href="L45-measuring-censorship.html">L45</a>).</dd>
+      <dt>🚫 NOT for</dt><dd>Encryption stops reading and changing, not blocking: an on-path state can still drop or slow what it sees (metadata, SNI, fingerprints).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://citizenlab.ca/2015/04/chinas-great-cannon/">Citizen Lab, "China's Great Cannon" (10 April 2015)</a> (reported)</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, explanations for every answer</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">turn on real defences and read their counters</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first: defence only</strong>
+    Everything below is <b>defensive and read-only</b> on your real machine, and runs inside the rootless lab from
+    <a href="L33-firewalls.html">L33</a> (<code>labs/bench/firewall.sh</code>: four network namespaces with private and TEST-NET addresses, no sudo).
+    The only traffic is a handful of ordinary <code>ping</code>s and <code>curl</code>s between your own lab namespaces. Don't point any of
+    these at other people's networks, and don't scan anything. All output was captured on this machine on 2026-11-17; host names and
+    user names in log lines are replaced with <code>&lt;host&gt;</code> and <code>&lt;redacted&gt;</code>.
+  </div>
+
+  <h3 id="permissions">Step 0 · Do you need sudo? No</h3>
+  <p>Reading sysctls, <code>ss</code>, <code>nstat</code> and <code>firewall-cmd --list-all</code> works as a normal user on Fedora.
+    <code>journalctl</code> shows the system log because the user is in the <code>wheel</code> group (otherwise add yourself to
+    <code>systemd-journal</code>: <code>sudo usermod -aG systemd-journal $USER</code>). The bench gives you root <i>inside</i> its own
+    namespaces only, so <code>nft</code> and <code>sysctl -w</code> work there without touching the host. <code>rpm -V</code> needs root to read
+    some files (you'll see it say so). Start the bench:</p>
+  <div class="term">
+    <pre class="cmd">export BENCH_STATE_DIR=~/.cache/packet-lab-L32 &amp;&amp; ./labs/bench/firewall.sh up</pre>
+    <pre class="out">[firewall] server web-admin: ncat -lk 22 in web
+[firewall] server pc-db: ncat -lk 3306 in pc
+[firewall] server out-http: ncat -lk 203.0.113.10 80 in out
+[firewall] server fw-admin: ncat -lk 22 in fw
+[firewall] 3 zones up, NO firewall yet. Try: firewall.sh try out pc 3306   then: firewall.sh stateful</pre>
+  </div>
+  <p class="muted">Last 5 lines shown. The lab: <code>pc</code> 10.0.1.10 (inside) · <code>web</code> 10.0.2.10 (DMZ) · <code>out</code> 203.0.113.10 ("the internet") · <code>fw</code> the router between them.
+    We add our own small tables to <code>fw</code>; they sit beside L33's policies and don't change them.</p>
+
+  <h3 id="tool-surface">🛠 Tool tour 1 · <code>ss</code> and <code>firewall-cmd</code>: your own attack surface</h3>
+  <p>The first defensive question is "what can anyone reach on this machine?". Listening sockets on <code>127.0.0.1</code>/<code>::1</code> are
+    reachable only from the machine itself; everything else is attack surface.</p>
+  <div class="term">
+    <pre class="cmd">ss -Htuln | awk '$5 !~ /^(127\.|\[::1\]|224\.)/'</pre>
+    <pre class="out">udp UNCONN 0      0            0.0.0.0:5353  0.0.0.0:*
+udp UNCONN 0      0            0.0.0.0:5355  0.0.0.0:*
+udp UNCONN 0      0               [::]:5353     [::]:*
+udp UNCONN 0      0               [::]:5355     [::]:*
+udp UNCONN 0      0                  *:1716        *:*
+tcp LISTEN 0      4096         0.0.0.0:5355  0.0.0.0:*
+tcp LISTEN 0      50                 *:1716        *:*
+tcp LISTEN 0      4096            [::]:5355     [::]:*</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-H</code></td><td>no header line</td></tr>
+    <tr><td><code>-t -u</code></td><td>TCP and UDP sockets</td></tr>
+    <tr><td><code>-l</code></td><td>only listening sockets (servers waiting for someone)</td></tr>
+    <tr><td><code>-n</code></td><td>numbers, not service names</td></tr>
+    <tr><td><code>awk '$5 !~ …'</code></td><td>drop rows whose local address (column 5) is loopback or the mDNS multicast group: what's left is reachable from the LAN</td></tr>
+    <tr><td><code>-p</code> (next command)</td><td>show the owning process; works for your own processes without sudo</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">ss -Htulpn 'sport = :1716'</pre>
+    <pre class="out">udp UNCONN 0      0      *:1716 *:* users:(("kdeconnectd",pid=2807,fd=15))
+tcp LISTEN 0      50     *:1716 *:* users:(("kdeconnectd",pid=2807,fd=16))</pre>
+  </div>
+  <p>Reading it: <b>5353</b> = mDNS (Avahi), <b>5355</b> = LLMNR (systemd-resolved), <b>1716</b> = KDE Connect. Three services answer the
+    LAN. Each one is a thing to keep patched or turn off if you don't use it. Now, what does the host firewall let in?</p>
+  <div class="term">
+    <pre class="cmd">firewall-cmd --list-all</pre>
+    <pre class="out">FedoraWorkstation (default, active)
+  target: default
+  ingress-priority: 0
+  egress-priority: 0
+  icmp-block-inversion: no
+  interfaces: eno1
+  sources:
+  services: dhcpv6-client samba-client ssh
+  <mark>ports: 1025-65535/udp 1025-65535/tcp</mark>
+  protocols:
+  forward: yes
+  masquerade: no
+  forward-ports:
+  source-ports:
+  icmp-blocks:
+  rich rules: </pre>
+  </div>
+  <p><b>A real finding:</b> Fedora Workstation's default zone allows <b>every port above 1024</b> in, TCP and UDP. That's a choice for
+    convenience (so desktop apps like KDE Connect just work), not for safety. <code>ssh</code> is allowed too, but on a default install <code>sshd</code> isn't
+    running (<code>systemctl is-active sshd</code> → <code>inactive</code>), so nothing answers on port 22. On a laptop you take to cafés
+    you might switch to a stricter zone (not run here): <code>sudo firewall-cmd --set-default-zone=public</code>.</p>
+
+  <h3 id="tool-integrity">🛠 Tool tour 2 · <code>rpm -V</code>: has anyone changed my system files?</h3>
+  <p>Malware and intruders often replace system programs. RPM remembers each installed file's size, permissions and SHA-256 digest, so it can
+    check them. This is the same idea as a HIDS (host IDS) like AIDE or Tripwire.</p>
+  <div class="term">
+    <pre class="cmd">rpm -V curl bash nftables; echo "rc=$?"</pre>
+    <pre class="out">rc=0</pre>
+  </div>
+  <p>No output and exit code 0 = every file of those packages matches. Now a package with root-only files:</p>
+  <div class="term">
+    <pre class="cmd">rpm -V openssh-server firewalld</pre>
+    <pre class="out">..?......  c /etc/ssh/sshd_config
+missing   c /etc/ssh/sshd_config.d/40-redhat-crypto-policies.conf (Permission denied)
+missing   c /etc/ssh/sshd_config.d/50-redhat.conf (Permission denied)
+..?......  c /etc/sysconfig/sshd
+missing   c /etc/firewalld/firewalld-server.conf (Permission denied)
+missing   c /etc/firewalld/firewalld-standard.conf (Permission denied)
+missing   c /etc/firewalld/firewalld-workstation.conf (Permission denied)
+missing     /etc/firewalld/helpers (Permission denied)</pre>
+  </div>
+  <p class="muted">First 8 lines shown (the rest are more "Permission denied").</p>
+  <table class="parts">
+    <tr><td><code>-V</code></td><td>verify installed packages against the RPM database</td></tr>
+    <tr><td><code>..?......</code></td><td>9 test columns: S size, M mode, 5 digest, D device, L link, U user, G group, T time, P capabilities. <code>.</code> = passed, a letter = <b>changed</b>, <code>?</code> = couldn't test (here: no permission to read the file to hash it)</td></tr>
+    <tr><td><code>c</code></td><td>a config file (expected to change sometimes; a changed binary is far more suspicious)</td></tr>
+    <tr><td><code>missing … (Permission denied)</code></td><td>a normal user can't see inside a root-only directory: this is not a real "missing"</td></tr>
+  </table>
+  <p>So a full check needs root: <code>sudo rpm -Va</code> (not run here; it takes minutes and lists every changed file on the system). Note
+    the limit: an intruder with root could also change the RPM database, which is why real HIDS keep their database on read-only or
+    remote storage.</p>
+
+  <h3 id="tool-auth">🛠 Tool tour 3 · <code>journalctl</code> + lab 17: password-guessing detection</h3>
+  <p>Every failed login leaves a line. Let's count this machine's last 30 days (user and host names redacted by the <code>sed</code>):</p>
+  <div class="term">
+    <pre class="cmd">journalctl -q --since -30d -g 'authentication failure' -o cat | grep -o 'pam_unix([^)]*)' | sort | uniq -c | sort -rn</pre>
+    <pre class="out">      3 pam_unix(sddm:auth)
+      2 pam_unix(polkit-1:auth)
+      1 pam_unix(sudo:auth)</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">journalctl -q --since -30d -g 'authentication failure' -o short | sed -E 's/(logname|ruser|user)=[^ ;]*/\1=&lt;redacted&gt;/g; s/^([A-Za-z]{3} [0-9]+ [0-9:]+) [^ ]+ /\1 &lt;host&gt; /' | tail -3</pre>
+    <pre class="out">Nov 08 04:12:52 &lt;host&gt; sddm[2138]: Authentication error: SDDM::Auth::ERROR_AUTHENTICATION "Authentication failure"
+Nov 11 05:44:31 &lt;host&gt; polkit-agent-helper-1[19418]: pam_unix(polkit-1:auth): authentication failure; logname=&lt;redacted&gt; uid=1000 euid=0 tty= ruser=&lt;redacted&gt; rhost=  user=&lt;redacted&gt;
+Nov 11 05:44:33 &lt;host&gt; polkit-kde-authentication-agent-1[19418]: polkit-agent-helper-1: pam_authenticate failed: Authentication failure</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-q</code></td><td>no "-- Boot …" info lines</td></tr>
+    <tr><td><code>--since -30d</code></td><td>the last 30 days</td></tr>
+    <tr><td><code>-g 'authentication failure'</code></td><td>grep the message field (a regular expression, case-insensitive when all lower-case)</td></tr>
+    <tr><td><code>-o cat</code> / <code>-o short</code></td><td>message only / classic syslog format with time and host</td></tr>
+    <tr><td><code>grep -o 'pam_unix([^)]*)'</code></td><td>keep only which PAM service failed (login screen, polkit, sudo)</td></tr>
+    <tr><td><code>sed -E …</code></td><td>replace user names and the host name before sharing the output</td></tr>
+  </table>
+  <p>Six failures in 30 days, all <b>local</b> (<code>rhost=</code> is empty: a person at the keyboard mistyping). That's the normal
+    baseline. A guessing attack against a server looks completely different: dozens of <code>Failed password … from ADDRESS</code> lines per
+    minute. <b>fail2ban</b> (not installed here: <code>sudo dnf install fail2ban</code>) watches for exactly that and adds a firewall rule.
+    Lab 17 does fail2ban's <i>decision</i> part in plain Python so you can see the rule: <b>maxretry</b> failures within <b>findtime</b>
+    seconds → block for <b>bantime</b> seconds. It reads logs and prints; it never blocks anything.</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/17_log_watch.py --demo</pre>
+    <pre class="out">read 19 failure lines; rule: 5 failures within 600 s -&gt; block 600 s
+
+source             failures  verdict
+203.0.113.7              10  BLOCK at 03:00:16 (5 in window)
+192.0.2.44                6  BLOCK at 03:00:22 (5 in window)
+198.51.100.23             3  below the threshold (watch, don't block)
+
+would run (NOT executed):
+  nft add element inet guard banned { 203.0.113.7 timeout 600s }
+  nft add element inet guard banned { 192.0.2.44 timeout 600s }</pre>
+  </div>
+  <p class="muted">The demo log is made up inside the lab (TEST-NET addresses; <code>--show-input</code> prints it): one script making 10 guesses in 40 s, another trying
+    an unknown name then <code>root</code>, and a forgetful human failing 3 times over 70 minutes. Same rule, real journal:</p>
+  <div class="term">
+    <pre class="cmd">journalctl -q -o short-iso --since -30d -g 'Failed password|authentication failure' | python3 labs/17_log_watch.py</pre>
+    <pre class="out">read 6 failure lines; rule: 5 failures within 600 s -&gt; block 600 s
+
+source             failures  verdict
+local                     6  local logins: nothing to block on the network; review who and why</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>--demo</code></td><td>use the built-in made-up log instead of stdin</td></tr>
+    <tr><td><code>-o short-iso</code></td><td>journal lines with ISO timestamps, the format lab 17 parses</td></tr>
+    <tr><td><code>--maxretry / --findtime / --bantime</code></td><td>the three fail2ban numbers (defaults 5, 600 s, 600 s, the same as fail2ban's)</td></tr>
+  </table>
+  <p>Notice two design choices that real tools share: the watcher <b>never prints user names</b> (it decides by source only), and it uses a
+    <b>sliding window</b>, so slow, human-looking failures never trigger a block.</p>
+
+  <h3 id="tool-kernel">🛠 Tool tour 4 · <code>sysctl</code>, <code>nstat</code>, <code>conntrack</code>: defences already built into the kernel</h3>
+  <div class="term">
+    <pre class="cmd">sysctl net.ipv4.tcp_syncookies net.ipv4.tcp_max_syn_backlog net.core.somaxconn net.ipv4.tcp_synack_retries</pre>
+    <pre class="out">net.ipv4.tcp_syncookies = 1
+net.ipv4.tcp_max_syn_backlog = 1024
+net.core.somaxconn = 4096
+net.ipv4.tcp_synack_retries = 5</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">NSTAT_HISTORY=/dev/null nstat -asz TcpExtSyncookiesSent TcpExtSyncookiesRecv TcpExtSyncookiesFailed TcpExtListenOverflows TcpExtListenDrops</pre>
+    <pre class="out">#kernel
+TcpExtSyncookiesSent            0                  0.0
+TcpExtSyncookiesRecv            0                  0.0
+TcpExtSyncookiesFailed          0                  0.0
+TcpExtListenOverflows           0                  0.0
+TcpExtListenDrops               0                  0.0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>tcp_syncookies = 1</code></td><td>send SYN cookies only when a listening socket's half-open queue overflows (2 = always, 0 = never)</td></tr>
+    <tr><td><code>tcp_max_syn_backlog</code> / <code>somaxconn</code></td><td>size of the half-open queue / the cap on a socket's accept queue</td></tr>
+    <tr><td><code>tcp_synack_retries = 5</code></td><td>how often the server re-sends a SYN-ACK to a client that never answers; lower = half-open entries leave sooner</td></tr>
+    <tr><td><code>nstat -a -s -z</code></td><td>absolute counters (since boot), don't save history, include zeros; <code>NSTAT_HISTORY=/dev/null</code> keeps it from writing a history file</td></tr>
+    <tr><td><code>TcpExtSyncookiesSent</code></td><td>times the kernel had to switch to cookies: <b>non-zero = a SYN flood (or a very busy server) happened</b></td></tr>
+    <tr><td><code>TcpExtListenOverflows / ListenDrops</code></td><td>connections dropped because a queue was full: the "detect" half of a SYN flood</td></tr>
+  </table>
+  <p>All zero here, which is the baseline you'd compare against. During a SYN flood you'd also see many <code>SYN-RECV</code> sockets in
+    <code>ss -s</code> or <code>ss -tn state syn-recv</code>. Next, the firewall's own state table in the lab router (conntrack has a size limit
+    too; when it's full, new connections are dropped, which is a state-exhaustion DoS against firewalls):</p>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw sysctl net.netfilter.nf_conntrack_max net.netfilter.nf_conntrack_count</pre>
+    <pre class="out">net.netfilter.nf_conntrack_max = 262144
+net.netfilter.nf_conntrack_count = 4</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw conntrack -S</pre>
+    <pre class="out">cpu=0   	found=0 invalid=0 insert=0 insert_failed=0 drop=0 early_drop=0 error=0 search_restart=0 clash_resolve=0 chaintoolong=0
+cpu=1   	found=0 invalid=0 insert=0 insert_failed=0 drop=0 early_drop=0 error=0 search_restart=0 clash_resolve=0 chaintoolong=0
+cpu=2   	found=0 invalid=0 insert=0 insert_failed=0 drop=0 early_drop=0 error=0 search_restart=0 clash_resolve=0 chaintoolong=0 </pre>
+  </div>
+  <p class="muted">First 3 CPUs shown; the count of 4 is from the build below (3 web connections + 1 ping). <code>drop</code> and <code>early_drop</code> rise when the table is full: that's the counter to watch.</p>
+
+  <h3 id="build">🏗 Build scenario · Four defences on the lab router, each with its counter</h3>
+  <p>You'll add three small nft tables and one sysctl to <code>fw</code>, send a few ordinary packets, and read what each defence counted.
+    Save each table to a file first (shown above its command).</p>
+
+  <h4>A · Rate-limit pings (the idea behind storm control and CoPP)</h4>
+  <p class="term-file">file guard.nft</p>
+  <div class="term">
+    <pre class="out">table inet guard {
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		icmp type echo-request limit rate 2/second burst 2 packets counter accept comment "pings within the limit"
+		icmp type echo-request counter drop comment "pings over the limit"
+	}
+}</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw nft -f guard.nft
+./labs/bench/firewall.sh exec pc ping -c 8 -i 0.2 -W 1 203.0.113.10</pre>
+    <pre class="out">PING 203.0.113.10 (203.0.113.10) 56(84) bytes of data.
+64 bytes from 203.0.113.10: icmp_seq=1 ttl=63 time=0.121 ms
+64 bytes from 203.0.113.10: icmp_seq=2 ttl=63 time=0.087 ms
+64 bytes from 203.0.113.10: icmp_seq=4 ttl=63 time=0.087 ms
+64 bytes from 203.0.113.10: icmp_seq=6 ttl=63 time=0.081 ms
+
+--- 203.0.113.10 ping statistics ---
+8 packets transmitted, 4 received, <mark>50% packet loss</mark>, time 1456ms</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw nft list table inet guard</pre>
+    <pre class="out">		icmp type echo-request limit rate 2/second burst 2 packets <mark>counter packets 4</mark> bytes 336 accept comment "pings within the limit"
+		icmp type echo-request <mark>counter packets 4</mark> bytes 336 drop comment "pings over the limit"</pre>
+  </div>
+  <p class="muted">Only the two rule lines shown. The last line of ping's statistics (rtt) is trimmed.</p>
+  <table class="parts">
+    <tr><td><code>limit rate 2/second burst 2 packets</code></td><td>a token bucket: 2 tokens per second, at most 2 saved up. A packet that finds a token matches (accept); otherwise it falls to the next rule</td></tr>
+    <tr><td><code>counter</code></td><td>count packets and bytes that reach this rule's verdict: <b>the detect half</b></td></tr>
+    <tr><td><code>priority filter - 10</code></td><td>run just before L33's <code>filter</code>-priority chains, so this table works with or without them</td></tr>
+    <tr><td><code>ping -c 8 -i 0.2 -W 1</code></td><td>8 pings, 0.2 s apart (5 per second: still ordinary; <code>man ping</code> lets normal users go down to 2 ms), wait 1 s for each reply</td></tr>
+  </table>
+  <p>5 pings per second against a 2 per second limit: the first two use the burst, then every other ping finds a token. The
+    "over the limit" counter is exactly what a defender graphs: it's zero in normal times and climbs during a flood.</p>
+
+  <h4>B · A per-source meter: too many new connections from one address</h4>
+  <p class="term-file">file connrate.nft</p>
+  <div class="term">
+    <pre class="out">table inet connrate {
+	set talkers {
+		type ipv4_addr
+		size 1024
+		flags dynamic,timeout
+		timeout 1m
+	}
+
+	chain forward {
+		type filter hook forward priority filter - 5; policy accept;
+		tcp dport 80 ct state new update @talkers { ip saddr limit rate over 3/minute burst 3 packets } counter drop comment "too many new web connections from one source"
+		tcp dport 80 ct state new counter accept comment "new web connections within the limit"
+	}
+}</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw nft -f connrate.nft
+for i in 1 2 3 4 5 6; do ./labs/bench/firewall.sh exec pc curl -s -m 1 -o /dev/null -w "curl $i: %{http_code}\n" http://10.0.2.10/; done</pre>
+    <pre class="out">curl 1: 200
+curl 2: 200
+curl 3: 200
+curl 4: <mark>000</mark>
+curl 5: <mark>000</mark>
+curl 6: <mark>000</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw nft list set inet connrate talkers</pre>
+    <pre class="out">		elements = { <mark>10.0.1.10</mark> limit rate over 3/minute burst 3 packets expires 58s984ms }</pre>
+  </div>
+  <p class="muted">Only the elements line shown (this listing was taken from <code>nft list table inet connrate</code> right after the loop; both rule counters showed <code>packets 3</code>).</p>
+  <table class="parts">
+    <tr><td><code>set talkers … flags dynamic,timeout</code></td><td>a table the firewall fills by itself, one entry per source, each forgotten after <code>timeout 1m</code></td></tr>
+    <tr><td><code>ct state new</code></td><td>only the first packet of each connection (a SYN), not every packet</td></tr>
+    <tr><td><code>update @talkers { ip saddr limit rate over 3/minute … }</code></td><td>keep a separate token bucket <b>per source address</b>; match when that source is <i>over</i> 3 new connections per minute</td></tr>
+    <tr><td><code>curl -m 1 -w "%{http_code}"</code></td><td>give up after 1 s; print the HTTP status (<code>000</code> = no answer at all: the SYN was dropped)</td></tr>
+  </table>
+  <p>The set is the <b>detection</b>: it names who is over the limit (<code>10.0.1.10</code> = <code>pc</code>). This is how fail2ban-like
+    blocking and "connection rate limiting" on load balancers work. The limit must fit the service: 3 per minute is tiny so that six
+    requests are enough to see it.</p>
+
+  <h4>C · uRPF with nft: drop sources that can't be right</h4>
+  <p>Now imagine a host on the <i>outside</i> link sending packets that claim an <i>inside</i> source address (a misconfigured machine, or
+    forged traffic). The router knows 10.0.1.0/24 lives behind <code>lan0</code>, so such a packet arriving on <code>wan0</code> is impossible. We give
+    <code>out</code> a second, wrong-zone address and send two pings from it, then one normal ping:</p>
+  <p class="term-file">file urpf.nft</p>
+  <div class="term">
+    <pre class="out">table inet urpf {
+	chain prerouting {
+		type filter hook prerouting priority raw; policy accept;
+		fib saddr . iif oif missing counter drop comment "source not reachable back through the arrival port"
+	}
+}</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw nft -f urpf.nft
+./labs/bench/firewall.sh exec out ip addr add 10.0.1.99/32 dev eth0
+./labs/bench/firewall.sh exec out ping -c 2 -W 1 -I 10.0.1.99 10.0.2.10
+./labs/bench/firewall.sh exec out ping -c 1 -W 1 10.0.2.10</pre>
+    <pre class="out">PING 10.0.2.10 (10.0.2.10) from 10.0.1.99 : 56(84) bytes of data.
+
+--- 10.0.2.10 ping statistics ---
+2 packets transmitted, 0 received, <mark>100% packet loss</mark>, time 1009ms
+
+PING 10.0.2.10 (10.0.2.10) 56(84) bytes of data.
+64 bytes from 10.0.2.10: icmp_seq=1 ttl=63 time=0.115 ms
+
+--- 10.0.2.10 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw nft list table inet urpf</pre>
+    <pre class="out">		fib saddr . iif oif missing <mark>counter packets 2</mark> bytes 168 drop comment "source not reachable back through the arrival port"</pre>
+  </div>
+  <p class="muted">Only the rule line shown; the rtt line of the second ping is trimmed.</p>
+  <table class="parts">
+    <tr><td><code>hook prerouting priority raw</code></td><td>check as early as possible, before conntrack spends memory on the packet</td></tr>
+    <tr><td><code>fib saddr . iif oif</code></td><td>ask the routing table: "to reach this packet's <b>source</b>, which interface would I use, <b>if</b> I'm only allowed the interface it came in on?"</td></tr>
+    <tr><td><code>missing … drop</code></td><td>no such route = the source can't be legit on this port (strict uRPF)</td></tr>
+    <tr><td><code>ping -I 10.0.1.99</code></td><td>use that address as the source (an ordinary option for hosts with several addresses)</td></tr>
+  </table>
+
+  <h4>D · The same with the kernel's <code>rp_filter</code>, and its counter</h4>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh exec fw nft delete table inet urpf
+./labs/bench/firewall.sh exec fw sysctl -w net.ipv4.conf.all.rp_filter=1 net.ipv4.conf.wan0.rp_filter=1
+./labs/bench/firewall.sh exec out ping -c 2 -W 1 -I 10.0.1.99 10.0.2.10
+./labs/bench/firewall.sh exec fw nstat -asz TcpExtIPReversePathFilter</pre>
+    <pre class="out">net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.wan0.rp_filter = 1
+PING 10.0.2.10 (10.0.2.10) from 10.0.1.99 : 56(84) bytes of data.
+
+--- 10.0.2.10 ping statistics ---
+2 packets transmitted, 0 received, 100% packet loss, time 1063ms
+
+#kernel
+TcpExtIPReversePathFilter       <mark>2</mark>                  0.0</pre>
+  </div>
+  <p class="muted">Run with <code>NSTAT_HISTORY</code> pointing into the bench folder. Before the sysctl the same counter read 0 (the default here is
+    <code>rp_filter = 2</code>, <i>loose</i> mode: "the source must be routable via <i>any</i> interface", which 10.0.1.99 is, so loose mode lets it through).</p>
+  <table class="parts">
+    <tr><td><code>rp_filter = 0 / 1 / 2</code></td><td>off / strict (RFC 3704 strict uRPF) / loose. The kernel uses the <b>higher</b> of <code>all</code> and the interface's value</td></tr>
+    <tr><td><code>TcpExtIPReversePathFilter</code></td><td>packets the kernel dropped for failing the check (it's listed under TcpExt but counts all IPv4)</td></tr>
+  </table>
+  <p>Strict mode breaks <b>asymmetric routing</b> (traffic that legitimately comes in one link and leaves by another, common with two ISPs),
+    which is why Fedora defaults to loose and ISPs use "feasible path" uRPF on multi-homed customers.</p>
+
+  <h4>Clean up</h4>
+  <div class="term">
+    <pre class="cmd">./labs/bench/firewall.sh down</pre>
+  </div>
+  <p class="muted">Removes the namespaces with all their tables and sysctls; nothing on the host changed.</p>
+
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>Attack surface: <code>ss -Htuln</code> without loopback showed 3 services (5353 mDNS, 5355 LLMNR, 1716 KDE Connect)</span></label></li>
+    <li><label><input type="checkbox"> <span>Host firewall: <code>firewall-cmd --list-all</code> showed <code>ports: 1025-65535/udp 1025-65535/tcp</code> in FedoraWorkstation</span></label></li>
+    <li><label><input type="checkbox"> <span>Integrity: <code>rpm -V curl bash nftables</code> printed nothing (rc=0); root-only files show <code>?</code> without sudo</span></label></li>
+    <li><label><input type="checkbox"> <span>Auth baseline: 6 local failures in 30 days; lab 17 demo blocked 203.0.113.7 and 192.0.2.44, not 198.51.100.23</span></label></li>
+    <li><label><input type="checkbox"> <span>Kernel: <code>tcp_syncookies = 1</code>, <code>TcpExtSyncookiesSent 0</code>, <code>nf_conntrack_max 262144</code></span></label></li>
+    <li><label><input type="checkbox"> <span>A: 8 pings → 4 replies; "over the limit" counter = 4</span></label></li>
+    <li><label><input type="checkbox"> <span>B: curls 4–6 → <code>000</code>; set <code>talkers</code> holds 10.0.1.10</span></label></li>
+    <li><label><input type="checkbox"> <span>C: wrong-zone source dropped, <code>fib</code> counter = 2; the normal ping still works</span></label></li>
+    <li><label><input type="checkbox"> <span>D: strict <code>rp_filter</code>: <code>TcpExtIPReversePathFilter</code> 0 → 2</span></label></li>
+  </ul>
+
+  <div class="if-then">
+    <div class="card"><strong>The rate-limit counter stays at 0</strong>
+      Your pings went to an address on <code>fw</code> itself (that's the <code>input</code> hook, not <code>forward</code>), or you pinged from
+      <code>fw</code>. Ping <i>through</i> it: <code>pc → 203.0.113.10</code>.</div>
+    <div class="card"><strong>All 8 pings got through</strong>
+      You used <code>-i 1</code> (1 per second fits under 2/second). Rate limits only show when traffic is faster than the limit.</div>
+    <div class="card"><strong><code>ping: cannot flood, minimal interval for user must be &gt;= 2 ms</code></strong>
+      iputils refuses intervals under 2 ms (and broadcast pings under 1 s) for normal users: a small anti-flood defence built into <code>ping</code> itself. You never need that speed here.</div>
+    <div class="card"><strong>curl 4–6 also return 200</strong>
+      More than a minute passed between the first and later runs (the bucket refilled), or the table wasn't loaded: check with <code>nft list ruleset</code>.</div>
+    <div class="card"><strong>The uRPF counter is 0 but the ping still failed</strong>
+      Without uRPF the packet <i>does</i> reach <code>web</code>, but the reply goes to the real inside network, not back to <code>out</code>, so there's no
+      reply either way. Only the counter tells "dropped by uRPF" from "answered somewhere else": always read counters, not just ping.</div>
+    <div class="card"><strong><code>TcpExtIPReversePathFilter</code> doesn't rise after <code>rp_filter=1</code></strong>
+      Only <code>wan0</code> or only <code>all</code> was set, and the other was 2: the kernel uses the higher value. Set both, as above.</div>
+    <div class="card"><strong><code>journalctl</code> says "No journal files were opened due to insufficient permissions"</strong>
+      Your user isn't in <code>wheel</code>, <code>adm</code> or <code>systemd-journal</code>. Plan B: <code>journalctl --user</code> (your own logs only), or ask the admin.</div>
+    <div class="card"><strong><code>TcpExtSyncookiesSent</code> is not 0 on a server</strong>
+      The SYN queue overflowed at some point: a flood, a burst of real users, or an app that accepts too slowly. Compare with <code>ListenOverflows</code> and the time it happened.</div>
+  </div>
+
+  <h3 id="cisco">🔷 Cisco view (optional) · access-switch hardening in IOS</h3>
+  <div class="card cisco">
+    <p><span class="cisco-tag">Cisco</span> Every Layer-2 defence in this lesson is a switch feature. In Cisco Packet Tracer (free, needs a
+      NetAcad account; access from Iran is <b>unconfirmed</b> since Cisco lists Iran as embargoed; on Fedora it runs via Distrobox, see
+      <a href="L00-lab-bench.html#install-emulators">L00</a>) you can build one switch, two PCs, a router and a DHCP server, then type these.
+      They weren't run here: the syntax follows Cisco's configuration guides (typical; exact support differs by model and in Packet
+      Tracer, which lacks some features such as RA guard).</p>
+    <table class="tbl">
+      <thead><tr><th>Defence</th><th>IOS (typical)</th><th>Linux / this lesson</th></tr></thead>
+      <tbody>
+        <tr><td>DHCP snooping</td><td data-h="IOS"><code>ip dhcp snooping</code> · <code>ip dhcp snooping vlan 10</code> · on the server's port: <code>ip dhcp snooping trust</code></td><td data-h="Linux">nft bridge rule dropping DHCP offers from user ports (<a href="L33-firewalls.html#tool-l2">L33</a>)</td></tr>
+        <tr><td>DAI</td><td data-h="IOS"><code>ip arp inspection vlan 10</code> (uses the snooping table)</td><td data-h="Linux">no direct equivalent; <code>arp_ignore</code>/static neighbours, nft <code>arp</code> family</td></tr>
+        <tr><td>Port security</td><td data-h="IOS"><code>switchport mode access</code> · <code>switchport port-security</code> · <code>switchport port-security maximum 2</code> · <code>switchport port-security violation restrict</code></td><td data-h="Linux"><code>bridge link set … learning off</code> + static FDB entries</td></tr>
+        <tr><td>BPDU guard</td><td data-h="IOS"><code>spanning-tree portfast</code> · <code>spanning-tree bpduguard enable</code></td><td data-h="Linux"><code>bridge link set dev PORT guard on</code> (disables the port if a BPDU arrives)</td></tr>
+        <tr><td>Storm control / CoPP</td><td data-h="IOS"><code>storm-control broadcast level 5.00</code> · <code>control-plane</code> + <code>service-policy input …</code></td><td data-h="Linux">nft <code>limit rate</code> (build A)</td></tr>
+        <tr><td>uRPF</td><td data-h="IOS">on the router's outside interface: <code>ip verify unicast source reachable-via rx</code></td><td data-h="Linux">nft <code>fib saddr . iif oif missing drop</code> / <code>rp_filter=1</code> (C, D)</td></tr>
+        <tr><td>Login guessing</td><td data-h="IOS"><code>login block-for 120 attempts 5 within 60</code></td><td data-h="Linux">fail2ban; lab 17's maxretry/findtime/bantime</td></tr>
+        <tr><td>Reading it</td><td data-h="IOS"><code>show ip dhcp snooping binding</code> · <code>show ip arp inspection statistics</code> · <code>show port-security interface Fa0/1</code> · <code>show logging</code></td><td data-h="Linux"><code>nft list ruleset</code> counters, <code>nstat</code>, <code>journalctl</code></td></tr>
+      </tbody>
+    </table>
+    <p class="muted">Each part: <code>ip dhcp snooping</code> turns the feature on globally, <code>vlan 10</code> picks where it applies, <code>trust</code> marks the one port allowed to send DHCP offers;
+      <code>maximum 2</code> allows two MACs; <code>violation restrict</code> drops extra MACs and logs (vs <code>shutdown</code>, the default, which disables the port);
+      <code>portfast</code> skips STP's waiting states on an end-device port and <code>bpduguard</code> shuts it if a BPDU arrives; <code>reachable-via rx</code> = strict uRPF.
+      In Simulation Mode, filter on DHCP and ARP, and watch a frame from an untrusted port stop at the switch with a red ✗.
+      Typical log names from Cisco's docs: <code>%PORT_SECURITY-2-PSECURE_VIOLATION</code>, <code>%SW_DAI-4-DHCP_SNOOPING_DENY</code>, <code>%SPANTREE-2-BLOCK_BPDUGUARD</code>.</p>
+  </div>
+
+  <h3 id="lab17">🧪 Optional: lab 17 in detail</h3>
+  <div class="term">
+    <pre class="cmd">python3 labs/17_log_watch.py --demo --show-input | head -3
+python3 labs/17_log_watch.py --maxretry 3 --findtime 60 --bantime 600 FILE
+python3 -m unittest labs.tests.test_log_watch</pre>
+    <pre class="out">2026-11-17T03:00:00+0330 lab-host sshd[1000]: Failed password for invalid user user0 from 203.0.113.7 port 40000 ssh2
+2026-11-17T03:00:04+0330 lab-host sshd[1000]: Failed password for invalid user user4 from 203.0.113.7 port 40004 ssh2
+2026-11-17T03:00:08+0330 lab-host sshd[1000]: Failed password for invalid user user8 from 203.0.113.7 port 40008 ssh2
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.001s
+
+OK</pre>
+  </div>
+  <p class="muted">The second command is the shape for your own log file (no output shown). Things to try: change <code>--findtime</code> to 30 and see the forgetful human
+    and the second script; read the code's <code>SlidingWindowWatcher</code> (a <i>strategy</i>: the rule is one small class you could swap for
+    "N distinct user names" to catch password spraying).</p>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: Attacks on the network</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Five verbs</h3>
+        <ul>
+          <li>FLOOD → LIMIT: DoS/DDoS, SYN flood, amplification · rate limits, SYN cookies, scrubbing, BCP 38</li>
+          <li>LIE → CHECK: MAC/IP spoofing, ARP/DNS poisoning, rogue DHCP/RA, VLAN hopping · port security, DAI, snooping, RA guard, uRPF, DNSSEC</li>
+          <li>LISTEN → ENCRYPT: on-path, rogue AP, evil twin, deauth · TLS, VPN, 802.1X, WPA3 + PMF, WIDS</li>
+          <li>TRICK → TRAIN + MFA: phishing, tailgating (no consent), piggybacking (consent), shoulder surfing, insider · training, vestibules, FIDO2</li>
+          <li>BREAK → PATCH + BACKUP: malware, ransomware, logic bomb, password attacks, fire/flood/power · patching, segmentation, offline backups, UPS, DR</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Detect</h3>
+        <ul>
+          <li>Counters: nft <code>counter</code>, <code>nstat</code> (SyncookiesSent, ListenOverflows, IPReversePathFilter), <code>conntrack -S</code> drop</li>
+          <li>Logs: <code>journalctl</code> "Failed password … from", PAM <code>rhost=</code>; switch logs PSECURE_VIOLATION, DAI DENY, BPDUGUARD</li>
+          <li>Anomalies: gateway MAC changes, two DHCP servers, deauth bursts, mass file renames, new login countries</li>
+          <li>Baseline first: you can only spot "abnormal" if you know "normal"</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Numbers</h3>
+        <ul>
+          <li>Amplification (CISA): DNS 28–54×, NTP 556.9×, CharGEN 358.8×, memcached 10,000–51,000×</li>
+          <li>GitHub 2018: 1.35 Tbps (memcached); Cloudflare late 2025: 31.4 Tbps (reported)</li>
+          <li>RFC 2827 = BCP 38 (2000) · RFC 3704 = BCP 84 uRPF · RFC 4987 SYN floods · RFC 6105 RA guard · 802.11w PMF (2009) · 802.1X (2001)</li>
+          <li>fail2ban defaults: maxretry 5, findtime 10 min, bantime 10 min</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ss -tulpn</code> · <code>firewall-cmd --list-all</code> · <code>sudo rpm -Va</code></li>
+          <li><code>journalctl -g 'Failed password|authentication failure'</code></li>
+          <li><code>sysctl net.ipv4.tcp_syncookies</code> · <code>nstat -asz TcpExtSyncookiesSent</code></li>
+          <li>nft: <code>limit rate 2/second … counter</code> · <code>update @set { ip saddr limit rate over 3/minute }</code> · <code>fib saddr . iif oif missing drop</code></li>
+          <li><code>sysctl -w net.ipv4.conf.all.rp_filter=1</code> (strict) / 2 (loose)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.cisa.gov/news-events/alerts/2014/01/17/udp-based-amplification-attacks">CISA TA14-017A</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2827">RFC 2827 (BCP 38)</a> · <a href="https://www.rfc-editor.org/rfc/rfc3704">RFC 3704</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4987">RFC 4987</a> · <a href="https://www.rfc-editor.org/rfc/rfc4732">RFC 4732 (Internet DoS considerations)</a> ·
+    <a href="https://wiki.nftables.org/wiki-nftables/index.php/Meters">nftables wiki: meters / dynamic sets</a> ·
+    <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl (rp_filter, tcp_syncookies)</a> ·
+    <a href="https://www.cisa.gov/stopransomware/ransomware-guide">CISA #StopRansomware Guide</a> ·
+    <a href="https://citizenlab.ca/2015/04/chinas-great-cannon/">Citizen Lab: the Great Cannon</a> ·
+    <code>man nft</code> (LIMIT, SETS, FIB), <code>man nstat</code>, <code>man rpm</code> (VERIFY OPTIONS), <code>man journalctl</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L30-virtualization-cloud.html"><small>← previous</small>L30 · Virtualization, containers &amp; cloud</a>
+    <a href="L33-firewalls.html"><small>next →</small>L33 · Firewalls, IDS &amp; hardening</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+/* ── Attack map data: one record per attack (what / detect / defend / not stopped by / lesson) ── */
+const LAYERS = [
+  { id: "l1", name: "L1 Physical", note: "cables, power, radio" },
+  { id: "wl", name: "Wireless", note: "802.11 (L1–L2)" },
+  { id: "l2", name: "L2 Data link", note: "same LAN only" },
+  { id: "l3", name: "L3 Network", note: "from anywhere" },
+  { id: "l4", name: "L4 Transport", note: "TCP/UDP state" },
+  { id: "l7", name: "L7 Application", note: "services, malware" },
+  { id: "hu", name: "Layer 8: People", note: "humans" },
+  { id: "env", name: "Environment", note: "nature, accidents" },
+];
+const ATTACKS = [
+  { id: "jam", layer: "l1", name: "Jamming / cut cable", what: "Radio noise on Wi-Fi channels, or simply cutting or unplugging a cable. No protocol trick: just no signal.",
+    detect: "Link down events (<code>ip monitor link</code>), Wi-Fi retries and noise floor rising, many clients failing at once.",
+    defend: "Physical security (locked rooms, conduits), redundant links on different paths, wired backups for critical Wi-Fi.", link: ["L05-cables-fiber-signals.html", "L05 Cables"] },
+  { id: "rogueap", layer: "wl", name: "Rogue AP", what: "An unauthorised access point plugged into the company LAN, often by an employee for convenience. It bypasses 802.1X and the firewall.",
+    detect: "WIDS sees a BSSID that isn't in the inventory; NAC sees an unknown device; switch port with many MACs.",
+    defend: "802.1X on wired ports, port security, WIDS/WIPS scans, policy.", link: ["L27-wifi-security.html#hardening", "L27 Wi-Fi security"] },
+  { id: "twin", layer: "wl", name: "Evil twin", what: "A fake AP copying a real network's name (SSID) so devices or people join it; the attacker is then on-path.",
+    detect: "Same SSID from an unknown BSSID or wrong security type; WIDS alerts; users seeing certificate warnings.",
+    defend: "WPA3-Enterprise with server-certificate checks, PMF, VPN on public Wi-Fi, never accept unknown certificates.", link: ["L27-wifi-security.html#twin", "L27 Evil twin"] },
+  { id: "deauth", layer: "wl", name: "Deauthentication", what: "Forged Wi-Fi management frames telling clients they're disconnected (a DoS, or to push them to an evil twin).",
+    detect: "WIDS counts bursts of deauth/disassoc frames; clients reconnecting again and again.",
+    defend: "PMF (802.11w), mandatory in WPA3; WIPS.", link: ["L27-wifi-security.html#pmf", "L27 PMF"] },
+  { id: "macflood", layer: "l2", name: "MAC flooding", what: "Thousands of fake source MACs fill the switch's MAC table, so it floods unknown frames to every port like a hub.",
+    detect: "MAC table full, many MACs on one port, port-security violations.",
+    defend: "Port security (max MACs per port), 802.1X.", link: ["L08-switches.html#more", "L08 Switches"] },
+  { id: "macspoof", layer: "l2", name: "MAC spoofing", what: "Using another device's MAC to bypass MAC filters or captive portals, or to impersonate it.",
+    detect: "Same MAC on two ports (MAC flap logs), the same MAC with a different OS fingerprint.",
+    defend: "802.1X (identity, not MAC), sticky port security; never use MAC filtering as security.", link: ["L06-ethernet-mac.html", "L06 Ethernet"] },
+  { id: "arp", layer: "l2", name: "ARP poisoning", what: "Unasked ARP replies saying \"the gateway's IP is at my MAC\", so the victim sends its traffic to the attacker (on-path).",
+    detect: "Gateway MAC changes in <code>ip neigh</code>, arpwatch \"flip flop\", DAI drop logs, duplicate-IP warnings.",
+    defend: "DAI + DHCP snooping, static ARP for critical hosts, encryption above (TLS/VPN).", link: ["L07-arp.html#security", "L07 ARP"] },
+  { id: "dhcp", layer: "l2", name: "Rogue DHCP", what: "A second DHCP server (malicious or a home router plugged in by mistake) hands out its own gateway and DNS.",
+    detect: "Clients with the wrong gateway/DNS, two OFFERs per DISCOVER in a capture, snooping drops.",
+    defend: "DHCP snooping (only trusted ports may send OFFER/ACK).", link: ["L12-dhcp.html#trust", "L12 DHCP"] },
+  { id: "ra", layer: "l2", name: "Rogue RA (IPv6)", what: "Fake IPv6 router advertisements make hosts use the attacker as their IPv6 router, even on \"IPv4-only\" LANs.",
+    detect: "Unknown router in <code>ip -6 route</code>, unexpected global IPv6 addresses, RA guard drops.",
+    defend: "RA guard (RFC 6105), or disable IPv6 RA acceptance where unused.", link: ["L13-ipv6.html#why-raguard", "L13 IPv6"] },
+  { id: "vlan", layer: "l2", name: "VLAN hopping", what: "Getting frames into another VLAN by tricking a port into trunking, or by double-tagging on the native VLAN.",
+    detect: "A trunk forming on a user port (DTP logs), double-tagged frames on an IDS.",
+    defend: "Access ports set to access with no negotiation, unused native VLAN, never VLAN 1 for users.", link: ["L09-vlans.html#security", "L09 VLANs"] },
+  { id: "stp", layer: "l2", name: "STP manipulation", what: "A device sending spanning-tree BPDUs to become root bridge, pulling traffic through itself or causing re-convergence outages.",
+    detect: "Root bridge changes in switch logs, topology-change counters rising.",
+    defend: "BPDU guard on access ports, root guard on distribution ports.", link: ["L08-switches.html#stp", "L08 STP"] },
+  { id: "ipspoof", layer: "l3", name: "IP spoofing", what: "Packets with a forged source IP: hides the sender and makes reflection attacks possible. Replies go to the forged address.",
+    detect: "uRPF/rp_filter drop counters, backscatter (replies to requests you never sent).",
+    defend: "BCP 38 / uRPF at every network edge (you'll turn it on in ④).", link: ["#build", "④ build C, D"] },
+  { id: "ddos", layer: "l3", name: "DDoS (volumetric)", what: "Many machines, often a botnet run from a C2 server, fill your link with traffic. Measured in Gbps/Tbps.",
+    detect: "Interface counters at line rate, NetFlow showing many sources to one destination, latency and loss for everyone.",
+    defend: "Upstream: anycast CDN / scrubbing, ISP black-holing; locally: rate limits only help for small floods.", link: ["#dos", "① section 3"] },
+  { id: "amp", layer: "l3", name: "Reflection / amplification", what: "Small requests carrying the victim's forged address go to open UDP services, whose bigger replies flood the victim.",
+    detect: "Floods of unsolicited replies from one service port (UDP 53, 123, 11211…) from many servers.",
+    defend: "BCP 38 everywhere, close open resolvers/NTP/memcached, response rate limiting, scrubbing.", link: ["#amp-chart", "amplification chart"] },
+  { id: "bgp", layer: "l3", name: "Route hijack", what: "Announcing someone else's IP prefix in BGP so their traffic comes to you (or nowhere).",
+    detect: "BGP monitoring sees a new origin AS or more-specific prefix.",
+    defend: "RPKI route origin validation, prefix filters.", link: ["L18-bgp.html#why-rpki", "L18 BGP"] },
+  { id: "syn", layer: "l4", name: "SYN flood", what: "Many TCP SYNs that never complete fill the server's half-open queue, so real clients can't connect.",
+    detect: "Many SYN-RECV sockets (<code>ss -s</code>), TcpExtSyncookiesSent and ListenOverflows rising.",
+    defend: "SYN cookies, SYN proxies, per-source rate limits, scrubbing.", link: ["#tool-kernel", "④ tool tour 4"] },
+  { id: "state", layer: "l4", name: "State exhaustion", what: "Filling a firewall's or NAT's connection table (conntrack) until new connections are refused.",
+    detect: "<code>nf_conntrack_count</code> near <code>nf_conntrack_max</code>, conntrack -S drop rising, \"table full\" kernel messages.",
+    defend: "Per-source connection limits (build B), shorter timeouts, bigger tables, upstream filtering.", link: ["L33-firewalls.html#tool-conntrack", "L33 conntrack"] },
+  { id: "onpath", layer: "l7", name: "On-path (MITM)", what: "Someone between you and the server reads, changes or drops traffic. They get there via ARP/DHCP/evil twin, or they are the network (a state).",
+    detect: "Certificate warnings, changed SSH host keys, answers that differ from a trusted path.",
+    defend: "TLS with checked certificates, HSTS, SSH host-key checking, VPN.", link: ["03-censor-toolbox.html#on-path", "L41 on-path"] },
+  { id: "dns", layer: "l7", name: "DNS poisoning", what: "False answers in a resolver's cache, or injected on the path, send users to the wrong IP.",
+    detect: "Different answers from different resolvers, DNSSEC \"bogus\", two answers to one query.",
+    defend: "DNSSEC validation, port/ID randomisation, DoT/DoH to a trusted resolver.", link: ["L22-dns.html#injection", "L22 DNS"] },
+  { id: "malware", layer: "l7", name: "Malware / worm", what: "Harmful software; worms spread by themselves through unpatched services.",
+    detect: "EDR/antivirus alerts, hosts scanning the LAN, beacons to strange domains.",
+    defend: "Patching, EDR, segmentation, least privilege, allow-listing.", link: ["#malware", "① section 6"] },
+  { id: "ransom", layer: "l7", name: "Ransomware", what: "Encrypts files (often after stealing them) and demands payment; spreads over the LAN.",
+    detect: "Mass file renames/rewrites, canary files changed, backup deletion attempts.",
+    defend: "Offline/immutable tested backups, segmentation, patching, MFA on remote access.", link: ["#why-malware", "② origin"] },
+  { id: "logic", layer: "l7", name: "Logic bomb", what: "Code planted by an insider that runs on a trigger (a date, an account removed).",
+    detect: "Code review, change logs, integrity checks (<code>rpm -V</code>, HIDS).",
+    defend: "Separation of duties, code review, least privilege, backups.", link: ["#tool-integrity", "④ tool tour 2"] },
+  { id: "pass", layer: "l7", name: "Password attacks", what: "Online guessing, spraying, credential stuffing, offline cracking of stolen hashes.",
+    detect: "Bursts of \"Failed password … from\" lines; one password tried on many accounts.",
+    defend: "MFA, lockout / fail2ban, long unique passwords, slow salted hashing.", link: ["#tool-auth", "④ lab 17"] },
+  { id: "phish", layer: "hu", name: "Phishing", what: "Fake messages to steal passwords or money (spear, whaling, vishing, smishing).",
+    detect: "User reports, SPF/DKIM/DMARC failures, logins right after a click.",
+    defend: "Training, mail authentication, FIDO2 MFA.", link: ["#why-phish", "② origin"] },
+  { id: "tail", layer: "hu", name: "Tailgating / piggybacking", what: "Following someone through a secured door, without (tailgating) or with (piggybacking) their consent.",
+    detect: "Badge counts vs door openings, cameras, guards.",
+    defend: "Access vestibules, one-badge-one-person policy, training.", link: ["#human", "① section 7"] },
+  { id: "shoulder", layer: "hu", name: "Shoulder surfing", what: "Watching someone enter a password or read a screen.",
+    detect: "Rarely detected.", defend: "Privacy screens, positioning, MFA.", link: ["#human", "① section 7"] },
+  { id: "insider", layer: "hu", name: "Insider threat", what: "Someone with legitimate access misusing it, deliberately or by mistake.",
+    detect: "Audit logs, DLP, unusual access times or volumes.",
+    defend: "Least privilege, separation of duties, same-day offboarding, tamper-proof logs.", link: ["#human", "① section 7"] },
+  { id: "env", layer: "env", name: "Power, heat, fire, flood", what: "Outages and damage with no attacker at all.",
+    detect: "Environmental sensors, UPS alarms, device temperature counters.",
+    defend: "UPS + generator, HVAC alarms, clean-agent suppression, second site, off-site backups.", link: ["L19-redundancy-ha.html", "L19 Redundancy"] },
+];
+
+function renderAttackMap() {
+  const root = document.getElementById("attack-map");
+  root.innerHTML = LAYERS.map((layer) => `
+    <div class="amap-row">
+      <div class="amap-layer ${layer.id}">${layer.name}<small>${layer.note}</small></div>
+      <div class="amap-nodes">${ATTACKS.filter((a) => a.layer === layer.id)
+        .map((a) => `<button type="button" data-attack="${a.id}" aria-pressed="false" aria-controls="amap-card">${a.name}</button>`).join("")}</div>
+    </div>`).join("") + `<div class="amap-card" id="amap-card" aria-live="polite"></div>`;
+  const card = root.querySelector("#amap-card");
+  function show(id) {
+    const attack = ATTACKS.find((a) => a.id === id);
+    root.querySelectorAll("[data-attack]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.attack === id)));
+    const layerName = LAYERS.find((l) => l.id === attack.layer).name;
+    card.innerHTML = `<h4>${attack.name} <span class="muted" style="font-weight:400">· ${layerName}</span></h4>
+      <dl><dt>What</dt><dd>${attack.what}</dd><dt>🔎 Detect</dt><dd>${attack.detect}</dd>
+      <dt>🛡 Defend</dt><dd>${attack.defend}</dd><dt>📚 Lesson</dt><dd><a href="${attack.link[0]}">${attack.link[1]}</a></dd></dl>`;
+  }
+  root.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-attack]");
+    if (button) show(button.dataset.attack);
+  });
+  show("arp");
+}
+
+/* ── Amplification chart (CISA TA14-017A factors; log10 scale from 1× to 100,000×) ── */
+const AMP_FACTORS = [
+  ["Memcached", 10000, 51000], ["NTP", 556.9], ["CharGEN", 358.8], ["WS-Discovery", 10, 500], ["QOTD", 140.3], ["RIPv1", 131.24],
+  ["CLDAP", 56, 70], ["Quake", 63.9], ["TFTP", 60], ["LDAP", 46, 55], ["DNS", 28, 54], ["SSDP", 30.8], ["Portmap", 7, 28],
+  ["Kad", 16.3], ["mDNS", 2, 10], ["SNMPv2", 6.3], ["Steam", 5.5], ["NetBIOS", 3.8], ["BitTorrent", 3.8],
+];
+function renderAmpChart() {
+  const pct = (value) => (Math.log10(value) / 5) * 100;
+  const rows = document.getElementById("amp-rows");
+  const tip = document.getElementById("amp-tip");
+  const fmt = (n) => n.toLocaleString("en-US");
+  rows.innerHTML = AMP_FACTORS.map(([name, low, high]) => {
+    const label = high ? `${fmt(low)}–${fmt(high)}×` : `${fmt(low)}×`;
+    const range = high ? `<span class="amp-range" style="left:${pct(low)}%;width:${pct(high) - pct(low)}%"></span>` : "";
+    return `<div class="amp-row" tabindex="0" data-name="${name}" data-label="${label}" aria-label="${name}: ${label}">
+      <span class="lbl">${name}</span><div class="amp-track"><span class="amp-bar" style="width:${pct(low)}%"></span>${range}</div>
+      <span class="val">${label}</span></div>`;
+  }).join("") + `<table class="tbl" style="position:absolute;left:-9999px" aria-label="Amplification factors table">
+      <tr><th>Protocol</th><th>Factor</th></tr>${AMP_FACTORS.map(([n, l, h]) => `<tr><td>${n}</td><td>${h ? `${l} to ${h}` : l}</td></tr>`).join("")}</table>`;
+  const describe = (row) => {
+    tip.textContent = `${row.dataset.name}: each request byte can come back as about ${row.dataset.label} reply bytes (published factor).`;
+  };
+  rows.querySelectorAll(".amp-row").forEach((row) => {
+    row.addEventListener("mouseenter", () => describe(row));
+    row.addEventListener("focus", () => describe(row));
+    row.addEventListener("click", () => describe(row));
+  });
+}
+
+/* ── Detection scene: what each attack leaves in a defender's counters and logs, and which defence stops it ── */
+const LAB_BADGE = (what) => ({ kind: "measured", text: `${what}, fw bench, 2026-11-17 (④)` });
+const DOCS_BADGE = { kind: "illustrative", text: "what the named tool reports, from its documentation; not run here" };
+const DETECT_STEPS = [
+  { title: "🧪 1 · Ping flood vs a rate limit (lab, build A)", short: "Rate limit", fate: "drop",
+    labels: { src: "pings, 5 per second", guard: "fw: nft limit 2/s" }, badge: LAB_BADGE("ping + nft list table"),
+    layers: [["ICMP echo ×5/s", "l3"], ["limit 2/s", "censor"]],
+    text: "<p>The router lets 2 pings per second through and drops the rest. Defender sees: <code>counter packets 4 … drop comment \"pings over the limit\"</code>, a number that is 0 in normal times.</p>",
+    evidence: "nft counter: over-limit packets 4",
+    metrics: { defence: "nft limit 2/s", seen: "over-limit: 4", result: "8 sent, 4 back" } },
+  { title: "🧪 2 · Too many new connections from one source (lab, build B)", short: "Per-source", fate: "drop",
+    labels: { src: "one source, 6 new conns", guard: "fw: per-source meter" }, badge: LAB_BADGE("curl + nft list set"),
+    layers: [["TCP SYN :80", "l4"], ["4th in a minute", "censor"]],
+    text: "<p>A per-source meter remembers each talker. Defender sees the offender's address in the set: <code>elements = { 10.0.1.10 limit rate over 3/minute … }</code>.</p>",
+    evidence: "nft set: 10.0.1.10 over the limit",
+    metrics: { defence: "meter 3/min", seen: "10.0.1.10 in set", result: "4th–6th: 000" } },
+  { title: "🧪 3 · A source address that can't be right (lab, builds C, D)", short: "uRPF", fate: "drop",
+    labels: { src: "inside address, wrong port", guard: "fw: strict uRPF" }, badge: LAB_BADGE("nft fib counter + nstat"),
+    layers: [["src 10.0.1.99 on wan0", "l3"]],
+    text: "<p>uRPF asks the routing table whether the source could arrive on this port. Defender sees <code>fib … counter packets 2 drop</code> and <code>TcpExtIPReversePathFilter 2</code>. With Fedora's default loose mode (<code>rp_filter = 2</code>) the same counter stayed 0.</p>",
+    evidence: "IPReversePathFilter = 2",
+    metrics: { defence: "strict uRPF", seen: "drop counter: 2", result: "both dropped" } },
+  { title: "4 · SYN flood against a server", short: "SYN flood",
+    labels: { src: "many SYNs", guard: "server: SYN cookies" },
+    badge: { kind: "illustrative", text: "counter names from the kernel docs; only the 0 baseline was read here (④)" },
+    layers: [["SYN SYN SYN…", "l4"]],
+    text: "<p>The half-open queue overflows and the kernel switches to SYN cookies. Defender sees <code>TcpExtSyncookiesSent</code> and <code>TcpExtListenOverflows</code> rise, and many <code>SYN-RECV</code> in <code>ss -s</code> (0 on this machine: that's the baseline).</p>",
+    evidence: "nstat: SyncookiesSent ↑",
+    metrics: { defence: "SYN cookies", seen: "SyncookiesSent ↑", result: "server stays up" } },
+  { title: "5 · Password guessing against SSH", short: "Guessing",
+    labels: { src: "login attempts", guard: "server: sshd + watcher" },
+    badge: { kind: "measured", text: "lab 17 --demo on its made-up TEST-NET log, 2026-11-17 (④)" },
+    layers: [["SSH login ✗ ✗ ✗", "l7"]],
+    text: "<p>Each wrong guess writes <code>Failed password for … from ADDRESS</code>. A watcher (fail2ban, lab 17) counts per source in a sliding window and adds a firewall block. On its demo log, lab 17 blocked 203.0.113.7 and 192.0.2.44 but not the forgetful human.</p>",
+    evidence: "journal: 10 failures / 40 s → BLOCK",
+    metrics: { defence: "watcher + MFA", seen: "10 fails / 40 s", result: "source blocked" } },
+  { title: "6 · ARP poisoning on the LAN", short: "ARP", fate: "drop",
+    labels: { src: "a host on the LAN", guard: "switch: DAI" }, badge: DOCS_BADGE,
+    layers: [["ARP reply: gw is-at ??", "l2"]],
+    text: "<p>With DAI the switch compares the ARP reply with its DHCP snooping table and drops the lie, logging <code>%SW_DAI-4-DHCP_SNOOPING_DENY</code> (Cisco). Without DAI, a host sees the gateway's MAC change in <code>ip monitor neigh</code>. See <a href=\"L07-arp.html#security\">L07</a>.</p>",
+    evidence: "switch log: DAI deny",
+    metrics: { defence: "DAI", seen: "DAI deny log", result: "lie dropped" } },
+  { title: "7 · Rogue DHCP server", short: "DHCP", fate: "drop",
+    labels: { src: "a DHCP server on a desk port", guard: "switch: DHCP snooping" }, badge: DOCS_BADGE,
+    layers: [["DHCP OFFER", "l7"], ["untrusted port", "l2"]],
+    text: "<p>DHCP snooping allows OFFER/ACK only from trusted ports; the switch drops and counts the rest. A capture shows two OFFERs per DISCOVER when there's no snooping. See <a href=\"L12-dhcp.html#trust\">L12</a>.</p>",
+    evidence: "snooping: untrusted OFFER dropped",
+    metrics: { defence: "DHCP snooping", seen: "untrusted OFFER", result: "real server wins" } },
+  { title: "8 · Deauth burst on Wi-Fi", short: "Deauth", fate: "drop",
+    labels: { src: "forged deauth frames", guard: "clients + AP: PMF" }, badge: DOCS_BADGE,
+    layers: [["802.11 deauth", "l2"], ["no MIC", "secret"]],
+    text: "<p>With PMF, clients ignore deauth frames without a valid integrity check. A wireless IDS counts the burst and alerts. See <a href=\"L27-wifi-security.html#pmf\">L27</a>.</p>",
+    evidence: "WIDS: deauth flood alert",
+    metrics: { defence: "PMF (802.11w)", seen: "WIDS alert", result: "clients stay on" } },
+  { title: "9 · DNS answer that doesn't validate", short: "DNS lie", fate: "drop",
+    labels: { src: "a forged answer", guard: "resolver: DNSSEC" }, badge: DOCS_BADGE,
+    layers: [["DNS answer", "l7"], ["bad signature", "censor"]],
+    text: "<p>A validating resolver rejects a forged answer for a signed zone and returns SERVFAIL; its log says the answer is <i>bogus</i>. Comparing with an encrypted resolver shows the difference. See <a href=\"L22-dns.html#injection\">L22</a>.</p>",
+    evidence: "resolver: DNSSEC bogus",
+    censor: "A national filter injects answers on the path (reported for Iran): DNSSEC can make the lie fail, but the lookup still fails.",
+    metrics: { defence: "DNSSEC", seen: "resolver: bogus", result: "SERVFAIL" } },
+  { title: "10 · Ransomware on a file server", short: "Ransom",
+    labels: { src: "an infected PC", guard: "file server: EDR" }, badge: DOCS_BADGE,
+    layers: [["SMB write ×10,000", "l7"]],
+    text: "<p>EDR or file-server monitoring sees thousands of files rewritten and renamed in minutes, and canary files changing. Segmentation limits the spread; offline backups make recovery possible.</p>",
+    evidence: "EDR: mass encryption alert",
+    metrics: { defence: "EDR + backups", seen: "mass rewrites", result: "restore backup" } },
+];
+function setupDetectionScene() {
+  PacketLab.createScene(document.getElementById("detect-scene"), {
+    title: "What a defender sees: traffic reaches a defence (switch, router or server), the defence writes a counter or log line, and a defender notices",
+    nodes: [
+      { id: "src", kind: "laptop", label: "Traffic", sub: "what arrives", x: 60, y: 260, compact: { x: 60, y: 110 } },
+      { id: "guard", kind: "censor", label: "Defence", sub: "where it is stopped", x: 270, y: 260, compact: { x: 280, y: 110 } },
+      { id: "log", kind: "db", label: "Counter / log", sub: "what it records", x: 480, y: 150, compact: { x: 280, y: 340 } },
+      { id: "soc", kind: "laptop", label: "Defender", sub: "graphs + alerts", x: 690, y: 260, compact: { x: 60, y: 340 } },
+    ],
+    links: [["src", "guard"], ["guard", "log"], ["log", "soc"]],
+    metrics: [
+      { id: "defence", label: "Defence" },
+      { id: "seen", label: "Defender sees" },
+      { id: "result", label: "Result" },
+    ],
+    legend: [],
+    steps: DETECT_STEPS.map((step) => ({
+      ...step,
+      highlight: ["guard"],
+      notes: { guard: step.fate === "drop" ? "stopped here" : "let through, but counted" },
+      packets: [
+        { from: "src", to: "guard", layers: step.layers, ...(step.fate === "drop" ? { fate: "drop" } : {}) },
+        { from: "guard", to: "log", layers: [[step.evidence, "secret"]] },
+        { from: "log", to: "soc", layers: [["alert / graph", "l4"]] },
+      ],
+      keyIdea: step.keyIdea || "The defence that stops it should also <b>count</b> it: a counter that is 0 in normal times is the alarm.",
+    })),
+  });
+}
+
+/* ── Drill: which defence stops it? ── */
+const DEFENCES = ["DAI", "DHCP snooping", "Port security", "BPDU guard", "RA guard", "802.1X", "PMF (802.11w)", "Rate limiting / SYN cookies",
+  "uRPF / BCP 38", "Anycast scrubbing", "MFA (FIDO2)", "Training + vestibule", "Offline backups", "Patching", "Segmentation"];
+const DRILL = [
+  ["ARP poisoning", "DAI", "DAI checks every ARP reply against the snooping table of who got which IP."],
+  ["Rogue DHCP server", "DHCP snooping", "Only trusted (server/uplink) ports may send DHCP OFFER/ACK."],
+  ["MAC flooding", "Port security", "Limiting MACs per port means the table can't be filled from one port."],
+  ["Someone plugs a switch into a desk port and it starts sending BPDUs", "BPDU guard", "The access port shuts down as soon as a BPDU arrives."],
+  ["Fake IPv6 router advertisements", "RA guard", "RFC 6105: RAs are allowed only from router ports."],
+  ["A visitor plugs a laptop into a meeting-room port", "802.1X", "The port stays closed until the device authenticates."],
+  ["Deauth frames knocking clients off Wi-Fi", "PMF (802.11w)", "Protected management frames make forged deauths ignored."],
+  ["A SYN flood from a few sources", "Rate limiting / SYN cookies", "SYN cookies save the table; per-source limits cut the few sources."],
+  ["Your customers' networks sending forged-source packets", "uRPF / BCP 38", "Drop sources that don't belong at the edge, before they leave."],
+  ["A 2 Tbps amplification flood", "Anycast scrubbing", "Only a provider with more capacity than the attack can absorb it; your router never gets the chance."],
+  ["A fake login page stealing passwords and one-time codes", "MFA (FIDO2)", "FIDO2 keys sign the real site's origin; codes can be relayed, FIDO2 can't."],
+  ["Tailgating into the server room", "Training + vestibule", "A mantrap lets one badge through at a time; training makes people say no."],
+  ["Ransomware encrypted the file server", "Offline backups", "Only a copy the malware couldn't reach gets the data back."],
+  ["A worm exploiting a flaw fixed two months ago", "Patching", "WannaCry (2017) used exactly such a flaw."],
+  ["A hacked printer reaching the finance servers", "Segmentation", "Separate VLANs/zones with firewall rules keep the printer away from finance."],
+];
+function setupDrill() {
+  const root = document.getElementById("drill-box");
+  const shuffled = [...DEFENCES].sort();
+  root.innerHTML = DRILL.map(([attack], i) => `<div class="drill-row">
+      <label for="drill-${i}"><b>${i + 1}.</b> ${attack}</label>
+      <select id="drill-${i}"><option value="">choose a defence…</option>${shuffled.map((d) => `<option>${d}</option>`).join("")}</select>
+      <p class="drill-fb" id="drill-fb-${i}" aria-live="polite"></p></div>`).join("") +
+    `<div class="btn-row" style="margin-top:10px"><button type="button" class="primary" id="drill-check">Check</button>
+     <button type="button" id="drill-reveal">Show all answers</button><button type="button" id="drill-reset">Reset</button></div>
+     <p class="drill-score" id="drill-score" aria-live="polite"></p>`;
+  const feedback = (i, ok, text) => { const fb = root.querySelector(`#drill-fb-${i}`); fb.className = `drill-fb ${ok ? "ok" : "no"}`; fb.innerHTML = text; };
+  root.querySelector("#drill-check").addEventListener("click", () => {
+    let right = 0;
+    DRILL.forEach(([, answer, why], i) => {
+      const chosen = root.querySelector(`#drill-${i}`).value;
+      if (!chosen) { feedback(i, false, "Not answered yet."); return; }
+      if (chosen === answer) { right += 1; feedback(i, true, `✔ ${why}`); }
+      else feedback(i, false, `✗ ${chosen} doesn't stop this one. Try again (hint: think about which layer it happens on).`);
+    });
+    root.querySelector("#drill-score").textContent = `${right} / ${DRILL.length} right`;
+  });
+  root.querySelector("#drill-reveal").addEventListener("click", () => {
+    DRILL.forEach(([, answer, why], i) => { root.querySelector(`#drill-${i}`).value = answer; feedback(i, true, `✔ ${answer}: ${why}`); });
+    root.querySelector("#drill-score").textContent = "All answers shown.";
+  });
+  root.querySelector("#drill-reset").addEventListener("click", () => {
+    DRILL.forEach((_, i) => { root.querySelector(`#drill-${i}`).value = ""; const fb = root.querySelector(`#drill-fb-${i}`); fb.className = "drill-fb"; fb.textContent = ""; });
+    root.querySelector("#drill-score").textContent = "";
+  });
+}
+
+renderAttackMap();
+renderAmpChart();
+setupDetectionScene();
+setupDrill();
+
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What makes an attack \"on-path\" (man-in-the-middle)?",
+    options: [
+      { text: "It sends so much traffic that the service stops",
+        explain: "That's a DoS. An on-path attacker usually wants the traffic to keep flowing, through them." },
+      { text: "The attacker's device sits between the two sides and can read, change or drop their traffic", correct: true,
+        explain: "Right. On a LAN they get there by ARP poisoning or rogue DHCP; on Wi-Fi by an evil twin; a national filter is on-path by design (L41)." },
+      { text: "It guesses passwords from the internet",
+        explain: "That's a password attack against a login; it doesn't need to be in the path at all." },
+      { text: "It only works against encrypted traffic",
+        explain: "The opposite: encryption with checked certificates is the main defence against on-path attackers." }
+    ] },
+  { tag: "what",
+    prompt: "Tailgating and piggybacking both mean following someone through a secured door. What's the difference?",
+    options: [
+      { text: "Tailgating is outside, piggybacking is inside",
+        explain: "Location doesn't decide it." },
+      { text: "Tailgating happens without the authorised person's consent; piggybacking with it", correct: true,
+        explain: "Right (the definition CompTIA uses). Piggybacking is often politeness (\"hold the door\"), which is why training and vestibules matter." },
+      { text: "Piggybacking uses a stolen badge",
+        explain: "That's badge theft or cloning, a different attack." },
+      { text: "They're network attacks on VLAN tags",
+        explain: "Both are physical social-engineering attacks; VLAN hopping is the network one." }
+    ] },
+  { tag: "how",
+    prompt: "In a reflection/amplification attack, how does the victim end up receiving the flood?",
+    options: [
+      { text: "The attacker's botnet sends the flood directly",
+        explain: "That's a direct flood. In reflection the packets hitting the victim come from innocent servers." },
+      { text: "Requests carry the victim's address as their forged source, so open servers send their (bigger) replies to the victim", correct: true,
+        explain: "Right. UDP has no handshake, so the server can't check the source. BCP 38 stops the forging; closing open services stops the reflecting." },
+      { text: "The victim's DNS cache is poisoned",
+        explain: "Poisoning changes answers for the victim's users; it doesn't flood the victim." },
+      { text: "The servers are infected with malware",
+        explain: "The reflectors are usually healthy but badly exposed (open resolvers, memcached on the internet)." }
+    ] },
+  { tag: "how",
+    prompt: "In build C, the router dropped a ping from 10.0.1.99 that arrived on its outside port. How did strict uRPF decide?",
+    options: [
+      { text: "It looked the source up in a blocklist",
+        explain: "No list was configured; uRPF uses the routing table." },
+      { text: "It asked the routing table which port leads back to 10.0.1.99; that's lan0, not the arrival port wan0, so it dropped it", correct: true,
+        explain: "Right: <code>fib saddr . iif oif missing</code>. Loose mode (rp_filter=2) only asks whether any route exists, which is why the default let it through." },
+      { text: "It noticed the TTL was wrong",
+        explain: "TTL wasn't checked. (TTL tricks are a different detection idea.)" },
+      { text: "It pinged 10.0.1.99 to check",
+        explain: "uRPF never sends anything: it's a lookup in the router's own table." }
+    ] },
+  { tag: "why",
+    prompt: "Why do ransomware guides insist that backups be offline or immutable?",
+    options: [
+      { text: "Because online backups are slower",
+        explain: "Speed isn't the issue." },
+      { text: "Because ransomware looks for reachable backups and encrypts or deletes them too; only a copy it can't reach survives", correct: true,
+        explain: "Right. Test restoring too: an untested backup is a hope, not a plan. And backups don't stop the thief from publishing stolen data." },
+      { text: "Because antivirus can't scan online backups",
+        explain: "Not the reason; the problem is that the attacker can write to them." },
+      { text: "Because laws require it",
+        explain: "Some rules do, but the technical reason is reach." }
+    ] },
+  { tag: "why",
+    prompt: "Why were DHCP snooping, DAI and RA guard needed at all?",
+    options: [
+      { text: "Because DHCP, ARP and IPv6 RAs were designed for trusted LANs and accept claims from anyone without checking", correct: true,
+        explain: "Right. RFC 826 (1982) ARP has no authentication; any host can answer. The switch features add the missing check (\"who is allowed to say this, on which port?\")." },
+      { text: "Because those protocols are encrypted and the switch must decrypt them",
+        explain: "They're plaintext; that's part of the problem." },
+      { text: "To make DHCP faster",
+        explain: "They're security features; they add checks, not speed." },
+      { text: "Because routers don't forward them",
+        explain: "True that they stay on the LAN, but that's why the defence belongs on the LAN switch, not why it was needed." }
+    ] },
+  { tag: "where",
+    prompt: "Where does BCP 38 filtering do the most good?",
+    options: [
+      { text: "On the victim's web server",
+        explain: "By then the forged packets (or the reflected replies) have already arrived." },
+      { text: "At the edge closest to where packets enter the internet: ISP customer links, data-centre and campus uplinks", correct: true,
+        explain: "Right. Forged sources are easiest to recognise where the real address ranges are known. Your filtering protects others, which is why it's a community agreement (MANRS)." },
+      { text: "In the browser",
+        explain: "Browsers never see IP-level forging." },
+      { text: "Only in IPv6 networks",
+        explain: "BCP 38 applies to IPv4 and IPv6." }
+    ] },
+  { tag: "where",
+    prompt: "Where is PMF (802.11w) the right defence?",
+    options: [
+      { text: "Against MAC flooding on a wired switch",
+        explain: "That's port security." },
+      { text: "Against forged Wi-Fi deauthentication/disassociation frames; it's mandatory in WPA3", correct: true,
+        explain: "Right. It adds integrity to management frames so clients ignore forged ones. It can't stop pure radio jamming." },
+      { text: "Against phishing emails",
+        explain: "Phishing is a person-level attack; MFA and training help there." },
+      { text: "Against DNS poisoning",
+        explain: "DNSSEC and encrypted DNS address that." }
+    ] },
+  { tag: "notfor",
+    prompt: "Your company uses passwords + 6-digit codes from an app. What does this MFA NOT protect against?",
+    options: [
+      { text: "A password leaked from another website",
+        explain: "It does protect here: the attacker still needs the code." },
+      { text: "A real-time phishing site that asks for the password and the code and uses them immediately", correct: true,
+        explain: "Right. A code can be relayed within its 30 seconds. FIDO2/WebAuthn keys bind the login to the real site's origin, so the fake site gets nothing usable." },
+      { text: "Online password guessing",
+        explain: "It protects: a guessed password alone isn't enough." },
+      { text: "Shoulder surfing of the password",
+        explain: "It protects: the seen password alone isn't enough." }
+    ] },
+  { tag: "notfor",
+    prompt: "A small company says: \"We have a rate limit on our router, so we're safe from DDoS.\" What's the problem?",
+    options: [
+      { text: "Rate limits only work on IPv6",
+        explain: "They work on any traffic." },
+      { text: "A big flood fills the ISP link before the router can drop anything; a rate limit protects the router's CPU and services, not the pipe", correct: true,
+        explain: "Right. Volumetric DDoS must be stopped upstream (ISP, scrubbing, anycast CDN). Rate limits help against small floods and single noisy sources (builds A and B)." },
+      { text: "Rate limits block all normal users",
+        explain: "Only if set badly. A well-chosen limit is above normal traffic." },
+      { text: "Rate limits make attacks bigger",
+        explain: "They don't change what the attacker sends." }
+    ] },
+  { tag: "scenario",
+    prompt: "On your VPN server you run <code>nstat -asz TcpExtSyncookiesSent TcpExtListenOverflows</code> and both are in the thousands, though users only complained for ten minutes yesterday. What's the best reading?",
+    options: [
+      { text: "The server's disk is full",
+        explain: "These are TCP listen-queue counters; disks aren't involved." },
+      { text: "At some point the SYN queue overflowed (a SYN flood, a scan burst or a real traffic spike) and the kernel defended itself with SYN cookies; look at logs and flow data for that time", correct: true,
+        explain: "Right. Counters say <i>that</i> it happened, not <i>who</i>. Compare with yesterday's timeline, and with your baseline (on this machine both are 0). Then decide: per-source limits, scrubbing, or a bigger backlog." },
+      { text: "SYN cookies are broken and should be turned off",
+        explain: "They did their job: the server kept accepting real clients. Turning them off makes floods worse." },
+      { text: "The VPN clients are misconfigured",
+        explain: "Possible only if they reconnect in a storm; the counters alone point to queue overflow, so check timing first." }
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran: \"When I look up a blocked site, I get a strange internal-looking IP address. Has someone hacked my router?\" Best reply?",
+    options: [
+      { text: "Yes, your router's DNS is poisoned: reset it",
+        explain: "Possible in theory, but this pattern for blocked domains matches the national filter, reported widely." },
+      { text: "Most likely it's the national filter acting as an on-path attacker: it injects forged DNS answers for blocked names (reported). Encrypted DNS hides the question from it, but the filter can still block in other ways", correct: true,
+        explain: "Right. This is DNS injection by an on-path box (L22, L41). The fix is encryption (DoH/DoT), and checking answers from a trusted path; the defender's question \"which answer is the lie?\" is the same as in an enterprise." },
+      { text: "It's a DDoS against your phone",
+        explain: "A DDoS makes things unreachable for everyone; a single wrong answer for one name is poisoning/injection." },
+      { text: "Your ISP's DHCP gave you a rogue gateway",
+        explain: "Then every site would break or go through it, not just blocked names." }
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

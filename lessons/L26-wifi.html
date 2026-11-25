@@ -1,0 +1,1960 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wi-Fi: how radio networks work</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    .viz { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken); padding: 12px;
+      margin: 12px 0; overflow: hidden; }
+    .viz svg { display: block; width: 100%; height: auto; }
+    .viz-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 8px; }
+    .viz-controls label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; color: var(--text-dim); flex-wrap: wrap; }
+    .viz-controls select, .calc input, .calc select { font: 13px var(--mono); padding: 6px 8px; min-height: 38px; border-radius: 6px;
+      background: #0d1117; color: var(--text); border: 1px solid var(--line); max-width: 100%; }
+    .calc input { width: 7.5em; }
+    .viz-say { margin: 8px 0 0; font-size: 14.5px; min-height: 2.6em; }
+    .seg-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+    .seg-btns button[aria-pressed="true"] { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+    .two-col { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } .hook-grid svg { max-width: 380px; margin: 0 auto; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 0; list-style: none; }
+    .hook-list li { display: flex; gap: 10px; align-items: baseline; margin: 6px 0; }
+    .hook-list .n { flex: none; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; text-align: center;
+      font: 700 12px var(--mono); color: #0d1117; background: var(--c); }
+    .spec td, .spec th { font-size: 13.5px; padding: 7px 8px; }
+    .spec td:first-child { white-space: nowrap; font-family: var(--mono); }
+    /* heat-map */
+    .heat-wrap { position: relative; }
+    #heat-canvas { display: block; width: 100%; height: auto; border-radius: 8px; touch-action: none; cursor: crosshair;
+      background: #0d1117; outline-offset: 2px; }
+    #heat-canvas:focus-visible { outline: 3px solid var(--accent); }
+    .heat-scale { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--text-dim); margin: 6px 0 0; }
+    .heat-scale i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+    .ap-panel { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 8px 0; }
+    .ap-panel .card { margin: 0; padding: 8px 10px; font-size: 13.5px; }
+    .ap-panel .card h4 { margin: 0 0 4px; font-size: 14px; }
+    .ap-panel label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 3px 0; }
+    .ap-panel select { font: 13px var(--mono); padding: 4px 6px; min-height: 34px; border-radius: 6px; background: #0d1117;
+      color: var(--text); border: 1px solid var(--line); }
+    input[type="range"] { width: min(260px, 100%); accent-color: var(--accent); }
+    .readout { font: 13px var(--mono); min-height: 2.8em; overflow-wrap: anywhere; }
+    /* calculators */
+    .calc { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .calc .card { margin: 0; }
+    .calc label { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; flex-wrap: wrap; }
+    .calc output { font: 600 15px var(--mono); color: var(--l4); display: block; margin-top: 6px; overflow-wrap: anywhere; }
+    .frame-layout { display: flex; flex-wrap: wrap; gap: 3px; margin: 10px 0; }
+    .frame-layout span { font: 12px var(--mono); padding: 6px 7px; border-radius: 6px; border: 2px solid var(--c); color: var(--text);
+      background: color-mix(in srgb, var(--c) 15%, transparent); }
+    .frame-layout small { display: block; color: var(--text-dim); font-size: 11px; }
+    main p code, main li code, main td code, .cheatsheet code { overflow-wrap: anywhere; }
+    .topo[hidden] { display: none; }
+    .na { color: var(--secret); font-style: italic; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L26 · Ch 6 · Wi-Fi: how radio networks work · ~110 min (65 reading + 45 hands-on)</span>
+  <h1>Wi-Fi: how radio networks work</h1>
+  <p class="lede">Ethernet (L06) gave every computer its own wire. Wi-Fi takes the wire away: every device in range shares
+    <b>one invisible cable, the air</b>, on a slice of radio frequency called a <b>channel</b>. This lesson shows how that
+    sharing works (listen first, wait a random time, then speak; and every frame must be acknowledged), how channels overlap,
+    what the 802.11 letters a/b/g/n/ac/ax/be really changed, how an access point announces itself ten times a second, how a
+    phone walks from one access point to the next, and why turning the power up usually makes things <b>worse</b>.
+    You'll read a real beacon frame byte by byte, push access points around a model floor plan, and get the exact
+    commands to build two virtual access points and a roaming client on Linux. The question we keep asking:
+    <b>who else is sharing this air, and can they hear each other?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>pick</b> channels and widths: why 1/6/11 on 2.4 GHz, when 20/40/80/160/320 MHz makes sense on 5 and 6 GHz</li>
+        <li><b>explain</b> CSMA/CA vs CSMA/CD, the hidden-node problem, RTS/CTS, ACKs and backoff</li>
+        <li><b>read</b> an 802.11 frame: frame types, the 3–4 addresses, beacons, probes, authentication and association</li>
+        <li><b>tell apart</b> SSID/BSSID/ESSID, IBSS/BSS/ESS/mesh, autonomous vs lightweight APs, WLCs and CAPWAP, MIMO/MU-MIMO/OFDMA</li>
+        <li><b>calculate</b> dBm ↔ mW and EIRP, read RSSI, plan a site survey across walls and floors, and say why more power isn't more coverage</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>iw</code> 6.17 (<code>iw dev</code>, <code>iw list</code>, <code>iw reg get</code>, <code>iw dev … link/scan</code>), <code>nmcli</code>, <code>rfkill</code></li>
+        <li><code>tshark</code> 4.6.9 / Wireshark on a public 802.11 capture (and on <code>hwsim0</code> when you have sudo)</li>
+        <li><code>hostapd</code> 2.11 (unpacked without sudo), <code>wpa_supplicant</code> / <code>wpa_cli</code> 2.11, <code>mac80211_hwsim</code> (virtual radios, sudo)</li>
+        <li>🧪 <code>labs/11_wifi_regdb.py</code>: read Linux's per-country Wi-Fi rules without root</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L06-ethernet-mac.html">L06 Ethernet &amp; MAC addresses</a>: frames, MACs, CSMA/CD, the FCS</li>
+        <li><a href="L12-dhcp.html">L12 DHCP</a>: what happens right after you join a network</li>
+        <li>Helpful: <a href="L05-cables-fiber-signals.html">L05 Cables &amp; signals</a> (decibels, modulation), <a href="L08-switches.html">L08 Switches</a> (MAC tables, for roaming)</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">channels, sharing the air, frames, roaming and signal strength</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Wi-Fi</b>: the trade name (Wi-Fi Alliance) for products built on the <b>IEEE 802.11</b> standard. <b>WLAN</b>: wireless LAN.
+    <b>Radio frequency (RF)</b>: electromagnetic waves, counted in hertz (Hz = waves per second; GHz = billions).
+    <b>Band</b>: a big range of frequencies (2.4, 5, 6 GHz). <b>Channel</b>: a numbered slice of a band that one network uses.
+    <b>Channel width</b>: how many MHz that slice is (20, 40, 80, 160, 320). <b>Unlicensed / ISM band</b>: frequencies anyone may use
+    without a licence, within power limits. <b>STA</b> (station): any 802.11 device; a <b>client</b> is a STA that isn't an AP.
+    <b>AP</b> (access point): the STA that runs the network and bridges it to the wired LAN. <b>SSID</b>: the network's name.
+    <b>BSSID</b>: the MAC address of one AP radio's network. <b>BSS</b>: one AP and its clients. <b>ESS</b>: several BSSs with the same SSID
+    joined by a wired network. <b>Beacon</b>: the "I'm here" frame an AP sends about ten times a second.
+    <b>CSMA/CA</b>: carrier-sense multiple access with collision <i>avoidance</i> (listen, wait, then talk).
+    <b>ACK</b>: a short "got it" frame. <b>Roaming</b>: a client moving its connection from one AP to another.
+    <b>dBm</b>: power in decibels relative to 1 milliwatt. <b>RSSI</b>: received signal strength, how loud a frame arrived.
+    <b>EIRP</b>: effective radiated power, what actually leaves the antenna in its strongest direction.
+    <b>Antenna gain (dBi)</b>: how much an antenna focuses power in one direction compared to a perfect sphere.
+    <b>MIMO</b>: multiple antennas sending several data streams at once. <b>WLC</b>: wireless LAN controller, a box that manages many APs.
+  </div>
+
+  <!-- 1 · memory hook -->
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: one classroom, one teacher, everyone hears everything</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 380 220" role="img" aria-label="A classroom seen from above. A teacher stands at the front with a microphone. A sign on the door says the room name. Students sit at desks; two students in far corners cannot hear each other but both hear the teacher. A second classroom next door has the same name on its door.">
+        <rect x="6" y="10" width="250" height="200" rx="10" fill="#161b22" stroke="#3a4350" stroke-width="2"/>
+        <rect x="262" y="10" width="112" height="200" rx="10" fill="#161b22" stroke="#3a4350" stroke-width="2" stroke-dasharray="5 4"/>
+        <rect x="96" y="2" width="70" height="18" rx="4" fill="#f0883e"/><text x="131" y="15" font-size="11" text-anchor="middle" fill="#0d1117" font-family="sans-serif" font-weight="700">SSID: room 6</text>
+        <rect x="282" y="2" width="72" height="18" rx="4" fill="#f0883e"/><text x="318" y="15" font-size="11" text-anchor="middle" fill="#0d1117" font-family="sans-serif" font-weight="700">SSID: room 6</text>
+        <circle cx="131" cy="50" r="16" fill="#58a6ff"/><text x="131" y="55" font-size="15" text-anchor="middle">🎤</text>
+        <text x="131" y="82" font-size="11" text-anchor="middle" fill="#c9d1d9" font-family="sans-serif">teacher = AP (BSSID)</text>
+        <g fill="none" stroke="#58a6ff" stroke-opacity=".45"><circle cx="131" cy="50" r="28"/><circle cx="131" cy="50" r="38"/></g>
+        <g font-size="17" text-anchor="middle"><text x="34" y="190">🧑</text><text x="228" y="190">🧑</text><text x="90" y="140">🧑</text><text x="170" y="140">🧑</text></g>
+        <text x="34" y="206" font-size="10" text-anchor="middle" fill="#c9d1d9" font-family="sans-serif">A</text>
+        <text x="228" y="206" font-size="10" text-anchor="middle" fill="#c9d1d9" font-family="sans-serif">B</text>
+        <path d="M48 184 L214 184" stroke="#f85149" stroke-width="2" stroke-dasharray="4 4"/>
+        <text x="131" y="178" font-size="10" text-anchor="middle" fill="#f85149" font-family="sans-serif">A and B can't hear each other</text>
+        <circle cx="318" cy="60" r="14" fill="#3fb950"/><text x="318" y="65" font-size="13" text-anchor="middle">🎤</text>
+        <text x="318" y="92" font-size="10" text-anchor="middle" fill="#c9d1d9" font-family="sans-serif">next room,</text>
+        <text x="318" y="104" font-size="10" text-anchor="middle" fill="#c9d1d9" font-family="sans-serif">other channel</text>
+        <text x="318" y="150" font-size="17" text-anchor="middle">🚶</text>
+        <text x="318" y="170" font-size="10" text-anchor="middle" fill="#c9d1d9" font-family="sans-serif">roaming</text>
+      </svg>
+      <ol class="hook-list">
+        <li style="--c:#f0883e"><span class="n">1</span><span><b>The sign on the door = SSID.</b> Two rooms can have the same sign; that's an ESS.</span></li>
+        <li style="--c:#58a6ff"><span class="n">2</span><span><b>The teacher's own microphone = BSSID</b>, and every ~0.1 s the teacher says "this is room 6" (a <b>beacon</b>).</span></li>
+        <li style="--c:#b083f0"><span class="n">3</span><span><b>One voice at a time.</b> Listen, wait a random moment, then speak (<b>CSMA/CA</b>). The listener must say "got it" (<b>ACK</b>).</span></li>
+        <li style="--c:#f85149"><span class="n">4</span><span><b>A and B in opposite corners can't hear each other</b> (hidden nodes), so they raise a hand and wait for the teacher's "go, A" (<b>RTS/CTS</b>).</span></li>
+        <li style="--c:#3fb950"><span class="n">5</span><span><b>The room next door uses another channel</b>, so both classes can talk at once. Walking there = <b>roaming</b>.</span></li>
+        <li style="--c:#d29922"><span class="n">6</span><span><b>Shouting doesn't help</b>: a louder teacher reaches students who can't answer back, and drowns out the room next door.</span></li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- 2 · bands & channels -->
+  <h3 id="channels">1 · Bands, channels and why they overlap</h3>
+  <p>Wi-Fi lives in three unlicensed bands. A <b>channel number</b> is just a name for a centre frequency:
+    on 2.4 GHz, channel <i>n</i> is centred at <code>2407 + 5·n</code> MHz (channel 14, Japan only, is the odd one at 2484).
+    On 5 GHz it's <code>5000 + 5·n</code>; on 6 GHz <code>5950 + 5·n</code>. The trap on 2.4 GHz: centres are only
+    <b>5 MHz apart</b>, but each signal is about <b>20 MHz wide</b> (22 MHz for old 802.11b). So channel 1 bleeds into 2, 3, 4
+    and 5. Only <b>three channels never touch: 1, 6 and 11</b>. Click a channel to see who it collides with.</p>
+  <div class="viz" id="chan-viz">
+    <div class="viz-controls">
+      <div class="seg-btns" role="group" aria-label="Band">
+        <button type="button" data-band="24" aria-pressed="true">2.4 GHz</button>
+        <button type="button" data-band="5" aria-pressed="false">5 GHz</button>
+        <button type="button" data-band="6" aria-pressed="false">6 GHz</button>
+      </div>
+      <label id="chan-width-label" style="display:none">Width
+        <select id="chan-width"><option value="20">20 MHz</option><option value="40">40 MHz</option><option value="80">80 MHz</option><option value="160">160 MHz</option><option value="320">320 MHz</option></select>
+      </label>
+    </div>
+    <svg id="chan-svg" viewBox="0 0 760 230" role="img" aria-label="Channel map for the selected band"></svg>
+    <p class="viz-say" id="chan-say" aria-live="polite"></p>
+  </div>
+  <p><b>Channel bonding</b> glues neighbouring 20 MHz channels into one wider channel: 40 MHz (802.11n), 80 and 160 MHz (802.11ac),
+    320 MHz (Wi-Fi 7, 6 GHz only). Twice the width ≈ twice the speed, but you get <b>half as many non-overlapping channels</b>,
+    each one picks up twice as much noise, and every neighbour on any part of it slows you down. On 2.4 GHz, 40 MHz would eat
+    most of the band, so use 20 MHz there. Parts of 5 GHz are <b>DFS</b> channels (dynamic frequency selection): weather and military
+    radar live there, so an AP must listen for radar before using them (60 s or more) and jump away if it hears any.</p>
+  <div class="censor-view">Radio isn't routed: nothing on this page ever reaches your ISP as 802.11. The AP turns each Wi-Fi frame into an
+    Ethernet frame (L06) and the ISP sees only that. But <b>anyone within radio range</b> with a laptop in monitor mode hears
+    every frame on the channel: names, MAC addresses and timing in the clear, and the content too unless the network is encrypted (L27).</div>
+
+  <!-- 3 · standards -->
+  <h3 id="standards">2 · The standards: what each letter changed</h3>
+  <p>802.11 is one standard that grows by <b>amendments</b> (the letters). In 2018 the Wi-Fi Alliance added <b>generation numbers</b>
+    to the newest ones. The speed column is the <b>theoretical maximum</b> with every stream and the widest channel; a real phone with
+    2 antennas at 10 m gets a fraction of it, and that capacity is <b>shared</b> by everyone on the channel.</p>
+  <div class="table-scroll">
+  <table class="spec" id="standards-table">
+    <tr><th>Amendment</th><th>Name</th><th>Approved</th><th>Bands</th><th>Max width</th><th>Max streams</th><th>Max PHY rate</th><th>What it added</th></tr>
+    <tr><td>802.11</td><td>(none)</td><td>1997</td><td>2.4 GHz (+ infrared)</td><td>22 MHz</td><td>1</td><td>2 Mb/s</td><td>the MAC: CSMA/CA, ACKs, beacons, association; FHSS/DSSS radios</td></tr>
+    <tr><td>802.11b</td><td>(Wi-Fi 1, unofficial)</td><td>1999</td><td>2.4</td><td>22 MHz</td><td>1</td><td>11 Mb/s</td><td>DSSS/CCK; the first mass-market Wi-Fi</td></tr>
+    <tr><td>802.11a</td><td>(Wi-Fi 2, unofficial)</td><td>1999</td><td>5</td><td>20 MHz</td><td>1</td><td>54 Mb/s</td><td><b>OFDM</b>: the data split across many small sub-carriers</td></tr>
+    <tr><td>802.11g</td><td>(Wi-Fi 3, unofficial)</td><td>2003</td><td>2.4</td><td>20 MHz</td><td>1</td><td>54 Mb/s</td><td>OFDM on 2.4 GHz, backward compatible with b (protection frames)</td></tr>
+    <tr><td>802.11n</td><td><b>Wi-Fi 4</b></td><td>2009</td><td>2.4 + 5</td><td>40 MHz</td><td>4</td><td>600 Mb/s</td><td><b>MIMO</b>, channel bonding, frame aggregation</td></tr>
+    <tr><td>802.11ac</td><td><b>Wi-Fi 5</b></td><td>2013</td><td>5</td><td>160 MHz</td><td>8</td><td>≈6.9 Gb/s</td><td>80/160 MHz, 256-QAM, <b>downlink MU-MIMO</b> ("Wave 2")</td></tr>
+    <tr><td>802.11ax</td><td><b>Wi-Fi 6</b></td><td>2021</td><td>2.4 + 5</td><td>160 MHz</td><td>8</td><td>≈9.6 Gb/s</td><td><b>OFDMA</b>, uplink + downlink MU-MIMO, 1024-QAM, BSS colouring, target wake time</td></tr>
+    <tr><td>802.11ax in 6 GHz</td><td><b>Wi-Fi 6E</b></td><td>2020 (name) · 2021 (cert.)</td><td>+ 6</td><td>160 MHz</td><td>8</td><td>≈9.6 Gb/s</td><td>the same radio, extended into the new 6 GHz band (where a country opens it)</td></tr>
+    <tr><td>802.11be</td><td><b>Wi-Fi 7</b></td><td>2024 (published 2025)</td><td>2.4 + 5 + 6</td><td>320 MHz</td><td>16</td><td>≈46 Gb/s</td><td>320 MHz, 4096-QAM, <b>multi-link operation (MLO)</b>: one client using several bands at once</td></tr>
+  </table>
+  </div>
+  <p class="muted" style="font-size:13.5px">Approval dates: IEEE 802.11 timelines page (802.11be approved 2024-09-26, published 2025-07-22). Generation names
+    "Wi-Fi 4/5/6" are official since October 2018; "Wi-Fi 1–3" were never officially assigned. Max rates are the commonly quoted
+    figures from the amendments' highest modulation and stream count.</p>
+
+  <h4>MIMO, MU-MIMO and OFDMA: three ways to use the same air better</h4>
+  <div class="viz">
+    <svg viewBox="0 0 760 210" role="img" aria-label="Three panels. SU-MIMO: an AP with four antennas sends four streams to one laptop. MU-MIMO: the AP aims separate streams at three different clients at the same moment. OFDMA: a time-frequency grid where one transmission is split into coloured resource units, each belonging to a different client.">
+      <g font-family="sans-serif" font-size="12" fill="#c9d1d9">
+        <text x="125" y="18" text-anchor="middle" font-weight="700">SU-MIMO (Wi-Fi 4)</text>
+        <text x="380" y="18" text-anchor="middle" font-weight="700">MU-MIMO (Wi-Fi 5/6)</text>
+        <text x="635" y="18" text-anchor="middle" font-weight="700">OFDMA (Wi-Fi 6)</text>
+      </g>
+      <!-- SU -->
+      <rect x="20" y="80" width="44" height="50" rx="6" fill="#58a6ff"/><text x="42" y="110" text-anchor="middle" font-size="12" fill="#0d1117" font-weight="700">AP</text>
+      <g stroke="#58a6ff" stroke-width="3"><path d="M64 88 C110 70 160 70 196 92"/><path d="M64 100 C110 92 160 92 196 100"/><path d="M64 112 C110 112 160 112 196 108"/><path d="M64 124 C110 134 160 134 196 116"/></g>
+      <text x="215" y="110" font-size="22" text-anchor="middle">💻</text>
+      <text x="125" y="170" font-size="11.5" text-anchor="middle" fill="#8b949e" font-family="sans-serif">4 streams, 1 client: faster,</text>
+      <text x="125" y="185" font-size="11.5" text-anchor="middle" fill="#8b949e" font-family="sans-serif">if the client has 4 antennas</text>
+      <!-- MU -->
+      <rect x="275" y="80" width="44" height="50" rx="6" fill="#58a6ff"/><text x="297" y="110" text-anchor="middle" font-size="12" fill="#0d1117" font-weight="700">AP</text>
+      <g stroke-width="3" fill="none"><path d="M319 90 C370 60 420 50 455 50" stroke="#f0883e"/><path d="M319 105 C370 105 420 105 455 105" stroke="#3fb950"/><path d="M319 120 C370 150 420 160 455 160" stroke="#b083f0"/></g>
+      <text x="470" y="56" font-size="20" text-anchor="middle">📱</text><text x="470" y="111" font-size="20" text-anchor="middle">💻</text><text x="470" y="166" font-size="20" text-anchor="middle">📱</text>
+      <text x="380" y="195" font-size="11.5" text-anchor="middle" fill="#8b949e" font-family="sans-serif">beams aimed at 3 clients at once</text>
+      <!-- OFDMA -->
+      <g font-family="monospace" font-size="10" fill="#0d1117">
+        <rect x="540" y="40" width="190" height="34" fill="#f0883e"/><text x="635" y="61" text-anchor="middle">RU · phone 1</text>
+        <rect x="540" y="76" width="190" height="20" fill="#3fb950"/><text x="635" y="90" text-anchor="middle">RU · sensor</text>
+        <rect x="540" y="98" width="190" height="44" fill="#b083f0"/><text x="635" y="124" text-anchor="middle">RU · laptop</text>
+        <rect x="540" y="144" width="190" height="20" fill="#58a6ff"/><text x="635" y="158" text-anchor="middle">RU · phone 2</text>
+      </g>
+      <text x="530" y="105" font-size="11" fill="#8b949e" font-family="sans-serif" text-anchor="end" transform="rotate(-90 530 105)">frequency</text>
+      <text x="635" y="182" font-size="11" fill="#8b949e" font-family="sans-serif" text-anchor="middle">one transmission (time →)</text>
+      <text x="635" y="198" font-size="11.5" text-anchor="middle" fill="#8b949e" font-family="sans-serif">the channel is cut into resource units</text>
+    </svg>
+  </div>
+  <ul>
+    <li><b>MIMO</b> (multiple-input multiple-output, 802.11n): several antennas send several <b>spatial streams</b> on the same channel at
+      the same time; reflections off walls make each stream arrive slightly differently, and the receiver separates them. Written
+      like <code>4×4:4</code> = 4 transmit antennas, 4 receive, 4 streams. Speed scales with the <b>smaller</b> side: a 2×2 phone on a 4×4 AP gets 2 streams.</li>
+    <li><b>MU-MIMO</b> (multi-user): the AP uses those streams for <b>different clients</b> at once by shaping a beam toward each
+      (<b>beamforming</b>). 802.11ac: downlink only, up to 4 users; 802.11ax: downlink and uplink, up to 8.</li>
+    <li><b>OFDMA</b> (orthogonal frequency-division multiple access, 802.11ax): one transmission is cut into <b>resource units</b>
+      (groups of sub-carriers), each for a different client. Great for many small packets (messaging, IoT), where the old way
+      wasted a whole channel turn on one tiny frame.</li>
+  </ul>
+
+  <!-- 4 · CSMA/CA and the hidden node -->
+  <h3 id="csma">3 · Sharing the air: CSMA/CA, the hidden node and RTS/CTS</h3>
+  <p>A radio can't listen while it transmits: its own signal is millions of times louder than anyone else's. So Wi-Fi can't do what
+    old Ethernet did (<b>CSMA/CD</b>: talk, and stop if you hear a collision). It must <b>avoid</b> collisions instead, and find out
+    afterwards whether a frame arrived: <b>every unicast frame gets an ACK</b>, and no ACK means "assume it collided, try again".</p>
+  <div class="table-scroll">
+  <table class="spec">
+    <tr><th></th><th>CSMA/CD (shared Ethernet, L06)</th><th>CSMA/CA (802.11)</th></tr>
+    <tr><td>Listen first?</td><td>yes (carrier sense)</td><td>yes, and also a <b>virtual</b> carrier sense: the NAV timer from other frames' Duration field</td></tr>
+    <tr><td>Before sending</td><td>send as soon as it's quiet</td><td>wait DIFS, then a <b>random backoff</b> of 0…CW slots, counting down only while quiet</td></tr>
+    <tr><td>Collision found by</td><td>hearing it on the wire, during the send</td><td>a <b>missing ACK</b>, after the send</td></tr>
+    <tr><td>After a collision</td><td>jam signal, random backoff</td><td>double the contention window (CW), retry; drop after N retries</td></tr>
+    <tr><td>Today</td><td>gone: switches + full duplex have no collisions</td><td>every Wi-Fi network, every frame</td></tr>
+  </table>
+  </div>
+  <div class="viz">
+    <svg viewBox="0 0 760 150" role="img" aria-label="A timeline of one frame exchange: the medium is busy, then the sender waits DIFS (34 microseconds), then counts down random backoff slots of 9 microseconds, then sends DATA, then after SIFS of 16 microseconds the receiver sends ACK.">
+      <g font-family="sans-serif" font-size="11.5" fill="#c9d1d9">
+        <rect x="10" y="40" width="120" height="40" fill="#3a4350"/><text x="70" y="64" text-anchor="middle">medium busy</text>
+        <rect x="132" y="40" width="68" height="40" fill="none" stroke="#d29922" stroke-dasharray="4 3"/><text x="166" y="58" text-anchor="middle">DIFS</text><text x="166" y="72" text-anchor="middle" font-size="10">34 µs</text>
+        <g fill="none" stroke="#b083f0"><rect x="202" y="40" width="24" height="40"/><rect x="226" y="40" width="24" height="40"/><rect x="250" y="40" width="24" height="40"/><rect x="274" y="40" width="24" height="40"/></g>
+        <text x="250" y="96" text-anchor="middle" font-size="10.5">backoff: 4 random slots × 9 µs</text>
+        <rect x="300" y="40" width="250" height="40" fill="#f0883e"/><text x="425" y="64" text-anchor="middle" fill="#0d1117" font-weight="700">DATA (with Duration = NAV for others)</text>
+        <rect x="552" y="40" width="40" height="40" fill="none" stroke="#d29922" stroke-dasharray="4 3"/><text x="572" y="58" text-anchor="middle">SIFS</text><text x="572" y="72" text-anchor="middle" font-size="10">16 µs</text>
+        <rect x="594" y="40" width="70" height="40" fill="#3fb950"/><text x="629" y="64" text-anchor="middle" fill="#0d1117" font-weight="700">ACK</text>
+        <text x="10" y="28">sender</text><text x="594" y="28">receiver</text>
+        <path d="M10 120 H740" stroke="#8b949e"/><text x="740" y="138" text-anchor="end" font-size="10.5" fill="#8b949e">time → (OFDM timings, 5 GHz; 802.11b used 20 µs slots, SIFS 10 µs, DIFS 50 µs)</text>
+      </g>
+    </svg>
+  </div>
+  <p>The short <b>SIFS</b> gap lets the ACK jump in before anyone else's longer DIFS runs out, so the receiver always wins the
+    race to answer. Now the problem: two laptops at opposite ends of a flat both hear the AP, but not each other. Each one senses
+    "quiet", each one sends, and the frames <b>collide at the AP</b>. That's the <b>hidden-node problem</b>. The fix is
+    <b>RTS/CTS</b>: ask first with a tiny Request-to-Send; the AP answers Clear-to-Send, which <i>everyone</i> hears, carrying a
+    Duration that tells every other station to stay quiet. Step through it: the strip at the top tracks A's contention window, what B
+    hears and B's NAV timer.</p>
+  <div id="csma-scene"></div>
+  <p class="muted" style="font-size:13.5px">RTS/CTS costs two extra frames per exchange, so it's only switched on for big frames (the
+    <i>RTS threshold</i>, e.g. <code>rts_threshold=</code> in hostapd, or <code>iw phy phy0 set rts 500</code>) or for protection when
+    old 802.11b devices share the channel. The real capture in ④ shows APs sending <b>CTS-to-self</b>, a CTS addressed to
+    themselves that only reserves the air.</p>
+
+  <!-- 5 · joining -->
+  <h3 id="join">4 · Joining a network: beacon → probe → authenticate → associate</h3>
+  <p>Before a single IP packet flows, the client and AP exchange <b>management frames</b>. The timings below are from the real
+    public capture you'll open in ④ (an Apple laptop joining the network "Coherer" on channel 1, recorded in 2007). The bar at the top
+    adds up how long each phase took, from the first probe to the last key message.</p>
+  <div id="join-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: frame timestamps in <code>wpa-Induction.pcap</code> (Wireshark's test
+    captures, sha256 <code>2b57dca7…</code>), read with <code>tshark</code> on this machine, 2026-11-19 (frames 58–94; the commands are in
+    <a href="#tool-tshark">④ Tool tour 3</a>). Each phase runs from one frame to the next phase's first frame, so the phases add up to the
+    475.9 ms from frame 58 to frame 94.</p>
+  <div class="censor-view" id="join-censor">all of these frames are <b>unencrypted</b>, even on a WPA3 network: the SSID, the AP's and the client's MAC addresses,
+    supported rates, the security type. A <b>probe request</b> with a named SSID tells everyone nearby which networks your
+    phone has joined before ("home-wifi", "office-5G"). That's why modern phones send wildcard probes and use a <b>random MAC</b>
+    per network. The <b>content</b> after association is protected only by the L27 encryption.</div>
+
+  <!-- 6 · the frame -->
+  <h3 id="frame">5 · Inside an 802.11 frame: a real beacon, byte by byte</h3>
+  <p>An 802.11 frame starts with a 2-byte <b>Frame Control</b> field: version, <b>type</b> (0 management, 1 control, 2 data, 3 extension)
+    and <b>subtype</b> (beacon = 8, probe request = 4, probe response = 5, authentication = 11, association request = 0, ACK = 13,
+    CTS = 12, RTS = 11 of type 1…), plus flags like <b>To DS / From DS</b> ("going to / coming from the wired side", DS = distribution
+    system), Retry, Power Management and Protected. Then up to <b>four MAC addresses</b>, because on Wi-Fi the station that sends
+    a frame over the air isn't always the one that created it.</p>
+  <div class="frame-layout" aria-label="802.11 MAC frame layout">
+    <span style="--c:var(--l2)">Frame Control<small>2</small></span><span style="--c:var(--l2)">Duration/ID<small>2</small></span>
+    <span style="--c:var(--l2)">Address 1<small>6 · receiver</small></span><span style="--c:var(--l2)">Address 2<small>6 · transmitter</small></span>
+    <span style="--c:var(--l2)">Address 3<small>6</small></span><span style="--c:var(--l2)">Seq. control<small>2</small></span>
+    <span style="--c:var(--secret)">Address 4<small>6 · only To+From DS</small></span><span style="--c:var(--secret)">QoS / HT control<small>2 / 4 · if used</small></span>
+    <span style="--c:var(--l7)">Frame body<small>0–7951+</small></span><span style="--c:var(--l2)">FCS<small>4 · CRC-32</small></span>
+  </div>
+  <p>Below is <b>frame 1</b> of <code>wpa-Induction.pcap</code>, a public sample capture shipped in Wireshark's own test suite
+    (it is <b>not</b> from this machine, which has no Wi-Fi card; see ④). It's a beacon from a Linksys AP named "Coherer".
+    The first 24 bytes are the <b>radiotap</b> header: not sent over the air, but added by the capturing card to say what channel,
+    rate and signal it saw. Hover or tap the bytes.</p>
+  <div class="hex-legend">
+    <span class="chip secret">radiotap (capture metadata)</span><span class="chip l2">802.11 MAC header + FCS</span>
+    <span class="chip l3">fixed beacon fields</span><span class="chip l7">information elements (tags)</span><span class="chip l4">security tags (→ L27)</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="beacon-hex"></div>
+    <div class="hex-info" id="beacon-info"><span class="muted">← hover or tap a byte</span></div>
+  </div>
+  <p class="muted" style="font-size:13.5px">Source: <code>test/captures/wpa-Induction.pcap.gz</code> in the Wireshark repository (sha256 of the unpacked file
+    <code>2b57dca7…88d170c8</code>), decoded here with tshark 4.6.9. The FCS was checked on this machine: CRC-32 over bytes 24–163 =
+    <code>0x5cc9619f</code>, stored little-endian as <code>9f 61 c9 5c</code>. The MAC addresses are the sample's, published by Wireshark.</p>
+
+  <h4>The four addresses: who is who depends on To DS / From DS</h4>
+  <div class="table-scroll">
+  <table class="spec" id="addr-table">
+    <tr><th>To DS · From DS</th><th>Meaning</th><th>Address 1 (receiver)</th><th>Address 2 (transmitter)</th><th>Address 3</th><th>Address 4</th></tr>
+    <tr><td>0 · 0</td><td>management/control, or IBSS (ad hoc)</td><td>DA</td><td>SA</td><td>BSSID</td><td class="na">–</td></tr>
+    <tr><td>1 · 0</td><td>client → AP → wired</td><td>BSSID (the AP)</td><td>SA (the client)</td><td>DA (final destination)</td><td class="na">–</td></tr>
+    <tr><td>0 · 1</td><td>wired → AP → client</td><td>DA (the client)</td><td>BSSID (the AP)</td><td>SA (original sender)</td><td class="na">–</td></tr>
+    <tr><td>1 · 1</td><td>AP → AP (WDS bridge, mesh backhaul)</td><td>RA (next AP)</td><td>TA (this AP)</td><td>DA</td><td>SA</td></tr>
+  </table>
+  </div>
+  <p>Real examples from the same capture (frames 99 and 102): the laptop sends a broadcast "To DS": <b>A1</b> = AP
+    <code>00:0c:41:82:b2:55</code>, <b>A2</b> = laptop <code>00:0d:93:82:36:3a</code>, <b>A3</b> = <code>ff:ff:ff:ff:ff:ff</code>.
+    A reply arrives "From DS": <b>A1</b> = laptop, <b>A2</b> = AP, <b>A3</b> = <code>00:0c:41:82:b2:53</code>, the router <i>behind</i> the AP.
+    Compare Ethernet: only 2 addresses, because there the sender on the wire is always the creator.</p>
+
+  <!-- 7 · topologies -->
+  <h3 id="topologies">6 · SSID, BSSID, ESSID and the four ways to arrange radios</h3>
+  <div class="tabs" role="tablist" aria-label="Wireless topologies" id="topo-tabs">
+    <button role="tab" type="button" data-topo="ibss" aria-selected="false">IBSS (ad hoc)</button>
+    <button role="tab" type="button" data-topo="bss" aria-selected="true">BSS</button>
+    <button role="tab" type="button" data-topo="ess" aria-selected="false">ESS</button>
+    <button role="tab" type="button" data-topo="mesh" aria-selected="false">Mesh</button>
+  </div>
+  <div class="viz">
+    <svg class="topo" data-topo="ibss" hidden viewBox="0 0 760 170" role="img" aria-label="IBSS: three laptops talking directly to each other, no access point.">
+      <g font-family="sans-serif" font-size="12" fill="#c9d1d9" text-anchor="middle">
+        <g stroke="#b083f0" stroke-width="2" stroke-dasharray="5 4"><path d="M260 60 L500 60"/><path d="M260 60 L380 140"/><path d="M500 60 L380 140"/></g>
+        <text x="260" y="66" font-size="26">💻</text><text x="500" y="66" font-size="26">💻</text><text x="380" y="150" font-size="26">💻</text>
+        <text x="380" y="30">no AP: stations talk directly · BSSID = a random locally-administered MAC</text>
+      </g>
+    </svg>
+    <svg class="topo" data-topo="bss" viewBox="0 0 760 170" role="img" aria-label="BSS: one access point with three clients; the AP connects to a switch by cable.">
+      <g font-family="sans-serif" font-size="12" fill="#c9d1d9" text-anchor="middle">
+        <circle cx="380" cy="80" r="70" fill="#58a6ff" fill-opacity=".12" stroke="#58a6ff"/>
+        <rect x="360" y="62" width="40" height="34" rx="6" fill="#58a6ff"/><text x="380" y="84" fill="#0d1117" font-weight="700">AP</text>
+        <text x="330" y="140" font-size="22">📱</text><text x="440" y="130" font-size="22">💻</text><text x="420" y="45" font-size="22">📱</text>
+        <path d="M400 80 H620" stroke="#8b949e" stroke-width="3"/><rect x="620" y="66" width="70" height="28" rx="5" fill="#3a4350"/><text x="655" y="85">switch</text>
+        <text x="170" y="70">one AP radio = one BSS</text><text x="170" y="90">identified by its BSSID (MAC)</text><text x="170" y="110">and named by its SSID</text>
+      </g>
+    </svg>
+    <svg class="topo" data-topo="ess" hidden viewBox="0 0 760 170" role="img" aria-label="ESS: two access points with the same SSID on different channels, both cabled to one switch; a client walks between them.">
+      <g font-family="sans-serif" font-size="12" fill="#c9d1d9" text-anchor="middle">
+        <circle cx="250" cy="80" r="70" fill="#58a6ff" fill-opacity=".12" stroke="#58a6ff"/><circle cx="510" cy="80" r="70" fill="#3fb950" fill-opacity=".12" stroke="#3fb950"/>
+        <rect x="230" y="62" width="40" height="34" rx="6" fill="#58a6ff"/><text x="250" y="84" fill="#0d1117" font-weight="700">AP1</text>
+        <rect x="490" y="62" width="40" height="34" rx="6" fill="#3fb950"/><text x="510" y="84" fill="#0d1117" font-weight="700">AP2</text>
+        <text x="250" y="122">ch 1 · BSSID …:01</text><text x="510" y="122">ch 6 · BSSID …:02</text>
+        <text x="380" y="92" font-size="22">🚶</text>
+        <path d="M250 96 V160 H510 V96" stroke="#8b949e" stroke-width="3" fill="none"/><rect x="345" y="146" width="70" height="22" rx="5" fill="#3a4350"/><text x="380" y="162">switch</text>
+        <text x="380" y="20">same SSID "office" on both = one ESS (the ESSID is that shared name)</text>
+      </g>
+    </svg>
+    <svg class="topo" data-topo="mesh" hidden viewBox="0 0 760 170" role="img" aria-label="Mesh: one root AP cabled to the router, two mesh nodes connected to it and to each other by radio backhaul links.">
+      <g font-family="sans-serif" font-size="12" fill="#c9d1d9" text-anchor="middle">
+        <g stroke="#d29922" stroke-width="2.5" stroke-dasharray="7 4"><path d="M180 80 L400 50"/><path d="M180 80 L400 130"/><path d="M400 50 L400 130"/><path d="M400 50 L620 80"/><path d="M400 130 L620 80"/></g>
+        <rect x="150" y="64" width="60" height="32" rx="6" fill="#58a6ff"/><text x="180" y="85" fill="#0d1117" font-weight="700">root</text>
+        <rect x="370" y="34" width="60" height="32" rx="6" fill="#d29922"/><text x="400" y="55" fill="#0d1117" font-weight="700">node</text>
+        <rect x="370" y="114" width="60" height="32" rx="6" fill="#d29922"/><text x="400" y="135" fill="#0d1117" font-weight="700">node</text>
+        <rect x="590" y="64" width="60" height="32" rx="6" fill="#d29922"/><text x="620" y="85" fill="#0d1117" font-weight="700">node</text>
+        <path d="M150 80 H60" stroke="#8b949e" stroke-width="3"/><text x="60" y="70">router</text>
+        <text x="520" y="160">only the root has a cable; nodes relay each other's traffic by radio (4-address frames)</text>
+      </g>
+    </svg>
+    <p class="viz-say" id="topo-say" aria-live="polite"></p>
+  </div>
+  <ul>
+    <li><b>SSID</b> (service set identifier): the name, 0–32 bytes, chosen by a human. Not unique: anyone can call their AP "Starbucks" (→ evil twins in L27).</li>
+    <li><b>BSSID</b>: the MAC address of one AP radio's BSS. A dual-band AP has <b>at least two</b> (one per radio), often more when one radio serves several SSIDs.</li>
+    <li><b>ESSID</b>: the SSID when it's shared by many APs forming one ESS. Your phone treats them as one network and roams between them.</li>
+    <li><b>IBSS</b> (independent BSS, "ad hoc"): devices talk directly, no AP; rare today (Wi-Fi Direct has largely replaced it).</li>
+    <li><b>Mesh</b>: APs connect to each other by radio (IEEE 802.11s, 2011, or vendor systems like Wi-Fi Alliance EasyMesh). Easy to install, but every wireless hop shares airtime.</li>
+  </ul>
+
+  <!-- 8 · roaming -->
+  <h3 id="roaming">7 · Roaming: walking from one BSSID to another</h3>
+  <p><b>The client decides</b> when to roam, not the AP. It watches the RSSI of its AP; when it drops below the client's own threshold
+    (often around −70 to −75 dBm, vendor-specific), it scans other channels for the same SSID, picks a louder BSSID and
+    <b>reassociates</b>. The IP address doesn't change (same ESS, same VLAN, same DHCP lease, L12); the <b>switch</b> learns the
+    phone's MAC on a new port (L08) from the first frame it forwards. Watch the two signal readings at the top as the phone walks.</p>
+  <div id="roam-scene"></div>
+  <div class="if-then">
+    <div class="card"><strong>802.11k (2008): "here are your neighbours"</strong> The AP gives the client a <b>neighbour report</b>, a list of nearby
+      BSSIDs and channels, so it scans 2 channels instead of 30.</div>
+    <div class="card"><strong>802.11v (2011): "please move"</strong> <b>BSS transition management</b>: the AP can suggest (not force) a better AP to a
+      "sticky" client that hangs on to a far AP.</div>
+    <div class="card"><strong>802.11r (2008): fast transition</strong> Keys are prepared in advance, so on a WPA2/3 network the roam skips the full
+      handshake: tens of milliseconds instead of hundreds, small enough for a voice call not to drop (details in L27).</div>
+  </div>
+
+  <!-- 9 · signal strength -->
+  <h3 id="signal">8 · Signal strength: dBm, RSSI, EIRP and a heat-map you can drag</h3>
+  <p>Radio power spans huge ranges: an AP transmits about <b>100 mW</b>, and a usable signal arrives at about
+    <b>0.0000001 mW</b>. So we use a logarithmic unit, <b>dBm</b>: <code>dBm = 10 · log10(power in mW)</code>. 0 dBm = 1 mW,
+    20 dBm = 100 mW, −70 dBm = 0.1 nanowatt. Two rules do almost everything: <b>+3 dB ≈ double, +10 dB = ×10</b>.
+    Received signal is negative dBm, and <b>closer to zero is louder</b>: −45 is excellent, −67 is the usual target for calls,
+    −80 barely works, the <b>noise floor</b> is around −90 to −95. <b>SNR</b> (signal-to-noise ratio) = signal − noise in dB;
+    the higher it is, the faster the modulation the radio can use.</p>
+  <div class="calc" id="calcs">
+    <div class="card">
+      <h4>dBm ↔ mW</h4>
+      <label>dBm <input type="number" id="calc-dbm" value="20" step="1" aria-label="Power in dBm"></label>
+      <label>mW <input type="number" id="calc-mw" value="100" step="any" min="0" aria-label="Power in milliwatts"></label>
+      <output id="calc-power-out" aria-live="polite"></output>
+    </div>
+    <div class="card">
+      <h4>EIRP = transmit power − cable loss + antenna gain</h4>
+      <label>Transmitter (dBm) <input type="number" id="eirp-tx" value="17" step="1"></label>
+      <label>Cable + connector loss (dB) <input type="number" id="eirp-loss" value="2" step="0.5" min="0"></label>
+      <label>Antenna gain (dBi) <input type="number" id="eirp-gain" value="6" step="0.5"></label>
+      <label>Band <select id="eirp-band"><option value="24">2.4 GHz</option><option value="5l">5 GHz (5150–5350)</option></select></label>
+      <output id="eirp-out" aria-live="polite"></output>
+    </div>
+  </div>
+  <p class="muted" style="font-size:13.5px">The EIRP limit shown is the one for country <code>IR</code> in Linux's <code>wireless-regdb</code> 2026.09.03,
+    read on this machine with lab 11 (④). It's what the Linux kernel enforces for a card set to Iran, not legal advice: the
+    regulator's own rules may differ.</p>
+
+  <p><b>The heat-map below is a model, not a measurement.</b> It starts from free-space path loss
+    (<code>FSPL = 20·log10(d in m) + 20·log10(f in MHz) − 27.55</code> dB), uses that value at 1 m and then grows the loss as
+    <code>10·n·log10(d)</code> with <b>n = 3</b> (a common indoor "log-distance" value; n = 2 would be free space), and adds a fixed loss for
+    every wall the straight line crosses (typical textbook values at 2.4 GHz: drywall 3 dB, brick 8 dB, concrete 12 dB; the model
+    multiplies them by 1.5 at 5 GHz). Real walls vary a lot, which is exactly why a <b>site survey</b> measures. The phone is
+    assumed to transmit 15 dBm with a 0 dBi antenna; APs have 2 dBi antennas; "can decode" means ≥ −82 dBm. Drag the APs (or select one and use the arrow keys), change channels and power, and switch views.</p>
+  <div class="viz" id="heat-viz">
+    <div class="viz-controls">
+      <div class="seg-btns" role="group" aria-label="Heat-map view">
+        <button type="button" data-view="rssi" aria-pressed="true">Signal (best AP)</button>
+        <button type="button" data-view="cci" aria-pressed="false">Same-channel overlap</button>
+        <button type="button" data-view="uplink" aria-pressed="false">Can the phone reply?</button>
+      </div>
+      <label>Band <select id="heat-band"><option value="2437">2.4 GHz</option><option value="5500">5 GHz</option></select></label>
+    </div>
+    <div class="heat-wrap"><canvas id="heat-canvas" width="600" height="380" tabindex="0" aria-label="Floor plan heat-map. Use Tab to focus, then arrow keys to move the selected access point; number keys 1 to 3 select an access point."></canvas></div>
+    <div class="heat-scale" id="heat-scale"></div>
+    <div class="ap-panel" id="ap-panel"></div>
+    <p class="readout" id="heat-readout" aria-live="polite">Hover or tap the floor to read the model's numbers at that spot.</p>
+    <p class="viz-say" id="heat-say" aria-live="polite"></p>
+  </div>
+  <div class="callout warn"><strong>🚫 More transmit power is NOT better coverage.</strong> Try it in the "Can the phone reply?" view: switch AP 2 and AP 3 off,
+    then move AP 1's power from 17 to 30 dBm (the model's red area grows from about 7 % to 24 % of the floor). The AP's signal now reaches rooms where a phone (about 15 dBm, small antenna) <b>can't be heard back</b>: the client
+    sees "full bars", joins, and then nothing works (an <b>asymmetric link</b>). It also stretches the AP's
+    <b>same-channel area</b>, so neighbouring APs on that channel defer to it more often (co-channel interference),
+    and sticky clients cling to it instead of roaming. Good design is <b>more APs at lower power</b>, on non-overlapping channels.</div>
+
+  <!-- 10 · APs, controllers, antennas, floors -->
+  <h3 id="hardware">9 · Access points, controllers, antennas, extenders, site surveys and floors</h3>
+  <div class="grid">
+    <div class="card"><h4>Autonomous AP</h4>Configured one by one (web page, CLI); every AP makes its own decisions. Your home router's Wi-Fi is this. Fine for 1–5 APs, painful for 500.</div>
+    <div class="card"><h4>Lightweight AP + WLC</h4>The AP keeps only the real-time radio work (beacons, ACKs, encryption). A <b>wireless LAN controller</b>
+      holds the config and decides channels, power, roaming and client policy for all of them. They talk over <b>CAPWAP</b>
+      (RFC 5415): UDP <b>5246</b> control (DTLS-encrypted) and UDP <b>5247</b> data.</div>
+    <div class="card"><h4>Cloud-managed / embedded controller</h4>The same split, with the controller in a vendor cloud or running inside one of the APs.</div>
+    <div class="card"><h4>Range extender / repeater</h4>Receives and re-sends on the same channel. A single-radio extender must hear then repeat every frame, so
+      its clients get <b>about half</b> the throughput. A cable back to the router (or a mesh with a separate backhaul radio) is better.</div>
+  </div>
+  <div class="viz">
+    <svg viewBox="0 0 760 210" role="img" aria-label="CAPWAP: three lightweight APs on the left, each with two tunnels across a routed network to a WLC on the right: a control tunnel on UDP 5246 encrypted with DTLS and a data tunnel on UDP 5247 carrying client frames.">
+      <g font-family="sans-serif" font-size="12" fill="#c9d1d9" text-anchor="middle">
+        <g><rect x="20" y="20" width="70" height="34" rx="6" fill="#58a6ff"/><text x="55" y="42" fill="#0d1117" font-weight="700">LAP 1</text>
+           <rect x="20" y="88" width="70" height="34" rx="6" fill="#58a6ff"/><text x="55" y="110" fill="#0d1117" font-weight="700">LAP 2</text>
+           <rect x="20" y="156" width="70" height="34" rx="6" fill="#58a6ff"/><text x="55" y="178" fill="#0d1117" font-weight="700">LAP 3</text></g>
+        <g stroke-width="2.5" fill="none"><path d="M90 32 C300 32 450 90 640 92" stroke="#d29922"/><path d="M90 44 C300 44 450 104 640 104" stroke="#3fb950"/>
+          <path d="M90 100 H640" stroke="#d29922"/><path d="M90 112 H640" stroke="#3fb950"/>
+          <path d="M90 168 C300 168 450 120 640 118" stroke="#d29922"/><path d="M90 180 C300 180 450 130 640 128" stroke="#3fb950"/></g>
+        <rect x="640" y="80" width="100" height="60" rx="8" fill="#b083f0"/><text x="690" y="106" fill="#0d1117" font-weight="700">WLC</text><text x="690" y="124" fill="#0d1117" font-size="11">config, RF, roaming</text>
+        <rect x="300" y="60" width="160" height="22" rx="4" fill="#0d1117" stroke="#d29922"/><text x="380" y="75" fill="#d29922">control · UDP 5246 · DTLS</text>
+        <rect x="300" y="136" width="160" height="22" rx="4" fill="#0d1117" stroke="#3fb950"/><text x="380" y="151" fill="#3fb950">data · UDP 5247</text>
+        <text x="380" y="202" fill="#8b949e" font-size="11">the tunnels cross ordinary routed IP networks (L15), so a firewall between must allow both ports</text>
+      </g>
+    </svg>
+  </div>
+  <div class="two-col">
+    <div>
+      <h4>Antennas: omni vs directional</h4>
+      <svg viewBox="0 0 360 170" role="img" aria-label="Seen from above: an omnidirectional antenna radiates a circle in all directions; a directional antenna radiates a long narrow lobe in one direction with small side lobes.">
+        <g font-family="sans-serif" font-size="11.5" fill="#c9d1d9" text-anchor="middle">
+          <circle cx="80" cy="80" r="55" fill="#58a6ff" fill-opacity=".2" stroke="#58a6ff"/><circle cx="80" cy="80" r="5" fill="#58a6ff"/>
+          <text x="80" y="155">omni (2–5 dBi)</text>
+          <path d="M200 80 C230 40 340 50 350 80 C340 110 230 120 200 80 Z" fill="#f0883e" fill-opacity=".25" stroke="#f0883e"/>
+          <path d="M200 80 C190 70 182 72 180 80 C182 88 190 90 200 80 Z" fill="#f0883e" fill-opacity=".25" stroke="#f0883e"/>
+          <circle cx="200" cy="80" r="5" fill="#f0883e"/><text x="275" y="155">directional: patch 6–9, Yagi 10–15, dish 20+ dBi</text>
+        </g>
+      </svg>
+      <p style="font-size:14.5px">An antenna doesn't add power, it <b>reshapes</b> it: a high-gain omni is a flatter "doughnut" (far
+        horizontally, poor straight down to the floor below); a directional antenna throws a beam down a corridor or to another building.
+        Gain counts toward EIRP, so a 10 dBi antenna on a 20 dBm radio is 30 dBm EIRP.</p>
+    </div>
+    <div>
+      <h4>Multiple floors: reuse channels in 3D</h4>
+      <svg viewBox="0 0 360 170" role="img" aria-label="Three floors of a building drawn as stacked rectangles. On each floor three APs use channels 1, 6 and 11, but shifted so that an AP never sits directly above or below another AP on the same channel.">
+        <g font-family="monospace" font-size="12" text-anchor="middle">
+          <g fill="#161b22" stroke="#3a4350"><rect x="10" y="10" width="340" height="46"/><rect x="10" y="60" width="340" height="46"/><rect x="10" y="110" width="340" height="46"/></g>
+          <g fill="#0d1117">
+            <rect x="40" y="22" width="44" height="22" rx="4" fill="#58a6ff"/><text x="62" y="38">ch1</text><rect x="158" y="22" width="44" height="22" rx="4" fill="#3fb950"/><text x="180" y="38">ch6</text><rect x="276" y="22" width="44" height="22" rx="4" fill="#f0883e"/><text x="298" y="38">ch11</text>
+            <rect x="40" y="72" width="44" height="22" rx="4" fill="#f0883e"/><text x="62" y="88">ch11</text><rect x="158" y="72" width="44" height="22" rx="4" fill="#58a6ff"/><text x="180" y="88">ch1</text><rect x="276" y="72" width="44" height="22" rx="4" fill="#3fb950"/><text x="298" y="88">ch6</text>
+            <rect x="40" y="122" width="44" height="22" rx="4" fill="#3fb950"/><text x="62" y="138">ch6</text><rect x="158" y="122" width="44" height="22" rx="4" fill="#f0883e"/><text x="180" y="138">ch11</text><rect x="276" y="122" width="44" height="22" rx="4" fill="#58a6ff"/><text x="298" y="138">ch1</text>
+          </g>
+        </g>
+      </svg>
+      <p style="font-size:14.5px">Floors leak: a concrete slab may only take 10–20 dB off a 2.4 GHz signal, so the AP upstairs is
+        your neighbour too. Stagger channels <b>vertically</b> as well as across the floor, and mount APs on ceilings with omni antennas
+        that don't throw much power straight up or down.</p>
+    </div>
+  </div>
+  <h4>Site survey: measure, don't guess</h4>
+  <ul>
+    <li><b>Predictive</b> survey: a floor plan + wall materials in planning software (a far better version of the model above).</li>
+    <li><b>Passive</b> survey: walk the building with a laptop or phone listening to beacons, recording RSSI and noise per BSSID at each spot → a real heat-map.</li>
+    <li><b>Active</b> survey: walk while connected, measuring throughput, retries and roaming, the things users feel.</li>
+    <li>Also: <b>spectrum analysis</b> for non-Wi-Fi noise (microwave ovens at 2.45 GHz, Bluetooth, cordless cameras, radar on DFS channels),
+      and a <b>validation</b> survey after installation. On Linux, a passive survey is <code>iw dev wlan0 scan</code> repeated per spot (④).</li>
+  </ul>
+  <div class="censor-view">Wi-Fi is local, so it's not where a national censor works. But it matters for people in Iran in two ways
+    (reported, not measured here): during shutdowns the <b>uplink</b> is cut while local Wi-Fi keeps working, which is why
+    offline apps that sync over local Wi-Fi or Bluetooth (for example Briar) exist; and public/hotel Wi-Fi is a place where
+    the <b>operator</b> can watch DNS and SNI (L22, L23) like any ISP.</div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">free air, shared politely, then made faster</span></h2>
+
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l2">1975 hidden-terminal problem described (Tobagi &amp; Kleinrock)</li>
+    <li class="l2">1985 FCC opens ISM bands to unlicensed spread spectrum</li>
+    <li class="l2">1990 MACA (RTS/CTS) · IEEE 802.11 working group starts</li>
+    <li class="l2">1997 IEEE 802.11 approved (2 Mb/s)</li>
+    <li class="l2">1999 802.11a/b · WECA (later Wi-Fi Alliance)</li>
+    <li class="l2">2003 802.11g</li>
+    <li class="l2">2008 802.11r/k roaming</li>
+    <li class="l2">2009 802.11n · CAPWAP (RFC 5415)</li>
+    <li class="l2">2013 802.11ac</li>
+    <li class="l2">2018 "Wi-Fi 4/5/6" names</li>
+    <li class="l2">2020 FCC opens 6 GHz · Wi-Fi 6E</li>
+    <li class="l2">2021 802.11ax</li>
+    <li class="l2">2024 Wi-Fi 7 certification · 802.11be approved</li>
+  </ul>
+
+  <div class="card origin l2" id="why-80211">
+    <h3>📖 IEEE 802.11 <span class="year">1985 → 1997</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Networks needed cables to every desk, and radio was licensed: you needed a government licence for each frequency.
+        Warehouses, hospitals and shops wanted handheld terminals that moved.</dd>
+      <dt>🔧 Fix</dt><dd>In 1985 the US FCC allowed unlicensed spread-spectrum radios in the ISM bands (902–928 MHz, 2.4–2.4835 GHz,
+        5.725–5.85 GHz) at limited power. Vendors built incompatible wireless LANs (NCR's WaveLAN among them), then IEEE started
+        802.11 in 1990 to make one standard; it was approved on 26 June 1997 (1–2 Mb/s at 2.4 GHz, plus infrared).
+        Its MAC layer (CSMA/CA, ACKs, beacons, association) is still the base of every Wi-Fi generation.</dd>
+      <dt>🌍 Used today</dt><dd>Practically every phone, laptop, TV and IoT device; enterprise networks with thousands of APs; public hotspots;
+        mesh systems at home.</dd>
+      <dt>🚫 NOT for</dt><dd>Guaranteed bandwidth or latency: the air is shared, half duplex, and anyone (including a microwave oven) may use the
+        band. Not private by default: management frames are plain text, and the original WEP encryption was broken (→ L27).
+        Not long range by design: power limits keep cells small on purpose so channels can be reused.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.ieee802.org/11/Reports/802.11_Timelines.htm">IEEE 802.11 timelines</a> (approval dates) ·
+      <a href="https://standards.ieee.org/ieee/802.11/7028/">IEEE 802.11 standard page</a> · FCC First Report and Order, GEN Docket 81-413 (1985),
+      summarised in <a href="https://www.fcc.gov/general/spread-spectrum-history">FCC history notes</a> (reported).</p>
+  </div>
+
+  <div class="card origin l2" id="why-csmaca">
+    <h3>📖 CSMA/CA, ACKs and RTS/CTS <span class="year">1975 → 1997</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A radio can't hear a collision while it transmits, so Ethernet's collision <i>detection</i> can't work. Worse,
+        radio stations can be <b>hidden</b> from each other while both reach the receiver: Tobagi and Kleinrock described this
+        "hidden terminal" problem for packet radio in 1975.</dd>
+      <dt>🔧 Fix</dt><dd>802.11's Distributed Coordination Function: sense the carrier, wait DIFS plus a random backoff, send, and require an
+        ACK after SIFS. For hidden nodes, a short RTS/CTS exchange whose Duration field silences everyone around both ends
+        (an idea from Phil Karn's MACA, 1990). Later amendments added QoS priorities (802.11e: shorter waits for voice/video).</dd>
+      <dt>🌍 Used today</dt><dd>Every Wi-Fi frame. RTS/CTS and CTS-to-self are used for big frames and to protect new OFDM transmissions
+        from old 802.11b stations that can't decode them.</dd>
+      <dt>🚫 NOT for</dt><dd>Busy rooms: with 50 clients on one channel, backoff and retries eat most of the airtime (that's what OFDMA and BSS
+        colouring in Wi-Fi 6 try to fix). Not a guarantee: a station that ignores the rules (or a jammer) wins every time,
+        because CSMA/CA is politeness, not enforcement.</dd>
+    </dl>
+    <p class="source">Sources: F. Tobagi &amp; L. Kleinrock, "Packet Switching in Radio Channels: Part II, The Hidden Terminal Problem", IEEE Trans.
+      Communications, 1975 · P. Karn, "MACA: A New Channel Access Method for Packet Radio", ARRL/CRRL Computer Networking Conference, 1990 ·
+      IEEE 802.11-2020 §10.3 (DCF).</p>
+  </div>
+
+  <div class="card origin l2" id="why-names">
+    <h3>📖 "Wi-Fi" and the generation numbers <span class="year">1999 → 2018</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>An "802.11b" card from one vendor didn't always work with another's AP, and nobody outside engineering understood the letters.</dd>
+      <dt>🔧 Fix</dt><dd>Six companies formed WECA in 1999 to test interoperability and certify products under the brand "Wi-Fi"; it became the
+        Wi-Fi Alliance in 2002. In October 2018 it introduced Wi-Fi 4, 5 and 6 for 802.11n, ac and ax.</dd>
+      <dt>🌍 Used today</dt><dd>The "Wi-Fi CERTIFIED" logo on boxes; certification programmes like WPA3, Wi-Fi 6E, Wi-Fi 7 and EasyMesh.</dd>
+      <dt>🚫 NOT for</dt><dd>A speed promise: "Wi-Fi 7, 46 Gb/s" is a theoretical sum of every band and stream. Your link is limited by the
+        weaker device, the channel width your country and neighbours allow, and the internet line behind the AP.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.wi-fi.org/who-we-are/history-of-wi-fi">Wi-Fi Alliance: history</a> ·
+      <a href="https://www.wi-fi.org/news-events/newsroom/wi-fi-alliance-introduces-wi-fi-6">Wi-Fi Alliance: "Wi-Fi Alliance introduces Wi-Fi 6" (Oct 2018)</a>.</p>
+  </div>
+
+  <div class="card origin l2" id="why-mimo">
+    <h3>📖 MIMO, MU-MIMO, OFDMA, wider channels <span class="year">2009 → 2025</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>One antenna and 20 MHz top out around 54 Mb/s, and video, phones and IoT multiplied the number of clients per AP.</dd>
+      <dt>🔧 Fix</dt><dd>802.11n (2009) used reflections as a feature: several antennas carry parallel streams (MIMO) and channels can be bonded to
+        40 MHz. 802.11ac (2013) went to 80/160 MHz and multi-user MIMO downlink; 802.11ax (2021) added OFDMA and uplink MU-MIMO for
+        <i>efficiency</i> in crowds; 802.11be (approved 2024, published 2025) added 320 MHz and multi-link operation.</dd>
+      <dt>🌍 Used today</dt><dd>Phones are typically 2×2, laptops 2×2, APs 4×4 or 8×8. Wi-Fi 6/6E/7 APs in stadiums, offices and flats.</dd>
+      <dt>🚫 NOT for</dt><dd>Clients with fewer antennas (a 1×1 IoT sensor gets 1 stream, whatever the AP has). Wide channels in a crowded block of
+        flats: 160 MHz overlaps everyone and often runs slower than a clean 40 MHz.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.ieee802.org/11/Reports/802.11_Timelines.htm">IEEE 802.11 timelines</a> (802.11n 2009-09-11, ac 2013-12-09, ax 2021-02-01, be 2024-09-26 / published 2025-07-22).</p>
+  </div>
+
+  <div class="card origin l2" id="why-wlc">
+    <h3>📖 Controllers, lightweight APs and CAPWAP <span class="year">2000s → 2009</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A campus with hundreds of autonomous APs meant hundreds of separate configs, channels chosen by hand, and roaming that
+        broke at every AP because none knew about the others.</dd>
+      <dt>🔧 Fix</dt><dd>Split the AP: "thin" or <b>lightweight</b> APs do the time-critical radio work, a central <b>controller</b> does everything else.
+        Vendors first used their own protocols (Airespace/Cisco's LWAPP, later published as RFC 5412); the IETF standardised
+        <b>CAPWAP</b> in RFC 5415 with the 802.11 binding in RFC 5416 (both March 2009): UDP 5246 for control (DTLS), 5247 for data.</dd>
+      <dt>🌍 Used today</dt><dd>Enterprise and campus Wi-Fi (Cisco Catalyst 9800, Aruba, Huawei and others), often with controllers in the cloud
+        or embedded in an AP. Automatic channel and power planning (Cisco calls it RRM) runs on the controller.</dd>
+      <dt>🚫 NOT for</dt><dd>Small homes (overkill). And a controller isn't a security boundary by itself: the CAPWAP data tunnel is not encrypted
+        unless DTLS for data is turned on, so client traffic crosses the wired network inside plain UDP.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5415">RFC 5415</a> (CAPWAP) · <a href="https://www.rfc-editor.org/rfc/rfc5416">RFC 5416</a> (802.11 binding) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5412">RFC 5412</a> (LWAPP, historic) · <a href="https://www.rfc-editor.org/rfc/rfc4118">RFC 4118</a> (taxonomy of WLAN architectures).</p>
+  </div>
+
+  <div class="card origin l2" id="why-6ghz">
+    <h3>📖 The 6 GHz band and per-country rules <span class="year">2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>2.4 GHz has three usable channels; 5 GHz has more, but many are DFS channels shared with radar. Cities ran out of clean channels.</dd>
+      <dt>🔧 Fix</dt><dd>In April 2020 the FCC opened 5925–7125 MHz (1200 MHz) for unlicensed use; Europe opened 5945–6425 MHz (480 MHz).
+        Wi-Fi 6E is Wi-Fi 6 extended into that band, and only new devices may use it, so there are no slow old clients there.</dd>
+      <dt>🌍 Used today</dt><dd>Where it's allowed: high-density offices, flats, AR/VR. Each country decides; Linux carries the decisions in
+        <code>wireless-regdb</code> and the kernel enforces them (lab 11 in ④ reads it: on this machine's copy, country <code>IR</code> lists
+        only 2.4 GHz and 5150–5350 MHz, no 6 GHz).</dd>
+      <dt>🚫 NOT for</dt><dd>Range: higher frequencies lose more in walls. A 6 GHz cell is smaller than a 5 GHz one, which is good for reuse
+        but means more APs.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.fcc.gov/document/fcc-opens-6-ghz-band-wi-fi-and-other-unlicensed-uses-0">FCC: "FCC opens 6 GHz band to Wi-Fi and other unlicensed uses" (April 2020)</a> ·
+      <a href="https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/tree/db.txt">wireless-regdb db.txt</a> · local file <code>/usr/lib/firmware/regulatory.db</code> (wireless-regdb-2026.09.03-1.fc43).</p>
+  </div>
+
+  <div class="card origin censor" id="why-power">
+    <h3>🚫 The big NOT-for: more transmit power isn't better coverage</h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>"My Wi-Fi is slow upstairs, so I'll set the router to maximum power" (or buy a "high-power" router).</dd>
+      <dt>🔧 What really happens</dt><dd>Wi-Fi is two-way. The AP can shout to 30 dBm, but a phone transmits around 15 dBm with a tiny antenna.
+        Far away the phone sees the AP (and won't roam away from it), but the AP can't hear the phone's frames or ACKs: retries,
+        rate drops, timeouts. The louder AP also reaches more of your neighbours' APs on the same channel, which then wait for it
+        (and it for them): everyone's airtime goes down. And above the regulator's EIRP limit it's illegal.</dd>
+      <dt>🌍 Do instead</dt><dd>More APs at moderate power, cabled back (or mesh with a dedicated backhaul), on 1/6/11 at 20 MHz for 2.4 GHz and
+        non-overlapping 5/6 GHz channels; move the AP to the middle of the home, off the floor and out of cupboards; prefer 5/6 GHz.</dd>
+      <dt>🚫 Also not</dt><dd>A directional antenna doesn't "add" signal; it steals it from other directions. A range extender doesn't add capacity; it halves it on its channel.</dd>
+    </dl>
+    <p class="source">See the heat-map in ① ("Can the phone reply?" view). Typical client transmit powers vary by device; ~15 dBm is a common figure for phones, not a measurement here.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · all five kinds + real scenarios</span></h2>
+  <p>Click an answer: every option explains itself. Nothing is saved or scored.</p>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">iw, nmcli, tshark on real frames, hostapd + hwsim</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong> Listen only to <b>your own</b> radios. Scanning which networks are around you (<code>iw scan</code>,
+    <code>nmcli dev wifi</code>) is what every phone does all day and is fine; <b>monitor mode</b> capture of other people's traffic,
+    deauthentication frames and fake APs are not (and are illegal in many countries). Everything that sends frames in
+    this lesson runs on <b>virtual radios</b> (<code>mac80211_hwsim</code>) that exist only inside your kernel. When you paste outputs to
+    friends or forums, <b>redact</b> your MAC, BSSIDs and the SSIDs of neighbours.
+    <br><b>Where the outputs came from:</b> this machine (Fedora 43, kernel 7.3.3, 2026-11-17) has <b>no Wi-Fi card</b> (only a wired
+    RTL8125). Every command shown with output was run here and the output is real; the ones that need a Wi-Fi radio or sudo are
+    marked "not run here" with what you should expect, clearly labelled.
+  </div>
+
+  <h3 id="perm">Step 0 · What do I have? (no sudo)</h3>
+  <div class="term">
+    <pre class="cmd">nmcli radio</pre>
+    <pre class="out">WIFI-HW  WIFI     WWAN-HW  WWAN
+<mark>missing</mark>  enabled  missing  enabled</pre>
+    <pre class="cmd">nmcli -f DEVICE,TYPE,STATE dev</pre>
+    <pre class="out">DEVICE  TYPE      STATE
+eno1    ethernet  connected
+lo      loopback  connected (externally)</pre>
+    <pre class="cmd">iw dev ; echo "exit $?"</pre>
+    <pre class="out">exit 0</pre>
+    <pre class="cmd">ls /sys/class/ieee80211</pre>
+    <pre class="out"></pre>
+    <pre class="cmd">rfkill list</pre>
+    <pre class="out"></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>nmcli radio</code></td><td>NetworkManager's view: <code>WIFI-HW missing</code> = no Wi-Fi hardware at all; <code>WIFI enabled</code> is only the software switch</td></tr>
+    <tr><td><code>-f DEVICE,TYPE,STATE</code></td><td>only these columns (keeps connection names, which can be personal, off your screen)</td></tr>
+    <tr><td><code>iw dev</code></td><td>lists every 802.11 interface by phy; empty output with exit 0 = the kernel knows no radios</td></tr>
+    <tr><td><code>/sys/class/ieee80211</code></td><td>one entry (<code>phy0</code>, <code>phy1</code>…) per radio the cfg80211 subsystem registered</td></tr>
+    <tr><td><code>rfkill list</code></td><td>radio kill switches (airplane mode, laptop Wi-Fi key); nothing listed = no radio to block</td></tr>
+  </table>
+  <p>The empty outputs are real and are the answer: no radio, nothing to list. Kernel support exists though: <code>modinfo -F description cfg80211</code>
+    printed <code>wireless configuration support</code> and <code>mac80211</code> printed <code>IEEE 802.11 subsystem</code>.
+    With a laptop Wi-Fi card you'd see <code>Interface wlp2s0</code> (or similar) with its <code>addr</code>, <code>ssid</code>, <code>channel</code> and
+    <code>txpower</code> lines; that's the part to redact before sharing.</p>
+
+  <h3 id="tool-iw">🛠 Tool tour 1 · <code>iw</code>: the kernel's Wi-Fi control tool</h3>
+  <div class="term">
+    <pre class="cmd">iw reg get</pre>
+    <pre class="out">global
+country 00: DFS-UNSET
+	(755 - 928 @ 2), (N/A, 20), (N/A), PASSIVE-SCAN
+	(2402 - 2472 @ 40), (N/A, 20), (N/A)
+	(2457 - 2482 @ 20), (N/A, 20), (N/A), AUTO-BW, PASSIVE-SCAN
+	(2474 - 2494 @ 20), (N/A, 20), (N/A), NO-OFDM, PASSIVE-SCAN
+	(5170 - 5250 @ 80), (N/A, 20), (N/A), AUTO-BW, PASSIVE-SCAN
+	(5250 - 5330 @ 80), (N/A, 20), (0 ms), DFS, AUTO-BW, PASSIVE-SCAN
+	(5490 - 5730 @ 160), (N/A, 20), (0 ms), DFS, PASSIVE-SCAN
+	(5735 - 5835 @ 80), (N/A, 20), (N/A), PASSIVE-SCAN
+	(57240 - 63720 @ 2160), (N/A, 0), (N/A)</pre>
+    <pre class="cmd">iw list ; echo "exit $?"</pre>
+    <pre class="out">exit 0</pre>
+    <pre class="cmd">iw phy phy0 info</pre>
+    <pre class="out">command failed: No such file or directory (-2)</pre>
+    <pre class="cmd">iw dev wlan0 scan</pre>
+    <pre class="out">command failed: No such device (-19)</pre>
+    <pre class="cmd">iw dev wlan0 link</pre>
+    <pre class="out">command failed: No such device (-19)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>iw reg get</code></td><td>the <b>regulatory domain</b> in force. <code>country 00</code> = "world": the safe common subset used when no country is known</td></tr>
+    <tr><td><code>(2402 - 2472 @ 40)</code></td><td>a frequency range in MHz and the widest channel allowed in it (40 MHz)</td></tr>
+    <tr><td><code>(N/A, 20)</code></td><td>(max antenna gain, max EIRP in dBm): 20 dBm = 100 mW everywhere in the world domain</td></tr>
+    <tr><td><code>(0 ms)</code></td><td>the DFS channel-availability-check time field (<code>0 ms</code> = kernel default, which is 60 s)</td></tr>
+    <tr><td><code>PASSIVE-SCAN</code></td><td>you may only <b>listen</b> there (no probe requests, no starting an AP) until an AP tells you the country; called NO-IR in the database</td></tr>
+    <tr><td><code>DFS</code>, <code>NO-OFDM</code>, <code>AUTO-BW</code></td><td>radar detection required · only 802.11b modulation (channel 14) · adjacent ranges may be merged for wider channels</td></tr>
+    <tr><td><code>iw list</code> / <code>iw phy phy0 info</code></td><td>every capability of each radio: bands, channels with their max power, supported widths, HT/VHT/HE (n/ac/ax) details, interface modes (AP, monitor, mesh point…)</td></tr>
+    <tr><td><code>iw dev wlan0 scan</code></td><td>trigger a scan and print every BSS heard: <code>BSS</code> (BSSID), <code>freq</code>, <code>signal</code> (dBm), <code>SSID</code>, <code>DS Parameter set: channel</code>, capabilities. Needs root (or CAP_NET_ADMIN) to trigger; <code>iw dev wlan0 scan dump</code> prints the last results rootless</td></tr>
+    <tr><td><code>iw dev wlan0 link</code></td><td>the current association: <code>Connected to</code> BSSID, SSID, freq, <code>signal: -NN dBm</code>, <code>rx/tx bitrate</code></td></tr>
+  </table>
+  <p>Errors decoded: <code>-2 (ENOENT)</code> = no such phy; <code>-19 (ENODEV)</code> = no such network device. On a laptop with Wi-Fi the
+    same commands work; the interface is usually called <code>wlp…s0</code>, not <code>wlan0</code> (<code>iw dev</code> tells you).
+    The radio-level equivalent of a site-survey reading is the <code>signal:</code> line of <code>iw dev IFACE link</code>, repeated per spot.</p>
+
+  <h3 id="tool-nmcli">🛠 Tool tour 2 · <code>nmcli dev wifi</code>: the friendly scanner</h3>
+  <div class="term">
+    <pre class="cmd">nmcli dev wifi list ; echo "exit $?"</pre>
+    <pre class="out">exit 0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>dev wifi list</code></td><td>NetworkManager's cached scan (no sudo needed). Columns: <code>IN-USE BSSID SSID MODE CHAN RATE SIGNAL BARS SECURITY</code>. Empty here: no radio</td></tr>
+    <tr><td><code>--rescan yes</code></td><td>ask for a fresh scan first</td></tr>
+    <tr><td><code>-f SSID,CHAN,SIGNAL</code></td><td>pick columns; <code>SIGNAL</code> is a 0–100 % mapping of dBm, not dBm itself</td></tr>
+    <tr><td><code>nmcli dev wifi connect SSID</code></td><td>join a network (prompts for the password with <code>--ask</code>)</td></tr>
+  </table>
+  <p>On a real laptop, <code>nmcli -f CHAN,SIGNAL dev wifi list | sort -n | uniq -c</code> is a two-second channel survey: count how
+    many neighbours use each 2.4 GHz channel and pick the emptiest of 1, 6 and 11 (never "the empty channel 3" between them).</p>
+
+  <h3 id="tool-tshark">🛠 Tool tour 3 · <code>tshark</code>: reading real 802.11 frames</h3>
+  <p>No radio here, so we read a <b>public</b> capture instead: Wireshark's own sample <code>wpa-Induction.pcap</code> (a laptop joining
+    a WPA network "Coherer", 2007). Download it once (one small HTTPS request) and verify it:</p>
+  <div class="term">
+    <pre class="cmd">curl -sSLO https://raw.githubusercontent.com/wireshark/wireshark/master/test/captures/wpa-Induction.pcap.gz</pre>
+    <pre class="cmd">gunzip -k wpa-Induction.pcap.gz &amp;&amp; sha256sum wpa-Induction.pcap</pre>
+    <pre class="out">2b57dca7fa2c3bd0e942060b546028d961bfb698fb12ed8b2947b13f88d170c8  wpa-Induction.pcap</pre>
+    <pre class="cmd">capinfos wpa-Induction.pcap | head -6</pre>
+    <pre class="out">File name:           wpa-Induction.pcap
+File type:           Wireshark/tcpdump/... - pcap
+File encapsulation:  <mark>IEEE 802.11 plus radiotap radio header</mark>
+File timestamp precision:  microseconds (6)
+Packet size limit:   file hdr: 65535 bytes
+Number of packets:   1,093</pre>
+    <pre class="cmd">tshark -r wpa-Induction.pcap -c 3</pre>
+    <pre class="out">    1   0.000000 CiscoLinksys_82:b2:55 → Broadcast    802.11 168 <mark>Beacon frame</mark>, SN=3973, FN=0, Flags=........C, <mark>BI=100</mark>, SSID="Coherer"
+    2   0.102961 CiscoLinksys_82:b2:55 → Broadcast    802.11 168 Beacon frame, SN=3974, FN=0, Flags=........C, BI=100, SSID="Coherer"
+    3   0.103946 CiscoLinksys_82:b2:55 → Nearest-Customer-Bridge 802.11 118 Data, SN=3975, FN=0, Flags=.p....F.C</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>curl -sSLO</code></td><td>silent, but show errors, follow redirects, save under the remote name. (The wiki link for this file now returns 403; the copy in the Wireshark source tree works.)</td></tr>
+    <tr><td><code>gunzip -k</code></td><td>unpack and keep the <code>.gz</code></td></tr>
+    <tr><td><code>capinfos</code></td><td>file summary; "802.11 plus radiotap" tells you it was a monitor-mode capture with radio metadata</td></tr>
+    <tr><td><code>-c 3</code></td><td>first 3 frames. <code>BI=100</code>: beacon interval 100 TU (1 TU = 1024 µs, so 102.4 ms; see the 0.103 s gap). <code>Flags=…C</code>: the frame carries its FCS. <code>.p…F.</code>: Protected, From DS</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">tshark -r wpa-Induction.pcap -T fields -e wlan.fc.type 2&gt;/dev/null | sort | uniq -c</pre>
+    <pre class="out">     10
+    442 0
+    356 1
+    285 2</pre>
+    <pre class="cmd">tshark -r wpa-Induction.pcap -Y 'wlan.fc.type == 1' -T fields -e wlan.fc.subtype 2&gt;/dev/null | sort | uniq -c</pre>
+    <pre class="out">    165 12
+    191 13</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-T fields -e wlan.fc.type</code></td><td>print only the frame type: <b>0</b> management (442), <b>1</b> control (356), <b>2</b> data (285). 10 empty lines = damaged frames tshark calls "Unknown protocol version" (radio noise)</td></tr>
+    <tr><td><code>-Y 'wlan.fc.type == 1'</code></td><td>display filter: control frames only; subtype <b>12</b> = CTS (165), <b>13</b> = ACK (191). Most CTS here are CTS-to-self protection (802.11g with old b clients around)</td></tr>
+  </table>
+  <p>Wi-Fi spends a <b>third</b> of its frames on management and another third on control: that's the price of sharing the air politely.
+    Now the join you animated in ①:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r wpa-Induction.pcap -Y 'wlan.fc.type == 0 &amp;&amp; wlan.fc.type_subtype != 8 &amp;&amp; frame.number &lt; 90'</pre>
+    <pre class="out">   58   5.180060 Apple_82:36:3a → Broadcast    802.11 77 <mark>Probe Request</mark>, SN=1, FN=0, Flags=........C, SSID="Coherer"
+   59   5.182047 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 <mark>Probe Response</mark>, SN=4031, FN=0, Flags=........C, BI=100, SSID="Coherer"
+   61   5.200040 Apple_82:36:3a → Broadcast    802.11 77 Probe Request, SN=2, FN=0, Flags=........C, SSID="Coherer"
+   62   5.202040 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4032, FN=0, Flags=........C, BI=100, SSID="Coherer"
+   64   5.223044 Apple_82:36:3a → Broadcast    802.11 77 Probe Request, SN=3, FN=0, Flags=........C, SSID="Coherer"
+   66   5.243032 Apple_82:36:3a → Broadcast    802.11 77 Probe Request, SN=4, FN=0, Flags=........C, SSID="Coherer"
+   67   5.308057 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4036, FN=0, Flags=........C, BI=100, SSID="Coherer"
+   68   5.310011 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4036, FN=0, Flags=<mark>....R...C</mark>, BI=100, SSID="Coherer"
+   69   5.312013 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4036, FN=0, Flags=....R...C, BI=100, SSID="Coherer"
+   70   5.314005 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4036, FN=0, Flags=....R...C, BI=100, SSID="Coherer"
+   71   5.317019 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4036, FN=0, Flags=....R...C, BI=100, SSID="Coherer"
+   72   5.323026 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4036, FN=0, Flags=....R...C, BI=100, SSID="Coherer"
+   74   5.334005 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 162 Probe Response, SN=4036, FN=0, Flags=....R...C, BI=100, SSID="Coherer"
+   78   5.643955 Apple_82:36:3a → CiscoLinksys_82:b2:55 802.11 58 <mark>Authentication</mark>, SN=23, FN=0, Flags=........C
+   80   5.644958 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 66 Authentication, SN=4041, FN=0, Flags=........C
+   82   5.645953 Apple_82:36:3a → CiscoLinksys_82:b2:55 802.11 103 <mark>Association Request</mark>, SN=24, FN=0, Flags=........C, SSID="Coherer"
+   84   5.647953 CiscoLinksys_82:b2:55 → Apple_82:36:3a 802.11 82 <mark>Association Response</mark>, SN=4042, FN=0, Flags=........C</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>wlan.fc.type == 0</code></td><td>management frames only</td></tr>
+    <tr><td><code>wlan.fc.type_subtype != 8</code></td><td>…but not the 398 beacons (type/subtype 0x0008)</td></tr>
+    <tr><td><code>frame.number &lt; 90</code></td><td>only the first join (frame 87 onward is the WPA 4-way handshake, the subject of L27)</td></tr>
+    <tr><td><code>Flags=....R...C</code></td><td><b>R = Retry</b>: the same probe response (SN=4036) resent six times because <b>no ACK came back</b>: the laptop had already hopped to scan the next channel. CSMA/CA's "no ACK = try again", visible</td></tr>
+  </table>
+  <p>Who's who in a data frame (the four-address table from ①), straight from the fields:</p>
+  <div class="term">
+    <pre class="cmd">tshark -r wpa-Induction.pcap -Y 'frame.number==99 || frame.number==102' -T fields -E header=y -e frame.number -e wlan.fc.tods -e wlan.fc.fromds -e wlan.ra -e wlan.ta -e wlan.da -e wlan.sa -e wlan.bssid | column -t</pre>
+    <pre class="out">frame.number  wlan.fc.tods  wlan.fc.fromds  wlan.ra            wlan.ta            wlan.da            wlan.sa            wlan.bssid
+99            <mark>True</mark>          False           00:0c:41:82:b2:55  00:0d:93:82:36:3a  ff:ff:ff:ff:ff:ff  00:0d:93:82:36:3a  00:0c:41:82:b2:55
+102           False         <mark>True</mark>            00:0d:93:82:36:3a  00:0c:41:82:b2:55  00:0d:93:82:36:3a  <mark>00:0c:41:82:b2:53</mark>  00:0c:41:82:b2:55</pre>
+    <pre class="cmd">tshark -r wpa-Induction.pcap -c1 -T fields -e radiotap.channel.freq -e wlan_radio.channel -e wlan_radio.signal_db -e wlan.fixed.beacon -e wlan.ssid</pre>
+    <pre class="out">2412	1	43	100	436f6865726572</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-E header=y</code> · <code>column -t</code></td><td>print the field names as a header row · line the columns up</td></tr>
+    <tr><td><code>wlan.ra/ta/da/sa/bssid</code></td><td>Wireshark works out receiver, transmitter, destination, source and BSSID from the To/From DS bits for you</td></tr>
+    <tr><td><code>radiotap.channel.freq</code></td><td>2412 MHz = channel 1 (2407 + 5·1), the channel the capturing card was parked on</td></tr>
+    <tr><td><code>wlan_radio.signal_db</code></td><td><b>43 dB</b>: this old card reported signal in dB <i>above its noise floor</i>, not in dBm. Modern cards report <code>radiotap.dbm_antsignal</code> (e.g. −52)</td></tr>
+    <tr><td><code>wlan.ssid</code></td><td>printed as hex in field mode: <code>436f6865726572</code> = "Coherer" (decode it with L01's hex table)</td></tr>
+  </table>
+
+  <h3 id="tool-hostapd">🛠 Tool tour 4 · <code>hostapd</code> and <code>wpa_supplicant</code>: the AP and the client, without sudo (as far as it goes)</h3>
+  <p><code>hostapd</code> turns a Linux radio into an access point; <code>wpa_supplicant</code> is the client side (NetworkManager uses it
+    under the hood). <code>wpa_supplicant</code> is installed here; <code>hostapd</code> isn't, but you can unpack the Fedora package into
+    a folder without installing it:</p>
+  <div class="term">
+    <pre class="cmd">rpm -q hostapd wpa_supplicant</pre>
+    <pre class="out">package hostapd is not installed
+wpa_supplicant-2.11-7.fc43.x86_64</pre>
+    <pre class="cmd">mkdir -p ~/wifi-lab/dl &amp;&amp; cd ~/wifi-lab/dl &amp;&amp; dnf download hostapd</pre>
+    <pre class="out"> hostapd-0:2.11-3.fc43.x86_64           100% | 143.0 KiB/s | 776.0 KiB |  00m05s</pre>
+    <pre class="cmd">mkdir -p ../root &amp;&amp; cd ../root &amp;&amp; rpm2cpio ../dl/hostapd-2.11-3.fc43.x86_64.rpm | cpio -idm</pre>
+    <pre class="out">3793 blocks</pre>
+    <pre class="cmd">./usr/bin/hostapd -v</pre>
+    <pre class="out">hostapd v2.11
+User space daemon for IEEE 802.11 AP management,
+IEEE 802.1X/WPA/WPA2/EAP/RADIUS Authenticator
+Copyright (c) 2002-2024, Jouni Malinen &lt;j@w1.fi&gt; and contributors</pre>
+    <pre class="cmd">printf 'interface=wlan0\ndriver=nl80211\nssid=packetlab\nhw_mode=g\nchannel=1\n' &gt; ../ap1.conf</pre>
+    <pre class="cmd">./usr/bin/hostapd ../ap1.conf ; echo "exit $?"</pre>
+    <pre class="out">Could not read interface wlan0 flags: <mark>No such device</mark>
+nl80211: Driver does not support authentication/association or connect commands
+nl80211: deinit ifname=wlan0 disabled_11b_rates=0
+Could not read interface wlan0 flags: No such device
+nl80211 driver initialization failed.
+exit 1</pre>
+    <pre class="cmd">wpa_supplicant -i wlan2 -c client.conf -D nl80211</pre>
+    <pre class="out">Successfully initialized wpa_supplicant
+Could not read interface wlan2 flags: No such device
+nl80211: Driver does not support authentication/association or connect commands
+nl80211: deinit ifname=wlan2 disabled_11b_rates=0
+Could not read interface wlan2 flags: No such device
+wlan2: Failed to initialize driver interface
+wlan2: CTRL-EVENT-DSCP-POLICY clear_all</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>dnf download</code></td><td>fetch the .rpm into the current folder without installing (no sudo)</td></tr>
+    <tr><td><code>rpm2cpio … | cpio -idm</code></td><td>unpack the rpm's files here: <code>-i</code> extract, <code>-d</code> make directories, <code>-m</code> keep timestamps</td></tr>
+    <tr><td><code>interface=</code></td><td>the radio to turn into an AP</td></tr>
+    <tr><td><code>driver=nl80211</code></td><td>talk to the kernel's cfg80211/mac80211 over netlink (every modern Linux Wi-Fi driver)</td></tr>
+    <tr><td><code>ssid=</code>, <code>hw_mode=g</code>, <code>channel=1</code></td><td>the network name · <code>g</code> = 2.4 GHz OFDM (<code>a</code> = 5 GHz) · channel number</td></tr>
+    <tr><td><code>-i wlan2 -c client.conf -D nl80211</code></td><td>wpa_supplicant: interface, config file (a <code>network={ ssid="packetlab" key_mgmt=NONE }</code> block), driver</td></tr>
+  </table>
+  <p>Both programs start, parse the config and then stop at the same wall: there's no radio. That wall is what <code>mac80211_hwsim</code> removes in the build.</p>
+
+  <h3 id="build">🏗 Build scenario · two virtual APs, a roaming client, and their beacons on <code>hwsim0</code></h3>
+  <div class="callout warn"><strong>Not run here.</strong> This build needs sudo (loading a kernel module, creating APs), and on this machine
+    <code>modinfo mac80211_hwsim</code> says <code>Module mac80211_hwsim not found</code>: Fedora ships it in the separate
+    <b>kernel-modules-internal</b> package, which <code>dnf provides</code> listed only for kernels 6.17.1 and 7.3.4 while this machine
+    runs 7.3.3. So: update the kernel first, reboot, then install the matching package. Lines marked <b>expected</b> describe what the
+    tools print in this situation; they were <b>not captured</b> on this machine.</div>
+  <div class="term">
+    <pre class="cmd">modinfo -n mac80211_hwsim</pre>
+    <pre class="out">modinfo: ERROR: Module mac80211_hwsim not found.</pre>
+    <pre class="cmd">dnf provides '*/mac80211_hwsim.ko.xz'</pre>
+    <pre class="out">kernel-modules-internal-6.17.1-300.fc43.x86_64 : Extra kernel modules to match the kernel
+Repo         : fedora
+Filename     : /lib/modules/6.17.1-300.fc43.x86_64/internal/drivers/net/wireless/virtual/mac80211_hwsim.ko.xz
+…
+kernel-modules-internal-7.3.4-100.fc43.x86_64 : Extra kernel modules to match the kernel
+Repo         : updates
+Filename     : /lib/modules/7.3.4-100.fc43.x86_64/internal/drivers/net/wireless/virtual/mac80211_hwsim.ko.xz</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">(Trimmed: the debug-kernel entry and the empty "Matched From" lines are removed.)</p>
+  <ol>
+    <li><b>Install</b> (sudo):
+      <div class="term"><pre class="cmd">sudo dnf upgrade --refresh 'kernel*'   # only if the next line finds no package for $(uname -r); then reboot</pre>
+      <pre class="cmd">sudo dnf install hostapd kernel-modules-internal-$(uname -r) wireshark-cli</pre></div></li>
+    <li><b>Three virtual radios.</b> All hwsim radios share one simulated "air"; they hear each other whenever they're on the same channel.
+      <div class="term"><pre class="cmd">sudo modprobe mac80211_hwsim radios=3</pre>
+      <pre class="cmd">iw dev | grep -E 'phy|Interface|addr'</pre>
+      <pre class="out">expected (not captured): three phys with interfaces wlan0, wlan1, wlan2 and addresses
+02:00:00:00:00:00, 02:00:00:00:01:00, 02:00:00:00:02:00 (hwsim's fixed, locally administered MACs)</pre>
+      <pre class="cmd">ip -br link | grep -E 'wlan|hwsim'</pre>
+      <pre class="out">expected (not captured): wlan0 wlan1 wlan2, plus hwsim0: a monitor interface that sees every frame on every hwsim channel</pre></div>
+      Now <code>iw list</code> works rootless: compare its "Frequencies" list with <code>iw reg get</code>.</li>
+    <li><b>Keep NetworkManager off them</b> (otherwise it tries to manage and scan with them):
+      <div class="term"><pre class="cmd">for i in wlan0 wlan1 wlan2; do sudo nmcli dev set $i managed no; done</pre></div></li>
+    <li><b>Configs.</b> Two APs, <b>same SSID</b> (one ESS), channels 1 and 6; an open client (security is L27):
+      <div class="term"><pre class="cmd">cd ~/wifi-lab
+cat &gt; ap1.conf &lt;&lt;'EOF'
+interface=wlan0
+driver=nl80211
+ctrl_interface=/run/hostapd
+ssid=packetlab
+hw_mode=g
+channel=1
+beacon_int=100
+EOF
+sed -e 's/wlan0/wlan1/' -e 's/channel=1/channel=6/' ap1.conf &gt; ap2.conf
+cat &gt; client.conf &lt;&lt;'EOF'
+ctrl_interface=/run/wpa_supplicant
+network={
+    ssid="packetlab"
+    key_mgmt=NONE
+}
+EOF</pre></div></li>
+    <li><b>Start the capture first</b>, so you see the very first beacons:
+      <div class="term"><pre class="cmd">sudo ip link set hwsim0 up</pre>
+      <pre class="cmd">sudo tshark -i hwsim0 -w roam.pcapng &amp;  TSHARK_PID=$!</pre></div></li>
+    <li><b>Start both APs and the client</b> (<code>-B</code> background, <code>-P</code> PID file so you can stop exactly these):
+      <div class="term"><pre class="cmd">sudo hostapd -B -P ap1.pid ap1.conf &amp;&amp; sudo hostapd -B -P ap2.pid ap2.conf</pre>
+      <pre class="out">expected (not captured): "wlan0: AP-ENABLED" and "wlan1: AP-ENABLED"</pre>
+      <pre class="cmd">sudo wpa_supplicant -B -P sta.pid -i wlan2 -c client.conf</pre>
+      <pre class="cmd">iw dev wlan2 link</pre>
+      <pre class="out">expected (not captured): "Connected to 02:00:00:00:00:00 (on wlan2)" or …:01:00, then SSID: packetlab, freq: 2412 or 2437, signal …</pre></div></li>
+    <li><b>Roam.</b> Everything in hwsim is "in range", so you decide instead of walking. Look at both BSSIDs, then tell the client to move:
+      <div class="term"><pre class="cmd">sudo wpa_cli -i wlan2 scan &amp;&amp; sleep 3 &amp;&amp; sudo wpa_cli -i wlan2 scan_results</pre>
+      <pre class="cmd">sudo wpa_cli -i wlan2 roam 02:00:00:00:01:00     # the BSSID of the AP you're NOT on</pre>
+      <pre class="cmd">iw dev wlan2 link | head -3</pre>
+      <pre class="out">expected (not captured): the other BSSID and the other frequency (2412 ↔ 2437)</pre>
+      <pre class="cmd">sudo hostapd_cli -i wlan1 disable                 # or: "switch off" an AP and watch the client fall back to the other one</pre></div></li>
+    <li><b>Stop the capture and read it</b> (reading needs no sudo):
+      <div class="term"><pre class="cmd">sudo kill $TSHARK_PID</pre>
+      <pre class="cmd">tshark -r roam.pcapng -Y 'wlan.fc.type_subtype == 8' -T fields -e wlan.bssid -e wlan.ds.current_channel | sort | uniq -c</pre>
+      <pre class="cmd">tshark -r roam.pcapng -Y 'wlan.fc.type == 0 &amp;&amp; wlan.fc.type_subtype != 8'</pre></div></li>
+    <li><b>Clean up</b> (exactly what you started):
+      <div class="term"><pre class="cmd">sudo kill $(cat ap1.pid ap2.pid sta.pid); sudo modprobe -r mac80211_hwsim</pre></div></li>
+  </ol>
+  <h4>✅ Checklist (not saved)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>On this machine (done, real): <code>nmcli radio</code> says <code>WIFI-HW missing</code>; <code>iw dev</code> and <code>iw list</code> print nothing; <code>iw reg get</code> = <code>country 00</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Public capture (done, real): 398 beacons from <code>00:0c:41:82:b2:55</code> on channel 1 at BI=100; types 0/1/2 = 442/356/285 frames</span></label></li>
+    <li><label><input type="checkbox"> <span>Public capture (done, real): probe → auth → assoc in frames 58–84, and probe response SN=4036 retried 6 times (no ACK)</span></label></li>
+    <li><label><input type="checkbox"> <span>Lab 11 (done, real): <code>IR</code> = 2400–2483.5 @40 MHz 20 dBm; 5150–5250 and 5250–5350 (DFS, indoor) @80 MHz 23.01 dBm; no 6 GHz</span></label></li>
+    <li><label><input type="checkbox"> <span>With sudo: <code>hwsim0</code> shows beacons from <b>two</b> BSSIDs with the <b>same</b> SSID on channels 1 and 6 (one ESS)</span></label></li>
+    <li><label><input type="checkbox"> <span>With sudo: after <code>wpa_cli roam</code>, the capture shows Authentication + <b>Reassociation</b> Request/Response to the new BSSID, and <code>iw dev wlan2 link</code> shows the new frequency</span></label></li>
+  </ul>
+  <div class="if-then">
+    <div class="card"><strong>"Module mac80211_hwsim not found"</strong> Fedora puts it in <code>kernel-modules-internal</code>, which must match <code>uname -r</code> exactly. If dnf can't find that version, update the kernel and reboot (seen here: 7.3.3 running, only 7.3.4 in the repo).</div>
+    <div class="card"><strong><code>command failed: No such device (-19)</code></strong> The interface name is wrong or there's no radio. Run <code>iw dev</code>; laptops use names like <code>wlp2s0</code>.</div>
+    <div class="card"><strong><code>Operation not permitted (-1)</code> on <code>iw … scan</code> or <code>set</code></strong> Changing radio state needs root (CAP_NET_ADMIN). Reading (<code>iw list</code>, <code>iw dev … link</code>, <code>scan dump</code>) doesn't.</div>
+    <div class="card"><strong>hostapd: "Could not set channel for kernel driver" / "DFS"</strong> The regulatory domain forbids that channel or requires radar detection (<code>iw reg get</code>). Use channel 1/6/11 or 36–48 for labs.</div>
+    <div class="card"><strong>The client won't leave a far AP</strong> A "sticky client": roaming is the client's choice. Lower AP power, enable 802.11k/v, or set a minimum RSSI on the AP/controller.</div>
+    <div class="card"><strong>Lots of <code>R</code> (Retry) flags</strong> Missing ACKs: collisions, hidden nodes, a too-weak uplink (asymmetric link), or interference. Check RSSI and channel neighbours first.</div>
+    <div class="card"><strong>Signal is in "dB", not "dBm"</strong> Some drivers report signal relative to their noise floor (like the 2007 capture's 43 dB). Compare only within one card.</div>
+    <div class="card"><strong>"Full bars, nothing loads"</strong> Downlink fine, uplink not, or the AP's internet line is the problem. <code>ping</code> the AP (L16) before blaming Wi-Fi.</div>
+    <div class="card"><strong>NetworkManager keeps grabbing the hwsim radios</strong> <code>nmcli dev set wlanN managed no</code> for each one before starting hostapd.</div>
+  </div>
+
+  <h3 id="lab">🧪 Optional: read Linux's per-country Wi-Fi rules (lab 11, no sudo)</h3>
+  <p><code>iw reg get</code> only shows the domain in force (<code>00</code> here). The real tool to switch is <code>sudo iw reg set IR</code> (then
+    <code>iw reg get</code>); without sudo, lab 11 reads the same <code>/usr/lib/firmware/regulatory.db</code> the kernel loads. Check: its
+    output for <code>00</code> matches <code>iw reg get</code> above line for line (PASSIVE-SCAN is spelled NO-IR in the file).</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/11_wifi_regdb.py IR DE</pre>
+    <pre class="out">country IR: DFS region ETSI
+  (2400 - 2483.5 @ 40 MHz), max EIRP 20 dBm
+  (5150 - 5250 @ 80 MHz), max EIRP 23.01 dBm
+  (5250 - 5350 @ 80 MHz), max EIRP 23.01 dBm  NO-OUTDOOR, DFS
+country DE: DFS region ETSI
+  (2400 - 2483.5 @ 40 MHz), max EIRP 20 dBm
+  (5150 - 5250 @ 80 MHz), max EIRP 23.01 dBm  NO-OUTDOOR, AUTO-BW
+  (5250 - 5350 @ 80 MHz), max EIRP 20 dBm  NO-OUTDOOR, DFS, AUTO-BW
+  (5470 - 5725 @ 160 MHz), max EIRP 26.98 dBm  DFS
+  (5725 - 5875 @ 80 MHz), max EIRP 13.97 dBm
+  (5945 - 6425 @ 320 MHz), max EIRP 23 dBm  NO-OUTDOOR
+  (57000 - 66000 @ 2160 MHz), max EIRP 40 dBm</pre>
+    <pre class="cmd">python3 labs/11_wifi_regdb.py 00</pre>
+    <pre class="out">country 00: DFS region unset
+  (755 - 928 @ 2 MHz), max EIRP 20 dBm  NO-IR
+  (2402 - 2472 @ 40 MHz), max EIRP 20 dBm
+  (2457 - 2482 @ 20 MHz), max EIRP 20 dBm  NO-IR, AUTO-BW
+  (2474 - 2494 @ 20 MHz), max EIRP 20 dBm  NO-OFDM, NO-IR
+  (5170 - 5250 @ 80 MHz), max EIRP 20 dBm  NO-IR, AUTO-BW
+  (5250 - 5330 @ 80 MHz), max EIRP 20 dBm  DFS, NO-IR, AUTO-BW
+  (5490 - 5730 @ 160 MHz), max EIRP 20 dBm  DFS, NO-IR
+  (5735 - 5835 @ 80 MHz), max EIRP 20 dBm  NO-IR
+  (57240 - 63720 @ 2160 MHz), max EIRP 0 dBm</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>IR DE</code></td><td>ISO country codes; <code>--list</code> prints all 182 in this copy of the file</td></tr>
+    <tr><td><code>23.01 dBm</code></td><td>the file stores 200 mW as 2301 mBm (dBm × 100); 10·log10(200) = 23.01</td></tr>
+    <tr><td><code>NO-OUTDOOR</code></td><td>indoor use only · <code>DFS region ETSI</code>: European-style radar-detection rules</td></tr>
+  </table>
+  <p>What it says (as recorded in Linux's database, not a legal statement): for <code>IR</code>, 2.4 GHz and the lower 5 GHz block
+    (channels 36–64) only, 80 MHz max, and no upper-5 GHz or 6 GHz entries; a Linux AP set to Iran won't offer channels 100+ or Wi-Fi 6E.
+    The lab's unit tests: <code>python3 -m unittest discover -s labs/tests -p 'test_wifi_regdb.py'</code>.</p>
+
+  <!-- 🔷 Cisco view -->
+  <h3 id="cisco">🔷 Cisco view (optional) · WLC and lightweight APs</h3>
+  <p>Enterprise Wi-Fi is mostly controller-based, so this is the part of Cisco worth knowing for this lesson. Same idea as the Linux build:
+    two APs, one SSID, channels 1 and 6, and a client roaming between them; but here the APs are <b>lightweight</b> and a <b>WLC</b> configures them.</p>
+  <div class="callout warn"><strong>Caveats.</strong> Cisco Packet Tracer is free but needs a Cisco Networking Academy (NetAcad) account to download
+    and sign in; access from Iran is <b>unconfirmed</b> (Cisco lists Iran as embargoed), so it may not work, and that's fine: nothing in this
+    course needs it. On Fedora it runs via Distrobox (the official script is tested only up to Fedora 37); see
+    <a href="L00-lab-bench.html#install-emulators">L00's install notes</a>. Packet Tracer includes a WLC and lightweight APs (check your version's
+    device list; its wireless models are configured mostly through a web GUI, not the full CLI). The commands below are
+    <b>from Cisco's documentation for Catalyst 9800 controllers / typical output</b>, not captured on this machine.</div>
+  <ol>
+    <li><b>The AP joins the controller.</b> A lightweight AP boots, gets an IP by DHCP (L12), finds the WLC (DHCP option 43, the DNS name
+      <code>CISCO-CAPWAP-CONTROLLER.<i>yourdomain</i></code>, or a broadcast on its subnet), builds a CAPWAP control tunnel (UDP 5246, DTLS),
+      downloads its image/config, and then starts beaconing. In Packet Tracer's Simulation Mode, filter on CAPWAP and DHCP to watch this.</li>
+    <li><b>The WLAN</b> (SSID) is defined once on the controller and pushed to every AP through a policy/tag.</li>
+    <li><b>Radio settings</b> per AP (or automatically by RRM).</li>
+  </ol>
+  <div class="table-scroll">
+  <table class="spec">
+    <tr><th>Job</th><th>Linux (this lesson)</th><th>Cisco Catalyst 9800 (IOS-XE)</th></tr>
+    <tr><td>Which APs exist / joined</td><td><code>iw dev</code>; <code>pgrep -a hostapd</code></td><td><code>show ap summary</code></td></tr>
+    <tr><td>Define the SSID</td><td><code>ssid=packetlab</code> in <code>ap1.conf</code></td><td><code>wlan packetlab 1 packetlab</code> → <code>no shutdown</code> (plus a policy profile and policy tag)</td></tr>
+    <tr><td>List SSIDs</td><td><code>grep ssid *.conf</code></td><td><code>show wlan summary</code></td></tr>
+    <tr><td>Set channel</td><td><code>channel=6</code></td><td><code>ap name AP2 dot11 24ghz channel 6</code></td></tr>
+    <tr><td>Set power</td><td><code>iw dev wlan0 set txpower fixed 1000</code> (mBm)</td><td><code>ap name AP2 dot11 24ghz txpower 3</code> (power <i>level</i> 1 = max, higher = less)</td></tr>
+    <tr><td>Radio overview</td><td><code>iw dev</code> (channel, txpower)</td><td><code>show ap dot11 24ghz summary</code></td></tr>
+    <tr><td>Clients</td><td><code>sudo hostapd_cli -i wlan0 all_sta</code></td><td><code>show wireless client summary</code></td></tr>
+    <tr><td>One client's AP, RSSI, roams</td><td><code>iw dev wlan2 link</code></td><td><code>show wireless client mac-address <i>MAC</i> detail</code></td></tr>
+  </table>
+  </div>
+  <table class="parts">
+    <tr><td><code>wlan packetlab 1 packetlab</code></td><td>profile name, WLAN ID, SSID; by default a new WLAN expects WPA2 (L27), so a lab "open" WLAN also needs its security turned off</td></tr>
+    <tr><td><code>ap name AP2 …</code></td><td>per-AP override of what RRM would choose automatically</td></tr>
+    <tr><td><code>dot11 24ghz</code> / <code>dot11 5ghz</code></td><td>which radio of the AP</td></tr>
+    <tr><td><code>txpower 3</code></td><td>Cisco uses power <b>levels</b> (1 = highest, each step ≈ −3 dB), not dBm</td></tr>
+  </table>
+
+  <!-- ═════════════════════════════ CHEATSHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: Wi-Fi radio basics</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Bands &amp; channels</h3>
+        <ul>
+          <li>2.4 GHz: ch = (f − 2407)/5 · ~20 MHz wide, 5 MHz apart · use <b>1/6/11</b> at 20 MHz</li>
+          <li>5 GHz: f = 5000 + 5·ch · 36–48, 52–64 (DFS), 100–144 (DFS), 149–165 · 25×20, 12×40, 6×80, 2×160 (US plan)</li>
+          <li>6 GHz: f = 5950 + 5·ch · ch 1–233, 59×20 … 3×320 (US 1200 MHz; EU 480 MHz)</li>
+          <li>Wider = faster but fewer channels and more noise</li>
+        </ul>
+        <h3>Standards</h3>
+        <ul>
+          <li>802.11 1997 · b/a 1999 · g 2003 · n = Wi-Fi 4 (2009, MIMO) · ac = 5 (2013, MU-MIMO DL) · ax = 6 (2021, OFDMA) · 6E = 6 GHz · be = 7 (320 MHz, MLO)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Sharing the air</h3>
+        <ul>
+          <li>CSMA/CA: sense → DIFS → random backoff → send → SIFS → ACK; no ACK = retry, CW doubles</li>
+          <li>Hidden node: both hear the AP, not each other → RTS/CTS; Duration sets everyone's NAV</li>
+          <li>Frame types: 0 mgmt (beacon 8, probe 4/5, auth 11, assoc 0/1, reassoc 2/3) · 1 control (RTS 11, CTS 12, ACK 13) · 2 data</li>
+          <li>Addresses: A1 receiver, A2 transmitter, A3 BSSID/DA/SA by To/From DS; A4 only WDS/mesh</li>
+          <li>Join: beacon/probe → auth → assoc → (WPA handshake, L27) → DHCP (L12)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Power</h3>
+        <ul>
+          <li>dBm = 10·log10(mW) · 0 dBm = 1 mW · 20 = 100 mW · 30 = 1 W · +3 dB ≈ ×2 · +10 dB = ×10</li>
+          <li>EIRP = Tx − cable loss + antenna gain (dBi)</li>
+          <li>RSSI: −50 excellent · −67 voice/video · −75 roam soon · −85 barely · noise ≈ −90</li>
+          <li>FSPL(dB) = 20log10(d m) + 20log10(f MHz) − 27.55 · walls add more</li>
+          <li><b>More power ≠ more coverage</b>: asymmetric link, co-channel interference</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>iw dev</code> · <code>iw list</code> · <code>iw reg get</code> · <code>iw dev IF link</code> · <code>sudo iw dev IF scan</code></li>
+          <li><code>nmcli radio</code> · <code>nmcli dev wifi list</code> · <code>rfkill list</code></li>
+          <li><code>tshark -Y 'wlan.fc.type_subtype == 8'</code> (beacons) · <code>wlan.fc.retry == 1</code> · <code>wlan.bssid == …</code></li>
+          <li><code>sudo modprobe mac80211_hwsim radios=3</code> · <code>hostapd -B -P pid ap.conf</code> · <code>wpa_cli -i IF roam BSSID</code></li>
+          <li>CAPWAP: UDP 5246 control (DTLS), 5247 data</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>📚 Learn more</strong>
+    <a href="https://wireless.docs.kernel.org/en/latest/">Linux wireless documentation</a> (cfg80211, mac80211, hwsim, regulatory) ·
+    <a href="https://w1.fi/hostapd/">hostapd</a> and <a href="https://w1.fi/wpa_supplicant/">wpa_supplicant</a> project pages ·
+    <a href="https://wiki.wireshark.org/CaptureSetup/WLAN">Wireshark: WLAN capture setup</a> (monitor mode, radiotap) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5415">RFC 5415 CAPWAP</a> · next: <b>L27</b> Wi-Fi security (WPA2/WPA3, 802.1X, evil twins) and troubleshooting.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L25-proxies-load-balancers.html"><small>← previous</small>L25 · Proxies, load balancers &amp; caches</a>
+    <a href="L33-firewalls.html"><small>next →</small>L33 · Firewalls, IDS &amp; hardening</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+PacketLab.markCurrentNav();
+
+/* ───────────── 1 · Channel map (2.4 / 5 / 6 GHz) ───────────── */
+(function channelMap() {
+  const svg = document.getElementById("chan-svg");
+  const say = document.getElementById("chan-say");
+  const widthLabel = document.getElementById("chan-width-label");
+  const widthSelect = document.getElementById("chan-width");
+  const bandButtons = document.querySelectorAll("#chan-viz [data-band]");
+  const NS = "http://www.w3.org/2000/svg";
+  const COLORS = ["#58a6ff", "#3fb950", "#f0883e", "#b083f0", "#d29922", "#f778ba"];
+  let band = "24";
+  let picked24 = 1;
+
+  function el(tag, attrs, text) {
+    const node = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  }
+
+  function draw24() {
+    svg.innerHTML = "";
+    const lo = 2398, hi = 2498, x = (f) => 30 + (f - lo) * (700 / (hi - lo));
+    el("line", { x1: 30, y1: 190, x2: 730, y2: 190, stroke: "#8b949e" });
+    [2400, 2420, 2440, 2460, 2480].forEach((f) => {
+      el("line", { x1: x(f), y1: 190, x2: x(f), y2: 195, stroke: "#8b949e" });
+      el("text", { x: x(f), y: 208, "text-anchor": "middle", "font-size": 11, fill: "#8b949e", "font-family": "sans-serif" }, `${f} MHz`);
+    });
+    for (let ch = 1; ch <= 14; ch += 1) {
+      const fc = ch === 14 ? 2484 : 2407 + 5 * ch;
+      const clean = [1, 6, 11].includes(ch);
+      const overlaps = ch !== picked24 && Math.abs(ch - picked24) <= 4 && ch !== 14 && picked24 !== 14;
+      const selected = ch === picked24;
+      const color = selected ? "#f0883e" : overlaps ? "#f85149" : clean ? "#3fb950" : "#3a4350";
+      const height = clean || selected || overlaps ? 140 : 110;
+      const top = 190 - height;
+      el("path", { d: `M${x(fc - 11)} 190 Q${x(fc)} ${top - (height * 0.35)} ${x(fc + 11)} 190`, fill: color,
+        "fill-opacity": selected ? 0.45 : overlaps ? 0.25 : clean ? 0.22 : 0.08, stroke: color, "stroke-width": selected ? 3 : 1.5,
+        "stroke-dasharray": ch === 14 ? "5 4" : "none" });
+      el("text", { x: x(fc), y: top + 12 + (ch % 2) * 14, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: color === "#3a4350" ? "#8b949e" : color,
+        "font-family": "monospace" }, String(ch));
+    }
+    el("text", { x: 30, y: 18, "font-size": 12, fill: "#c9d1d9", "font-family": "sans-serif" },
+      "2.4 GHz: 22 MHz wide signals, centres 5 MHz apart (ch 14 = Japan, 802.11b only)");
+  }
+
+  function groupsFor(segments, width) {
+    const per = width / 20, groups = [];
+    segments.forEach((segment) => {
+      for (let i = 0; i + per <= segment.length; i += per) groups.push(segment.slice(i, i + per));
+    });
+    return groups;
+  }
+
+  function drawWide(kind) {
+    svg.innerHTML = "";
+    const width = Number(widthSelect.value);
+    let segments, lo, hi, freq, bandsInfo;
+    if (kind === "5") {
+      segments = [[36, 40, 44, 48, 52, 56, 60, 64], [100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144], [149, 153, 157, 161, 165]];
+      lo = 5150; hi = 5850; freq = (ch) => 5000 + 5 * ch;
+      bandsInfo = [["UNII-1", 5150, 5250, false], ["UNII-2A · DFS", 5250, 5350, true], ["UNII-2C · DFS", 5470, 5730, true], ["UNII-3", 5735, 5835, false]];
+    } else {
+      const all = []; for (let ch = 1; ch <= 233; ch += 4) all.push(ch);
+      segments = [all]; lo = 5925; hi = 7125; freq = (ch) => 5950 + 5 * ch;
+      bandsInfo = [["UNII-5", 5925, 6425, false], ["UNII-6", 6425, 6525, false], ["UNII-7", 6525, 6875, false], ["UNII-8", 6875, 7125, false]];
+    }
+    const x = (f) => 30 + (f - lo) * (700 / (hi - lo));
+    bandsInfo.forEach(([name, a, b, dfs], i) => {
+      el("rect", { x: x(a), y: 30, width: x(b) - x(a), height: 18, fill: dfs ? "#3d2a12" : "#1f2630", stroke: "#3a4350" });
+      el("text", { x: (x(a) + x(b)) / 2, y: 43, "text-anchor": "middle", "font-size": 10.5, fill: dfs ? "#d29922" : "#8b949e", "font-family": "sans-serif" },
+        x(b) - x(a) > 70 ? name : name.split(" ")[0]);
+    });
+    segments.flat().forEach((ch) => {
+      const f = freq(ch);
+      el("rect", { x: x(f - 10) + 0.5, y: 150, width: Math.max(1, x(f + 10) - x(f - 10) - 1), height: 26, fill: "#21262d", stroke: "#3a4350" });
+      if (kind === "5" || ch % 32 === 1) {
+        el("text", { x: x(f), y: 168, "text-anchor": "middle", "font-size": kind === "5" ? 9 : 10, fill: "#8b949e", "font-family": "monospace" }, String(ch));
+      }
+    });
+    const groups = groupsFor(segments, width);
+    groups.forEach((group, i) => {
+      const a = freq(group[0]) - 10, b = freq(group[group.length - 1]) + 10;
+      const color = COLORS[i % COLORS.length];
+      el("rect", { x: x(a) + 1, y: 70 + (i % 2) * 34, width: Math.max(2, x(b) - x(a) - 2), height: 30, rx: 4, fill: color, "fill-opacity": 0.3, stroke: color });
+      if (x(b) - x(a) > 34) {
+        el("text", { x: (x(a) + x(b)) / 2, y: 90 + (i % 2) * 34, "text-anchor": "middle", "font-size": 10.5, fill: "#c9d1d9", "font-family": "monospace" },
+          width === 20 ? "" : `${group[0]}–${group[group.length - 1]}`);
+      }
+    });
+    el("line", { x1: 30, y1: 190, x2: 730, y2: 190, stroke: "#8b949e" });
+    [lo, (lo + hi) / 2, hi].forEach((f) => el("text", { x: x(f), y: 208, "text-anchor": "middle", "font-size": 11, fill: "#8b949e", "font-family": "sans-serif" }, `${Math.round(f)} MHz`));
+    el("text", { x: 30, y: 18, "font-size": 12, fill: "#c9d1d9", "font-family": "sans-serif" },
+      kind === "5" ? "5 GHz (US channel plan): 20 MHz channels, bonded into wider ones" : "6 GHz (US: 5925–7125 MHz; EU only up to 6425): 20 MHz channels 1–233");
+    const total = segments.flat().length;
+    say.innerHTML = `<b>${groups.length}</b> non-overlapping ${width} MHz channel${groups.length === 1 ? "" : "s"} (from ${total} × 20 MHz). ` +
+      (kind === "5" ? "Amber bands are <b>DFS</b>: radar check first. Channel 165 can't pair with anything in this plan; where 5.9 GHz is allowed, more 160 MHz options exist. " +
+        "Iran's entry in Linux's regdb allows only 5150–5350 MHz (36–64), 80 MHz max: 2 × 80 MHz channels."
+        : "Only Wi-Fi 6E/7 devices use this band, so no slow legacy clients. 320 MHz needs Wi-Fi 7. Not in Iran's regdb entry.");
+  }
+
+  function render() {
+    bandButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.band === band)));
+    widthLabel.style.display = band === "24" ? "none" : "";
+    widthSelect.querySelector('option[value="320"]').disabled = band !== "6";
+    if (band !== "6" && widthSelect.value === "320") widthSelect.value = "160";
+    pick24.style.display = band === "24" ? "" : "none";
+    if (band === "24") {
+      draw24();
+      const others = [];
+      for (let ch = Math.max(1, picked24 - 4); ch <= Math.min(13, picked24 + 4); ch += 1) if (ch !== picked24) others.push(ch);
+      say.innerHTML = picked24 === 14
+        ? "Channel <b>14</b> (2484 MHz): Japan only, 802.11b only (NO-OFDM in <code>iw reg get</code>)."
+        : `Channel <b>${picked24}</b> (${2407 + 5 * picked24} MHz) overlaps channel${others.length > 1 ? "s" : ""} <b>${others.join(", ")}</b>. ` +
+          ([1, 6, 11].includes(picked24) ? "It's one of the three clean ones: use 1, 6 or 11 and nothing in between."
+            : "Picking it means sharing noise with two clean channels at once: worse than sharing one of them.");
+    } else drawWide(band);
+  }
+
+  const pick24 = document.createElement("div");
+  pick24.className = "seg-btns";
+  pick24.setAttribute("role", "group");
+  pick24.setAttribute("aria-label", "Pick a 2.4 GHz channel");
+  pick24.style.marginTop = "8px";
+  for (let ch = 1; ch <= 14; ch += 1) {
+    const button = document.createElement("button");
+    button.type = "button"; button.textContent = String(ch); button.dataset.ch = String(ch);
+    button.setAttribute("aria-label", `Channel ${ch}`);
+    pick24.append(button);
+  }
+  svg.after(pick24);
+  pick24.addEventListener("click", (event) => {
+    const ch = event.target.dataset && event.target.dataset.ch;
+    if (!ch) return;
+    picked24 = Number(ch);
+    pick24.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ch === ch)));
+    render();
+  });
+  pick24.querySelector('[data-ch="1"]').setAttribute("aria-pressed", "true");
+  bandButtons.forEach((button) => button.addEventListener("click", () => { band = button.dataset.band; render(); }));
+  widthSelect.addEventListener("change", render);
+  render();
+})();
+
+/* ───────────── 2 · CSMA/CA + hidden node scene ───────────── */
+(function csma() {
+  const RULES = { kind: "illustrative", text: "standard OFDM timings; backoff values made up" };
+  PacketLab.createScene(document.getElementById("csma-scene"), {
+    title: "Laptop A and laptop B at opposite ends of a flat, both in range of one access point, with a wall between them",
+    nodes: [
+      { id: "a", kind: "laptop", label: "Laptop A", x: 60, y: 300, compact: { x: 50, y: 300 } },
+      { id: "ap", kind: "router", label: "AP", sub: "hears both", x: 270, y: 160, compact: { x: 190, y: 140 } },
+      { id: "b", kind: "laptop", label: "Laptop B", sub: "hidden from A", x: 480, y: 300, compact: { x: 330, y: 300 } },
+      { id: "wall", kind: "box", label: "Wall", sub: "A and B can't hear each other", x: 270, y: 360, compact: { x: 190, y: 400 } },
+    ],
+    links: [["a", "ap"], ["b", "ap"]],
+    metrics: [
+      { id: "cw", label: "A's contention window" },
+      { id: "bHears", label: "B hears" },
+      { id: "nav", label: "B's NAV" },
+      { id: "retry", label: "Retry bit" },
+    ],
+    steps: [
+      { title: "Listen first", short: "Listen", highlight: ["a"], badge: RULES,
+        text: "<p>A has a frame. It listens: the air is quiet. It waits <b>DIFS</b> (34 µs) and then a <b>random backoff</b> (say 4 slots of 9 µs), counting down only while the air stays quiet.</p>",
+        censor: "a listener in range hears nothing yet: carrier sense is passive.",
+        notes: { a: "DIFS → backoff 4, 3, 2, 1, 0" },
+        metrics: { cw: "15 (drew 4)", bHears: "silence", nav: "0", retry: "0" },
+        changed: [["+", "A counts down its backoff"]] },
+      { title: "A transmits; B can't hear it", short: "A sends", highlight: ["a", "wall"], badge: RULES,
+        text: "<p>A sends its DATA frame. The AP hears it. <b>B is behind a wall at the far end</b>: to B the air still sounds idle.</p>",
+        censor: "anyone near A or the AP sees A's MAC, the AP's BSSID and the frame size.",
+        packets: [{ from: "a", to: "ap", type: "request", layers: [["DATA", "l7"], ["from A", "l2"]] }],
+        metrics: { bHears: { value: "silence", tone: "censor", note: "A is out of range" } },
+        changed: [["+", "A's DATA frame in the air"], ["~", "B still senses an idle channel"]] },
+      { title: "Hidden node: B sends too → collision at the AP", short: "Collision", highlight: ["ap"], badge: RULES,
+        text: "<p>B's backoff also reaches 0 and B sends. Both frames arrive at the AP at the same time and garble each other. <b>Neither sender can tell</b>: radios can't listen while sending.</p>",
+        censor: "a sniffer next to the AP sees noise or a frame with a bad FCS; near A or B, only that one sender's frame.",
+        notes: { ap: "💥 two frames at once" },
+        packets: [
+          { from: "a", to: "ap", type: "request", layers: [["DATA A", "l7"]], fate: "drop", until: "ap" },
+          { from: "b", to: "ap", type: "request", layers: [["DATA B", "l7"]], fate: "drop", until: "ap", parallel: true },
+        ],
+        changed: [["+", "B's frame, at the same moment"], ["-", "both frames: garbled at the AP"]] },
+      { title: "No ACK → retry with a longer backoff", short: "No ACK", highlight: ["a", "b"], badge: RULES,
+        text: "<p>Neither gets an ACK within SIFS + ACK time, so both assume a collision, <b>double their contention window</b> (CW 15 → 31 → 63…) and retry, setting the <b>Retry</b> bit (the <code>R</code> flag you'll see in tshark).</p>",
+        censor: "the retransmitted frames carry the Retry flag: lots of <code>R</code> in a capture = collisions or weak links.",
+        notes: { a: "no ACK…", b: "no ACK…" },
+        metrics: { cw: { value: "31", note: "doubled" }, retry: { value: "1", note: "on the resend" } },
+        changed: [["~", "CW: 15 → <b>31</b>"], ["~", "Retry bit: 0 → 1"]] },
+      { kind: "case", title: "Case · same send, with RTS/CTS: A asks for the air", short: "RTS", reset: true, highlight: ["a"], badge: RULES,
+        text: "<p>Now switch RTS/CTS on and replay the send. A first sends a tiny <b>Request To Send</b> with a Duration (how long the whole exchange will take).</p>",
+        censor: "RTS = 20 bytes: transmitter, receiver, Duration. B still doesn't hear it.",
+        packets: [{ from: "a", to: "ap", type: "handshake", layers: [["RTS", "l2"], ["Duration", "l3"]] }],
+        metrics: { cw: "15", bHears: "silence", nav: "0", retry: "0" },
+        changed: [["~", "RTS/CTS: off → <b>on</b>"], ["+", "RTS: “I need ~300 µs”"]] },
+      { title: "CTS: the AP answers, and everyone hears it", short: "CTS", highlight: ["ap", "b"], badge: RULES,
+        text: "<p>The AP replies <b>Clear To Send</b>. B can't hear A, but B <b>can</b> hear the AP: it reads the Duration and sets its <b>NAV</b> (network allocation vector), a timer meaning “stay quiet”.</p>",
+        censor: "CTS = 14 bytes, addressed to A; every station in the AP's range reads its Duration.",
+        packets: [
+          { from: "ap", to: "a", type: "handshake", layers: [["CTS → A", "l2"]] },
+          { from: "ap", to: "b", type: "handshake", layers: [["CTS (NAV)", "l3"]], parallel: true },
+        ],
+        metrics: { bHears: "the AP's CTS", nav: { value: "≈ 300 µs", note: "stay quiet" } },
+        keyIdea: "B can't hear A, but it can hear the AP: so the AP's CTS is what silences the hidden node.",
+        changed: [["+", "CTS from the AP, heard by both"], ["~", "B's NAV: 0 → ≈ 300 µs"]] },
+      { title: "A sends safely", short: "DATA", highlight: ["a", "b"], badge: RULES,
+        text: "<p>A sends its DATA. B's NAV is still counting down, so B doesn't transmit even though it hears silence.</p>",
+        censor: "the same DATA frame as step 2, now without a collision.",
+        notes: { b: "NAV: waiting" },
+        packets: [{ from: "a", to: "ap", type: "request", layers: [["DATA", "l7"]] }],
+        metrics: { bHears: "silence", nav: { value: "counting down", note: "still quiet" } },
+        changed: [["+", "A's DATA, alone in the air"]] },
+      { title: "ACK: “got it”", short: "ACK", highlight: ["ap"], badge: RULES,
+        text: "<p>After a SIFS (16 µs, shorter than anyone's DIFS) the AP sends the <b>ACK</b>. Done; the next round starts with everyone's backoff.</p>",
+        censor: "ACK = 14 bytes, only a receiver address: Wireshark shows them with no source (“→ Apple_82:36:3a”).",
+        packets: [{ from: "ap", to: "a", type: "response", layers: [["ACK", "l4"]] }],
+        metrics: { nav: "0" },
+        keyIdea: "RTS/CTS costs two small frames, and buys a reservation that even hidden stations obey.",
+        changed: [["+", "ACK after SIFS"], ["~", "B's NAV: expired → 0"]] },
+    ],
+  });
+})();
+
+/* ───────────── 3 · Joining scene (real timings from wpa-Induction.pcap) ───────────── */
+(function join() {
+  const PCAP = { kind: "measured", text: "wpa-Induction.pcap frame times (tshark)" };
+  PacketLab.createScene(document.getElementById("join-scene"), {
+    title: "An Apple laptop joining the access point \"Coherer\" on channel 1, from the public capture wpa-Induction.pcap",
+    nodes: [
+      { id: "sta", kind: "laptop", label: "Laptop", sub: "Apple_82:36:3a", x: 60, y: 300, compact: { x: 50, y: 330 } },
+      { id: "ap", kind: "router", label: "AP “Coherer”", sub: "ch 1 · WPA2", x: 440, y: 200, compact: { x: 280, y: 160 } },
+    ],
+    links: [["sta", "ap"]],
+    metrics: [
+      { id: "probe", label: "Probe", unit: "ms" },
+      { id: "scan", label: "Scanning elsewhere", unit: "ms" },
+      { id: "auth", label: "Authenticate", unit: "ms" },
+      { id: "assoc", label: "Associate", unit: "ms" },
+      { id: "keys", label: "4-way handshake", unit: "ms" },
+    ],
+    total: { label: "Join time", unit: "ms" },
+    steps: [
+      { title: "Beacon: “I'm Coherer, channel 1, WPA2”", short: "Beacon", highlight: ["ap"], badge: PCAP,
+        text: "<p>Frame 1 (t = 0.000 s): the AP broadcasts a <b>beacon</b> about every 102.4 ms (frame 2 comes 0.103 s later). It carries the SSID, the rates and the security type. <b>Passive scanning</b> = just listening for these.</p>",
+        censor: "the SSID, the AP's MAC and its security type, sent in clear ten times a second.",
+        packets: [{ from: "ap", to: "sta", type: "response", layers: [["Beacon", "l2"], ["SSID, rates, RSN", "l7"]] }],
+        changed: [["+", "the AP's beacon (frame 1)"]] },
+      { title: "Probe: “is Coherer here?”", short: "Probe", highlight: ["sta"], badge: PCAP,
+        text: "<p>5.180 s · frame 58: the laptop sends a <b>Probe Request</b> for “Coherer” to broadcast (<b>active scanning</b>). 2.0 ms later, frame 59: the <b>Probe Response</b>, a beacon sent just to this client.</p>",
+        censor: "the SSID the laptop is looking for: probes reveal which networks a device knows.",
+        packets: [
+          { from: "sta", to: "ap", type: "request", layers: [["Probe Request", "l2"], ["SSID=Coherer", "l7"]] },
+          { from: "ap", to: "sta", type: "response", layers: [["Probe Response", "l2"]] },
+        ],
+        metrics: { probe: { value: 2.0, note: "frames 58 → 59" } },
+        changed: [["+", "probe request + response"], ["~", "probe: – → <b>2.0 ms</b>"]] },
+      { title: "The laptop goes off to scan other channels", short: "Scan", highlight: ["sta"], badge: PCAP,
+        text: "<p>More probes follow (frames 61–66), then the laptop <b>hops away</b> to scan other channels. The AP resends one probe response six times with the <b>Retry</b> flag (frames 68–74): no ACK came back, because nobody was listening on channel 1. <b>461.9 ms</b> pass before the laptop returns to authenticate.</p>",
+        notes: { ap: "probe response ×6, Retry" },
+        packets: [
+          { from: "sta", to: "ap", type: "request", label: "more probes" },
+          { from: "ap", to: "sta", type: "response", label: "Probe Resp (R)", fate: "drop", until: "sta" },
+        ],
+        metrics: { scan: { value: 461.9, note: "frames 59 → 78" } },
+        keyIdea: "Most of a join is the client <b>scanning</b>, not the AP working: the four management exchanges themselves take a few ms.",
+        changed: [["~", "scanning: – → <b>461.9 ms</b>"], ["+", "6 retried probe responses"]] },
+      { title: "Authenticate: Open System", short: "Auth", highlight: ["ap"], badge: PCAP,
+        text: "<p>5.644 s · frame 78: <b>Authentication</b>, algorithm Open System, a formality (real security comes after, L27). Frame 80, 1.0 ms later: successful.</p>",
+        packets: [
+          { from: "sta", to: "ap", type: "handshake", layers: [["Authentication", "l2"], ["Open System", "l3"]] },
+          { from: "ap", to: "sta", type: "handshake", layers: [["Authentication", "l2"], ["status: success", "l4"]] },
+        ],
+        metrics: { auth: { value: 1.0, note: "frames 78 → 80" } },
+        changed: [["~", "authenticate: – → <b>1.0 ms</b>"]] },
+      { title: "Associate: “let me join, these are my capabilities”", short: "Assoc", highlight: ["ap"], badge: PCAP,
+        text: "<p>5.646 s · frame 82: <b>Association Request</b> (SSID, rates, RSN). Frame 84: <b>Association Response</b>, success, an association ID assigned. 3.0 ms from the auth reply.</p>",
+        packets: [
+          { from: "sta", to: "ap", type: "handshake", layers: [["Association Request", "l2"], ["SSID, rates, RSN", "l7"]] },
+          { from: "ap", to: "sta", type: "handshake", layers: [["Association Response", "l2"], ["AID=1", "l4"]] },
+        ],
+        metrics: { assoc: { value: 3.0, note: "frames 80 → 84" } },
+        changed: [["~", "associate: – → <b>3.0 ms</b>"]] },
+      { title: "EAPOL: the WPA2 4-way handshake", short: "EAPOL", highlight: ["sta", "ap"], badge: PCAP,
+        text: "<p>5.650 s · frames 87–94: four <b>EAPOL-Key</b> messages build the session keys (L27). The last one, frame 94, is at 5.656 s. Then DHCP (L12) and normal, encrypted data (frame 99 is the first protected data frame).</p>",
+        censor: "the four key messages (no password in them, but enough for an offline guess of a weak one: L27).",
+        packets: [
+          { from: "ap", to: "sta", type: "encrypted", layers: [["EAPOL 1/4", "secret"]] },
+          { from: "sta", to: "ap", type: "encrypted", layers: [["EAPOL 2/4", "secret"]] },
+          { from: "ap", to: "sta", type: "encrypted", layers: [["EAPOL 3/4", "secret"]] },
+          { from: "sta", to: "ap", type: "encrypted", layers: [["EAPOL 4/4", "secret"]] },
+        ],
+        metrics: { keys: { value: 8.0, note: "frames 84 → 94" } },
+        keyIdea: "From the first probe to the last key: <b>475.9 ms</b>, of which 461.9 ms was scanning.",
+        changed: [["~", "4-way handshake: – → <b>8.0 ms</b>"], ["~", "join time: 467.9 → <b>475.9 ms</b>"]] },
+    ],
+  });
+})();
+
+/* ───────────── 4 · Beacon hex view (public sample, frame 1) ───────────── */
+(function beaconHex() {
+  const hex = "000018008e58000010026c09a0005400002b00009f61c95c80000000ffffffffffff000c4182b255000c4182b25550f889f1d41b01000000640011040007436f6865726572010882848b962430486c0301010504000100002a01022f010230180100000fac020200000fac04000fac020100000fac02000032040c121860dd06001018020004dd1c0050f20101000050f20202000050f2040050f20201000050f20200009f61c95c";
+  const fields = [
+    { name: "Radiotap version + pad", start: 0, end: 2, cls: "secret", meaning: "Radiotap header version 0. Radiotap isn't sent over the air: the capturing card's driver adds it to describe the radio side." },
+    { name: "Radiotap length", start: 2, end: 4, cls: "secret", meaning: "<code>18 00</code> = 24 (little-endian): the 802.11 frame starts at byte 24." },
+    { name: "Radiotap present flags", start: 4, end: 8, cls: "secret", meaning: "<code>0x0000588e</code>: which fields follow (Flags, Rate, Channel, Lock Quality, Antenna, dB signal, RX flags)." },
+    { name: "Radiotap flags", start: 8, end: 9, cls: "secret", meaning: "<code>0x10</code> = FCS at end: the last 4 bytes are the frame check sequence." },
+    { name: "Data rate", start: 9, end: 10, cls: "secret", meaning: "<code>0x02</code> × 500 kb/s = <b>1 Mb/s</b>: beacons go at the lowest rate so every device can decode them (that's also why they eat airtime)." },
+    { name: "Channel frequency", start: 10, end: 12, cls: "secret", meaning: "<code>6c 09</code> = 0x096c = <b>2412 MHz</b> = channel 1." },
+    { name: "Channel flags", start: 12, end: 14, cls: "secret", meaning: "<code>0x00a0</code>: 2 GHz spectrum + CCK (802.11b-style modulation)." },
+    { name: "Signal quality", start: 14, end: 16, cls: "secret", meaning: "84 (a vendor-specific 'lock quality' value)." },
+    { name: "Antenna", start: 16, end: 17, cls: "secret", meaning: "Received on antenna 0." },
+    { name: "Signal (dB)", start: 17, end: 18, cls: "secret", meaning: "<code>0x2b</code> = <b>43 dB</b> above this card's noise floor (old cards; modern ones give dBm, e.g. −52)." },
+    { name: "RX flags", start: 18, end: 20, cls: "secret", meaning: "No receive errors flagged." },
+    { name: "Radiotap padding", start: 20, end: 24, cls: "secret", meaning: "4 bytes inside the 24-byte radiotap header that no present flag describes: filler left by the capture driver (it happens to repeat the FCS)." },
+    { name: "Frame Control", start: 24, end: 26, cls: "l2", big: true, meaning: "<code>80 00</code>: version 0, <b>type 0 (management), subtype 8 = Beacon</b>. Flags 0: To DS = 0, From DS = 0, not retried, not protected." },
+    { name: "Duration", start: 26, end: 28, cls: "l2", meaning: "0 µs: a broadcast gets no ACK, so it reserves nothing (other stations' NAV stays 0)." },
+    { name: "Address 1 · receiver / destination", start: 28, end: 34, cls: "l2", meaning: "<code>ff:ff:ff:ff:ff:ff</code> broadcast: every station on the channel." },
+    { name: "Address 2 · transmitter / source", start: 34, end: 40, cls: "l2", meaning: "<code>00:0c:41:82:b2:55</code>: the AP radio (OUI 00:0c:41 = Cisco-Linksys)." },
+    { name: "Address 3 · BSSID", start: 40, end: 46, cls: "l2", meaning: "<code>00:0c:41:82:b2:55</code>: the BSS's identity. For an AP's own frames BSSID = its MAC." },
+    { name: "Sequence control", start: 46, end: 48, cls: "l2", meaning: "<code>50 f8</code> → 0xf850: sequence number <b>3973</b>, fragment 0. Lets the receiver drop duplicates after a retry." },
+    { name: "Timestamp", start: 48, end: 56, cls: "l3", big: true, meaning: "0x011bd4f189 = <b>4 761 907 593 µs</b> (~79 min) of the AP's clock. Clients sync their timers to it (for power saving)." },
+    { name: "Beacon interval", start: 56, end: 58, cls: "l3", meaning: "<code>64 00</code> = 100 <b>TU</b> (time units of 1024 µs) = 102.4 ms ≈ 10 beacons per second." },
+    { name: "Capability information", start: 58, end: 60, cls: "l3", meaning: "<code>0x0411</code>: ESS (I am an AP), Privacy (encryption required), Short slot time in use." },
+    { name: "Tag 0 · SSID", start: 60, end: 69, cls: "l7", big: true, meaning: "Tag number 0, length 7, <b>\"Coherer\"</b>. Info elements are all Type-Length-Value, so old clients skip tags they don't know." },
+    { name: "Tag 1 · Supported rates", start: 69, end: 79, cls: "l7", meaning: "1, 2, 5.5, 11 (basic: bit 7 set, e.g. 0x82), 18, 24, 36, 54 Mb/s, in units of 500 kb/s." },
+    { name: "Tag 3 · DS parameter set", start: 79, end: 82, cls: "l7", meaning: "Current channel: <b>1</b>. On 2.4 GHz a card can hear a neighbouring channel's beacon, so the AP says where it really is." },
+    { name: "Tag 5 · TIM", start: 82, end: 88, cls: "l7", meaning: "Traffic indication map: DTIM count 0, period 1. Tells sleeping clients whether frames are buffered for them." },
+    { name: "Tag 42 · ERP information", start: 88, end: 91, cls: "l7", meaning: "<code>0x02</code> = Use Protection: 802.11b stations are around, so 802.11g frames are protected with RTS/CTS or CTS-to-self (the 165 CTS frames in this capture)." },
+    { name: "Tag 47 · ERP (pre-standard number)", start: 91, end: 94, cls: "l7", meaning: "The same ERP info under the number used by early drafts, kept for old clients." },
+    { name: "Tag 48 · RSN (WPA2)", start: 94, end: 120, cls: "l4", meaning: "Robust Security Network: group cipher TKIP, pairwise AES-CCMP + TKIP, key management PSK. All of this is L27." },
+    { name: "Tag 50 · Extended supported rates", start: 120, end: 126, cls: "l7", meaning: "6, 9, 12, 48 Mb/s: the rest of the 802.11g rates (tag 1 holds at most 8)." },
+    { name: "Tag 221 · Vendor (Broadcom)", start: 126, end: 134, cls: "l7", meaning: "Vendor-specific element, OUI 00:10:18 (Broadcom): chipset hints." },
+    { name: "Tag 221 · Vendor (Microsoft WPA)", start: 134, end: 164, cls: "l4", meaning: "OUI 00:50:f2 type 1: the older <b>WPA</b> (version 1) element, for clients that predate WPA2 (L27)." },
+    { name: "FCS", start: 164, end: 168, cls: "l2", big: true, meaning: "CRC-32 over bytes 24–163 = 0x5cc9619f, stored lowest byte first. Checked on this machine with Python's <code>zlib.crc32</code>: it matches." },
+  ];
+  const view = PacketLab.createHexView(document.getElementById("beacon-hex"), document.getElementById("beacon-info"), fields, hex);
+  view.select(12);
+})();
+
+/* ───────────── 5 · Topology tabs ───────────── */
+(function topologies() {
+  const say = document.getElementById("topo-say");
+  const text = {
+    ibss: "<b>IBSS / ad hoc</b>: no AP; every station sends beacons in turn. To DS = From DS = 0; Address 3 is a random BSSID the first station invented.",
+    bss: "<b>BSS</b>: one AP radio and its associated clients. Everything goes through the AP, even laptop → laptop in the same room (two hops of air time).",
+    ess: "<b>ESS</b>: several BSSs with the same SSID, joined by a wired distribution system (switches). Different channels next to each other, so clients can roam without the cells fighting.",
+    mesh: "<b>Mesh</b>: nodes relay over radio (802.11s, or vendor mesh/EasyMesh). Uses 4-address frames on the backhaul. Each wireless hop costs airtime, so a node with its own backhaul radio (tri-band) or a cable is much faster.",
+  };
+  const tabs = document.querySelectorAll("#topo-tabs [data-topo]");
+  function show(name) {
+    tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.topo === name)));
+    document.querySelectorAll("svg.topo").forEach((svg) => { svg.hidden = svg.dataset.topo !== name; });
+    say.innerHTML = text[name];
+  }
+  tabs.forEach((tab) => tab.addEventListener("click", () => show(tab.dataset.topo)));
+  show("bss");
+})();
+
+/* ───────────── 6 · Roaming scene ───────────── */
+(function roaming() {
+  const MADE_UP = { kind: "illustrative", text: "made-up RSSI values; thresholds are vendor-specific" };
+  PacketLab.createScene(document.getElementById("roam-scene"), {
+    title: "A phone between two access points with the same SSID, AP1 on channel 1 and AP2 on channel 6, both wired to one switch",
+    nodes: [
+      { id: "sw", kind: "switch", label: "Switch", sub: "MAC table", x: 300, y: 110, compact: { x: 190, y: 90 } },
+      { id: "ap1", kind: "router", label: "AP1 · ch 1", sub: "BSSID …:01", x: 130, y: 250, compact: { x: 60, y: 240 } },
+      { id: "ap2", kind: "router", label: "AP2 · ch 6", sub: "BSSID …:02", x: 470, y: 250, compact: { x: 320, y: 240 } },
+      { id: "phone", kind: "laptop", label: "Phone", sub: "same IP throughout", x: 300, y: 380, compact: { x: 190, y: 390 } },
+    ],
+    links: [["phone", "ap1"], ["phone", "ap2"], ["ap1", "sw"], ["ap2", "sw"]],
+    metrics: [
+      { id: "rssi1", label: "RSSI to AP1" },
+      { id: "rssi2", label: "RSSI to AP2" },
+      { id: "on", label: "Associated to" },
+      { id: "port", label: "Switch: phone MAC on" },
+    ],
+    steps: [
+      { title: "1 · Phone on AP1, all fine", short: "On AP1", highlight: ["ap1"], badge: MADE_UP,
+        text: "<p>Phone ↔ AP1 (BSSID …:01) at −58 dBm. AP1 bridges each frame to Ethernet, so the switch learns the phone's MAC on AP1's port (L08).</p>",
+        packets: [
+          { from: "phone", to: "ap1", type: "request", layers: [["DATA", "l7"]] },
+          { from: "ap1", to: "sw", type: "request", layers: [["802.3 frame", "l2"]] },
+        ],
+        metrics: { rssi1: "−58 dBm", rssi2: "–", on: "AP1 (ch 1)", port: "AP1's port" },
+        changed: [["+", "phone associated to AP1"], ["+", "switch: phone MAC → AP1's port"]] },
+      { title: "2 · Walking away: the signal fades", short: "Fading", highlight: ["phone"], badge: MADE_UP,
+        text: "<p>RSSI −68… −73… −76 dBm: below the phone's roaming threshold (often around −70 to −75 dBm). <b>The client decides</b> to roam, not the AP: it starts scanning other channels.</p>",
+        notes: { phone: "−76 dBm: time to look around" },
+        metrics: { rssi1: { value: "−76 dBm", tone: "censor", note: "below threshold" } },
+        changed: [["~", "RSSI to AP1: −58 → <b>−76 dBm</b>"]] },
+      { title: "3 · Scan: a quick probe on channel 6", short: "Scan", highlight: ["ap2"], badge: MADE_UP,
+        text: "<p>The phone hops to channel 6 for a moment: Probe Request for the same SSID. AP2 (BSSID …:02) answers, heard at −55 dBm: much louder. Decision: move.</p>",
+        packets: [
+          { from: "phone", to: "ap2", type: "request", layers: [["Probe Req", "l2"], ["ch 6", "l3"]] },
+          { from: "ap2", to: "phone", type: "response", layers: [["Probe Resp", "l2"], ["−55 dBm", "l4"]] },
+        ],
+        metrics: { rssi2: { value: "−55 dBm", note: "much louder" } },
+        changed: [["+", "AP2 found on channel 6"], ["~", "RSSI to AP2: – → <b>−55 dBm</b>"]] },
+      { title: "4 · Authenticate and reassociate to AP2", short: "Reassoc", highlight: ["ap2"], badge: MADE_UP,
+        text: "<p>Authentication (or 802.11r Fast Transition, with keys prepared in advance), then a <b>Reassociation Request</b> that names the old AP, so the network can hand over buffered frames. Success.</p>",
+        packets: [
+          { from: "phone", to: "ap2", type: "handshake", layers: [["Auth", "l2"]] },
+          { from: "ap2", to: "phone", type: "handshake", layers: [["Auth OK", "l2"]] },
+          { from: "phone", to: "ap2", type: "handshake", layers: [["Reassociation Req", "l2"], ["current AP = …:01", "l3"]] },
+          { from: "ap2", to: "phone", type: "handshake", layers: [["Reassociation Resp", "l2"]] },
+        ],
+        metrics: { on: { value: "AP2 (ch 6)", note: "reassociated" } },
+        changed: [["~", "associated: AP1 → <b>AP2</b>"]] },
+      { title: "5 · The switch moves the phone's MAC", short: "Switch learns", highlight: ["sw"], badge: MADE_UP,
+        text: "<p>The first frame via AP2 teaches the switch the phone's MAC on AP2's port. Same IP, same DHCP lease: TCP connections survive. The gap was the scan + reassociation time (tens to hundreds of ms).</p>",
+        packets: [
+          { from: "ap2", to: "sw", type: "request", layers: [["frame from phone MAC", "l2"]] },
+          { from: "phone", to: "ap2", type: "request", layers: [["DATA", "l7"]] },
+        ],
+        metrics: { port: { value: "AP2's port", note: "learned from the first frame" } },
+        keyIdea: "A roam is a Layer 2 move: new BSSID, new switch port, but the <b>same IP address</b>.",
+        changed: [["~", "switch: phone MAC → <b>AP2's port</b>"], ["+", "data flows via AP2"]] },
+      { kind: "case", title: "Case · WPA2/3 without 802.11r: a full 4-way handshake", short: "No 802.11r", highlight: ["ap2"],
+        badge: MADE_UP,
+        text: "<p>Same roam, one change: no <b>802.11r</b>. After reassociation the phone and AP2 must run the whole 4-way handshake (L27) before any data flows. That's what stretches a roam from tens of milliseconds to hundreds, long enough for a voice call to stutter.</p>",
+        packets: [
+          { from: "phone", to: "ap2", type: "handshake", layers: [["Reassociation Req", "l2"]] },
+          { from: "ap2", to: "phone", type: "handshake", layers: [["Reassociation Resp", "l2"]] },
+          { from: "ap2", to: "phone", type: "encrypted", layers: [["EAPOL 1/4 … 4/4", "secret"]] },
+          { from: "phone", to: "ap2", type: "request", layers: [["DATA", "l7"]] },
+        ],
+        metrics: { on: { value: "AP2 (ch 6)", note: "after the 4-way handshake" } },
+        changed: [["~", "802.11r: on → <b>off</b>"], ["+", "a full 4-way handshake before data"], ["~", "roam gap: tens of ms → hundreds of ms"]] },
+    ],
+  });
+})();
+
+/* ───────────── 7 · Calculators ───────────── */
+(function calculators() {
+  const dbm = document.getElementById("calc-dbm");
+  const mw = document.getElementById("calc-mw");
+  const out = document.getElementById("calc-power-out");
+  const fmt = (value) => value >= 0.01 ? Number(value.toPrecision(4)).toLocaleString("en-US", { maximumFractionDigits: 3 }) : value.toExponential(2);
+  function fromDbm() {
+    const d = Number(dbm.value);
+    if (!Number.isFinite(d)) { out.textContent = "enter a number"; return; }
+    const m = 10 ** (d / 10);
+    mw.value = Number(m.toPrecision(4));
+    out.textContent = `${d} dBm = ${fmt(m)} mW · ${d + 3} dBm ≈ ${fmt(m * 2)} mW (×2) · ${d + 10} dBm = ${fmt(m * 10)} mW (×10)`;
+  }
+  function fromMw() {
+    const m = Number(mw.value);
+    if (!(m > 0)) { out.textContent = "mW must be greater than 0 (0 mW = −∞ dBm)"; return; }
+    const d = 10 * Math.log10(m);
+    dbm.value = Number(d.toFixed(2));
+    out.textContent = `${fmt(m)} mW = ${d.toFixed(2)} dBm`;
+  }
+  dbm.addEventListener("input", fromDbm);
+  mw.addEventListener("input", fromMw);
+  fromDbm();
+
+  const tx = document.getElementById("eirp-tx"), loss = document.getElementById("eirp-loss");
+  const gain = document.getElementById("eirp-gain"), bandSel = document.getElementById("eirp-band");
+  const eirpOut = document.getElementById("eirp-out");
+  const LIMITS = { "24": 20, "5l": 23.01 }; // country IR, wireless-regdb 2026.09.03 (lab 11)
+  function eirp() {
+    const values = [tx, loss, gain].map((input) => Number(input.value));
+    if (!values.every(Number.isFinite)) { eirpOut.textContent = "enter numbers"; return; }
+    const e = values[0] - values[1] + values[2];
+    const limit = LIMITS[bandSel.value];
+    const margin = limit - e;
+    eirpOut.innerHTML = `EIRP = ${values[0]} − ${values[1]} + ${values[2]} = <b>${e.toFixed(2)} dBm</b> (${fmt(10 ** (e / 10))} mW) · ` +
+      (margin >= 0 ? `within IR's ${limit} dBm limit (${margin.toFixed(2)} dB to spare)` : `<span style="color:var(--censor)">${(-margin).toFixed(2)} dB over IR's ${limit} dBm limit</span>`);
+  }
+  [tx, loss, gain, bandSel].forEach((input) => input.addEventListener("input", eirp));
+  eirp();
+})();
+
+/* ───────────── 8 · Heat-map (a MODEL: log-distance path loss + wall losses) ───────────── */
+(function heatMap() {
+  const canvas = document.getElementById("heat-canvas");
+  const ctx = canvas.getContext("2d");
+  const readout = document.getElementById("heat-readout");
+  const say = document.getElementById("heat-say");
+  const panel = document.getElementById("ap-panel");
+  const bandSelect = document.getElementById("heat-band");
+  const viewButtons = document.querySelectorAll("#heat-viz [data-view]");
+  const PX_PER_M = 12, WIDTH_M = 50, HEIGHT_M = 380 / 12, CELL = 5;
+  const PATH_LOSS_EXPONENT = 3, AP_ANTENNA_DBI = 2, PHONE_TX_DBM = 15, PHONE_ANTENNA_DBI = 0;
+  const DECODE_DBM = -82; // weakest signal the model treats as decodable / channel-busy
+  const WALLS = [ // metres; loss in dB at 2.4 GHz
+    { x1: 20, y1: 0, x2: 20, y2: 20, loss: 12, kind: "concrete" },
+    { x1: 20, y1: 16, x2: 28, y2: 16, loss: 8, kind: "brick" },
+    { x1: 32, y1: 16, x2: 50, y2: 16, loss: 8, kind: "brick" },
+    { x1: 35, y1: 16, x2: 35, y2: 32, loss: 3, kind: "drywall" },
+    { x1: 0, y1: 20, x2: 12, y2: 20, loss: 3, kind: "drywall" },
+    { x1: 12, y1: 20, x2: 12, y2: 32, loss: 3, kind: "drywall" },
+  ];
+  const WALL_COLORS = { concrete: "#c9d1d9", brick: "#f0883e", drywall: "#8b949e" };
+  const CHANNELS = { 2437: [1, 3, 6, 11], 5500: [36, 40, 44, 48] };
+  const aps = [
+    { name: "AP 1", x: 10, y: 8, ch: 1, power: 17, on: true, color: "#58a6ff" },
+    { name: "AP 2", x: 38, y: 7.5, ch: 6, power: 17, on: true, color: "#3fb950" },
+    { name: "AP 3", x: 42, y: 25, ch: 11, power: 17, on: true, color: "#b083f0" },
+  ];
+  let selected = 0, view = "rssi", dragging = false;
+
+  const freq = () => Number(bandSelect.value);
+  const wallFactor = () => (freq() > 5000 ? 1.5 : 1);
+
+  function crosses(ax, ay, bx, by, wall) {
+    const d = (bx - ax) * (wall.y2 - wall.y1) - (by - ay) * (wall.x2 - wall.x1);
+    if (d === 0) return false;
+    const t = ((wall.x1 - ax) * (wall.y2 - wall.y1) - (wall.y1 - ay) * (wall.x2 - wall.x1)) / d;
+    const u = ((wall.x1 - ax) * (by - ay) - (wall.y1 - ay) * (bx - ax)) / d;
+    return t > 0 && t < 1 && u >= 0 && u <= 1;
+  }
+
+  function pathLoss(ap, x, y) {
+    const distance = Math.max(1, Math.hypot(x - ap.x, y - ap.y));
+    const atOneMetre = 20 * Math.log10(freq()) - 27.55;
+    let walls = 0, wallDb = 0;
+    WALLS.forEach((wall) => { if (crosses(ap.x, ap.y, x, y, wall)) { walls += 1; wallDb += wall.loss * wallFactor(); } });
+    return { distance, walls, wallDb, total: atOneMetre + 10 * PATH_LOSS_EXPONENT * Math.log10(distance) + wallDb };
+  }
+
+  const downlink = (ap, loss) => ap.power + AP_ANTENNA_DBI - loss;
+  const uplink = (loss) => PHONE_TX_DBM + PHONE_ANTENNA_DBI + AP_ANTENNA_DBI - loss;
+  const interferes = (a, b) => (freq() > 5000 ? a === b : Math.abs(a - b) < 5);
+
+  function rssiColor(dbm) {
+    if (dbm >= -50) return [63, 185, 80];
+    if (dbm >= -67) return [46, 140, 64];
+    if (dbm >= -75) return [210, 153, 34];
+    if (dbm >= DECODE_DBM) return [240, 136, 62];
+    return [40, 30, 34];
+  }
+
+  function cellState(x, y) {
+    const live = aps.filter((ap) => ap.on);
+    if (!live.length) return { links: [], best: { down: -200, up: -200 }, overlap: 0 };
+    const links = live.map((ap) => { const loss = pathLoss(ap, x, y); return { ap, loss, down: downlink(ap, loss.total), up: uplink(loss.total) }; });
+    const best = links.reduce((a, b) => (b.down > a.down ? b : a));
+    const heard = links.filter((link) => link.down >= DECODE_DBM && interferes(link.ap.ch, best.ap.ch));
+    return { links, best, overlap: heard.length };
+  }
+
+  function draw() {
+    const image = ctx.createImageData(canvas.width, canvas.height);
+    let good = 0, asym = 0, overlapCells = 0, cells = 0;
+    for (let py = 0; py < canvas.height; py += CELL) {
+      for (let px = 0; px < canvas.width; px += CELL) {
+        const state = cellState((px + CELL / 2) / PX_PER_M, (py + CELL / 2) / PX_PER_M);
+        let color;
+        cells += 1;
+        if (state.best.down >= -67) good += 1;
+        if (state.overlap >= 2) overlapCells += 1;
+        const asymmetric = state.best.down >= DECODE_DBM && state.best.up < DECODE_DBM;
+        if (asymmetric) asym += 1;
+        if (view === "rssi") color = rssiColor(state.best.down);
+        else if (view === "cci") color = state.overlap >= 2 ? [200, 50, 50 + 40 * Math.min(2, state.overlap - 2)] : state.best.down >= DECODE_DBM ? [38, 52, 70] : [22, 27, 34];
+        else color = asymmetric ? ((px + py) % 20 < 10 ? [220, 60, 60] : [150, 40, 40]) : state.best.down >= DECODE_DBM ? [46, 140, 64] : [22, 27, 34];
+        for (let dy = 0; dy < CELL; dy += 1) {
+          for (let dx = 0; dx < CELL; dx += 1) {
+            const index = ((py + dy) * canvas.width + (px + dx)) * 4;
+            image.data[index] = color[0]; image.data[index + 1] = color[1]; image.data[index + 2] = color[2]; image.data[index + 3] = 255;
+          }
+        }
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+    WALLS.forEach((wall) => {
+      ctx.strokeStyle = WALL_COLORS[wall.kind]; ctx.lineWidth = wall.kind === "concrete" ? 5 : wall.kind === "brick" ? 4 : 2;
+      ctx.beginPath(); ctx.moveTo(wall.x1 * PX_PER_M, wall.y1 * PX_PER_M); ctx.lineTo(wall.x2 * PX_PER_M, wall.y2 * PX_PER_M); ctx.stroke();
+    });
+    aps.forEach((ap, index) => {
+      const cx = ap.x * PX_PER_M, cy = ap.y * PX_PER_M;
+      ctx.beginPath(); ctx.arc(cx, cy, index === selected ? 13 : 10, 0, Math.PI * 2);
+      ctx.fillStyle = ap.on ? ap.color : "#3a4350"; ctx.fill();
+      ctx.lineWidth = index === selected ? 4 : 2; ctx.strokeStyle = "#ffffff"; ctx.stroke();
+      ctx.fillStyle = "#0d1117"; ctx.font = "bold 12px monospace"; ctx.textAlign = "center"; ctx.fillText(String(index + 1), cx, cy + 4);
+      ctx.fillStyle = "#ffffff"; ctx.font = "12px monospace";
+      ctx.fillText(ap.on ? `ch${ap.ch} ${ap.power}dBm` : "off", Math.min(canvas.width - 50, Math.max(50, cx)), cy - 18 < 12 ? cy + 30 : cy - 18);
+    });
+    ctx.fillStyle = "#8b949e"; ctx.font = "11px sans-serif"; ctx.textAlign = "left";
+    ctx.fillText("MODEL · 50 m × 32 m · white = concrete 12 dB, orange = brick 8 dB, grey = drywall 3 dB", 6, canvas.height - 6);
+    const pct = (n) => Math.round((100 * n) / cells);
+    say.innerHTML = view === "rssi"
+      ? `Model: <b>${pct(good)} %</b> of the floor gets ≥ −67 dBm (good for calls) from its best AP.`
+      : view === "cci"
+        ? `Model: on <b>${pct(overlapCells)} %</b> of the floor, two or more APs on the same or overlapping channels are heard above −82 dBm, so they take turns: that airtime is shared, not added. Try putting AP 2 on channel 1 or 3.`
+        : `Model: on <b>${pct(asym)} %</b> of the floor the phone hears its AP but the AP can't hear the phone (hatched red). Switch AP 2 and AP 3 off, then raise AP 1 from 17 to 30 dBm and watch this grow.`;
+  }
+
+  function legend() {
+    const items = view === "rssi"
+      ? [["#3fb950", "≥ −50 dBm"], ["#2e8c40", "−50…−67"], ["#d29922", "−67…−75"], ["#f0883e", "−75…−82"], ["#281e22", "< −82 (no service)"]]
+      : view === "cci"
+        ? [["#c83232", "≥ 2 APs on overlapping channels heard"], ["#263446", "one AP only"], ["#161b22", "no service"]]
+        : [["#2e8c40", "both directions work"], ["#dc3c3c", "phone hears AP, AP can't hear phone"], ["#161b22", "no service"]];
+    document.getElementById("heat-scale").innerHTML = items.map(([color, label]) => `<span><i style="background:${color}"></i>${label}</span>`).join("");
+  }
+
+  function buildPanel() {
+    panel.innerHTML = "";
+    aps.forEach((ap, index) => {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.style.borderColor = index === selected ? ap.color : "";
+      card.innerHTML = `<h4 style="color:${ap.color}">${ap.name}</h4>
+        <label>Channel <select data-ap="${index}" data-field="ch" aria-label="${ap.name} channel">${CHANNELS[freq()].map((ch) => `<option value="${ch}"${ch === ap.ch ? " selected" : ""}>${ch}</option>`).join("")}</select></label>
+        <label>Power <input type="range" min="5" max="30" step="1" value="${ap.power}" data-ap="${index}" data-field="power" aria-label="${ap.name} transmit power in dBm"> <span>${ap.power} dBm</span></label>
+ <label><input type="checkbox" data-ap="${index}" data-field="on"${ap.on ? " checked" : ""}> on</label>
+        <button type="button" data-select="${index}" aria-pressed="${index === selected}">${index === selected ? "selected (arrows move it)" : "select"}</button>`;
+      panel.append(card);
+    });
+  }
+
+  panel.addEventListener("input", (event) => {
+    const index = event.target.dataset.ap;
+    if (index === undefined) return;
+    const ap = aps[Number(index)];
+    const field = event.target.dataset.field;
+    ap[field] = field === "on" ? event.target.checked : Number(event.target.value);
+    if (event.target.dataset.field === "power") event.target.nextElementSibling.textContent = `${ap.power} dBm`;
+    draw();
+  });
+  panel.addEventListener("click", (event) => {
+    const index = event.target.dataset && event.target.dataset.select;
+    if (index === undefined) return;
+    selected = Number(index); buildPanel(); draw(); canvas.focus();
+  });
+  bandSelect.addEventListener("change", () => {
+    aps.forEach((ap, index) => { ap.ch = CHANNELS[freq()][[0, 2, 3][index]]; });
+    buildPanel(); draw();
+  });
+  viewButtons.forEach((button) => button.addEventListener("click", () => {
+    view = button.dataset.view;
+    viewButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+    legend(); draw();
+  }));
+
+  function toMetres(event) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: ((event.clientX - rect.left) / rect.width) * WIDTH_M, y: ((event.clientY - rect.top) / rect.height) * HEIGHT_M };
+  }
+  const clamp = (value, max) => Math.max(0.5, Math.min(max - 0.5, value));
+
+  function describe(x, y) {
+    const state = cellState(x, y);
+    if (!state.links.length) { readout.textContent = "All APs are off."; return; }
+    readout.innerHTML = `(${x.toFixed(1)} m, ${y.toFixed(1)} m) · ` + state.links.map((link) =>
+      `${link.ap.name}: ${link.loss.distance.toFixed(1)} m, ${link.loss.walls} wall(s) −${link.loss.wallDb.toFixed(0)} dB → <b>${link.down.toFixed(0)} dBm</b> (phone→AP ${link.up.toFixed(0)})`).join(" · ");
+  }
+
+  canvas.addEventListener("pointerdown", (event) => {
+    const point = toMetres(event);
+    const near = aps.findIndex((ap) => Math.hypot(ap.x - point.x, ap.y - point.y) < 2.5);
+    if (near >= 0) { selected = near; dragging = true; canvas.setPointerCapture(event.pointerId); buildPanel(); draw(); }
+    describe(point.x, point.y);
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    const point = toMetres(event);
+    if (dragging) { aps[selected].x = clamp(point.x, WIDTH_M); aps[selected].y = clamp(point.y, HEIGHT_M); draw(); }
+    describe(clamp(point.x, WIDTH_M), clamp(point.y, HEIGHT_M));
+  });
+  const stopDrag = () => { dragging = false; };
+  canvas.addEventListener("pointerup", stopDrag);
+  canvas.addEventListener("pointercancel", stopDrag);
+  canvas.addEventListener("keydown", (event) => {
+    const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (["1", "2", "3"].includes(event.key)) { selected = Number(event.key) - 1; buildPanel(); draw(); event.preventDefault(); return; }
+    const move = moves[event.key];
+    if (!move) return;
+    event.preventDefault();
+    const ap = aps[selected];
+    ap.x = clamp(ap.x + move[0], WIDTH_M); ap.y = clamp(ap.y + move[1], HEIGHT_M);
+    describe(ap.x, ap.y); draw();
+  });
+
+  buildPanel(); legend(); draw();
+})();
+
+/* ───────────── 9 · Quiz ───────────── */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "An office has 6 dual-band APs, all broadcasting the network name <code>staff</code>. Which statement is right?",
+    options: [
+      { text: "There is one SSID, one ESS, and at least 12 BSSIDs.", correct: true,
+        explain: "Right. <code>staff</code> is the SSID (the shared ESSID of one ESS). Each AP radio runs its own BSS with its own BSSID (a MAC), so 6 APs × 2 radios ≥ 12." },
+      { text: "There are 6 SSIDs, one per AP.", explain: "The SSID is just the name, and all six use the same one. What differs per AP radio is the BSSID." },
+      { text: "The BSSID is the network name; the SSID is the AP's MAC.", explain: "Reversed. SSID = human-readable name (up to 32 bytes); BSSID = 48-bit MAC address of one AP radio's BSS." },
+      { text: "It's an IBSS, because there's more than one AP.", explain: "IBSS means <i>no</i> AP (ad hoc). Several APs with one SSID on a wired backbone is an ESS." },
+    ] },
+  { tag: "why",
+    prompt: "Why does 802.11 use collision <b>avoidance</b> (CSMA/CA) instead of the collision <b>detection</b> old Ethernet used?",
+    options: [
+      { text: "Because radios are full duplex, so collisions can't happen.", explain: "The opposite: a Wi-Fi channel is half duplex and shared, so collisions happen all the time." },
+      { text: "A transmitting radio can't hear others over its own signal, and hidden stations can't hear each other at all, so a sender can't detect a collision; it has to avoid them and learn from a missing ACK.", correct: true,
+        explain: "Right. Its own transmission is millions of times louder at its antenna than a distant one, and a hidden node isn't audible anyway. So: listen, wait DIFS + random backoff, send, and expect an ACK." },
+      { text: "Because CSMA/CD is patented.", explain: "It's about physics, not licensing. Ethernet's CSMA/CD is standard IEEE 802.3." },
+      { text: "Because Wi-Fi frames are encrypted, and encrypted frames can't collide.", explain: "Encryption changes the bytes, not how radio waves add up in the air. Encrypted frames collide just the same." },
+    ] },
+  { tag: "how",
+    prompt: "Laptops A and B are at opposite ends of a long flat. Both connect fine to the AP in the middle, but big uploads from both at once crawl, with many retries. What's going on and what helps?",
+    options: [
+      { text: "Hidden nodes: A and B can't hear each other, so their frames collide at the AP. RTS/CTS helps: the AP's CTS, which both hear, makes the other one wait (NAV).", correct: true,
+        explain: "Right, steps 3–6 of the animation. Lowering the RTS threshold, or better AP placement / a second AP, fixes it." },
+      { text: "The AP's transmit power is too low; turn it to maximum.", explain: "The problem is that A and B don't hear <i>each other</i>. Raising the AP's power changes nothing about that, and creates new problems (the big NOT-for)." },
+      { text: "They are on different SSIDs.", explain: "Both are connected to the same AP, so they are in the same BSS." },
+      { text: "Their DHCP leases are conflicting.", explain: "An address conflict breaks connectivity entirely (L12); it doesn't cause retries only under load." },
+    ] },
+  { tag: "how",
+    prompt: "On 2.4 GHz, why does everyone say \"use only channels 1, 6 and 11\"?",
+    options: [
+      { text: "Because channels are 5 MHz apart but each signal is about 20–22 MHz wide; 1, 6 and 11 are the only set (in most countries) far enough apart not to overlap.", correct: true,
+        explain: "Right. Channel 3, for example, overlaps both 1 and 6, so it gets the noise of two channels. Sharing a clean channel with CSMA/CA is better than partial overlap, which looks like noise." },
+      { text: "Because the other channels are illegal everywhere.", explain: "Channels 1–11 are allowed almost everywhere (1–13 in much of the world, see <code>iw reg get</code>); they just overlap." },
+      { text: "Because 1, 6 and 11 are faster.", explain: "Every 2.4 GHz channel supports the same rates. The point is interference, not speed." },
+      { text: "Because only those channels carry beacons.", explain: "Any channel can carry a BSS and its beacons." },
+    ] },
+  { tag: "where",
+    prompt: "You need a Wi-Fi link between two buildings 300 m apart, plus coverage inside a big open-plan room. Which antennas fit?",
+    options: [
+      { text: "Directional antennas (patch/Yagi/dish) aimed at each other for the link; ceiling-mounted omni APs for the room.", correct: true,
+        explain: "Right. A directional antenna focuses energy into a narrow beam (high dBi), ideal for point-to-point. An omni covers a room around it." },
+      { text: "Omni antennas for both, with maximum power.", explain: "An omni spreads energy in all directions, wasting it for a point-to-point link, and max power raises interference without fixing the uplink." },
+      { text: "Directional antennas for the room, aimed at the floor.", explain: "Possible for special cases (stadium seats), but a normal room is covered better by omnis on the ceiling." },
+      { text: "A range extender halfway between the buildings.", explain: "A single-radio extender halves throughput and needs a mounting spot and power in the middle. A directional bridge is the standard answer." },
+    ] },
+  { tag: "notfor",
+    prompt: "Your friend's upstairs room has weak Wi-Fi, so they set the router to 30 dBm. Now the phone shows full bars upstairs, but pages still time out. Why?",
+    options: [
+      { text: "The link is asymmetric: the phone (~15 dBm, tiny antenna) hears the loud router, but the router can't hear the phone's frames and ACKs. More AP power doesn't make the phone louder.", correct: true,
+        explain: "Right. Try it in the heat-map's \"Can the phone reply?\" view. The fix is a second AP (cabled or mesh backhaul) at moderate power, or moving the AP, not more power." },
+      { text: "30 dBm is too weak; it should be 40.", explain: "Louder still makes the asymmetry worse, and 40 dBm (10 W) is far beyond any Wi-Fi EIRP limit (IR's 2.4 GHz entry in regdb: 20 dBm)." },
+      { text: "Full bars always mean the problem is DNS.", explain: "It could be anything upstream, but here the timing (only after raising power, only upstairs) points to the radio link." },
+      { text: "Higher power changes the channel.", explain: "Power and channel are separate settings." },
+    ] },
+  { tag: "notfor",
+    prompt: "In a block of flats where your scan shows 25 neighbouring 5 GHz networks, is setting your AP to 160 MHz a good idea?",
+    options: [
+      { text: "Usually not: 160 MHz spans 8 channels, so you overlap almost every neighbour, pick up more noise, and must defer to all of them. A clean 40 or 80 MHz channel is often faster in practice.", correct: true,
+        explain: "Right. Wider is only faster when the extra spectrum is quiet. There are only 2 non-overlapping 160 MHz channels in the 5 GHz plan (fewer where DFS is off-limits)." },
+      { text: "Yes: wider is always faster.", explain: "Twice the width doubles the peak rate only on a clean channel; with neighbours, contention and noise eat the gain." },
+      { text: "Yes, because 160 MHz channels are invisible to neighbours.", explain: "Every station on any of those 20 MHz sub-channels hears you and you them." },
+      { text: "Only on 2.4 GHz.", explain: "2.4 GHz has no room for even 80 MHz; 160 MHz exists only on 5 and 6 GHz." },
+    ] },
+  { tag: "what",
+    prompt: "A radio puts out 17 dBm into a cable that loses 2 dB, feeding a 6 dBi antenna. What's the EIRP, and does it fit Iran's 2.4 GHz entry in Linux's regdb (20 dBm)?",
+    options: [
+      { text: "21 dBm (≈126 mW): 1 dB over the 20 dBm limit.", correct: true,
+        explain: "Right. EIRP = 17 − 2 + 6 = 21 dBm. Use a 4–5 dBi antenna or lower the radio to 16 dBm. The EIRP calculator in ① does the same sum." },
+      { text: "25 dBm, because you add everything.", explain: "Cable loss is subtracted, not added: 17 − 2 + 6." },
+      { text: "17 dBm: antennas don't change EIRP.", explain: "They do: antenna gain focuses power in its main direction, and EIRP counts the strongest direction." },
+      { text: "102 mW, so it's fine.", explain: "102 mW would be 20.1 dBm; the real result is 21 dBm ≈ 126 mW." },
+    ] },
+  { tag: "where",
+    prompt: "A company moves its WLC to another data centre. The APs can still ping it, but they no longer join. Which firewall ports should you check first?",
+    options: [
+      { text: "UDP 5246 (CAPWAP control, DTLS) and UDP 5247 (CAPWAP data).", correct: true,
+        explain: "Right (RFC 5415). Ping uses ICMP, so it proves routing, not that CAPWAP gets through." },
+      { text: "TCP 443 only.", explain: "The controller's web GUI may use 443, but APs join over CAPWAP on UDP." },
+      { text: "UDP 67/68.", explain: "That's DHCP (L12). The APs already have addresses since they can ping." },
+      { text: "TCP 5246.", explain: "CAPWAP runs over UDP, not TCP: a common exam trap." },
+    ] },
+  { tag: "scenario",
+    prompt: "In tshark you see the same Probe Response (same SN=4036) sent 7 times in 30 ms, six of them with flags <code>....R...C</code>. What does that tell you?",
+    options: [
+      { text: "The AP never got an ACK, so it retransmitted (R = Retry). Here the client had already hopped to scan another channel; elsewhere it could mean collisions or a weak uplink.", correct: true,
+        explain: "Right. That's frames 67–74 of the real capture in ④: a unicast frame without an ACK is retried, with the same sequence number so the receiver can drop duplicates." },
+      { text: "The AP is under a flood attack.", explain: "A flood would come from many frames <i>to</i> the AP. These are the AP's own retries of one frame." },
+      { text: "R means the frame is encrypted.", explain: "Encryption is the Protected flag (<code>p</code>). R is Retry." },
+      { text: "C means the frame was corrupted.", explain: "C means the capture includes the FCS. A bad FCS shows as a separate warning." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran says: \"At the café I use the Wi-Fi with a password, so nobody can see which sites I open.\" What do you tell them?",
+    options: [
+      { text: "The password protects the radio link from other customers (L27), but the café's router, its ISP and the national DPI still see DNS, IPs and SNI like on any network. Management frames (SSID, your MAC) are never encrypted.", correct: true,
+        explain: "Right. Wi-Fi encryption ends at the AP. After that it's ordinary internet traffic (L22–L24), and in Iran the operator of the network can watch it as well." },
+      { text: "\"Right, WPA2 encrypts everything end to end.\"", explain: "WPA2/3 encrypts only between the device and the AP. The AP decrypts it and forwards it in the clear (or as whatever TLS the site uses)." },
+      { text: "\"Wi-Fi is invisible to the ISP, so the censor can't block anything.\"", explain: "The ISP never sees 802.11 frames, but it sees every IP packet the café's router forwards, so filtering works exactly as at home." },
+      { text: "\"Only if the café uses 5 GHz.\"", explain: "The band changes range and speed, not who can see the traffic after the AP." },
+    ] },
+  { tag: "how",
+    prompt: "Why does an 802.11 data frame need three (sometimes four) MAC addresses when Ethernet needs only two?",
+    hint: "Think about the laptop sending to the router behind the AP: who transmits over the air, who receives it over the air, who created it, and who is it finally for?",
+    reveal: "<p>On Wi-Fi the station that sends a frame <b>over the air</b> isn't always the one that <b>created</b> it, and the station that receives it over the air isn't always the final destination. Client → router: A1 = the AP (BSSID, the radio receiver), A2 = the client (transmitter and source), A3 = the router (final destination). Router → client: A1 = client, A2 = AP, A3 = router (original source). Between two APs (WDS / mesh backhaul) both ends are relays, so a fourth address is needed: receiver, transmitter, destination, source. Ethernet doesn't need this, because a switch is transparent: the sender on the wire is the creator.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

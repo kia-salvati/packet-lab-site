@@ -1,0 +1,1466 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VPN protocols on the wire</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    figure.fig { margin: 12px 0; }
+    .fig svg { width: 100%; height: auto; display: block; max-width: 680px; margin: 0 auto;
+      background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    svg text { font-family: sans-serif; }
+    .widget { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .widget .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+    .widget button { min-height: 44px; max-width: 100%; }
+    .widget button[aria-pressed=true] { outline: 3px solid var(--warn); }
+    .widget .readout { font-size: 14.5px; margin: 8px 0 0; min-height: 3em; }
+    /* handshake size bars */
+    .hs-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 12px; align-items: center; padding: 8px 0;
+      border-bottom: 1px solid var(--line); }
+    .hs-row .hs-name { font-weight: 700; font-size: 14px; }
+    .hs-row .hs-name small { display: block; font-weight: 400; color: var(--text-dim); font-size: 12px; }
+    .hs-bar { height: 18px; border-radius: 4px; background: var(--c, #58a6ff); min-width: 4px; transition: width .4s; }
+    .hs-meta { font: 12.5px var(--mono); color: var(--text-dim); margin-top: 3px; }
+    .hs-pkts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+    .hs-pkts span { font: 11px/1.4 var(--mono); padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); }
+    .hs-pkts span.c { background: #12263a; } .hs-pkts span.s { background: #2a1f10; } .hs-pkts span.j { background: #3a1430; border-style: dashed; }
+    @media (max-width: 560px) { .hs-row { grid-template-columns: 1fr; } }
+    .cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .cmp th, .cmp td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .cmp th { font-size: 12.5px; color: var(--text-dim); }
+    .cmp td:first-child { font-weight: 700; }
+    .cmp .bad { color: var(--censor); font-weight: 700; } .cmp .ok { color: #3fb950; font-weight: 700; }
+    @media (max-width: 680px) {
+      .cmp thead { display: none; }
+      .cmp tr, .cmp td { display: block; }
+      .cmp tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .cmp td { border: 0; padding: 2px 4px; }
+      .cmp td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; font-size: 12.5px; }
+    }
+    .stack { display: flex; flex-wrap: wrap; gap: 2px; margin: 4px 0 12px; }
+    .stack span { font: 12px/1.3 var(--mono); padding: 6px 8px; border-radius: 4px; color: #0d1117; font-weight: 700; }
+    .stack .l3 { background: #58a6ff; } .stack .l4 { background: #3fb950; } .stack .l7 { background: #f0883e; }
+    .stack .secret { background: #8b949e; } .stack .censor { background: #f85149; } .stack .l2 { background: #b083f0; }
+    .stack .plain { background: #e6edf3; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L52 · Ch 13 · VPN protocols: WireGuard, AmneziaWG, OpenVPN, IPsec · ~75 min (30 reading + 45 hands-on)</span>
+  <h1>VPN protocols on the wire: WireGuard, AmneziaWG, OpenVPN, IPsec</h1>
+  <p class="lede">A VPN puts your whole packet inside another packet, encrypted, and sends it to a server that unwraps it. All four mainstream
+    designs do that job well, and none of them was designed to hide <i>that</i> it is doing it. In this lesson you look at each one byte by byte:
+    WireGuard's two fixed-size handshake packets (148 and 92 bytes, starting <code>01 00 00 00</code> and <code>02 00 00 00</code>), OpenVPN's opcode
+    byte and the TLS handshake it carries inside its own packets, IPsec's IKEv2 exchange on UDP port 500 and its ESP packets that aren't even UDP,
+    and AmneziaWG, a WireGuard fork that adds junk packets and changes the header bytes. Then you build each tunnel between two network namespaces,
+    capture it, and send each one through L42's censor to see which ones it catches. The question we keep asking:
+    <b>why is each one easy or hard for a censor to recognise?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>draw</b> what WireGuard, OpenVPN, IPsec (IKEv2 + ESP) and GRE put on the wire, header by header</li>
+        <li><b>decode</b> a real WireGuard handshake by byte offset (type, sender index, ephemeral key, mac1, mac2) and explain cryptokey routing and roaming</li>
+        <li><b>read</b> OpenVPN opcodes (<code>0x38</code>, <code>0x40</code>, <code>0x20</code>, <code>0x28</code>, <code>0x48</code>) and say what <code>tls-crypt</code> hides and what it doesn't</li>
+        <li><b>explain</b> what AmneziaWG changes (junk packets, size prefixes, header values) and why that targets exactly WireGuard's fingerprint</li>
+        <li><b>predict</b> which censor technique (port ban, protocol whitelist, fixed-shape DPI rule, active probing) catches which protocol, and check it against L42's censor</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>ip link add … type wireguard</code> + <code>wg</code> (wireguard-tools 1.0.20260223, kernel module in Linux 7.3)</li>
+        <li><code>openvpn</code> 2.6.23 (TLS mode over UDP and TCP, <code>--tls-crypt</code>) with an <code>openssl</code> lab CA</li>
+        <li>libreswan 5.4.1 (<code>ipsec pluto</code>, <code>addconn</code>, <code>whack</code>) for IKEv2, and <code>ip xfrm</code> for hand-made ESP</li>
+        <li><code>ip link add … type gre</code> (a tunnel with no encryption at all)</li>
+        <li><code>tcpdump</code> + <code>tshark</code> 4.6.9 (its <code>wg</code>, <code>openvpn</code>, <code>isakmp</code> and <code>esp</code> dissectors), <code>nft</code></li>
+        <li>rootless namespaces (<code>unshare -rnm</code> + <code>ip netns</code>) and L42's bench <code>labs/bench/censor.sh</code></li>
+      </ul>
+      <h3>📚 Needs</h3>
+      <ul>
+        <li><a href="08-tiny-tunnel.html">L51 Tiny tunnel</a> (what a tunnel is) and <a href="L42-build-a-censor.html">L42 Build your own censor</a> (the bench and its techniques)</li>
+        <li><a href="L23-tls-certificates.html">L23 TLS</a> (handshake, certificates, CA), <a href="L20-tcp-udp.html">L20 TCP &amp; UDP</a>, <a href="L14-nat.html">L14 NAT</a></li>
+        <li><a href="L34-remote-access-vpn.html">L34 Remote access &amp; VPN basics</a> introduces VPN types; this lesson stands on its own</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li><li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li><li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═══════════════════════════ ① SEE ═══════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">four tunnels, byte by byte</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>VPN</b> (virtual private network): software that wraps your packets inside encrypted packets to a server, which unwraps them and sends them on. ·
+    <b>Tunnel</b>: a packet carried inside another packet; the <b>inner</b> packet is yours, the <b>outer</b> one is what the network sees. ·
+    <b>Peer</b>: one end of a tunnel. ·
+    <b>Handshake</b>: the first few packets, where the two peers prove who they are and agree on keys. ·
+    <b>Key pair</b>: a private key you keep and a public key you give out (L23). ·
+    <b>Ephemeral key</b>: a key pair made for one session and thrown away, so old traffic stays safe if a long-term key leaks later (<b>forward secrecy</b>). ·
+    <b>AEAD</b>: encryption that also detects tampering (ChaCha20-Poly1305, AES-GCM); it adds a 16-byte <b>tag</b>. ·
+    <b>Noise</b>: a framework for building handshakes from a few fixed patterns; WireGuard uses one called <code>IK</code>. ·
+    <b>Opcode</b>: a number at the start of a packet saying what kind of message it is. ·
+    <b>IPsec</b>: the IETF's VPN family: <b>IKE</b> (Internet Key Exchange) does the handshake, <b>ESP</b> (Encapsulating Security Payload) carries the data. ·
+    <b>SA</b> (security association): one agreed set of keys and algorithms for one direction; <b>SPI</b>: the number that names an SA in each packet. ·
+    <b>Cryptokey routing</b>: WireGuard's rule that a peer's public key decides which inner IP addresses it may use. ·
+    <b>Roaming</b>: a peer changing its outer IP (Wi-Fi to mobile) without the tunnel breaking. ·
+    <b>Fingerprint</b>: anything fixed about a protocol (a size, a byte, a sequence) that lets a DPI box name it. ·
+    <b>Junk packet</b>: a meaningless packet sent only to blur a fingerprint. ·
+    <b>Active probing</b>: the censor connects to a suspected server itself and watches how it answers.
+  </div>
+
+  <h3 id="wrap">1 · Same job, four wrappings</h3>
+  <p>Every VPN sends your inner packet (say a ping to <code>10.8.0.2</code>) inside an outer packet to the server. What differs is the
+    <b>wrapping</b>: which outer protocol, which header bytes in the clear, and whether there's encryption at all. These are the exact layers
+    measured in ④, for one 84-byte ping:</p>
+  <p><b>WireGuard</b> (UDP; 16-byte header; one 84-byte ping became a 128-byte UDP payload)</p>
+  <div class="stack" aria-label="WireGuard layers"><span class="l3">IP 20</span><span class="l4">UDP 8 · port 51820</span><span class="censor">type 04 + 000000 + receiver 4 + counter 8</span><span class="secret">🔒 inner packet, padded to 16 + tag 16</span></div>
+  <p><b>OpenVPN</b> (UDP or TCP; 1 opcode byte first; over TCP a 2-byte length comes before it)</p>
+  <div class="stack" aria-label="OpenVPN layers"><span class="l3">IP 20</span><span class="l4">UDP 8 · port 1194</span><span class="censor">opcode 0x48 + peer-id 3</span><span class="l7">packet-id 4</span><span class="secret">🔒 inner packet + tag</span></div>
+  <p><b>IPsec ESP</b> (no UDP at all: IP protocol number 50, unless NAT forces UDP 4500)</p>
+  <div class="stack" aria-label="ESP layers"><span class="l3">IP 20 · protocol 50</span><span class="censor">SPI 4</span><span class="l7">sequence 4</span><span class="secret">🔒 inner data + padding + tag</span></div>
+  <p><b>GRE</b> (IP protocol 47, <i>no encryption</i>: the inner packet is readable)</p>
+  <div class="stack" aria-label="GRE layers"><span class="l3">IP 20 · protocol 47</span><span class="l2">GRE 4</span><span class="plain">inner IP + ICMP + data, in the clear</span></div>
+  <div class="censor-view">the outer IP addresses (you and your server), the outer protocol and port, the packet sizes and timing, and the
+    clear header (red). For GRE, everything. For the other three, the inner packet is a grey blob, but the red bytes say which VPN it is.</div>
+
+  <h3 id="sizes">2 · Handshake sizes side by side</h3>
+  <p>The handshake is where a protocol is most recognisable: it's the first thing on the wire, before any of your data. The bars below
+    are the total bytes (UDP or TCP payload) each handshake took in ④, and the chips are every packet in order:
+    <span class="chip l3">client →</span> <span class="chip l7">← server</span>. AmneziaWG's row is <b>computed from its documentation</b>
+    with example settings, not measured (it isn't installed here).</p>
+  <div class="widget" id="hs-widget">
+    <div class="controls" role="group" aria-label="Bar scale">
+      <button type="button" data-scale="linear" aria-pressed="true">Linear scale</button>
+      <button type="button" data-scale="log" aria-pressed="false">Log scale (see the small ones)</button>
+    </div>
+    <div id="hs-rows"></div>
+    <p class="readout" id="hs-readout">WireGuard's whole handshake is 2 packets and 240 bytes, the same every time. OpenVPN's is 13 to 16 packets and about 6 KB,
+      because a full TLS handshake with certificates travels inside it.</p>
+  </div>
+  <div class="censor-view">small is not the same as invisible. 148 then 92, every time, is a perfect fingerprint. OpenVPN is bigger and noisier,
+    but its first byte (<code>0x38</code>) and opcode pattern are just as fixed.</div>
+
+  <h3 id="wg-anim">3 · The WireGuard handshake, with real byte offsets</h3>
+  <p>WireGuard has no negotiation: no version list, no cipher list, no options. Both sides already know each other's public key
+    (you put it in the config), so one round trip (2 packets) is enough. The offsets below are inside the UDP payload of the real packets
+    captured in ④ (<code>wg.pcap</code>). The strip on top shows what each packet gives away: its size, its first bytes and the index
+    that ties packets together. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="wg-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: <code>wg.pcap</code>, captured on this machine on 2026-11-16 in the
+    two-namespace lab of ④ (tours 2–4; read with <code>tshark</code>), and the L42 bench run of the build scenario (the <code>nft</code> counter
+    <code>packets 2 bytes 352</code>). The 120 s / 180 s / 5 s timers in steps 4 and 6 are WireGuard's protocol constants (whitepaper §6), not timed here.
+    The censor box in steps 1–5 is what a DPI box <i>would</i> see; that lab had no censor in the path.</p>
+
+  <h3 id="wg-hex">4 · Zoom in: a real WireGuard initiation</h3>
+  <p>These are the 148 bytes of frame 1 of <code>wg.pcap</code>, captured on this machine (UDP payload only, extracted with
+    <code>tshark -T fields -e udp.payload</code>). Hover or tap a byte. Only the <span class="chip censor">red</span> bytes are fixed:
+    everything else is random-looking, which is itself a hint.</p>
+  <div class="hex-legend">
+    <span class="chip censor">type + reserved (fixed)</span><span class="chip l4">sender index</span>
+    <span class="chip l3">ephemeral public key</span><span class="chip secret">encrypted static key / timestamp</span>
+    <span class="chip l7">mac1 / mac2</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="wg-hexview"></div>
+    <div class="hex-info" id="wg-hexinfo"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view">a UDP payload of exactly 148 bytes whose first four bytes are <code>01 00 00 00</code>, answered by exactly 92 bytes
+    starting <code>02 00 00 00</code> whose bytes 8–11 repeat the first packet's bytes 4–7. One <code>nft</code> rule matches it on <i>any</i>
+    port (④ runs it). And <code>mac2</code> is all zeros unless the server is under load.</div>
+
+  <h3 id="ovpn-see">5 · OpenVPN: an opcode byte, then TLS inside</h3>
+  <p>OpenVPN has two channels in one stream: a <b>control channel</b> that carries a normal TLS handshake (with certificates) in OpenVPN's own
+    reliable packets, and a <b>data channel</b> for your packets, encrypted with keys that TLS produced. Every packet starts with one byte:
+    the top 5 bits are the <b>opcode</b>, the low 3 bits the key id. These are the first bytes of the real captures in ④:</p>
+  <table class="cmp">
+    <thead><tr><th>byte</th><th>opcode</th><th>meaning</th><th>seen in ④</th></tr></thead>
+    <tr><td data-h="byte"><code>0x38</code></td><td data-h="opcode">7 · P_CONTROL_HARD_RESET_CLIENT_V2</td><td data-h="meaning">"hello, start a session" (client)</td><td data-h="seen">1st packet, 14 bytes (UDP)</td></tr>
+    <tr><td data-h="byte"><code>0x40</code></td><td data-h="opcode">8 · P_CONTROL_HARD_RESET_SERVER_V2</td><td data-h="meaning">the server's answer</td><td data-h="seen">2nd packet, 26 bytes</td></tr>
+    <tr><td data-h="byte"><code>0x20</code></td><td data-h="opcode">4 · P_CONTROL_V1</td><td data-h="meaning">a piece of the TLS handshake</td><td data-h="seen">7 packets, 196–1222 bytes</td></tr>
+    <tr><td data-h="byte"><code>0x28</code></td><td data-h="opcode">5 · P_ACK_V1</td><td data-h="meaning">"I got your control packet"</td><td data-h="seen">4 packets, 26–38 bytes</td></tr>
+    <tr><td data-h="byte"><code>0x48</code></td><td data-h="opcode">9 · P_DATA_V2</td><td data-h="meaning">your encrypted packets</td><td data-h="seen">108 bytes per ping</td></tr>
+  </table>
+  <div class="hex-legend">
+    <span class="chip censor">opcode/key id</span><span class="chip l4">session id</span><span class="chip l7">ack array length</span><span class="chip l3">packet id</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="ov-hexview"></div>
+    <div class="hex-info" id="ov-hexinfo"><span class="muted">← hover a byte</span></div>
+  </div>
+  <p>That is the whole first packet over UDP (14 bytes). Over TCP the same bytes come after a 2-byte length:
+    <code>00 0e 38 e2 4d be 3e ef 8b 23 18 00 00 00 00 00</code>. With <code>--tls-crypt</code> the first packet grows to 54 bytes and the TLS
+    inside is encrypted, but it still starts <code>38</code>, then an 8-byte session id, a packet id and a 32-byte tag:
+    <code>38 9b 40 e0 52 36 3d dc b6 00 00 00 01 6a fb 81 9b …</code></p>
+  <div class="censor-view">without tls-crypt: the opcode sequence <code>38, 40, 20, 28…</code>, then a <b>readable TLS ClientHello</b> inside
+    the third packet (tshark labels it "Client Hello"). With tls-crypt: the TLS is hidden, but the opcodes, the sizes and the
+    request-ack rhythm are still in the clear. Published research identified OpenVPN this way at ISP scale (②).</div>
+
+  <h3 id="ipsec-see">6 · IPsec: IKEv2 on UDP 500, then ESP (protocol 50)</h3>
+  <p>IPsec splits the work. <b>IKEv2</b> (UDP port 500) does the handshake in two exchanges, four packets: <code>IKE_SA_INIT</code> (offer
+    algorithms, Diffie-Hellman, nonces, all in the clear) and <code>IKE_AUTH</code> (encrypted: identities, authentication, the data SA). Then
+    <b>ESP</b> carries data straight on top of IP, as protocol 50: no UDP, no ports. Real numbers from ④:</p>
+  <table class="cmp">
+    <thead><tr><th>packet</th><th>size (UDP payload)</th><th>what a censor can read</th></tr></thead>
+    <tr><td data-h="packet">IKE_SA_INIT request →</td><td data-h="size">732 bytes</td><td data-h="what">header <code>9c09…7f8e 00000000 00000000 21 20 22 08</code>: initiator SPI, an all-zero responder SPI, version 2.0, exchange 34; then the whole algorithm list (AES-GCM-256, PRF SHA2-512, DH group 19…) in plain text</td></tr>
+    <tr><td data-h="packet">← IKE_SA_INIT response</td><td data-h="size">248 bytes</td><td data-h="what">the chosen algorithms, in the clear</td></tr>
+    <tr><td data-h="packet">IKE_AUTH request →</td><td data-h="size">429 bytes</td><td data-h="what">encrypted (SK payload), but the IKE header is clear</td></tr>
+    <tr><td data-h="packet">← IKE_AUTH response</td><td data-h="size">233 bytes</td><td data-h="what">same</td></tr>
+    <tr><td data-h="packet">ESP</td><td data-h="size">IP protocol 50</td><td data-h="what">SPI (4 bytes) + sequence number (4 bytes), then ciphertext. 134-byte frames per ping</td></tr>
+  </table>
+  <div class="censor-view">UDP 500 (and 4500 behind NAT), a self-describing IKE header whose algorithm proposals are readable, then a protocol
+    (50) almost nothing else uses on the open internet. IPsec was built to be <i>interoperable</i>: it announces itself on purpose.</div>
+
+  <h3 id="awg-see">7 · AmneziaWG: WireGuard with a blurred fingerprint</h3>
+  <p>AmneziaWG keeps WireGuard's cryptography and changes only what the censor looks at. From its documentation (it isn't installed here,
+    so this is <b>not</b> a capture):</p>
+  <figure class="fig">
+    <svg viewBox="0 0 680 270" role="img" aria-label="Two timelines. Top, plain WireGuard: a 148-byte initiation starting 01 00 00 00, then a 92-byte response starting 02 00 00 00. Bottom, AmneziaWG: first Jc junk packets of random sizes between Jmin and Jmax, then an initiation with S1 random bytes in front and a header value H1 instead of 1, then a response with S2 random bytes in front and header H2 instead of 2. Data packets use H4 instead of 4.">
+      <g font-size="13" fill="#e6edf3">
+        <text x="14" y="28" font-weight="700">WireGuard</text>
+        <rect x="120" y="14" width="148" height="26" rx="4" fill="#f85149"/><text x="128" y="32" fill="#0d1117" font-weight="700">01 00 00 00 · 148 B</text>
+        <rect x="290" y="14" width="92" height="26" rx="4" fill="#f0883e"/><text x="296" y="32" fill="#0d1117" font-weight="700">02… · 92 B</text>
+        <rect x="400" y="14" width="64" height="26" rx="4" fill="#8b949e"/><text x="406" y="32" fill="#0d1117">04… data</text>
+        <text x="14" y="60" font-size="12" fill="#9aa7b4">fixed sizes, fixed first bytes: one rule finds it</text>
+
+        <text x="14" y="112" font-weight="700">AmneziaWG</text>
+        <rect x="120" y="98" width="20" height="26" rx="3" fill="#3a1430" stroke="#b083f0" stroke-dasharray="3 2"/>
+        <rect x="144" y="98" width="46" height="26" rx="3" fill="#3a1430" stroke="#b083f0" stroke-dasharray="3 2"/>
+        <rect x="194" y="98" width="30" height="26" rx="3" fill="#3a1430" stroke="#b083f0" stroke-dasharray="3 2"/>
+        <rect x="228" y="98" width="12" height="26" rx="3" fill="#3a1430" stroke="#b083f0" stroke-dasharray="3 2"/>
+        <text x="120" y="142" font-size="12" fill="#b083f0">Jc junk packets, Jmin–Jmax random bytes</text>
+        <rect x="250" y="98" width="50" height="26" rx="3" fill="#30363d"/><text x="254" y="116" font-size="11">S1 random</text>
+        <rect x="300" y="98" width="148" height="26" rx="3" fill="#d29922"/><text x="306" y="116" fill="#0d1117" font-weight="700">H1 (not 1) · 148 B</text>
+        <rect x="458" y="98" width="70" height="26" rx="3" fill="#30363d"/><text x="462" y="116" font-size="11">S2 random</text>
+        <rect x="528" y="98" width="92" height="26" rx="3" fill="#d29922"/><text x="532" y="116" fill="#0d1117" font-weight="700">H2 · 92 B</text>
+        <text x="250" y="160" font-size="12" fill="#9aa7b4">sizes become 148+S1 and 92+S2; type bytes become your own H1…H4</text>
+        <text x="14" y="200" font-size="12" fill="#9aa7b4">Newer versions (2.0, 3.x) add: random header ranges, "I1–I5" packets that imitate</text>
+        <text x="14" y="218" font-size="12" fill="#9aa7b4">another protocol before the handshake, padding on data packets, header protection,</text>
+        <text x="14" y="236" font-size="12" fill="#9aa7b4">custom timers. All zero / off = plain WireGuard behaviour.</text>
+      </g>
+    </svg>
+    <figcaption>Drawn from the AmneziaWG documentation (sources in ②). The sizes in the picture are an illustration with example values S1 = 50, S2 = 70.</figcaption>
+  </figure>
+  <p>Two consequences: a plain WireGuard client can't talk to an AmneziaWG server with these options on (the bytes differ), and both peers
+    must use the same S and H values (the junk settings <code>Jc/Jmin/Jmax</code> may differ). The crypto is WireGuard's, unchanged.</p>
+  <div class="censor-view">no fixed 148/92 pair, no <code>01 00 00 00</code>. What's left: the server's IP and port, a burst of small random UDP
+    packets before each handshake, the rhythm of rekeying every two minutes, and high-entropy UDP in general (which a whitelist drops anyway).</div>
+
+  <h3 id="scorecard">8 · The censor's scorecard</h3>
+  <p>Put together, here is why each one is easy or hard to recognise. "Easy" means one simple rule catches it; it doesn't mean the crypto is weak.</p>
+  <table class="cmp">
+    <thead><tr><th>protocol</th><th>fixed sizes / bytes</th><th>readable handshake</th><th>default port</th><th>answers probes?</th><th>verdict</th></tr></thead>
+    <tr><td data-h="protocol">WireGuard</td><td data-h="fixed">148 / 92, <code>01 00 00 00</code>, <code>02 00 00 00</code></td><td data-h="handshake">no (all random-looking)</td><td data-h="port">51820 (convention)</td><td data-h="probes">no: silent without the right key</td><td data-h="verdict" class="bad">easy (passive)</td></tr>
+    <tr><td data-h="protocol">OpenVPN (TLS)</td><td data-h="fixed">first byte <code>0x38</code>, opcode pattern</td><td data-h="handshake">yes: a TLS ClientHello inside</td><td data-h="port">1194 (IANA)</td><td data-h="probes">yes (answers a HARD_RESET)</td><td data-h="verdict" class="bad">easy</td></tr>
+    <tr><td data-h="protocol">OpenVPN + tls-crypt</td><td data-h="fixed">first byte <code>0x38</code>, sizes</td><td data-h="handshake">no</td><td data-h="port">1194</td><td data-h="probes">no (drops unauthenticated)</td><td data-h="verdict" class="bad">easy (passive)</td></tr>
+    <tr><td data-h="protocol">IPsec IKEv2 + ESP</td><td data-h="fixed">IKE header, zero responder SPI</td><td data-h="handshake">yes: algorithm list in clear</td><td data-h="port">UDP 500/4500, IP proto 50</td><td data-h="probes">yes (answers IKE_SA_INIT)</td><td data-h="verdict" class="bad">very easy</td></tr>
+    <tr><td data-h="protocol">GRE</td><td data-h="fixed">IP proto 47</td><td data-h="handshake">no handshake; nothing encrypted</td><td data-h="port">none</td><td data-h="probes">n/a</td><td data-h="verdict" class="bad">trivial</td></tr>
+    <tr><td data-h="protocol">AmneziaWG</td><td data-h="fixed">changed by config</td><td data-h="handshake">no</td><td data-h="port">any</td><td data-h="probes">no</td><td data-h="verdict" class="ok">harder (needs statistics)</td></tr>
+  </table>
+  <p id="scorecard-scene"><b>The scorecard, played out.</b> In ④'s build scenario each tunnel was sent through L42's censor bench with two of its
+    techniques: <code>port</code> (drops TCP 22 and UDP 51820) and <code>whitelist</code> (lets only DNS, HTTP and TLS on 443 through). One case per
+    protocol: watch its first packet meet each technique. The strip keeps score.</p>
+  <div id="tunnels-scene"></div>
+  <p class="muted" style="font-size:13px">Where the results come from: the build scenario in ④ (L42 bench, 2026-11-16; one line per tunnel per
+    technique, plus <code>censor.sh rules</code> counters). First-packet sizes are UDP/TCP payloads from the ④ captures. <b>GRE was not run
+    through the bench</b>: its case is reasoned from the two rules, and says so.</p>
+
+  <h3 id="hook">🧠 Memory hook: four vehicles at a border post</h3>
+  <div class="memory-hook">
+    <strong>WireGuard = a small sealed box, same size, stamped "1" · OpenVPN = a truck painted with its logo, carrying a passport · IPsec = a diplomatic
+      convoy that hands over its papers · GRE = an open cart · AmneziaWG = the sealed box, repacked in random wrapping, with empty boxes in front</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 360 290" role="img" aria-label="A border guard watches five vehicles. A small sealed box stamped 1 always 148 units long: WireGuard. A truck with a big logo 0x38 and a passport visible through the window: OpenVPN with TLS. A convoy with flags handing a list of papers to the guard: IPsec IKE. An open cart with everything visible: GRE. The same small box wrapped in random paper with decoy boxes in front: AmneziaWG.">
+        <g font-size="13" fill="#e6edf3">
+          <text x="8" y="36" font-size="28">📦</text><text x="52" y="24" font-weight="700" fill="#f85149">WireGuard</text>
+          <text x="52" y="42" font-size="12">sealed, but always 148 then 92, stamped 01 00 00 00</text>
+          <text x="8" y="92" font-size="28">🚚</text><text x="52" y="80" font-weight="700" fill="#f0883e">OpenVPN</text>
+          <text x="52" y="98" font-size="12">logo on the door (0x38), a TLS passport inside</text>
+          <text x="8" y="148" font-size="28">🚩</text><text x="52" y="136" font-weight="700" fill="#58a6ff">IPsec</text>
+          <text x="52" y="154" font-size="12">hands its papers over (IKE proposals), own lane (50)</text>
+          <text x="8" y="204" font-size="28">🛒</text><text x="52" y="192" font-weight="700" fill="#e6edf3">GRE</text>
+          <text x="52" y="210" font-size="12">open cart: no lock at all</text>
+          <text x="8" y="260" font-size="28">🎁</text><text x="52" y="248" font-weight="700" fill="#b083f0">AmneziaWG</text>
+          <text x="52" y="266" font-size="12">same box, random wrapping, decoys in front</text>
+        </g>
+      </svg>
+      <ul>
+        <li><b>Sealed box, fixed size, stamp</b> = WireGuard: strong lock, obvious shape</li>
+        <li><b>Logo + passport</b> = OpenVPN: the opcode names it, TLS shows inside (tls-crypt covers the passport, not the logo)</li>
+        <li><b>Hands over its papers</b> = IKEv2's readable proposals; its own lane = ESP protocol 50</li>
+        <li><b>Open cart</b> = GRE: a tunnel, not a lock</li>
+        <li><b>Random wrapping + decoys</b> = AmneziaWG's S prefixes, H values and junk packets</li>
+        <li>The guard's choices: close a lane (port ban), allow only known vehicles (whitelist), know the shapes (DPI), or knock on the door (probing)</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════ ② WHY ═══════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">built for speed and safety, never for stealth</span></h2>
+  <ul class="timeline">
+    <li class="l3">1994 GRE (RFC 1701)</li>
+    <li class="l3">1995 IPsec (RFC 1825–1829)</li>
+    <li class="l3">1998 IKEv1 (RFC 2409)</li>
+    <li class="l7">2001 OpenVPN</li>
+    <li class="l3">2005 IKEv2, ESP (RFC 4306, 4303)</li>
+    <li class="l3">2014 IKEv2 (RFC 7296)</li>
+    <li class="l7">2017 WireGuard paper (NDSS)</li>
+    <li class="l7">2020 WireGuard in Linux 5.6</li>
+    <li class="censor">2022 OpenVPN fingerprinting paper</li>
+    <li class="censor">2023 AmneziaWG</li>
+  </ul>
+
+  <div class="card origin l3" id="why-ipsec">
+    <h3>📖 IPsec: IKEv2 + ESP <span class="year">1995 → 2014</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IP itself has no encryption or authentication: anyone on the path can read or change packets. In the 1990s the IETF
+        wanted security <i>in the network layer</i>, for every application at once, and as a mandatory part of IPv6 at first.</dd>
+      <dt>🔧 Fix</dt><dd>The first IPsec RFCs (1825–1829) came in August 1995; IKE (RFC 2409) in 1998 added automatic keying. IKEv2 (RFC 4306,
+        2005; current version RFC 7296, October 2014) simplified the handshake to the 4-message exchange you capture in ④. ESP (RFC 4303, 2005)
+        carries the data; RFC 3948 (2005) wraps it in UDP 4500 to get through NAT.</dd>
+      <dt>🌍 Used today</dt><dd>Site-to-site links between company offices and clouds (AWS, Azure and Google VPN gateways speak IKEv2), built-in VPN
+        clients in iOS, macOS, Windows and Android, mobile-network internals. Linux does ESP in the kernel (<code>ip xfrm</code>); libreswan and strongSwan do IKE.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding. It was built to <i>interoperate</i> between vendors, so it announces itself: a fixed port, a self-describing
+        header, a readable list of algorithms, and an IP protocol number (50) that a firewall can block in one rule. A censor doesn't need DPI at all.
+        It also wasn't built to traverse NAT (NAT-T was added later), and its many options are why it's hard to configure.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1825">RFC 1825</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2409">RFC 2409</a> · <a href="https://www.rfc-editor.org/rfc/rfc4306">RFC 4306</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7296">RFC 7296</a> · <a href="https://www.rfc-editor.org/rfc/rfc4303">RFC 4303</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc3948">RFC 3948</a> · <a href="https://www.rfc-editor.org/rfc/rfc4301">RFC 4301 (architecture)</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-openvpn">
+    <h3>📖 OpenVPN <span class="year">2001 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Around 2001 IPsec was hard to set up, fought with NAT, and needed kernel support on both ends. People wanted a VPN that
+        ran as an ordinary program, over one UDP or TCP port, and reused the well-tested TLS library everybody already had.</dd>
+      <dt>🔧 Fix</dt><dd>James Yonan released OpenVPN in 2001: a user-space program with a tun/tap device, a TLS control channel carried in its own
+        reliable packet format, and a separate data channel. IANA assigned it port 1194. Version 2.4 (2016) added <code>tls-crypt</code>, which
+        encrypts and authenticates the control channel with a shared key.</dd>
+      <dt>🌍 Used today</dt><dd>Many commercial VPN apps, company remote access, home routers (pfSense, OpenWrt), and as a fallback where only TCP works.
+        Version 2.6 adds a kernel data-channel module (DCO); here it said "Kernel support for ovpn-dco missing" and used user space.</dd>
+      <dt>🚫 NOT for</dt><dd>Stealth. Its opcode byte and packet rhythm are fixed, and without tls-crypt the TLS handshake inside is readable. The
+        2022 paper "OpenVPN is Open to VPN Fingerprinting" (Xue et al., USENIX Security) identified over 85% of OpenVPN flows in a large ISP with
+        "negligible false positives", including 34 of 41 "obfuscated" configurations, using opcodes, packet sizes and active probes. TCP mode
+        also suffers "TCP over TCP" slowdowns.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://openvpn.net/community-resources/">OpenVPN community resources</a> ·
+      <a href="https://github.com/OpenVPN/openvpn/blob/master/doc/man-sections/tls-options.rst">openvpn man: tls-crypt</a> ·
+      <a href="https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=1194">IANA port 1194</a> ·
+      <a href="https://www.usenix.org/conference/usenixsecurity22/presentation/xue-diwen">Xue et al., USENIX Security 2022</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-wireguard">
+    <h3>📖 WireGuard <span class="year">2015 → 2020</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IPsec and OpenVPN are hundreds of thousands of lines, full of options and negotiation, which makes them slow to audit
+        and easy to misconfigure ("downgrade" attacks pick the weakest option both sides allow).</dd>
+      <dt>🔧 Fix</dt><dd>Jason A. Donenfeld designed WireGuard (paper at NDSS 2017): about 4,000 lines in the kernel, one fixed set of algorithms
+        (<code>Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s</code>), keys instead of certificates, a 1-round-trip handshake, cryptokey routing and
+        silent servers. It was merged into Linux 5.6 (March 2020). Fixed timers: a new handshake every 120 s
+        (REKEY_AFTER_TIME), retries every 5 s (REKEY_TIMEOUT), give up after 90 s.</dd>
+      <dt>🌍 Used today</dt><dd>Mullvad, Proton, Cloudflare WARP (a WireGuard variant), Tailscale, home routers, Android and every major OS. It's
+        also the base of AmneziaWG.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding. The whitepaper says plainly that obfuscation is left to other layers. "No negotiation" means "no variation":
+        148 then 92 bytes, type bytes 1 and 2, every time. It also doesn't hide <i>who</i> you are from the server (your static key is fixed), and
+        UDP-only means a "UDP is blocked" network kills it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.wireguard.com/papers/wireguard.pdf">WireGuard whitepaper (NDSS 2017)</a> ·
+      <a href="https://www.wireguard.com/protocol/">wireguard.com/protocol</a> ·
+      <a href="https://www.wireguard.com/known-limitations/">Known limitations (no obfuscation)</a> ·
+      <a href="https://noiseprotocol.org/noise.html">Noise framework</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-amneziawg">
+    <h3>📖 AmneziaWG <span class="year">2023 →</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>When Russia's TSPU and other censors started blocking WireGuard by its fixed shape (2023 reports), users wanted
+        WireGuard's speed and simplicity without its fingerprint.</dd>
+      <dt>🔧 Fix</dt><dd>The Amnezia VPN team forked WireGuard (the <code>amneziawg-go</code> repository dates from September 2023, the Linux module
+        from November 2023). It adds junk packets (<code>Jc</code>, <code>Jmin</code>, <code>Jmax</code>), random prefixes on each message type
+        (<code>S1</code>…<code>S4</code>), custom header values (<code>H1</code>…<code>H4</code>), and in later versions imitation packets
+        (<code>I1</code>…<code>I5</code>), padding, header protection and custom timers. Values of 0/off give standard WireGuard behaviour.</dd>
+      <dt>🌍 Used today</dt><dd>The Amnezia VPN app and self-hosted servers in Russia and Iran; community panels and installers (net4people threads).</dd>
+      <dt>🚫 NOT for</dt><dd>Perfect stealth. It hides fixed sizes and bytes, but it is still high-entropy UDP to one foreign IP, with a burst before
+        each handshake and a 2-minute rhythm. A whitelist censor (allow only known protocols) still drops it; so does a UDP ban. It has had no
+        published third-party audit.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://docs.amnezia.org/documentation/amnezia-wg/">AmneziaWG documentation</a> ·
+      <a href="https://github.com/amnezia-vpn/amneziawg-linux-kernel-module">amneziawg-linux-kernel-module (parameters, install)</a> ·
+      <a href="https://github.com/amnezia-vpn/amneziawg-go">amneziawg-go</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-gre">
+    <h3>📖 GRE <span class="year">1994 → 2000</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Routers needed to carry one protocol inside another (IPX over IP, IP over IP) across a network that didn't understand it.</dd>
+      <dt>🔧 Fix</dt><dd>Generic Routing Encapsulation, RFC 1701 (October 1994, authors from Cisco and NetSmiths), simplified in RFC 2784 (2000): a 4-byte header with the inner
+        protocol type, on IP protocol 47.</dd>
+      <dt>🌍 Used today</dt><dd>Router-to-router links, often <i>inside</i> IPsec ("GRE over IPsec") so routing protocols can run through the tunnel;
+        PPTP (an old VPN) used a GRE variant.</dd>
+      <dt>🚫 NOT for</dt><dd>Privacy: there is no encryption at all (④ shows the inner ping's text in the capture). A tunnel is not a VPN until
+        something encrypts it.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1701">RFC 1701</a> · <a href="https://www.rfc-editor.org/rfc/rfc2784">RFC 2784</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-reported">
+    <h3>📖 Reported blocking (Iran, China, Russia) <span class="year">2022 → 2026</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>For a censor, a working VPN is a hole in every other filter. Because these protocols are easy to recognise, they were among
+        the first things blocked.</dd>
+      <dt>🔧 Fix</dt><dd><b>All of these are reports, not measurements made here.</b> Iran: "No handshake is happening with servers outside the country"
+        (net4people #140, October 2022). Iran, June 2026: "Wireguard: Blackholed right after the initial handshake; the client stops receiving server
+        packets" (net4people #628). China: WireGuard over IPv4 blocked from February 2022, with a UDP port blocked "for a few days after about a week's
+        continuous usage" (net4people #117, forwarded to the WireGuard list, unconfirmed by the forwarder). Russia: OpenVPN and WireGuard blocking
+        on multiple ISPs, August 2023 (net4people #274). We found no primary report specific to IPsec in Iran; it is often blocked simply by its ports.</dd>
+      <dt>🌍 Used today</dt><dd>What people in Iran report using instead: protocols that look like ordinary HTTPS (VLESS/REALITY, <a href="L53-proxy-protocols.html">L53</a>) and obfuscated
+        WireGuard such as AmneziaWG; conditions change week to week, so check fresh community reports (Persian and English) before trusting any list.</dd>
+      <dt>🚫 NOT for</dt><dd>Treating a report as a rule: blocking differs by ISP, city, mobile vs fixed line and week. Measure your own line (L45)
+        before concluding anything.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/net4people/bbs/issues/140">net4people #140</a> ·
+      <a href="https://github.com/net4people/bbs/issues/628">net4people #628</a> ·
+      <a href="https://lists.zx2c4.com/pipermail/wireguard/2022-June/007638.html">WireGuard list, June 2022 (from net4people #117)</a> ·
+      <a href="https://github.com/net4people/bbs/issues/274">net4people #274</a></p>
+  </div>
+
+  <!-- ═══════════════════════════ ③ CHECK ═══════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">10 questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═══════════════════════════ ④ DO ═══════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">build four tunnels, capture them, send them through the censor</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Everything here runs in <b>rootless network namespaces with no internet route</b>: two fake hosts (<code>home</code> and <code>vps</code>) on
+    <code>192.0.2.0/24</code> (a documentation range), then L42's bench. Nothing is sent to anyone else's network. The keys, certificates and the
+    pre-shared key are throwaway lab values. The censor part is <b>observational</b>: we use the bench's existing techniques as they are and look at
+    what they catch; we don't tune anything to slip past it. No sudo was used. Output captured on this machine on 2026-11-16 (Fedora 43, Linux 7.3.3,
+    wireguard-tools 1.0.20260223, OpenVPN 2.6.23, libreswan 5.4.1, tshark 4.6.9). Trimming is marked.
+  </div>
+
+  <h3 id="tool-check">🛠 Tool tour 1 · What's installed?</h3>
+  <div class="term">
+    <pre class="cmd">for t in wg openvpn ipsec awg awg-quick amneziawg-go swanctl; do printf '%-13s %s\n' "$t" "$(command -v $t || echo 'not installed')"; done</pre>
+    <pre class="out">wg            /usr/bin/wg
+openvpn       /usr/bin/openvpn
+ipsec         /usr/bin/ipsec
+<mark>awg           not installed
+awg-quick     not installed
+amneziawg-go  not installed
+swanctl       not installed</mark></pre>
+    <pre class="cmd">rpm -q wireguard-tools openvpn libreswan strongswan amneziawg-tools</pre>
+    <pre class="out">wireguard-tools-1.0.20260223-1.fc43.x86_64
+openvpn-2.6.23-1.fc43.x86_64
+libreswan-5.4.1-1.fc43.x86_64
+package strongswan is not installed
+package amneziawg-tools is not installed</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>command -v T</code></td><td>prints the path of program <code>T</code>, or fails if it isn't on your <code>PATH</code></td></tr>
+    <tr><td><code>rpm -q PKG</code></td><td>asks Fedora's package database whether a package is installed, and which version</td></tr>
+    <tr><td><code>ipsec</code></td><td>libreswan's front end (Fedora's default IPsec). <code>swanctl</code> would be strongSwan's</td></tr>
+  </table>
+  <p><b>Install notes</b> (not run here; they need sudo):</p>
+  <ul>
+    <li><b>strongSwan</b> (the other IKE daemon, configured with <code>swanctl</code>): <code>sudo dnf install strongswan</code>. Libreswan is
+      already here, so this lesson uses it. Don't run both daemons on one host: they both want UDP 500.</li>
+    <li><b>AmneziaWG</b>: the project's Fedora route is a COPR repository with a DKMS kernel module:
+      <code>sudo dnf copr enable amneziavpn/amneziawg</code> then <code>sudo dnf install amneziawg-dkms amneziawg-tools</code> (it builds the module
+      for your kernel; with Secure Boot on, an unsigned module won't load). The tools are <code>awg</code> and <code>awg-quick</code>, used exactly like
+      <code>wg</code>/<code>wg-quick</code>, plus the <code>Jc</code>, <code>Jmin</code>, <code>Jmax</code>, <code>S1</code>, <code>S2</code>,
+      <code>H1</code>…<code>H4</code> lines in the <code>[Interface]</code> section. A user-space option, <code>amneziawg-go</code>, needs no kernel module.
+      <b>We didn't install it, so this page has no AmneziaWG capture</b>; with it, you would repeat the WireGuard build below with <code>ip link add
+      awg0 type amneziawg</code> and see tshark fail to label the packets as WireGuard.</li>
+  </ul>
+
+  <h3 id="tool-wg">🛠 Tool tour 2 · <code>ip link … type wireguard</code> and <code>wg set</code></h3>
+  <p>Open a lab shell first. Inside it you are "root" of a private user + network + mount namespace, so <code>ip netns</code> works without sudo
+    (the same holder trick as L00's benches):</p>
+  <div class="term">
+    <pre class="cmd">mkdir -p ~/l52 &amp;&amp; cd ~/l52
+unshare -rnm sh -c 'mount -t tmpfs t /run &amp;&amp; mkdir /run/netns &amp;&amp; exec bash'</pre>
+    <pre class="cmd"># inside the lab shell: two hosts and one cable
+ip netns add home; ip netns add vps
+ip link add veth-home netns home type veth peer name veth-vps netns vps
+ip -n home addr add 192.0.2.1/24 dev veth-home; ip -n home link set veth-home up; ip -n home link set lo up
+ip -n vps  addr add 192.0.2.2/24 dev veth-vps;  ip -n vps  link set veth-vps up;  ip -n vps  link set lo up
+umask 077; wg genkey &gt; home.key; wg pubkey &lt; home.key &gt; home.pub; wg genkey &gt; vps.key; wg pubkey &lt; vps.key &gt; vps.pub
+ip netns exec vps tcpdump -i veth-vps --immediate-mode -U -Z root -w wg.pcap udp &amp;</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>unshare -rnm</code></td><td>new user namespace mapped to you as root (<code>-r</code>), new network (<code>-n</code>) and mount (<code>-m</code>) namespaces</td></tr>
+    <tr><td><code>mount -t tmpfs t /run</code></td><td>a private <code>/run</code>, so <code>ip netns add</code> can create <code>/run/netns</code> without touching the real one</td></tr>
+    <tr><td><code>ip link add A netns X type veth peer name B netns Y</code></td><td>a virtual cable with one end in each namespace</td></tr>
+    <tr><td><code>ip -n NS …</code></td><td>run this <code>ip</code> command inside namespace NS (short for <code>ip netns exec NS ip …</code>)</td></tr>
+    <tr><td><code>wg genkey</code> / <code>wg pubkey</code></td><td>make a random Curve25519 private key (base64) / derive its public key. <code>umask 077</code> keeps the files private</td></tr>
+    <tr><td><code>tcpdump … -w wg.pcap udp &amp;</code></td><td>record UDP on the server's cable in the background. <code>--immediate-mode</code> hands each packet over at once and <code>-U</code> writes it at once (both matter when you stop tcpdump soon after); <code>-Z root</code> stops tcpdump switching to the <code>tcpdump</code> user, which fails in a user namespace</td></tr>
+  </table>
+  <p>Now the two WireGuard interfaces. This is the real run:</p>
+  <div class="term">
+    <pre class="cmd">ip -n vps link add wg0 type wireguard</pre>
+    <pre class="cmd">ip netns exec vps wg set wg0 listen-port 51820 private-key ./vps.key peer lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0= allowed-ips 10.8.0.1/32</pre>
+    <pre class="cmd">ip -n vps addr add 10.8.0.2/24 dev wg0; ip -n vps link set wg0 up</pre>
+    <pre class="cmd">ip -n home link add wg0 type wireguard</pre>
+    <pre class="cmd">ip netns exec home wg set wg0 private-key ./home.key peer aa6bkggYBZb7yuHIMjt3HJChexUsTug/ZjWhH5tBn00= allowed-ips 10.8.0.0/24 endpoint 192.0.2.2:51820</pre>
+    <pre class="cmd">ip -n home addr add 10.8.0.1/24 dev wg0; ip -n home link set wg0 up</pre>
+    <pre class="cmd">ip netns exec home wg show</pre>
+    <pre class="out">interface: wg0
+  public key: lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0=
+  private key: (hidden)
+  listening port: 42834
+
+peer: aa6bkggYBZb7yuHIMjt3HJChexUsTug/ZjWhH5tBn00=
+  endpoint: 192.0.2.2:51820
+  allowed ips: 10.8.0.0/24</pre>
+    <pre class="cmd">ip netns exec home ping -c 3 -i 0.3 10.8.0.2</pre>
+    <pre class="out">PING 10.8.0.2 (10.8.0.2) 56(84) bytes of data.
+64 bytes from 10.8.0.2: icmp_seq=1 ttl=64 time=1.55 ms
+64 bytes from 10.8.0.2: icmp_seq=2 ttl=64 time=0.290 ms
+64 bytes from 10.8.0.2: icmp_seq=3 ttl=64 time=1.25 ms
+
+--- 10.8.0.2 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 607ms
+rtt min/avg/max/mdev = 0.290/1.028/1.548/0.536 ms</pre>
+    <pre class="cmd">ip netns exec vps wg show</pre>
+    <pre class="out">interface: wg0
+  public key: aa6bkggYBZb7yuHIMjt3HJChexUsTug/ZjWhH5tBn00=
+  private key: (hidden)
+  listening port: 51820
+
+peer: lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0=
+  <mark>endpoint: 192.0.2.1:42834</mark>
+  allowed ips: 10.8.0.1/32
+  <mark>latest handshake: 1 second ago</mark>
+  transfer: 532 B received, 476 B sent</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>type wireguard</code></td><td>the kernel's WireGuard interface (module <code>wireguard</code>); it starts with MTU 1420 (1500 minus room for the outer headers)</td></tr>
+    <tr><td><code>listen-port 51820</code></td><td>the server's fixed UDP port. 51820 is only a convention from the docs; the client got a random one (42834)</td></tr>
+    <tr><td><code>private-key FILE</code></td><td>this side's private key, read from a file (never on the command line)</td></tr>
+    <tr><td><code>peer PUBKEY</code></td><td>the other side, named only by its public key. No user names, no certificates</td></tr>
+    <tr><td><code>allowed-ips</code></td><td>cryptokey routing: which inner addresses belong to this peer (see below)</td></tr>
+    <tr><td><code>endpoint IP:PORT</code></td><td>where to send outer packets. Only the client needs it: the server learns the client's endpoint from the first authenticated packet</td></tr>
+    <tr><td><code>wg show</code></td><td>the live state. "latest handshake" appears only after a successful handshake</td></tr>
+  </table>
+  <div class="censor-view">on the real internet: UDP from your IP to the server's port 51820. Nothing happened on the wire until the first ping:
+    WireGuard sends nothing while idle.</div>
+
+  <h3 id="tool-tshark">🛠 Tool tour 3 · <code>tshark</code>'s WireGuard dissector</h3>
+  <div class="term">
+    <pre class="cmd">tshark -r wg.pcap</pre>
+    <pre class="out">    1   0.000000    192.0.2.1 → 192.0.2.2    WireGuard <mark>190 Handshake Initiation</mark>, sender=0x691C147D
+    2   0.000601    192.0.2.2 → 192.0.2.1    WireGuard <mark>134 Handshake Response</mark>, sender=0x56467212, receiver=0x691C147D
+    3   0.000992    192.0.2.1 → 192.0.2.2    WireGuard 170 Transport Data, receiver=0x56467212, counter=0, datalen=96
+    4   0.001136    192.0.2.2 → 192.0.2.1    WireGuard 170 Transport Data, receiver=0x691C147D, counter=0, datalen=96
+    5   0.300742    192.0.2.1 → 192.0.2.2    WireGuard 170 Transport Data, receiver=0x56467212, counter=1, datalen=96
+…   (frames 6–14 trimmed here; the cryptokey-routing and roaming steps below made them)</pre>
+    <pre class="cmd">tshark -r wg.pcap -Y frame.number==1 -V -O wg</pre>
+    <pre class="out">WireGuard Protocol
+    <mark>Type: Handshake Initiation (1)</mark>
+    Reserved: 000000
+    Sender: 0x691c147d
+    Ephemeral: jGchLhEsEHy6gD0CEtM0xE0yAbqCaVi9BCDP9DO/FGA=
+        [Has Private Key: False]
+    Encrypted Static
+    Encrypted Timestamp
+    mac1: ee55046dcd2b3664393fd80f3a337068
+    <mark>mac2: 00000000000000000000000000000000</mark>
+    [Stream index: 0]</pre>
+    <pre class="cmd">tshark -r wg.pcap -Y frame.number==1 -T fields -e udp.length -e udp.dstport</pre>
+    <pre class="out"><mark>156</mark>	51820</pre>
+    <pre class="cmd">tshark -r wg.pcap -o "uat:wg_keys:\"Private\",\"$(cat vps.key)\"" -Y frame.number==1 -V -O wg</pre>
+    <pre class="out">WireGuard Protocol
+    Type: Handshake Initiation (1)
+    …
+    Encrypted Static
+    <mark class="leak">Static Public Key: lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0=</mark>
+    …
+    Encrypted Timestamp
+    Timestamp: Nov 16, 2026 22:10:40.603979776 UTC
+    …
+    [Receiver Static Public Key: aa6bkggYBZb7yuHIMjt3HJChexUsTug/ZjWhH5tBn00=]
+        [Has Private Key: True]</pre>
+  </div>
+  <p class="muted">Last output trimmed (<code>…</code>): key-flag lines, TAI64 details, mac lines removed.</p>
+  <table class="parts">
+    <tr><td><code>-r FILE</code></td><td>read a capture file (needs no special rights)</td></tr>
+    <tr><td><code>-Y frame.number==1</code></td><td>display filter: only frame 1</td></tr>
+    <tr><td><code>-V -O wg</code></td><td>full detail (<code>-V</code>), but only for the <code>wg</code> layer (<code>-O</code>)</td></tr>
+    <tr><td><code>-T fields -e F</code></td><td>print just these fields. <code>udp.length</code> 156 = 8-byte UDP header + <b>148</b> bytes; frame 190 = 14 Ethernet + 20 IP + 156</td></tr>
+    <tr><td><code>-o "uat:wg_keys:…"</code></td><td>give the dissector a private key. With the <b>server's</b> key it decrypts the initiation's static key and timestamp</td></tr>
+  </table>
+  <p>Two things to notice. <b>mac2 is all zeros</b>: it's only filled in with a cookie when the server is under load. And the timestamp
+    inside (TAI64N) is what stops replays: the server rejects an initiation whose timestamp isn't newer than the last one. The transport
+    packets stay encrypted even with the static keys; decrypting them needs the session keys (wireguard-tools ships an
+    <code>extract-handshakes.sh</code> for that, which needs root kprobes).</p>
+  <div class="censor-view">tshark recognised all 14 packets as WireGuard with <b>no keys at all</b>, from shape alone. A censor's DPI does
+    the same thing.</div>
+
+  <h3 id="tool-cryptokey">🛠 Tool tour 4 · Cryptokey routing and roaming</h3>
+  <p><b>Cryptokey routing</b> works in both directions. Sending: the destination IP picks the peer (and its key) from <code>allowed-ips</code>;
+    no peer, no packet. Receiving: after decryption, the inner source IP must be in that peer's <code>allowed-ips</code>, or it's dropped.</p>
+  <div class="term">
+    <pre class="cmd">ip netns exec vps wg show wg0 allowed-ips</pre>
+    <pre class="out">lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0=	10.8.0.1/32</pre>
+    <pre class="cmd">ip -n vps route add 10.9.0.0/24 dev wg0</pre>
+    <pre class="cmd">ip netns exec vps ping -c 1 -W 1 10.9.0.1</pre>
+    <pre class="out">PING 10.9.0.1 (10.9.0.1) 56(84) bytes of data.
+From 10.8.0.2 icmp_seq=1 Destination Host Unreachable
+<mark>ping: sendmsg: Required key not available</mark>
+
+--- 10.9.0.1 ping statistics ---
+1 packets transmitted, 0 received, +1 errors, 100% packet loss, time 0ms</pre>
+    <pre class="cmd">ip -n home addr add 10.8.0.99/24 dev wg0</pre>
+    <pre class="cmd">ip netns exec home ping -c 2 -W 1 -I 10.8.0.99 10.8.0.2</pre>
+    <pre class="out">PING 10.8.0.2 (10.8.0.2) from 10.8.0.99 : 56(84) bytes of data.
+
+--- 10.8.0.2 ping statistics ---
+2 packets transmitted, 0 received, 100% packet loss, time 1017ms</pre>
+    <pre class="cmd">ip netns exec vps ip -s link show wg0</pre>
+    <pre class="out">8: wg0: &lt;POINTOPOINT,NOARP,UP,LOWER_UP&gt; mtu 1420 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000
+    link/none
+    RX:  bytes packets <mark>errors</mark> dropped  missed   mcast
+           532       4      <mark>2</mark>       0       0       0
+    TX:  bytes packets errors dropped carrier collsns
+           476       4      1       0       0       0 </pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>route add 10.9.0.0/24 dev wg0</code></td><td>sends 10.9.0.x into the tunnel, but no peer has those addresses in <code>allowed-ips</code></td></tr>
+    <tr><td><code>Required key not available</code></td><td>the kernel error <code>ENOKEY</code>: WireGuard found no peer (no key) for that destination, so nothing went out (TX errors 1)</td></tr>
+    <tr><td><code>-I 10.8.0.99</code></td><td>ping from a source address the server didn't assign to home. The packets were encrypted, sent (frames 9–10 in the capture) and decrypted, then dropped: RX errors 2</td></tr>
+  </table>
+  <p><b>Roaming</b>: home moves to a new outer address; the server learns it from the next authenticated packet, with no new handshake.</p>
+  <div class="term">
+    <pre class="cmd">ip netns exec vps wg show wg0 endpoints</pre>
+    <pre class="out">lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0=	192.0.2.1:42834</pre>
+    <pre class="cmd">ip -n home addr add 192.0.2.77/24 dev veth-home; ip -n home addr del 192.0.2.1/24 dev veth-home</pre>
+    <pre class="cmd">ip netns exec home ping -c 2 -i 0.3 10.8.0.2</pre>
+    <pre class="out">64 bytes from 10.8.0.2: icmp_seq=1 ttl=64 time=0.314 ms
+64 bytes from 10.8.0.2: icmp_seq=2 ttl=64 time=1.04 ms</pre>
+    <pre class="cmd">ip netns exec vps wg show wg0 endpoints</pre>
+    <pre class="out">lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0=	<mark>192.0.2.77:42834</mark></pre>
+    <pre class="cmd">tshark -r wg.pcap -Y 'frame.number&gt;=11'</pre>
+    <pre class="out">   11   2.697200   <mark>192.0.2.77</mark> → 192.0.2.2    WireGuard 170 Transport Data, receiver=0x56467212, <mark>counter=5</mark>, datalen=96
+   12   2.697396    192.0.2.2 → <mark>192.0.2.77</mark>   WireGuard 170 Transport Data, receiver=0x691C147D, counter=3, datalen=96
+   13   2.999137   192.0.2.77 → 192.0.2.2    WireGuard 170 Transport Data, receiver=0x56467212, counter=6, datalen=96
+   14   2.999880    192.0.2.2 → 192.0.2.77   WireGuard 170 Transport Data, receiver=0x691C147D, counter=4, datalen=96</pre>
+  </div>
+  <p class="muted">Ping header and statistics lines trimmed from the roaming ping.</p>
+  <div class="censor-view">the same receiver index <code>0x56467212</code> and a counter that keeps counting (5, 6) from a new IP. Roaming is
+    great for phones, and it also lets a censor link your old and new address: the receiver index is in the clear.</div>
+
+  <h3 id="tool-ovpn">🛠 Tool tour 5 · OpenVPN in TLS mode (UDP, TCP, tls-crypt)</h3>
+  <p>Same two namespaces (a fresh lab shell, same first block). First a tiny lab CA with one server and one client certificate, then the two
+    ends. OpenVPN 2.6 still accepts the old "static key" mode (<code>--secret</code>) but marks it deprecated, so this uses TLS, as real setups do.</p>
+  <div class="term">
+    <pre class="cmd">openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -keyout ca.key -out ca.pem -subj "/CN=Lab VPN CA"
+for who in server client; do
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $who.key -out $who.csr -subj "/CN=$who"
+  printf 'keyUsage=critical,digitalSignature\nextendedKeyUsage=%s\n' "$([ $who = server ] &amp;&amp; echo serverAuth || echo clientAuth)" &gt; $who.ext
+  openssl x509 -req -in $who.csr -CA ca.pem -CAkey ca.key -days 7 -extfile $who.ext -out $who.pem
+done
+openvpn --genkey tls-crypt tc.key</pre>
+    <pre class="cmd">ip netns exec vps openvpn --dev tun --ca ca.pem --verb 3 --ping 2 --dh none --proto udp --port 1194 \
+   --cert server.pem --key server.key --ifconfig 10.9.0.2 10.9.0.1 --tls-server &gt; server.log 2&gt;&amp;1 &amp;
+ip netns exec home openvpn --dev tun --ca ca.pem --verb 3 --ping 2 --dh none --proto udp --remote 192.0.2.2 1194 \
+   --cert client.pem --key client.key --ifconfig 10.9.0.1 10.9.0.2 --tls-client --nobind --remote-cert-tls server &gt; client.log 2&gt;&amp;1 &amp;</pre>
+    <pre class="cmd">grep -E 'Peer Connection|Completed|Data Channel' client.log</pre>
+    <pre class="out">2026-11-16 17:12:30 [server] Peer Connection Initiated with [AF_INET]192.0.2.2:1194
+2026-11-16 17:12:31 Initialization Sequence Completed
+2026-11-16 17:12:31 Data Channel: cipher 'AES-256-GCM', peer-id: 0</pre>
+    <pre class="cmd">ip netns exec home ping -c 2 -i 0.3 10.9.0.2</pre>
+    <pre class="out">64 bytes from 10.9.0.2: icmp_seq=1 ttl=64 time=0.126 ms
+64 bytes from 10.9.0.2: icmp_seq=2 ttl=64 time=0.209 ms</pre>
+    <pre class="cmd">tshark -r ovpn-udp.pcap -Y 'udp' -T fields -e frame.number -e ip.src -e udp.length -e openvpn.opcode -e _ws.col.Info</pre>
+    <pre class="out">6	192.0.2.1	22	0x07	MessageType: P_CONTROL_HARD_RESET_CLIENT_V2
+7	192.0.2.2	34	0x08	MessageType: P_CONTROL_HARD_RESET_SERVER_V2
+8	192.0.2.1	1230	0x04	[OpenVPN Message segment of a reassembled PDU]
+9	192.0.2.1	355	0x04	<mark class="leak">Client Hello</mark>
+10	192.0.2.2	34	0x05	MessageType: P_ACK_V1
+11	192.0.2.2	1230	0x04	[OpenVPN Message segment of a reassembled PDU]
+12	192.0.2.2	1215	0x04	Server Hello, Change Cipher Spec, Application Data, Application Data, Applica
+13	192.0.2.1	34	0x05	MessageType: P_ACK_V1
+14	192.0.2.1	1222	0x04	Change Cipher Spec, Application Data, Application Data, Application Data, App
+15	192.0.2.2	204	0x04	Application Data, Application Data
+16	192.0.2.2	354	0x04	Application Data
+17	192.0.2.1	42	0x05	MessageType: P_ACK_V1
+18	192.0.2.1	46	0x05	MessageType: P_ACK_V1
+24	192.0.2.1	116	0x09	MessageType: P_DATA_V2
+25	192.0.2.2	116	0x09	MessageType: P_DATA_V2
+28	192.0.2.1	116	0x09	MessageType: P_DATA_V2
+29	192.0.2.2	116	0x09	MessageType: P_DATA_V2</pre>
+  </div>
+  <p class="muted">The capture was taken with the same <code>tcpdump … -w ovpn-udp.pcap</code> as before; the frames missing from the numbering (IPv6 and ARP chatter) aren't UDP, so the filter leaves them out; long Info lines are cut at 100 characters; ping header and statistics lines trimmed.</p>
+  <table class="parts">
+    <tr><td><code>--dev tun</code></td><td>a layer-3 tun device (<code>/dev/net/tun</code> is mode 666 on Fedora, so a user namespace may open it)</td></tr>
+    <tr><td><code>--proto udp</code> / <code>tcp-server</code> / <code>tcp-client</code></td><td>which outer transport. The TCP run used <code>tcp-server</code> on vps and <code>tcp-client</code> on home</td></tr>
+    <tr><td><code>--port 1194</code>, <code>--remote IP 1194</code></td><td>the server's port (IANA's OpenVPN port) and where the client connects</td></tr>
+    <tr><td><code>--ca</code>, <code>--cert</code>, <code>--key</code></td><td>the lab CA and this side's certificate + key (TLS mode, like L23)</td></tr>
+    <tr><td><code>--dh none</code></td><td>use elliptic-curve key exchange only (no classic Diffie-Hellman file); the client warns that it ignores it</td></tr>
+    <tr><td><code>--tls-server</code> / <code>--tls-client</code></td><td>which side of the TLS control channel this is (point-to-point mode, no <code>--server</code> pool)</td></tr>
+    <tr><td><code>--ifconfig LOCAL REMOTE</code></td><td>the inner addresses of the tun device</td></tr>
+    <tr><td><code>--remote-cert-tls server</code></td><td>the client checks that the server's certificate has the TLS-server key usage. Our first try failed with <code>VERIFY KU ERROR</code> until <code>keyUsage=digitalSignature</code> was added</td></tr>
+    <tr><td><code>--nobind</code></td><td>the client uses a random local port instead of 1194</td></tr>
+    <tr><td><code>--ping 2</code>, <code>--verb 3</code></td><td>a keepalive every 2 s; log level 3 (handshake details)</td></tr>
+    <tr><td><code>--tls-crypt tc.key</code></td><td>(third run, both sides) encrypt + authenticate every control packet with a shared key from <code>openvpn --genkey tls-crypt</code></td></tr>
+  </table>
+  <p>The first bytes of each mode (from <code>-T fields -e udp.payload</code> / <code>-e tcp.payload</code>, first packet):</p>
+  <div class="term">
+    <pre class="out">UDP        <mark>38</mark> d6f8c8a0e30f00a6 00 00000000                         (14 bytes)
+TCP   <mark>000e</mark> <mark>38</mark> e24dbe3eef8b2318 00 00000000                         (2-byte length 14, then the same)
+tls-crypt  <mark>38</mark> 9b40e052363ddcb6 00000001 6afb819b ad6672a2…  (54 bytes: session id, packet id, time, 32-byte tag, encrypted rest)</pre>
+  </div>
+  <p class="muted">Spaces added between fields by hand; the bytes are the real ones.</p>
+  <p>Handshake totals measured: <b>UDP</b> 13 packets / 5,918 bytes; <b>TCP</b> 13 segments / 5,960 bytes (after the TCP 3-way handshake);
+    <b>tls-crypt</b> 16 packets / 6,673 bytes, every "Client Hello" now just "Continuation Data" to tshark, but still opcodes 7, 8, 4, 5.</p>
+  <div class="censor-view">port 1194, first byte <code>0x38</code>, a 14-byte first packet (or 54 with tls-crypt), then a readable TLS
+    ClientHello in packet 3 unless tls-crypt is on. Over TCP the first payload byte is <code>0x00</code> (the length), not TLS's <code>0x16</code>.</div>
+
+  <h3 id="tool-ipsec">🛠 Tool tour 6 · IPsec: hand-made ESP with <code>ip xfrm</code>, then IKEv2 with libreswan</h3>
+  <p>First ESP by hand, to see the data packets with no handshake at all (the kernel's XFRM layer does the encryption; we type the keys):</p>
+  <div class="term">
+    <pre class="cmd">KEY=0x$(head -c 36 /dev/urandom | od -An -tx1 | tr -d ' \n')    # 32-byte AES key + 4-byte salt (throwaway)
+for ns in home vps; do
+  ip -n $ns xfrm state add src 192.0.2.1 dst 192.0.2.2 proto esp spi 0x1000 reqid 1 mode transport aead 'rfc4106(gcm(aes))' $KEY 128
+  ip -n $ns xfrm state add src 192.0.2.2 dst 192.0.2.1 proto esp spi 0x2000 reqid 1 mode transport aead 'rfc4106(gcm(aes))' $KEY 128
+done
+ip -n home xfrm policy add src 192.0.2.1 dst 192.0.2.2 dir out tmpl proto esp reqid 1 mode transport
+ip -n vps  xfrm policy add src 192.0.2.1 dst 192.0.2.2 dir in  tmpl proto esp reqid 1 mode transport
+ip -n vps  xfrm policy add src 192.0.2.2 dst 192.0.2.1 dir out tmpl proto esp reqid 1 mode transport
+ip -n home xfrm policy add src 192.0.2.2 dst 192.0.2.1 dir in  tmpl proto esp reqid 1 mode transport</pre>
+    <pre class="cmd">ip netns exec home ping -c 2 -i 0.3 192.0.2.2</pre>
+    <pre class="out">64 bytes from 192.0.2.2: icmp_seq=1 ttl=64 time=0.170 ms
+64 bytes from 192.0.2.2: icmp_seq=2 ttl=64 time=0.153 ms</pre>
+    <pre class="cmd">tshark -r esp.pcap</pre>
+    <pre class="out">    1   0.000000    192.0.2.1 → 192.0.2.2    <mark>ESP 134 ESP (SPI=0x00001000)</mark>
+    2   0.000081    192.0.2.2 → 192.0.2.1    ESP 134 ESP (SPI=0x00002000)
+    3   0.304895    192.0.2.1 → 192.0.2.2    ESP 134 ESP (SPI=0x00001000)
+    4   0.304986    192.0.2.2 → 192.0.2.1    ESP 134 ESP (SPI=0x00002000)</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>xfrm state add … proto esp spi N</code></td><td>one SA: for packets from src to dst, use ESP with this SPI number and key</td></tr>
+    <tr><td><code>mode transport</code></td><td>protect the packet's payload, keep its IP header (tunnel mode would wrap a whole inner IP packet)</td></tr>
+    <tr><td><code>aead 'rfc4106(gcm(aes))' $KEY 128</code></td><td>AES-GCM as in RFC 4106: a 288-bit value (256-bit key + 32-bit salt) and a 128-bit tag</td></tr>
+    <tr><td><code>xfrm policy add … dir out/in tmpl …</code></td><td>which traffic must use (out) or must arrive with (in) that SA. A state without a policy does nothing</td></tr>
+    <tr><td><code>reqid 1</code></td><td>the number that ties a policy to its states</td></tr>
+  </table>
+  <p>Now the real thing: libreswan's <code>pluto</code> daemon in each namespace does IKEv2 and installs those XFRM states itself. Per side, a
+    config, a secrets file and an empty NSS certificate database (paths shortened to <code>$D</code> = the lab folder):</p>
+  <div class="term">
+    <pre class="cmd">cat $D/home/ipsec.conf</pre>
+    <pre class="out">config setup
+    logfile=$D/home/pluto.log
+conn lab
+    keyexchange=ikev2
+    authby=secret
+    left=192.0.2.1
+    right=192.0.2.2
+    type=transport
+    auto=add</pre>
+    <pre class="cmd">certutil -N -d sql:$D/home/nss --empty-password
+echo '192.0.2.1 192.0.2.2 : PSK "lab-only-psk-0123456789abcdef-not-secret"' &gt; $D/home/ipsec.secrets
+ip netns exec home ipsec pluto --config $D/home/ipsec.conf --rundir /run/pluto-home --nssdir $D/home/nss \
+   --secretsfile $D/home/ipsec.secrets --ipsecdir $D/home --logfile $D/home/pluto.log --dumpdir $D/home &amp;
+# … the same for vps, then:</pre>
+    <pre class="cmd">ip netns exec home ipsec addconn --config $D/home/ipsec.conf --ctlsocket /run/pluto-home/pluto.ctl lab</pre>
+    <pre class="out">"lab": added oriented IKEv2 connection</pre>
+    <pre class="cmd">ip netns exec home ipsec whack --ctlsocket /run/pluto-home/pluto.ctl --name lab --initiate</pre>
+    <pre class="out">"lab" #1: initiating IKEv2 connection to 192.0.2.2 using UDP
+"lab" #1: <mark>sent IKE_SA_INIT request</mark> to 192.0.2.2:UDP/500
+"lab" #1: processed IKE_SA_INIT response from 192.0.2.2:UDP/500 {cipher=AES_GCM_16_256 integ=n/a prf=HMAC_SHA2_512 ke=DH19}, initiating IKE_AUTH
+"lab" #1: <mark>sent IKE_AUTH request</mark> to 192.0.2.2:UDP/500 with shared-key-mac and IPV4_ADDR '192.0.2.1'; Child SA #2 {ESP &lt;0xd73c2549} [192.0.2.1/32===192.0.2.2/32]
+"lab" #1: processing IKE_AUTH response from 192.0.2.2:UDP/500 containing SK{IDr,AUTH,SA,TSi,TSr,N(USE_TRANSPORT_MODE)}
+"lab" #1: initiator established IKE SA; authenticated peer using authby=secret and IPV4_ADDR '192.0.2.2'
+"lab" #2: <mark>initiator established Child SA</mark> using #1; IPsec transport [192.0.2.1/32===192.0.2.2/32] {ESP/ESN=&gt;0x7be65d4f &lt;0xd73c2549 xfrm=AES_GCM_16_256 DPD=passive}</pre>
+    <pre class="cmd">tshark -r ike.pcap</pre>
+    <pre class="out">    1   0.000000    192.0.2.1 → 192.0.2.2    ISAKMP 774 <mark>IKE_SA_INIT MID=00 Initiator Request</mark>
+    2   0.003086    192.0.2.2 → 192.0.2.1    ISAKMP 290 IKE_SA_INIT MID=00 Responder Response
+    3   0.006044    192.0.2.1 → 192.0.2.2    ISAKMP 471 IKE_AUTH MID=01 Initiator Request
+    4   0.084377    192.0.2.2 → 192.0.2.1    ISAKMP 275 IKE_AUTH MID=01 Responder Response
+    5   0.131039    192.0.2.1 → 192.0.2.2    ESP 134 ESP (SPI=0x7be65d4f)
+    6   0.131099    192.0.2.2 → 192.0.2.1    ESP 134 ESP (SPI=0xd73c2549)
+    7   0.439021    192.0.2.1 → 192.0.2.2    ESP 134 ESP (SPI=0x7be65d4f)
+    8   0.439148    192.0.2.2 → 192.0.2.1    ESP 134 ESP (SPI=0xd73c2549)
+    9   0.472058    192.0.2.1 → 192.0.2.2    ISAKMP 107 INFORMATIONAL MID=02 Initiator Request
+   10   0.472324    192.0.2.2 → 192.0.2.1    ISAKMP 99 INFORMATIONAL MID=02 Responder Response</pre>
+    <pre class="cmd">tshark -r ike.pcap -Y frame.number==1 -V -O isakmp | grep -E '^    Payload:|Exchange type|Transform ID'</pre>
+    <pre class="out">    Exchange type: IKE_SA_INIT (34)
+    Payload: Security Association (33)
+                Transform ID (ENCR): <mark>AES-GCM with a 16 octet ICV (20)</mark>
+                Transform ID (PRF): PRF_HMAC_SHA2_512 (7)
+                Transform ID (PRF): PRF_HMAC_SHA2_256 (5)
+                Transform ID (KE): 256-bit random ECP group (19)
+                Transform ID (KE): 384-bit random ECP group (20)
+                Transform ID (KE): 521-bit random ECP group (21)
+                Transform ID (KE): Curve25519 (31)
+                Transform ID (KE): 4096 bit MODP group (16)
+…   (two more proposals: AES-GCM again, then ENCR_CHACHA20_POLY1305 (28), each with the same PRF and KE lists)
+    Payload: Key Exchange (34)
+    Payload: Nonce (40)
+    Payload: Notify (41) - IKEV2_FRAGMENTATION_SUPPORTED
+    Payload: Notify (41) - NAT_DETECTION_SOURCE_IP
+    Payload: Notify (41) - NAT_DETECTION_DESTINATION_IP</pre>
+  </div>
+  <p class="muted">The last output is trimmed (<code>…</code>): the first proposal lists 4 more KE groups, and two more proposals follow; my note in brackets.
+    Paths are shortened to <code>$D</code>. A 23-byte PSK in an earlier try made pluto warn "too short for PRF HMAC_SHA2_512 in FIPS mode", so the
+    PSK above is longer.</p>
+  <table class="parts">
+    <tr><td><code>keyexchange=ikev2</code>, <code>authby=secret</code></td><td>use IKEv2, authenticate with the pre-shared key from <code>ipsec.secrets</code> (real setups use certificates)</td></tr>
+    <tr><td><code>left</code> / <code>right</code></td><td>this host / the other host. Libreswan works out which one it is ("oriented")</td></tr>
+    <tr><td><code>type=transport</code></td><td>ESP transport mode, like the hand-made one</td></tr>
+    <tr><td><code>pluto --rundir --nssdir --secretsfile --ipsecdir</code></td><td>every file the daemon uses, moved into our lab folder and private <code>/run</code>, so nothing under <code>/etc</code> is read or written</td></tr>
+    <tr><td><code>addconn … lab</code></td><td>load the connection named <code>lab</code> into the running daemon through its control socket</td></tr>
+    <tr><td><code>whack --initiate</code></td><td>start the IKE exchange now and print each step</td></tr>
+    <tr><td>UDP lengths</td><td>740, 256, 437, 241 → IKE messages of 732, 248, 429 and 233 bytes. NAT_DETECTION notifies are how the peers decide whether to move to UDP 4500</td></tr>
+  </table>
+  <div class="censor-view">UDP port 500 both ways, an IKE header with a zero responder SPI, and the algorithm list in plain text; then IP protocol 50.</div>
+
+  <h3 id="tool-gre">🛠 Tool tour 7 · GRE: a tunnel with no lock</h3>
+  <div class="term">
+    <pre class="cmd">ip -n home link add gre1 type gre local 192.0.2.1 remote 192.0.2.2
+ip -n vps  link add gre1 type gre local 192.0.2.2 remote 192.0.2.1
+ip -n home addr add 10.7.0.1/30 dev gre1; ip -n home link set gre1 up
+ip -n vps  addr add 10.7.0.2/30 dev gre1; ip -n vps  link set gre1 up</pre>
+    <pre class="cmd">ip netns exec home ping -c 1 -p 6c61622d736563726574 10.7.0.2</pre>
+    <pre class="out">PATTERN: 0x6c61622d736563726574
+PING 10.7.0.2 (10.7.0.2) 56(84) bytes of data.
+64 bytes from 10.7.0.2: icmp_seq=1 ttl=64 time=0.130 ms</pre>
+    <pre class="cmd">tshark -r gre.pcap -Y 'icmp.type==8' -x</pre>
+    <pre class="out">0000  7e ac bd 47 0c 10 26 39 a8 5b 8a b7 08 00 45 00   ~..G..&amp;9.[....E.
+0010  00 6c 33 f6 40 00 40 <mark>2f</mark> 82 69 c0 00 02 01 c0 00   .l3.@.@/.i......
+0020  02 02 <mark>00 00 08 00</mark> 45 00 00 54 2b ae 40 00 40 01   ......E..T+.@.@.
+0030  fa ea 0a 07 00 01 0a 07 00 02 08 00 7a 21 c5 df   ............z!..
+0040  00 01 b9 81 fb 6a 00 00 00 00 cb a4 0c 00 00 00   .....j..........
+0050  00 00 63 72 65 74 6c 61 62 2d 73 65 63 72 65 74   ..cret<mark class="leak">lab-secret</mark>
+0060  6c 61 62 2d 73 65 63 72 65 74 6c 61 62 2d 73 65   lab-secretlab-se
+0070  63 72 65 74 6c 61 62 2d 73 65                     cretlab-se</pre>
+  </div>
+  <p class="muted">Ping statistics lines trimmed.</p>
+  <table class="parts">
+    <tr><td><code>type gre local A remote B</code></td><td>a GRE tunnel: wrap packets in IP protocol 47 from A to B</td></tr>
+    <tr><td><code>-p HEX</code></td><td>fill the ping's data with this pattern ("lab-secret" in ASCII), so we can spot it</td></tr>
+    <tr><td><code>-x</code></td><td>print the raw bytes: <code>2f</code> = protocol 47 in the outer IP header; <code>00 00 08 00</code> = the GRE header (no flags, inner type IPv4); then the inner IP packet, readable</td></tr>
+  </table>
+  <div class="censor-view">everything: the inner addresses 10.7.0.1 → 10.7.0.2 and the text "lab-secret".</div>
+
+  <h3 id="build">🏗 Build scenario · Send each tunnel through L42's censor</h3>
+  <p>Now the same tunnels between L42's <code>client</code> (10.42.0.10) and <code>server</code> (198.51.100.10), across the
+    <code>censor</code> namespace. We use only techniques the bench already has: <code>port</code> (drops TCP 22 and UDP 51820) and
+    <code>whitelist</code> (allows only DNS 53, HTTP 80 and TLS on 443). The bench script itself isn't changed.</p>
+  <ol>
+    <li>Bring the bench up with your own state folder:
+      <code>export BENCH_STATE_DIR=~/l52/censor-state; labs/bench/censor.sh up</code></li>
+    <li>The bench runs a UDP echo service on 51820 as a <b>stand-in</b> for a VPN port. Stop it by its PID file so real WireGuard can use that port:
+      <code>kill $(cat $BENCH_STATE_DIR/server-udp.pid)</code>. (<code>censor.sh down</code> later cleans up the rest.)</li>
+    <li>Create the WireGuard pair with <code>censor.sh exec server …</code> and <code>censor.sh exec client …</code>, exactly the
+      <code>ip link</code> / <code>wg set</code> lines from tour 2, with the endpoint <code>198.51.100.10:51820</code>.</li>
+    <li>For OpenVPN and IKEv2, run the commands from tours 5 and 6 with <code>censor.sh exec client</code> / <code>server</code> instead of
+      <code>ip netns exec home</code> / <code>vps</code>, and the bench addresses instead of 192.0.2.x.</li>
+    <li>For each technique: <code>censor.sh only TECHNIQUE</code>, try every tunnel, read <code>censor.sh rules</code> (the counters),
+      then <code>censor.sh off all</code>. At the end: <code>censor.sh down</code>.</li>
+  </ol>
+  <p>The WireGuard part, step by step (paths shortened):</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh only port</pre>
+    <pre class="out">[censor] every technique off: the censor forwards everything
+[censor] port: nft -f - (table censor_port)
+[censor] port: ON</pre>
+    <pre class="cmd">labs/bench/censor.sh exec client ping -c 3 -W 1 10.8.0.2</pre>
+    <pre class="out">PING 10.8.0.2 (10.8.0.2) 56(84) bytes of data.
+
+--- 10.8.0.2 ping statistics ---
+3 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 2038ms</pre>
+    <pre class="cmd">labs/bench/censor.sh exec client wg show wg0</pre>
+    <pre class="out">interface: wg0
+  public key: lnB3PDYkrTQbgYz4PdvObB3dd5tmWmP8Ta8+JdhpmE0=
+  private key: (hidden)
+  listening port: 49286
+
+peer: aa6bkggYBZb7yuHIMjt3HJChexUsTug/ZjWhH5tBn00=
+  endpoint: 198.51.100.10:51820
+  allowed ips: 10.8.0.0/24
+  <mark>transfer: 0 B received, 148 B sent</mark></pre>
+    <pre class="cmd">labs/bench/censor.sh rules</pre>
+    <pre class="out">## nft list ruleset (censor)
+table inet censor_port {
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		tcp dport 22 counter packets 0 bytes 0 drop comment "port block: SSH"
+		<mark>udp dport 51820 counter packets 2 bytes 352 drop</mark> comment "port block: WireGuard's default port"
+	}
+}
+## iptables -L FORWARD -v -n (censor)
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+    pkts      bytes target     prot opt in     out     source               destination
+## tc -s class show dev lan0 (censor)</pre>
+    <pre class="cmd">labs/bench/censor.sh off port</pre>
+    <pre class="out">[censor] port: off</pre>
+    <pre class="cmd">labs/bench/censor.sh exec client ping -c 2 -W 6 10.8.0.2</pre>
+    <pre class="out">PING 10.8.0.2 (10.8.0.2) 56(84) bytes of data.
+64 bytes from 10.8.0.2: icmp_seq=1 ttl=64 <mark>time=1187 ms</mark>
+64 bytes from 10.8.0.2: icmp_seq=2 ttl=64 time=162 ms
+
+--- 10.8.0.2 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1025ms
+rtt min/avg/max/mdev = 162.296/674.547/1186.799/512.251 ms, pipe 2</pre>
+  </div>
+  <p>Read it: "148 B sent, 0 B received" is exactly <b>one</b> initiation that got no answer; the counter's 2 packets × 176 bytes are two
+    initiations (148 + 8 UDP + 20 IP = 176), one per 5-second retry. After <code>off port</code> the first ping waited 1.2 s for the next retry, then
+    the tunnel worked (162 ms: the bench adds delay on the "abroad" side).</p>
+  <p>The whole round, every tunnel, every technique (the same commands in a loop; one line per test, written by the loop):</p>
+  <div class="term">
+    <pre class="out">===== censor technique: none =====
+WireGuard udp/51820  : TUNNEL UP
+OpenVPN  udp/1194     : TUNNEL UP
+OpenVPN  tcp/1194     : TUNNEL UP
+IPsec    IKEv2 udp/500 + ESP: TUNNEL UP (and ESP ping answered)
+
+===== censor technique: port =====
+WireGuard udp/51820  : <mark class="leak">no tunnel (handshake never answered)</mark>
+OpenVPN  udp/1194     : TUNNEL UP
+OpenVPN  tcp/1194     : TUNNEL UP
+IPsec    IKEv2 udp/500 + ESP: TUNNEL UP (and ESP ping answered)
+
+$ censor.sh rules   (trimmed to the counters)
+		udp dport 51820 counter packets 2 bytes 352 drop comment "port block: WireGuard's default port"
+
+===== censor technique: whitelist =====
+WireGuard udp/51820  : <mark class="leak">no tunnel (handshake never answered)</mark>
+OpenVPN  udp/1194     : <mark class="leak">no tunnel after 6 s</mark>
+OpenVPN  tcp/1194     : <mark class="leak">no tunnel after 6 s</mark>
+IPsec    IKEv2 udp/500 + ESP: <mark class="leak">no tunnel / ESP not passing</mark>
+
+$ censor.sh rules   (trimmed to the counters)
+		counter packets 21 bytes 4934 comment "everything else: dropped by the policy"</pre>
+  </div>
+  <p>The OpenVPN TCP client log under the whitelist shows why: the TCP SYN itself never got through.</p>
+  <div class="term">
+    <pre class="out">2026-11-16 17:16:07 TCP/UDP: Preserving recently used remote address: [AF_INET]198.51.100.10:1194
+2026-11-16 17:16:07 Socket Buffers: R=[131072->131072] S=[16384->16384]
+2026-11-16 17:16:07 <mark>Attempting to establish TCP connection with [AF_INET]198.51.100.10:1194</mark>
+2026-11-16 17:16:14 Closing TUN/TAP interface</pre>
+  </div>
+  <p class="muted">Startup lines trimmed. The log ends when the test stopped the client after 6 s.</p>
+  <p><b>What the port ban doesn't do.</b> It only knows port 51820. A real DPI box looks at the <i>shape</i> instead. To see that, here is a
+    watch-only <code>nft</code> counter (no drop) in the plain two-namespace lab (not the bench). WireGuard was set up exactly as in tour 2 with
+    fresh keys, except <code>listen-port 4433</code> on vps and <code>endpoint 192.0.2.2:4433</code> on home:</p>
+  <div class="term">
+    <pre class="cmd">ip netns exec vps nft add table inet watch
+ip netns exec vps nft add chain inet watch in '{ type filter hook input priority 0; }'
+ip netns exec vps nft add rule inet watch in udp length 156 @th,64,32 0x01000000 counter comment '"WireGuard initiation shape, any port"'</pre>
+    <pre class="cmd">ip netns exec home ping -c 1 10.8.0.2</pre>
+    <pre class="out">64 bytes from 10.8.0.2: icmp_seq=1 ttl=64 time=1.48 ms</pre>
+    <pre class="cmd">ip netns exec vps nft list chain inet watch in</pre>
+    <pre class="out">table inet watch {
+	chain in {
+		type filter hook input priority filter; policy accept;
+		<mark>udp length 156 @th,64,32 0x1000000 counter packets 1 bytes 176</mark> comment "WireGuard initiation shape, any port"
+	}
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>udp length 156</code></td><td>the UDP length field: 8-byte header + 148-byte WireGuard initiation</td></tr>
+    <tr><td><code>@th,64,32 0x01000000</code></td><td>raw match at the transport header, bit offset 64 (= byte 8, the first byte after the UDP header), 32 bits long, equal to <code>01 00 00 00</code></td></tr>
+    <tr><td><code>counter</code></td><td>only count: we are watching, not blocking</td></tr>
+  </table>
+  <p>One rule, two numbers, any port: that's why fixed-shape protocols are "easy". It's also exactly the fingerprint AmneziaWG's S1 and H1 are
+    designed to remove (with S1 = 50 the first packet would be 198 bytes, its first bytes random).</p>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><code>tshark -r wg.pcap</code>: frame 1 <code>Handshake Initiation</code> (UDP length 156 = 148 + 8), frame 2 <code>Handshake Response</code> (92), then <code>Transport Data</code> with counters 0, 1, 2…</span></label></li>
+    <li><label><input type="checkbox"> <span>Hex of the initiation starts <code>01 00 00 00 7d 14 1c 69</code>: type 1, reserved, sender index <code>0x691c147d</code> (little-endian); mac2 = 16 zero bytes</span></label></li>
+    <li><label><input type="checkbox"> <span>Cryptokey routing: <code>Required key not available</code> for 10.9.0.1; spoofed source 10.8.0.99 → <code>RX errors 2</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Roaming: endpoint <code>192.0.2.1:42834</code> → <code>192.0.2.77:42834</code>, no new handshake, counter kept counting</span></label></li>
+    <li><label><input type="checkbox"> <span>OpenVPN UDP: <code>0x38</code> 14 bytes, <code>0x40</code> 26 bytes, readable <code>Client Hello</code>, 13 packets / 5,918 bytes, data <code>0x48</code></span></label></li>
+    <li><label><input type="checkbox"> <span>OpenVPN TCP: payload starts <code>00 0e 38</code>; tls-crypt: 54-byte first packet, still <code>0x38</code></span></label></li>
+    <li><label><input type="checkbox"> <span>IKEv2: 4 packets on UDP 500 (732 / 248 / 429 / 233 bytes), then <code>ESP (SPI=0x7be65d4f)</code></span></label></li>
+    <li><label><input type="checkbox"> <span>GRE: <code>lab-secret</code> readable at offset 0x56 of the capture</span></label></li>
+    <li><label><input type="checkbox"> <span>Censor <code>port</code>: only WireGuard dies (<code>udp dport 51820 … packets 2 bytes 352</code>); <code>whitelist</code>: all four die</span></label></li>
+    <li><label><input type="checkbox"> <span>Shape counter on UDP 4433: <code>packets 1 bytes 176</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Bench down; <code>/etc/resolv.conf</code> unchanged (same md5 before and after: <code>ff910c50…</code>)</span></label></li>
+  </ul>
+
+  <h4>If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>wg show</code> has no "latest handshake"</strong>No response reached you. Wrong public key, wrong endpoint, the server's port
+      is blocked, or the server's clock is far behind (it rejects old timestamps). Watch for <code>148 B sent</code> with <code>0 B received</code>.</div>
+    <div class="card"><strong><code>Required key not available</code></strong>No peer's <code>allowed-ips</code> covers that destination. Add it to the right peer
+      (or fix your route): that's cryptokey routing saying no.</div>
+    <div class="card"><strong>Ping fails, but <code>wg show</code> shows a recent handshake</strong>The inner source address isn't in the server's
+      <code>allowed-ips</code> for you (RX errors grow), or the MTU is too big for the path (try <code>ping -s 1300</code> vs <code>-s 1400</code>).</div>
+    <div class="card"><strong>The first ping after a block is lifted takes ~1–5 s</strong>WireGuard retries the handshake every 5 s (plus jitter). Normal.</div>
+    <div class="card"><strong>tshark shows no WireGuard, only "UDP"</strong>A non-default port with an older tshark (the heuristic dissector), or it isn't
+      plain WireGuard: AmneziaWG with S/H values is meant to look like that. Try <code>-d udp.port==PORT,wg</code>.</div>
+    <div class="card"><strong>OpenVPN <code>VERIFY KU ERROR</code></strong>The server certificate lacks the key-usage fields <code>--remote-cert-tls server</code>
+      checks. Add <code>keyUsage=digitalSignature</code> and <code>extendedKeyUsage=serverAuth</code> (that happened here).</div>
+    <div class="card"><strong>OpenVPN <code>Unroutable control packet received … op=P_ACK_V1</code></strong>A left-over session from a previous failed try;
+      usually followed by a fresh handshake. If it repeats, both ends disagree about TLS (certs, tls-crypt key).</div>
+    <div class="card"><strong>pluto: <code>Pluto is not running (no "/run/pluto-…/pluto.ctl")</code></strong>The daemon didn't start, often because of a
+      relative path; give pluto absolute paths. A <code>PSK … too short … FIPS</code> warning means a longer PSK.</div>
+    <div class="card"><strong><code>tcpdump: Couldn't change to 'tcpdump' uid=72</code></strong>In a user namespace tcpdump can't switch users. Add <code>-Z root</code>.</div>
+    <div class="card"><strong>A capture misses the last packets</strong>tcpdump was stopped before its buffer was handed over. Use <code>--immediate-mode -U</code>
+      (one OpenVPN capture here lost its data packets until we did).</div>
+    <div class="card"><strong>Everything dies under <code>whitelist</code>, even TCP OpenVPN</strong>Expected: none of these is TLS on 443. Even OpenVPN-TCP on
+      port 443 would fail this rule, because its first payload byte is <code>0x00</code> (the length), not <code>0x16</code> (reasoned from the rule and our capture; not run).</div>
+    <div class="card"><strong>IKE works but no ESP passes</strong>A firewall allows UDP 500 but not protocol 50. Behind NAT, IKE should switch to UDP 4500
+      (look for <code>NAT_DETECTION</code> notifies and <code>UDP/4500</code> in the pluto log).</div>
+  </div>
+
+  <h4>🧪 Optional: the exact bytes</h4>
+  <p>No Python lab this time: the real tools already show every byte. To get them yourself:
+    <code>tshark -r wg.pcap -Y frame.number==1 -T fields -e udp.payload</code> prints the 148 bytes of the hex view above; <code>-x</code> prints any
+    frame as a hex dump; <code>wireshark wg.pcap</code> lets you click through the same fields. For the bench round, the commands are those in
+    tours 2–6 run through <code>censor.sh exec</code>.</p>
+
+  <!-- ═══════════════════════════ FOOTER ═══════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: VPN protocols on the wire</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>On the wire</h3>
+        <ul>
+          <li><b>WireGuard</b>: UDP (51820 by convention). Init <b>148</b> B <code>01 00 00 00</code> · resp <b>92</b> B <code>02 00 00 00</code> · cookie 64 B (3) · data 16 B header (4) + payload + tag</li>
+          <li>Init offsets: 0 type · 4 sender · 8 ephemeral(32) · 40 enc static(48) · 88 enc timestamp(28) · 116 mac1 · 132 mac2</li>
+          <li><b>OpenVPN</b>: UDP/TCP 1194; byte 0 = opcode&lt;&lt;3 | key id: <code>38</code> client reset · <code>40</code> server reset · <code>20</code> control · <code>28</code> ack · <code>48</code> data v2. TCP: 2-byte length first. TLS inside (hidden by tls-crypt; opcodes aren't)</li>
+          <li><b>IPsec</b>: IKEv2 UDP 500 (4500 with NAT): IKE_SA_INIT + IKE_AUTH = 4 packets, proposals in clear · ESP = IP proto 50: SPI 4 + seq 4 + ciphertext</li>
+          <li><b>GRE</b>: IP proto 47, 4-byte header, no encryption</li>
+          <li><b>AmneziaWG</b>: Jc junk (Jmin–Jmax) before handshake · S1/S2 random prefixes · H1–H4 header values · 0/off = WireGuard</li>
+        </ul>
+        <h3>Censor's view</h3>
+        <ul>
+          <li>port ban: catches defaults (51820, 1194, 500) · whitelist: catches all four · shape rule: catches WireGuard on any port · probing: OpenVPN (no tls-crypt), IKE answer; WireGuard stays silent</li>
+          <li>reported: WireGuard blocked in Iran (net4people #140 2022, #628 2026), China (2022), Russia (2023, with OpenVPN)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>ip link add wg0 type wireguard</code> · <code>wg genkey | tee k | wg pubkey</code></li>
+          <li><code>wg set wg0 listen-port P private-key F peer PUB allowed-ips A endpoint IP:P</code></li>
+          <li><code>wg show [wg0 endpoints|allowed-ips|latest-handshakes]</code></li>
+          <li><code>openvpn --dev tun --proto udp|tcp-server|tcp-client --tls-server|--tls-client --ca --cert --key [--tls-crypt K]</code></li>
+          <li><code>ip xfrm state|policy add …</code> · <code>ipsec pluto …</code> · <code>ipsec addconn … lab</code> · <code>ipsec whack --name lab --initiate</code></li>
+          <li><code>ip link add gre1 type gre local A remote B</code></li>
+          <li><code>tcpdump -i IF --immediate-mode -U -Z root -w F</code> · <code>tshark -r F -V -O wg|openvpn|isakmp|esp</code> · <code>-T fields -e udp.payload</code></li>
+          <li><code>nft … udp length 156 @th,64,32 0x01000000 counter</code></li>
+          <li><code>censor.sh only port|whitelist</code> · <code>censor.sh rules</code> · <code>censor.sh exec client|server CMD</code></li>
+        </ul>
+        <h3>Remember</h3>
+        <ul>
+          <li>fast + secure ≠ stealthy. None of these four was designed to hide</li>
+          <li>no negotiation = no variation = a perfect fingerprint</li>
+          <li>reports are reports: measure your own line (L45)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.wireguard.com/papers/wireguard.pdf">WireGuard whitepaper</a> ·
+    <a href="https://www.wireguard.com/protocol/">WireGuard protocol &amp; cryptography</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc7296">RFC 7296 (IKEv2)</a> · <a href="https://www.rfc-editor.org/rfc/rfc4303">RFC 4303 (ESP)</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc2784">RFC 2784 (GRE)</a> ·
+    <a href="https://www.usenix.org/conference/usenixsecurity22/presentation/xue-diwen">OpenVPN is Open to VPN Fingerprinting (USENIX Security 2022)</a> ·
+    <a href="https://docs.amnezia.org/documentation/amnezia-wg/">AmneziaWG docs</a> ·
+    <a href="https://github.com/net4people/bbs/issues/628">net4people #628 (Iran, 2026)</a> ·
+    <code>man 8 wg</code> · <code>man 8 openvpn</code> · <code>man 8 ip-xfrm</code> · <code>man 5 ipsec.conf</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="08-tiny-tunnel.html"><small>← previous</small>L51 · Tiny tunnel</a>
+    <a href="10-capstone.html"><small>next →</small>L54 · Capstone</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+
+/* Narrow screens: 8 bytes per hex row so the whole row fits without scrolling. */
+const HEX_ROW = window.matchMedia("(max-width: 600px)").matches ? 8 : 16;
+
+/* ══════════ ① section 2: handshake sizes side by side ══════════ */
+(() => {
+  // Every number is a measured UDP/TCP payload size from ④, except AmneziaWG (computed from its docs with example S1 = 50, S2 = 70, Jc = 4).
+  const PROTOCOLS = [
+    { name: "WireGuard", note: "measured", color: "#f85149",
+      packets: [["c", 148], ["s", 92]],
+      text: "<b>WireGuard:</b> 2 packets, 240 bytes, identical sizes every time (148 then 92). Tiny and fast, and perfectly recognisable." },
+    { name: "AmneziaWG", note: "from docs, example values", color: "#b083f0",
+      packets: [["j", "8–80"], ["j", "8–80"], ["j", "8–80"], ["j", "8–80"], ["c", 198], ["s", 162]], junk: 4 * 44,
+      text: "<b>AmneziaWG (not measured):</b> Jc = 4 junk packets of random size (Jmin 8 to Jmax 80, the docs' recommended values), then 148 + S1 and 92 + S2. With S1 = 50 and S2 = 70: 198 and 162 bytes, but you choose them." },
+    { name: "OpenVPN UDP", note: "measured, TLS mode", color: "#f0883e",
+      packets: [["c", 14], ["s", 26], ["c", 1222], ["c", 347], ["s", 26], ["s", 1222], ["s", 1207], ["c", 26], ["c", 1214], ["s", 196], ["s", 346], ["c", 34], ["c", 38]],
+      text: "<b>OpenVPN over UDP:</b> 13 packets, 5,918 bytes. A full TLS handshake (certificates included) travels in P_CONTROL packets, each answered by a small P_ACK." },
+    { name: "OpenVPN TCP", note: "measured", color: "#d29922",
+      packets: [["c", 16], ["s", 28], ["c", 1224], ["c", 349], ["s", 28], ["s", 1448], ["s", 986], ["c", 28], ["c", 1224], ["s", 198], ["c", 36], ["s", 355], ["c", 40]],
+      text: "<b>OpenVPN over TCP:</b> 13 segments, 5,960 bytes after the TCP 3-way handshake. Same messages, each with a 2-byte length in front." },
+    { name: "OpenVPN tls-crypt", note: "measured", color: "#e3b341",
+      packets: [["c", 54], ["s", 66], ["c", 1206], ["c", 443], ["s", 66], ["s", 1206], ["s", 1206], ["s", 172], ["c", 66], ["c", 70], ["c", 1206], ["c", 130], ["s", 236], ["c", 78], ["s", 386], ["c", 82]],
+      text: "<b>OpenVPN with tls-crypt:</b> 16 packets, 6,673 bytes. Every control packet gains a 40-byte wrapper (ids, time, 32-byte tag) and the TLS is encrypted, but the shape is the same." },
+    { name: "IPsec IKEv2", note: "measured", color: "#58a6ff",
+      packets: [["c", 732], ["s", 248], ["c", 429], ["s", 233]],
+      text: "<b>IKEv2:</b> 4 packets, 1,642 bytes on UDP 500. The first two (IKE_SA_INIT) are readable, including every algorithm offered." },
+  ];
+  const MAX = 6673;
+  const rows = document.getElementById("hs-rows");
+  const readout = document.getElementById("hs-readout");
+  const total = (p) => p.packets.reduce((sum, [, size]) => sum + (typeof size === "number" ? size : 0), 0) + (p.junk || 0);
+  rows.innerHTML = PROTOCOLS.map((p, i) => `
+    <div class="hs-row" data-i="${i}">
+      <div class="hs-name">${p.name}<small>${p.note}</small></div>
+      <div>
+        <div class="hs-bar" style="--c:${p.color}"></div>
+        <div class="hs-meta">${p.packets.length} packets · ${p.junk ? "≈" : ""}${total(p).toLocaleString("en")} bytes</div>
+        <div class="hs-pkts">${p.packets.map(([dir, size]) =>
+          `<span class="${dir}" title="${dir === "c" ? "client → server" : dir === "s" ? "server → client" : "junk"}">${dir === "c" ? "→" : dir === "s" ? "←" : "junk "}${size}</span>`).join("")}</div>
+      </div>
+    </div>`).join("");
+  rows.querySelectorAll(".hs-row").forEach((row) => row.addEventListener("click", () => {
+    readout.innerHTML = PROTOCOLS[Number(row.dataset.i)].text;
+  }));
+  function draw(scale) {
+    rows.querySelectorAll(".hs-row").forEach((row) => {
+      const bytes = total(PROTOCOLS[Number(row.dataset.i)]);
+      const share = scale === "log" ? Math.log10(bytes) / Math.log10(MAX) : bytes / MAX;
+      row.querySelector(".hs-bar").style.width = `${Math.max(1, share * 100)}%`;
+    });
+    document.querySelectorAll("#hs-widget [data-scale]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scale === scale)));
+  }
+  document.querySelectorAll("#hs-widget [data-scale]").forEach((b) => b.addEventListener("click", () => draw(b.dataset.scale)));
+  draw("linear");
+})();
+
+/* ══════════ ① section 3: the WireGuard handshake (story scene) ══════════ */
+const WG_PCAP = { kind: "measured", text: "wg.pcap + tshark, 2026-11-16" };
+PacketLab.createScene(document.getElementById("wg-scene"), {
+  title: "Home peer, an on-path censor watching, and the VPS running WireGuard on UDP 51820",
+  nodes: [
+    { id: "h", kind: "laptop", label: "Home", sub: "192.0.2.1", x: 60, y: 300, compact: { x: 40, y: 380 } },
+    { id: "x", kind: "censor", label: "Censor", sub: "watching the path", x: 300, y: 190, compact: { x: 190, y: 240 } },
+    { id: "v", kind: "server", label: "VPS", sub: "192.0.2.2:51820", x: 540, y: 300, compact: { x: 340, y: 380 } },
+  ],
+  links: [["h", "x"], ["x", "v"]],
+  metrics: [
+    { id: "size", label: "UDP payload" },
+    { id: "first", label: "First bytes" },
+    { id: "index", label: "Index in clear" },
+  ],
+  steps: [
+    { title: "Handshake initiation: 148 bytes, type 1", short: "Initiation", highlight: ["h"], badge: WG_PCAP,
+      text: "<p>Home knows vps's public key from its config. It makes a fresh <b>ephemeral</b> key pair and sends 148 bytes:</p><ul>" +
+        "<li>bytes 0–3 <code>01 00 00 00</code>: type 1 + 3 reserved zero bytes</li>" +
+        "<li>4–7 sender index <code>7d 14 1c 69</code> (= <code>0x691c147d</code>, little-endian): a random number naming this session on home's side</li>" +
+        "<li>8–39 the ephemeral public key (32 bytes, in the clear but random-looking)</li>" +
+        "<li>40–87 home's <b>static</b> public key, encrypted (32 + 16-byte tag)</li>" +
+        "<li>88–115 a TAI64N timestamp, encrypted (12 + 16), against replays</li>" +
+        "<li>116–131 <b>mac1</b>: keyed with vps's public key. Without it, vps stays silent</li>" +
+        "<li>132–147 <b>mac2</b>: zeros unless vps sent a cookie (under load)</li></ul>",
+      censor: "UDP to port 51820, payload exactly 148 bytes, first bytes <code>01 00 00 00</code>.",
+      notes: { x: "148 B · 01 00 00 00" },
+      packets: [{ from: "h", to: "v", type: "handshake", layers: [["UDP → 51820", "l4"], ["01 000000", "censor"], ["sender · eph", "l3"], ["🔒 static · time", "secret"], ["mac1 mac2", "l7"]] }],
+      metrics: { size: { value: "148 B", note: "UDP length 156" }, first: "01 00 00 00", index: { value: "sender 0x691c147d", note: "bytes 4–7" } },
+      keyIdea: "No version list, no cipher list: both peers already know each other's public key, so one packet each way is enough.",
+      changed: [["+", "initiation, 148 bytes"], ["~", "first bytes: – → <code>01 00 00 00</code>"]] },
+    { title: "Handshake response: 92 bytes, type 2", short: "Response", highlight: ["v"], badge: WG_PCAP,
+      text: "<p>vps checks mac1, decrypts home's static key (is it a known peer?), checks the timestamp is new, and answers:</p><ul>" +
+        "<li>0–3 <code>02 00 00 00</code></li><li>4–7 its own sender index <code>12 72 46 56</code> (<code>0x56467212</code>)</li>" +
+        "<li>8–11 <b>receiver</b> index = home's <code>7d 14 1c 69</code>, copied back</li>" +
+        "<li>12–43 vps's ephemeral key · 44–59 an encrypted empty message (only the 16-byte tag: proof it has the keys)</li>" +
+        "<li>60–75 mac1 · 76–91 mac2</li></ul><p>Both sides now compute the same session keys from four Diffie-Hellman results (Noise IK).</p>",
+      censor: "92 bytes back from 51820, starting <code>02 00 00 00</code>, with home's index repeated at bytes 8–11.",
+      notes: { x: "92 B · 02 00 00 00" },
+      packets: [{ from: "v", to: "h", type: "handshake", layers: [["UDP ← 51820", "l4"], ["02 000000", "censor"], ["idx · eph", "l3"], ["🔒 empty", "secret"], ["mac1 mac2", "l7"]] }],
+      metrics: { size: "92 B", first: "02 00 00 00", index: { value: "rcv 0x691c147d", note: "home's index, copied back" } },
+      changed: [["+", "response, 92 bytes"], ["~", "first bytes: <code>01…</code> → <code>02 00 00 00</code>"], ["+", "the 148/92 pair: the fingerprint"]] },
+    { title: "Transport data: type 4, counter 0", short: "Data", badge: WG_PCAP,
+      text: "<p>Home sends first (that confirms the keys to vps). Each data packet: <code>04 00 00 00</code>, the <b>receiver</b> index (4 bytes), a 64-bit counter (8 bytes), then the inner packet padded to a multiple of 16 and a 16-byte tag. Our 84-byte ping became 16 + 96 + 16 = <b>128</b> bytes.</p>",
+      censor: "<code>04 00 00 00</code>, the same receiver index on every packet, a counter going 0, 1, 2…, and sizes in steps of 16.",
+      packets: [
+        { from: "h", to: "v", type: "encrypted", layers: [["04", "censor"], ["rcv 0x56467212", "l4"], ["ctr 0", "l7"], ["🔒 ping", "secret"]] },
+        { from: "v", to: "h", type: "encrypted", layers: [["04", "censor"], ["rcv 0x691c147d", "l4"], ["ctr 0", "l7"], ["🔒 reply", "secret"]] }],
+      metrics: { size: { value: "128 B", note: "an 84-byte ping inside" }, first: "04 00 00 00", index: { value: "rcv 0x56467212 · ctr 0", note: "on every packet" } },
+      keyIdea: "The receiver index never changes during a session, and the counter only goes up: every packet says “same tunnel as before”.",
+      changed: [["~", "type 1/2 → 4 (data)"], ["~", "size: 92 → 128 bytes"]] },
+    { title: "Quiet, then a new handshake every 2 minutes", short: "Rekey",
+      badge: { kind: "reported", text: "protocol timers (whitepaper §6), not timed here" },
+      text: "<p>No data, no packets: WireGuard is silent while idle (unless you set <code>persistent-keepalive</code>, usually 25 s, to keep NAT open). After 10 s of receiving without sending, it sends an empty keepalive. Every <b>120 s</b> (REKEY_AFTER_TIME) the initiator does a fresh 148/92 handshake; keys older than 180 s are refused.</p>",
+      censor: "a 148/92 pair repeating every two minutes for as long as the tunnel is used: the fingerprint comes back on its own.",
+      packets: [{ wait: 400 },
+        { from: "h", to: "v", type: "handshake", layers: [["01 000000", "censor"], ["148 B", "l3"]] },
+        { from: "v", to: "h", type: "handshake", layers: [["02 000000", "censor"], ["92 B", "l3"]] }],
+      metrics: { size: { value: "148 / 92 B", note: "again, every 120 s" }, first: "01… then 02…", index: { value: "a fresh pair", note: "new session" } },
+      changed: [["+", "rekey after 120 s"], ["~", "the 148/92 pair comes back"]] },
+    { title: "Roaming: home changes its IP", short: "Roaming", highlight: ["h"], badge: WG_PCAP,
+      labels: { h: "192.0.2.77" },
+      text: "<p>Home's outer address changes to <code>192.0.2.77</code> (in ④ we swapped it by hand). The next data packet is still authenticated with the session keys, so vps simply updates the endpoint. <code>wg show wg0 endpoints</code> changed from <code>192.0.2.1:42834</code> to <code>192.0.2.77:42834</code> with no new handshake.</p>",
+      censor: "the same receiver index <code>0x56467212</code> and a continuing counter (5, 6) from a new IP: the two addresses are linked.",
+      notes: { x: "same index, new IP" },
+      packets: [
+        { from: "h", to: "v", type: "encrypted", layers: [["src 192.0.2.77", "l3"], ["04", "censor"], ["rcv 0x56467212", "l4"], ["ctr 5", "l7"]] },
+        { from: "v", to: "h", type: "encrypted", layers: [["dst 192.0.2.77", "l3"], ["04", "censor"], ["ctr 3", "l7"]] }],
+      metrics: { size: { value: "128 B", note: "same ping" }, first: "04 00 00 00", index: { value: "rcv 0x56467212 · ctr 5", note: "from a new address" } },
+      changed: [["~", "home: <code>192.0.2.1</code> → <code>192.0.2.77</code>"], ["~", "no new handshake; counter keeps counting"]] },
+    { kind: "case", title: "Blocked: the censor drops the initiation", short: "Blocked", reset: true, highlight: ["x"],
+      badge: { kind: "measured", text: "L42 bench, nft counter, 2026-11-16" },
+      labels: { h: "10.42.0.10", x: "L42 · port", v: "198.51.100.10:51820" },
+      text: "<p>With L42's <code>port</code> technique on, the initiation dies at the censor. Home retries every <b>5 s</b> (REKEY_TIMEOUT, plus up to 333 ms of jitter) and gives up after 90 s. In ④: <code>transfer: 0 B received, 148 B sent</code>, and the censor's counter said <code>packets 2 bytes 352</code> (2 × 176).</p>",
+      censor: "it doesn't even need to understand the packet: port 51820 is enough. A smarter censor matches the shape on any port.",
+      notes: { x: "udp dport 51820 drop" },
+      packets: [
+        { from: "h", to: "v", type: "handshake", layers: [["UDP → 51820", "l4"], ["01 000000", "censor"], ["148 B", "l3"]], fate: "drop" },
+        { wait: 500 },
+        { from: "h", to: "v", type: "handshake", layers: [["retry +5 s", "l7"], ["01 000000", "censor"], ["148 B", "l3"]], fate: "drop" }],
+      metrics: { size: { value: "148 B ✗", tone: "censor", note: "2 × 176 B dropped (with IP + UDP)" }, first: "01 00 00 00",
+                 index: { value: "never answered", tone: "censor", note: "0 B received" } },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "<code>148 B sent</code> with <code>0 B received</code> in <code>wg show</code>: the initiation left, no response came back.",
+      changed: [["~", "the bench's <code>port</code> technique: off → on"], ["-", "response, data: never happen"], ["+", "a retry every 5 s, dropped too"]] },
+  ],
+});
+
+/* ══════════ ① section 8: the scorecard played out on L42's bench (story scene) ══════════ */
+const BENCH_RUN = { kind: "measured", text: "L42 bench + captures, 2026-11-16" };
+PacketLab.createScene(document.getElementById("tunnels-scene"), {
+  title: "Client, L42's censor and the server: five tunnel protocols meet the port and whitelist techniques",
+  nodes: [
+    { id: "c", kind: "laptop", label: "Client", sub: "10.42.0.10", x: 60, y: 300, compact: { x: 40, y: 380 } },
+    { id: "x", kind: "censor", label: "L42 censor", sub: "port · whitelist", x: 300, y: 190, compact: { x: 190, y: 240 } },
+    { id: "s", kind: "server", label: "Server", sub: "198.51.100.10", x: 540, y: 300, compact: { x: 340, y: 380 } },
+  ],
+  links: [["c", "x"], ["x", "s"]],
+  metrics: [
+    { id: "first", label: "First packet" },
+    { id: "seen", label: "Censor recognises" },
+    { id: "port", label: "port" },
+    { id: "white", label: "whitelist" },
+  ],
+  steps: [
+    { title: "No technique on: every tunnel comes up", short: "Open", badge: BENCH_RUN,
+      text: "<p>The bench forwards everything. WireGuard, OpenVPN over UDP and over TCP, and IKEv2 + ESP all report <b>TUNNEL UP</b>. Now turn on one technique at a time and follow each protocol's <b>first packet</b>: it's the one the censor gets to judge.</p>",
+      censor: "every packet, but it acts on none of them.",
+      packets: [
+        { from: "c", to: "s", type: "handshake", label: "handshake →" },
+        { from: "s", to: "c", type: "handshake", label: "← handshake" },
+        { from: "c", to: "s", type: "encrypted", label: "🔒 tunnel data" }],
+      metrics: { first: "–", seen: "–", port: "off", white: "off" },
+      changed: [["+", "four tunnels up (technique: none)"]] },
+    { kind: "case", title: "Case · WireGuard: 148 bytes to UDP 51820", short: "WireGuard", reset: true, highlight: ["x"], badge: BENCH_RUN,
+      text: "<p>The first packet is the 148-byte initiation, to the default port 51820. The <code>port</code> rule names that port, so it's dropped: <code>udp dport 51820 counter packets 2 bytes 352 drop</code>. Under <code>whitelist</code> it isn't DNS, HTTP or TLS on 443, so it's dropped too.</p>",
+      censor: "UDP to 51820, 148 bytes starting <code>01 00 00 00</code>. The port alone is enough for this rule.",
+      notes: { x: "51820 → drop" },
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["port on", "l7"], ["UDP → 51820", "l4"], ["01 000000 · 148 B", "censor"]], fate: "drop" },
+        { wait: 400 },
+        { from: "c", to: "s", type: "handshake", layers: [["whitelist on", "l7"], ["UDP → 51820", "l4"], ["148 B", "censor"]], fate: "drop" }],
+      metrics: { first: { value: "148 B", note: "UDP 51820" }, seen: { value: "148/92 + 01 00 00 00", note: "fixed shape" },
+                 port: { value: "✗ dropped", tone: "censor", note: "2 packets, 352 B" }, white: { value: "✗ dropped", tone: "censor", note: "no tunnel" } },
+      keyIdea: "The only one of the four that the <code>port</code> rule catches: it is the only one on a port that rule names.",
+      changed: [["~", "protocol: WireGuard"], ["-", "port: no tunnel (handshake never answered)"], ["-", "whitelist: no tunnel"]] },
+    { kind: "case", title: "Case · OpenVPN over UDP: first byte 0x38", short: "OpenVPN UDP", reset: true, highlight: ["x"], badge: BENCH_RUN,
+      text: "<p>The first packet is 14 bytes on UDP 1194 and starts <code>0x38</code> (P_CONTROL_HARD_RESET_CLIENT_V2). The <code>port</code> rule doesn't name 1194, so it passes and the tunnel comes up. Under <code>whitelist</code>: no tunnel after 6 s.</p>",
+      censor: "UDP 1194, first byte <code>0x38</code>, then a readable TLS ClientHello inside the third packet.",
+      notes: { x: "1194: not on port's list" },
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["port on", "l7"], ["UDP → 1194", "l4"], ["38 · 14 B", "censor"]] },
+        { from: "s", to: "c", type: "handshake", layers: [["40 · 26 B", "censor"]] },
+        { from: "c", to: "s", type: "handshake", layers: [["whitelist on", "l7"], ["UDP → 1194", "l4"], ["38 · 14 B", "censor"]], fate: "drop" }],
+      metrics: { first: { value: "14 B", note: "UDP 1194" }, seen: { value: "0x38, opcodes, TLS inside", note: "fixed first byte" },
+                 port: { value: "✔ tunnel up" }, white: { value: "✗ dropped", tone: "censor", note: "no tunnel after 6 s" } },
+      changed: [["~", "protocol: WireGuard → OpenVPN UDP"], ["+", "port: TUNNEL UP"], ["-", "whitelist: no tunnel after 6 s"]] },
+    { kind: "case", title: "Case · OpenVPN over TCP: the SYN never gets through", short: "OpenVPN TCP", reset: true, highlight: ["x"], badge: BENCH_RUN,
+      text: "<p>Over TCP the first payload is 16 bytes, <code>00 0e 38…</code> (a 2-byte length, then the same <code>0x38</code>). With <code>port</code> on, it passes. With <code>whitelist</code> on, the client log stops at <code>Attempting to establish TCP connection</code>: the TCP <b>SYN</b> itself was dropped, so no OpenVPN byte was ever sent.</p>",
+      censor: "TCP to 1194. Under the whitelist it doesn't even need the payload: the port isn't 53, 80 or 443.",
+      notes: { x: "SYN to 1194" },
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["port on", "l7"], ["TCP → 1194", "l4"], ["00 0e 38 · 16 B", "censor"]] },
+        { from: "s", to: "c", type: "handshake", layers: [["TCP ← 1194", "l4"], ["40 · 28 B", "censor"]] },
+        { from: "c", to: "s", type: "handshake", layers: [["whitelist on", "l7"], ["TCP SYN → 1194", "l4"]], fate: "drop" }],
+      metrics: { first: { value: "16 B", note: "TCP 1194, after the SYN" }, seen: { value: "00 0e 38…", note: "length, then 0x38" },
+                 port: { value: "✔ tunnel up" }, white: { value: "✗ dropped", tone: "censor", note: "the SYN never got through" } },
+      changed: [["~", "transport: UDP → TCP"], ["+", "port: TUNNEL UP"], ["-", "whitelist: dropped at the SYN"]] },
+    { kind: "case", title: "Case · IKEv2 + ESP: UDP 500, then protocol 50", short: "IKEv2/ESP", reset: true, highlight: ["x"], badge: BENCH_RUN,
+      text: "<p>The first packet is the 732-byte <code>IKE_SA_INIT</code> on UDP 500, with every algorithm offered in plain text. Then ESP (IP protocol 50) carries the data. The <code>port</code> rule names neither, so the tunnel comes up and the ESP ping is answered. Under <code>whitelist</code>: no tunnel, no ESP.</p>",
+      censor: "UDP 500 with a self-describing IKE header (a zero responder SPI) and readable proposals, then protocol 50.",
+      notes: { x: "UDP 500 · proto 50" },
+      packets: [
+        { from: "c", to: "s", type: "handshake", layers: [["port on", "l7"], ["UDP → 500", "l4"], ["IKE_SA_INIT · 732 B", "censor"]] },
+        { from: "s", to: "c", type: "handshake", layers: [["IKE_SA_INIT · 248 B", "censor"]] },
+        { from: "c", to: "s", type: "encrypted", layers: [["proto 50", "l3"], ["SPI · seq", "censor"], ["🔒 ping", "secret"]] },
+        { from: "c", to: "s", type: "handshake", layers: [["whitelist on", "l7"], ["UDP → 500", "l4"], ["732 B", "censor"]], fate: "drop" }],
+      metrics: { first: { value: "732 B", note: "UDP 500" }, seen: { value: "IKE header + proposals", note: "then ESP, proto 50" },
+                 port: { value: "✔ tunnel up", note: "ESP ping answered" }, white: { value: "✗ dropped", tone: "censor", note: "no tunnel, no ESP" } },
+      changed: [["~", "protocol: OpenVPN → IKEv2 + ESP"], ["+", "port: TUNNEL UP"], ["-", "whitelist: no tunnel"]] },
+    { kind: "case", title: "Case · GRE: protocol 47, nothing to hide (reasoned, not run)", short: "GRE", reset: true, highlight: ["x"],
+      badge: { kind: "illustrative", text: "reasoned from the two rules; GRE wasn't run on the bench" },
+      text: "<p>GRE has no handshake: its first packet is already your data, inside IP protocol 47 with a 4-byte header (<code>00 00 08 00</code>), the inner ping readable (tour 7). We didn't send GRE through the bench. From the rules: <code>port</code> names only TCP 22 and UDP 51820, so it would pass; <code>whitelist</code> allows only DNS, HTTP and TLS on 443, so it would be dropped.</p>",
+      censor: "everything: protocol 47, the inner addresses, and the text inside (<code>lab-secret</code> in tour 7).",
+      notes: { x: "proto 47: reads it all" },
+      packets: [
+        { from: "c", to: "s", type: "request", layers: [["port on", "l7"], ["proto 47", "l3"], ["GRE 4", "l4"], ["inner ping, readable", "censor"]] },
+        { from: "c", to: "s", type: "request", layers: [["whitelist on", "l7"], ["proto 47", "l3"], ["inner ping", "censor"]], fate: "drop" }],
+      metrics: { first: { value: "inner packet", note: "no handshake; +4 B GRE" }, seen: { value: "everything", note: "no encryption" },
+                 port: { value: "would pass", note: "reasoned, not run" }, white: { value: "would drop", tone: "censor", note: "reasoned, not run" } },
+      changed: [["~", "protocol: GRE (not tested on the bench)"], ["~", "port: would pass · whitelist: would drop"]] },
+    { kind: "recap", title: "Recap: one rule per port, or one rule for everything", short: "Recap", reset: true, highlight: ["x"], badge: BENCH_RUN,
+      text: "<p>The <code>port</code> technique stopped <b>only WireGuard</b>: it's the only tunnel on a port that rule names. The <code>whitelist</code> stopped <b>all four</b> tested tunnels, without recognising any of them: it just refuses everything that isn't DNS, HTTP or TLS on 443.</p><p>Neither rule needed DPI. The fingerprints in sections 2–7 (148/92, <code>0x38</code>, the IKE header) are what a smarter censor uses on <i>any</i> port.</p>",
+      censor: "four fixed fingerprints, and a protocol (47) that hides nothing.",
+      metrics: { first: { value: "14 – 732 B", note: "all fixed shapes" }, seen: { value: "all of them", note: "by bytes or by port" },
+                 port: { value: "stops WireGuard only", tone: "censor" }, white: { value: "stops all four", tone: "censor" } },
+      keyIdea: "A port ban is cheap and narrow; a whitelist is broad and blunt. Recognising a protocol is a third, separate tool (DPI).",
+      changed: [["-", "port: WireGuard ✗ · OpenVPN UDP ✔ · OpenVPN TCP ✔ · IKEv2 ✔"], ["-", "whitelist: all four ✗"]] },
+  ],
+});
+
+/* ══════════ ① section 4: real WireGuard initiation (frame 1 of wg.pcap) ══════════ */
+(() => {
+  const hex = "010000007d141c698c67212e112c107cba803d0212d334c44d3201ba826958bd0420cff433bf1460a81aa2aa0211a50a635a3be5142585d9bb9bfe6120019ad00bb7c29c7d2ce8f701bb790dae33d84a142374bf3c45fcaeda764b8b8420b719f733a289b65d6a77e23bab913417a47d0a0d6e76ee55046dcd2b3664393fd80f3a33706800000000000000000000000000000000";
+  const fields = [
+    { name: "message_type", start: 0, end: 1, cls: "censor", big: true, meaning: "<b>1 = Handshake Initiation.</b> (2 = response, 3 = cookie reply, 4 = data.) The most useful byte for a censor." },
+    { name: "reserved", start: 1, end: 4, cls: "censor", meaning: "Three zero bytes. Always zero, so bytes 0–3 are always <code>01 00 00 00</code>." },
+    { name: "sender_index", start: 4, end: 8, cls: "l4", meaning: "A random 32-bit number home picked for this session, little-endian: <code>0x691c147d</code>. The response repeats it as its receiver index." },
+    { name: "unencrypted_ephemeral", start: 8, end: 40, cls: "l3", meaning: "Home's fresh Curve25519 public key for this handshake (tshark: <code>jGchLhEs…FGA=</code>). Public, but indistinguishable from random bytes." },
+    { name: "encrypted_static", start: 40, end: 88, cls: "secret", meaning: "Home's long-term public key (32 bytes) encrypted with ChaCha20-Poly1305 + 16-byte tag = 48. Only vps can open it; with vps's private key, tshark showed <code>lnB3PDYk…mE0=</code>." },
+    { name: "encrypted_timestamp", start: 88, end: 116, cls: "secret", meaning: "A 12-byte TAI64N timestamp + 16-byte tag. vps rejects any initiation not newer than the last one: no replays. (Decrypted: Nov 16, 2026 22:10:40 UTC.)" },
+    { name: "mac1", start: 116, end: 132, cls: "l7", meaning: "BLAKE2s MAC over bytes 0–115, keyed with HASH(\"mac1----\" ‖ vps's public key). Wrong or missing → vps silently ignores the packet, so a prober learns nothing. (A censor that knows a server's public key could check it, too.)" },
+    { name: "mac2", start: 132, end: 148, cls: "l7", meaning: "MAC keyed with a cookie from vps. All zeros here: vps wasn't under load, so no cookie was needed." },
+  ];
+  const view = PacketLab.createHexView(document.getElementById("wg-hexview"), document.getElementById("wg-hexinfo"), fields, hex, HEX_ROW);
+  view.select(0);
+})();
+
+/* ══════════ ① section 5: OpenVPN's first packet (UDP, from ovpn-udp.pcap) ══════════ */
+(() => {
+  const hex = "38d6f8c8a0e30f00a60000000000";
+  const fields = [
+    { name: "opcode / key_id", start: 0, end: 1, cls: "censor", big: true, meaning: "<code>0x38</code> = <code>0011 1000</code>: opcode 7 (top 5 bits) = P_CONTROL_HARD_RESET_CLIENT_V2, key id 0 (low 3 bits). Every new OpenVPN session starts with this byte." },
+    { name: "session_id", start: 1, end: 9, cls: "l4", meaning: "8 random bytes naming the client's session. The server's reply contains it again (in its ack)." },
+    { name: "ack array length", start: 9, end: 10, cls: "l7", meaning: "0: this packet acknowledges nothing yet." },
+    { name: "packet_id", start: 10, end: 14, cls: "l3", meaning: "Control-channel packet number 0. OpenVPN numbers and acknowledges control packets itself, because UDP doesn't." },
+  ];
+  const view = PacketLab.createHexView(document.getElementById("ov-hexview"), document.getElementById("ov-hexinfo"), fields, hex, HEX_ROW);
+  view.select(0);
+})();
+
+/* ══════════ ③ Check it ══════════ */
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "What is in the first four bytes of every WireGuard handshake initiation?",
+    options: [
+      { text: "<code>01 00 00 00</code>: message type 1 and three reserved zero bytes", correct: true,
+        explain: "Right. Type 1 = initiation, 2 = response, 3 = cookie reply, 4 = data. The reserved bytes are always zero, which is why one <code>nft</code> rule matches it." },
+      { text: "A protocol version number, so newer clients can negotiate", explain: "WireGuard has no version field and no negotiation at all. If the algorithms ever change, it will be a new protocol." },
+      { text: "The sender's IP address", explain: "IP addresses are in the outer IP header. Bytes 4–7 are the sender <i>index</i>, a random session number." },
+      { text: "Random bytes, so it can't be recognised", explain: "Bytes 8 onward look random; bytes 0–3 are fixed. That difference is the fingerprint AmneziaWG's H1 value changes." },
+    ] },
+  { tag: "why",
+    prompt: "Why did WireGuard choose <b>one</b> fixed set of algorithms and no negotiation?",
+    options: [
+      { text: "To hide from censors", explain: "The opposite happened: no negotiation means no variation, so every handshake looks the same. Its docs leave obfuscation to other layers." },
+      { text: "To make the code small and auditable and to remove downgrade attacks", correct: true,
+        explain: "Right. About 4,000 lines, nothing to misconfigure, no weakest-option attack. If a primitive breaks, everyone upgrades together." },
+      { text: "Because the Linux kernel only supports ChaCha20", explain: "The kernel has AES, ChaCha20 and many more (IPsec uses AES-GCM in ④). It was a design choice, not a limit." },
+      { text: "To be compatible with IPsec", explain: "It isn't compatible with IPsec at all; it was built as a simpler alternative to it." },
+    ] },
+  { tag: "where",
+    prompt: "Where would you most likely meet IKEv2/IPsec today?",
+    options: [
+      { text: "Inside most Iranian messaging apps", explain: "Apps use TLS or their own protocols, not IPsec." },
+      { text: "Office-to-cloud links (AWS, Azure, Google VPN gateways) and the built-in VPN client of phones and laptops", correct: true,
+        explain: "Right. It's the interoperable standard: every vendor and OS speaks it. That's also why it announces itself so clearly." },
+      { text: "Only in old routers from the 1990s", explain: "IKEv2 is current (RFC 7296, 2014) and widely used; it's IKEv1 that is old." },
+      { text: "As the transport for HTTPS websites", explain: "Websites use TLS over TCP or QUIC, never IPsec." },
+    ] },
+  { tag: "how",
+    prompt: "In ④ the server got a ping from <code>10.8.0.99</code> through the tunnel, decrypted it, and dropped it (RX errors 2). Why?",
+    options: [
+      { text: "The packet's tag was wrong", explain: "Then it couldn't have been decrypted at all. It was decrypted fine; the check that failed came after." },
+      { text: "Cryptokey routing: 10.8.0.99 isn't in the <code>allowed-ips</code> of the peer whose key encrypted it", correct: true,
+        explain: "Right. vps allows only <code>10.8.0.1/32</code> for home's key. A peer can't send with someone else's inner address." },
+      { text: "The censor dropped it", explain: "There was no censor in that lab, and the counter that grew was vps's own wg0 RX errors." },
+      { text: "The ping needed a new handshake first", explain: "The session was fine: 10.8.0.1 pings worked before and after." },
+    ] },
+  { tag: "how",
+    prompt: "What does OpenVPN's <code>--tls-crypt</code> hide from a censor, and what does it not?",
+    options: [
+      { text: "It hides everything, so OpenVPN with tls-crypt can't be identified", explain: "The capture shows tshark still labelling every packet's opcode (<code>P_CONTROL_HARD_RESET_CLIENT_V2</code>…). The 2022 fingerprinting paper used exactly such features." },
+      { text: "It hides the TLS handshake inside (and makes the server ignore unauthenticated probes), but not the opcode byte, sizes and rhythm", correct: true,
+        explain: "Right. The first byte stays <code>0x38</code> and the request/ack pattern stays; the readable ClientHello disappears." },
+      { text: "It hides only the port number", explain: "Ports are in the UDP/TCP header, which tls-crypt can't touch." },
+      { text: "It hides nothing; it's only for speed", explain: "It does encrypt and authenticate the control channel, which removes the readable certificates and blocks simple probes." },
+    ] },
+  { tag: "notfor",
+    prompt: "Which statement about these four protocols is true?",
+    options: [
+      { text: "A fast, modern VPN like WireGuard is automatically hard to detect", explain: "Speed and good cryptography say nothing about shape. WireGuard is the easiest to spot by shape (148/92, fixed bytes)." },
+      { text: "None of them was designed to hide that it is a VPN; their goals were security, speed and interoperability", correct: true,
+        explain: "Right. Stealth is a separate design goal; it took forks (AmneziaWG) and different protocols (L53) to pursue it." },
+      { text: "GRE is a secure VPN because it's built into the kernel", explain: "GRE has no encryption at all: ④ shows \"lab-secret\" readable in the capture." },
+      { text: "IPsec hides itself by using IP protocol 50 instead of UDP", explain: "Protocol 50 makes it <i>easier</i> to block: one firewall rule, no DPI needed." },
+    ] },
+  { tag: "notfor",
+    prompt: "What does AmneziaWG <b>not</b> fix?",
+    options: [
+      { text: "The fixed 148/92 handshake sizes", explain: "It does fix those, with the S1/S2 random prefixes." },
+      { text: "The fixed type bytes 1, 2, 3, 4", explain: "It does change those, with H1–H4." },
+      { text: "Being high-entropy UDP to one foreign IP, which a whitelist or UDP ban still drops", correct: true,
+        explain: "Right. A whitelist censor (L42's <code>whitelist</code>) doesn't care what the UDP looks like: it isn't on the allowed list. Blocking the server's IP also still works." },
+      { text: "WireGuard's lack of junk traffic", explain: "Junk packets (Jc, Jmin, Jmax) are exactly what it adds." },
+    ] },
+  { tag: "scenario",
+    prompt: "In ④, with L42's <code>port</code> technique on, which tunnels still came up, and why?",
+    options: [
+      { text: "None of them: the port technique blocks all VPNs", explain: "The rule lists only TCP 22 and UDP 51820. It knows ports, not protocols." },
+      { text: "OpenVPN (UDP and TCP on 1194) and IPsec (UDP 500 + ESP); only WireGuard on 51820 died", correct: true,
+        explain: "Right: the counter showed <code>udp dport 51820 … packets 2 bytes 352</code>. A port list catches defaults only; the shape rule at the end of ④ catches WireGuard on any port." },
+      { text: "Only WireGuard, because it uses UDP", explain: "WireGuard was the one that died: 51820 is in the list." },
+      { text: "Only IPsec, because ESP has no port", explain: "ESP passed, but so did OpenVPN; 1194 and 500 aren't in the list." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran says: \"My WireGuard shows <code>transfer: 0 B received, 1.30 KiB sent</code> and no latest handshake.\" What is the most likely reading?",
+    options: [
+      { text: "The tunnel works but the server is slow", explain: "Then there would be a \"latest handshake\" line and some bytes received. Zero received means not one response came back." },
+      { text: "Initiations (148 bytes each, every 5 s) leave, but no response returns: blocked on the way, wrong key/endpoint, or the server is down", correct: true,
+        explain: "Right. 1.30 KiB ≈ 9 initiations of 148 bytes. Next: check keys and endpoint, test the server from outside (a control, L45), and remember WireGuard is reported blocked in Iran (net4people #140, #628)." },
+      { text: "The MTU is too large", explain: "An MTU problem breaks big packets after a successful handshake; it doesn't stop a 148-byte initiation getting an answer." },
+      { text: "DNS isn't working", explain: "WireGuard's endpoint here is an IP; no DNS is involved in the handshake." },
+    ] },
+  { tag: "what",
+    prompt: "What is OpenVPN's first byte <code>0x38</code>, in bits?",
+    hint: "Split the byte into its top 5 bits and low 3 bits.",
+    reveal: "<p><code>0x38</code> = <code>0011 1000</code>. Top 5 bits <code>00111</code> = 7 = <b>P_CONTROL_HARD_RESET_CLIENT_V2</b>; low 3 bits <code>000</code> = key id 0. The server answers <code>0x40</code> = <code>01000 000</code> = opcode 8, and data packets are <code>0x48</code> = opcode 9 (P_DATA_V2). Over TCP the same byte comes after a 2-byte length (<code>00 0e</code>), so a censor looks at byte 2 instead of byte 0.</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

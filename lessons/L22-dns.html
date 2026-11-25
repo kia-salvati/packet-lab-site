@@ -1,0 +1,1968 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DNS in depth</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    .tbl td:first-child { font: 700 13.5px var(--mono); color: var(--l7); white-space: nowrap; }
+    @media (max-width: 600px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    /* DNS header layout: 16 bits per row, like the RFC 1035 diagram */
+    .hdr { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; font: 12px var(--mono); margin: 10px 0; }
+    .hdr div { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 4px; padding: 6px 2px; text-align: center;
+      overflow-wrap: anywhere; min-width: 0; }
+    .hdr .bits { background: transparent; border: 0; color: var(--text-dim); font-size: 10px; padding: 0; }
+    .hdr .f { border-color: var(--l7); color: var(--l7); }
+    .hdr .c { border-color: var(--l3); color: var(--l3); }
+    @media (max-width: 600px) { .hdr { font-size: 9.5px; } .hdr .bits { font-size: 8px; } }
+    .pkt-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .pkt-pick button[aria-pressed="true"] { border-color: var(--accent); background: #1c2a3d; }
+    /* TTL cache widget */
+    .ttlw { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px; margin: 12px 0; }
+    .ttlw .btn-row { flex-wrap: wrap; }
+    .ttl-clock { font: 700 14px var(--mono); color: var(--text-dim); margin: 6px 0; }
+    .ttl-table { width: 100%; border-collapse: collapse; font: 13px var(--mono); margin: 6px 0; }
+    .ttl-table .col-bar { width: 38%; }
+    .ttl-table th, .ttl-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+    .ttl-table th { color: var(--text-dim); font-weight: 400; }
+    .ttl-bar { height: 10px; border-radius: 5px; background: var(--bg-sunken); border: 1px solid var(--line); overflow: hidden; }
+    .ttl-bar i { display: block; height: 100%; background: var(--l3); transition: width .3s linear; }
+    .ttl-bar i.neg { background: var(--censor); }
+    .ttl-bar i.low { background: var(--warn); }
+    .ttl-log { font: 12.5px/1.6 var(--mono); color: var(--text-dim); background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: 8px; padding: 8px 10px; min-height: 6.5em; max-height: 12em; overflow-y: auto; margin: 8px 0 0; list-style: none; }
+    .ttl-log li { overflow-wrap: anywhere; }
+    .ttl-log .hit { color: #3fb950; } .ttl-log .miss { color: #e3b341; } .ttl-log .neg { color: #f85149; }
+    @media (max-width: 600px) { .ttl-table { font-size: 11.5px; } .ttl-table .col-ans { display: none; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .errs td:first-child { color: var(--censor); white-space: normal; overflow-wrap: anywhere; min-width: 9em; }
+    @media (max-width: 600px) { .tbl td:first-child { white-space: normal; overflow-wrap: anywhere; } }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L22 · Ch 5 · DNS in depth · ~110 min (50 reading + 60 hands-on)</span>
+  <h1>DNS in depth</h1>
+  <p class="lede">Every visit starts with a question: <i>what is the address of this name?</i> In <a href="02-journey-to-youtube.html">L24</a>
+    you saw that question leave your machine in plain text, and you saw Iran's firewall answer it with a fake <code>10.10.34.36</code>.
+    This lesson opens DNS all the way: the tree of servers from the root down, who does the walking (recursive vs iterative), how long
+    answers live in caches (TTL), every record type you'll meet, forward and reverse zones, primary and secondary servers, and the
+    message itself, byte by byte, from a real capture. Then we build it: our own authoritative server for <code>lab.test</code>, our own
+    caching resolver, a client, and we break it on purpose until NXDOMAIN, SERVFAIL, REFUSED and a timeout each mean something
+    precise to you. The question we keep asking: <b>who answered this, and why should I believe them?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>draw</b> the DNS tree (root, TLD, authoritative) and <b>walk</b> a recursive resolution step by step, including where caching happens</li>
+        <li><b>read</b> A, AAAA, CNAME, MX, NS, SOA, TXT, SRV, PTR, CAA and HTTPS/SVCB records, and say which zone (forward or reverse) holds each</li>
+        <li><b>decode</b> a DNS message by hand: header flags (QR, AA, TC, RD, RA, AD, CD, RCODE), question, answer, authority, additional, EDNS0</li>
+        <li><b>run</b> an authoritative server and a caching resolver in namespaces, transfer a zone, and watch TTLs count down</li>
+        <li><b>diagnose</b> NXDOMAIN vs NODATA vs SERVFAIL vs REFUSED vs timeout with <code>dig</code>, and explain DNSSEC, DoT/DoH/DoQ and DNS injection</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>dig</code>, <code>nslookup</code>, <code>host</code> (bind-utils 9.18), <code>getent</code>, <code>resolvectl</code> (systemd-resolved)</li>
+        <li><code>dnsmasq</code> 2.92 as the authoritative server <i>and</i> as the caching resolver</li>
+        <li><code>tcpdump</code> + <code>tshark</code> (or Wireshark) for the capture</li>
+        <li>the rootless bench <code>labs/bench/dns.sh</code> (new in this lesson, no sudo)</li>
+        <li>optional, not installed here: <code>unbound</code>, <code>nsd</code> (<code>sudo dnf install unbound nsd</code>), see the end of ④</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L20-tcp-udp.html">L20 TCP &amp; UDP in depth</a>: DNS rides on UDP port 53 (and TCP 53)</li>
+        <li><a href="02-journey-to-youtube.html">L24 Journey to YouTube</a> (tool tour 2): your first <code>dig</code>, and the injected <code>10.10.34.36</code></li>
+        <li><a href="L00-lab-bench.html">L00 Lab bench</a> · <a href="L12-dhcp.html">L12 DHCP</a>: the holder pattern and dnsmasq</li>
+        <li>lab 01 (<code>labs/01_dns_by_hand.py</code>) builds a query byte by byte in Python</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">the tree, the walk, the cache and the bytes</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <ul>
+      <li><b>Domain name</b>: a name made of <b>labels</b> separated by dots, read right to left: <code>www.lab.test.</code> = label
+        <code>www</code> inside <code>lab</code> inside <code>test</code> inside the <b>root</b> (the empty label, written as the final dot).
+        A name with the final dot is an <b>FQDN</b> (fully qualified domain name).</li>
+      <li><b>Zone</b>: the part of the tree that one set of servers is responsible for. <code>lab.test</code> is a zone; the <code>test</code> zone
+        only says "ask lab.test's servers about anything under lab.test". Handing a subtree to other servers is <b>delegation</b>.</li>
+      <li><b>Authoritative server</b>: holds the real data of a zone and answers with the <b>AA</b> (authoritative answer) flag. It doesn't look
+        things up for you. <b>Root servers</b> are authoritative for the root zone, <b>TLD servers</b> for top-level domains (<code>com</code>,
+        <code>ir</code>, <code>org</code>).</li>
+      <li><b>Recursive resolver</b> (or "recursive server", "caching resolver"): does the whole lookup for you, walking the tree, and keeps the
+        answers in a <b>cache</b>. Your ISP's DNS, <code>1.1.1.1</code>, <code>8.8.8.8</code>. A <b>forwarder</b> is a resolver that hands
+        questions to another resolver instead of walking the tree itself.</li>
+      <li><b>Stub resolver</b>: the tiny client in your operating system (in glibc, or systemd-resolved on Fedora) that only asks one resolver
+        and waits.</li>
+      <li><b>Resource record (RR)</b>: one fact: <i>name, TTL, class (IN), type, data</i>. All records with the same name and type form an
+        <b>RRset</b>.</li>
+      <li><b>TTL</b> (time to live): how many seconds a record may be kept in a cache.</li>
+      <li><b>RCODE</b>: the result code in every answer: <code>NOERROR</code>, <code>NXDOMAIN</code> (no such name), <code>SERVFAIL</code>
+        (the server failed), <code>REFUSED</code> (it won't answer you).</li>
+    </ul>
+  </div>
+
+  <h3 id="tree">1 · The tree: root, TLD, authoritative</h3>
+  <p>DNS is one giant tree split into zones. Nobody holds the whole tree. Each zone knows its own names, plus <b>NS records</b> that point
+    to the servers of the zones below it. That pointer is a <b>delegation</b>. When the name server's own name is inside the zone it serves
+    (<code>ns1.lab.test</code> serving <code>lab.test</code>), the parent also hands out its address: a <b>glue</b> record, otherwise you'd
+    need the answer to find the answer.</p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 330" role="img" aria-label="The DNS tree. At the top the root zone, served by 13 named root servers a to m. Below it TLD zones com, org, ir and test. Below com: cloudflare.com, served by ns3 to ns7.cloudflare.com. Below test: lab.test, served by ns1 and ns2.lab.test, containing www, mail, blog and sip. Dashed boxes show zone boundaries; arrows labelled NS plus glue show delegations.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <rect x="270" y="14" width="180" height="50" rx="8" fill="#171e26" stroke="#f0883e" stroke-dasharray="5 4"/>
+        <text x="360" y="36" text-anchor="middle" font-weight="700">"." root zone</text>
+        <text x="360" y="54" text-anchor="middle" font-size="11" fill="#9aa7b4">a … m.root-servers.net</text>
+        <g stroke="#58a6ff" stroke-width="1.6" fill="none">
+          <path d="M360 64 L100 118"/><path d="M360 64 L280 118"/><path d="M360 64 L440 118"/><path d="M360 64 L620 118"/>
+        </g>
+        <text x="200" y="88" font-size="11" fill="#58a6ff">NS + glue</text>
+        <g>
+          <rect x="50" y="118" width="100" height="40" rx="8" fill="#171e26" stroke="#f0883e" stroke-dasharray="5 4"/>
+          <text x="100" y="135" text-anchor="middle" font-weight="700">com</text><text x="100" y="151" text-anchor="middle" font-size="10.5" fill="#9aa7b4">a…m.gtld-servers</text>
+          <rect x="230" y="118" width="100" height="40" rx="8" fill="#171e26" stroke="#f0883e" stroke-dasharray="5 4"/>
+          <text x="280" y="143" text-anchor="middle" font-weight="700">org</text>
+          <rect x="390" y="118" width="100" height="40" rx="8" fill="#171e26" stroke="#f0883e" stroke-dasharray="5 4"/>
+          <text x="440" y="143" text-anchor="middle" font-weight="700">ir</text>
+          <rect x="570" y="118" width="100" height="40" rx="8" fill="#171e26" stroke="#3fb950" stroke-dasharray="5 4"/>
+          <text x="620" y="135" text-anchor="middle" font-weight="700">test</text><text x="620" y="151" text-anchor="middle" font-size="10.5" fill="#9aa7b4">reserved (RFC 2606)</text>
+        </g>
+        <text x="30" y="112" font-size="11" fill="#9aa7b4">TLDs</text>
+        <path d="M100 158 L100 208" stroke="#58a6ff" stroke-width="1.6"/>
+        <path d="M620 158 L620 208" stroke="#58a6ff" stroke-width="1.6"/>
+        <text x="106" y="188" font-size="11" fill="#58a6ff">NS</text><text x="626" y="188" font-size="11" fill="#58a6ff">NS + glue</text>
+        <rect x="20" y="208" width="170" height="50" rx="8" fill="#171e26" stroke="#f0883e" stroke-dasharray="5 4"/>
+        <text x="105" y="229" text-anchor="middle" font-weight="700">cloudflare.com</text>
+        <text x="105" y="247" text-anchor="middle" font-size="10.5" fill="#9aa7b4">ns3 … ns7.cloudflare.com</text>
+        <rect x="470" y="208" width="240" height="110" rx="8" fill="#171e26" stroke="#3fb950" stroke-dasharray="5 4"/>
+        <text x="590" y="229" text-anchor="middle" font-weight="700">lab.test (our zone in ④)</text>
+        <text x="590" y="247" text-anchor="middle" font-size="10.5" fill="#9aa7b4">ns1.lab.test (primary) · ns2.lab.test (secondary)</text>
+        <g font-family="monospace" font-size="11.5">
+          <text x="484" y="272">www  A 10.22.0.80</text><text x="484" y="290">mail A 10.22.0.25</text><text x="484" y="308">blog CNAME www</text>
+          <text x="610" y="272">MX 10 mail</text><text x="610" y="290">sip  A 10.22.0.60</text><text x="610" y="308">TXT, CAA…</text>
+        </g>
+        <text x="20" y="300" font-size="11.5" fill="#9aa7b4">dashed box = one zone = one set of authoritative servers</text>
+        <text x="20" y="318" font-size="11.5" fill="#9aa7b4">a name is read right → left: www . lab . test . (root)</text>
+      </g>
+    </svg>
+    <figcaption>The tree. Each dashed box is a zone. Parents only hold the NS records (and glue) of their children: the root doesn't know
+      <code>www.lab.test</code>, it only knows who runs <code>test</code>. There are 13 root server <i>names</i> (a to m), but each is
+      hundreds of machines worldwide sharing one address (anycast, see <a href="https://root-servers.org/">root-servers.org</a>).</figcaption>
+  </figure>
+
+  <h3 id="walk">2 · The walk: recursive and iterative questions</h3>
+  <p>Two kinds of question travel here. Your stub sends a <b>recursive</b> query (flag <b>RD</b> = 1, "recursion desired": <i>get me the
+    final answer</i>). The resolver then sends <b>iterative</b> queries (RD = 0) to authoritative servers, and each one either answers or
+    gives a <b>referral</b> ("I don't know, but these servers do"). The names and addresses below are the real ones from
+    <code>dig +trace cloudflare.com</code>, run on this machine (tool tour 5).</p>
+  <p>The scene keeps a <b>running total</b> of the time each hop costs, then two <b>cases</b> change one thing: the same name asked again
+    (a cache hit), and a banned name in Iran (an injected answer). Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="resolve-scene"></div>
+  <p class="muted" style="font-size:13px">Where the numbers come from: the <code>dig +trace +nodnssec cloudflare.com</code> run in tool tour 5
+    (this machine): 147 ms for the first answer from the local stub, then 162 ms (m.root), 175 ms (g.gtld) and 153 ms (ns4.cloudflare.com).
+    In a trace <i>dig itself</i> plays the resolver and asks each level, so these are the costs of the same walk a resolver does; the 637 ms
+    total is <b>our sum</b> of those four lines. The cache-hit time is illustrative; the 48 ms injected answer is lab 01's measurement
+    (<a href="02-journey-to-youtube.html#tool-dig">L24</a>).</p>
+
+  <h3 id="cache">3 · The cache and the TTL countdown</h3>
+  <p>The walk is slow (here ~150 ms per hop, ~640 ms for the whole trace), so every resolver keeps answers for as long as their TTL allows. The
+    TTL in an answer from a cache is the time <i>left</i>, so it counts down every time you ask again, and when it hits 0 the resolver
+    asks the authoritative server again. Failures are cached too: an NXDOMAIN is kept for the time the zone's <b>SOA</b> record allows
+    (<b>negative caching</b>, RFC 2308). Try it: this is a simulation of the cache in our lab resolver (TTL 60 s, like in ④).</p>
+  <div class="ttlw" id="ttl-widget">
+    <div class="btn-row">
+      <button type="button" class="primary" data-ask="www.lab.test">dig www.lab.test</button>
+      <button type="button" data-ask="mail.lab.test">dig mail.lab.test</button>
+      <button type="button" data-ask="nope.lab.test">dig nope.lab.test</button>
+      <button type="button" data-flush>Flush cache</button>
+      <label>Speed <select data-speed><option value="1">1×</option><option value="5">5×</option><option value="15">15×</option></select></label>
+    </div>
+    <div class="ttl-clock" aria-hidden="true">resolver clock: <span data-clock>0</span> s</div>
+    <table class="ttl-table">
+      <thead><tr><th>name</th><th class="col-ans">answer</th><th>TTL left</th><th class="col-bar">until it expires</th></tr></thead>
+      <tbody data-rows><tr><td colspan="4" class="muted">cache is empty: ask something</td></tr></tbody>
+    </table>
+    <ul class="ttl-log" aria-live="polite" data-log></ul>
+  </div>
+  <p class="muted" style="font-size:13.5px">What it shows: the first question is a <b>miss</b> (forwarded to the authoritative server, TTL 60);
+    later ones are <b>hits</b> with a smaller TTL; after expiry it's a miss again. The same thing happens for real in ④ build step 4, where
+    <code>dig</code> printed TTL 10, 6, 2, then 10 again.</p>
+  <div class="callout real">
+    <strong>Why "I changed the record but my friend still sees the old IP"</strong>
+    Every cache on the way (the browser, systemd-resolved, the ISP's resolver) may keep the old answer until <i>its</i> copy's TTL runs out.
+    There's no "propagation" mechanism: just caches expiring at different times. Admins lower the TTL (e.g. to 60 s) a day <i>before</i> a
+    planned change, then raise it again afterwards.
+  </div>
+
+  <h3 id="records">4 · The record types</h3>
+  <p>The data column is the real answer from our lab zone (④, tool tour 1), except where marked.</p>
+  <table class="tbl">
+    <thead><tr><th>Type (number)</th><th>Holds</th><th>Real example</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr><td>A (1)</td><td data-h="Holds">an IPv4 address</td><td data-h="Example"><code>www.lab.test. 60 IN A 10.22.0.80</code></td><td data-h="Used for">every IPv4 connection</td></tr>
+      <tr><td>AAAA (28)</td><td data-h="Holds">an IPv6 address ("quad A")</td><td data-h="Example"><code>www.lab.test. AAAA fd00:22::80</code></td><td data-h="Used for">IPv6 (L13); apps ask A and AAAA in parallel</td></tr>
+      <tr><td>CNAME (5)</td><td data-h="Holds">"this name is an alias of that name"</td><td data-h="Example"><code>blog.lab.test. CNAME www.lab.test.</code></td><td data-h="Used for">pointing many names at one; CDNs (<code>www.x.com CNAME x.cdn.net</code>). A CNAME can't share its name with other records, so not at a zone's top</td></tr>
+      <tr><td>MX (15)</td><td data-h="Holds">mail server + preference (lower = tried first)</td><td data-h="Example"><code>lab.test. MX 10 mail.lab.test.</code></td><td data-h="Used for">where to deliver email for <code>@lab.test</code></td></tr>
+      <tr><td>NS (2)</td><td data-h="Holds">an authoritative server of the zone</td><td data-h="Example"><code>lab.test. NS ns1.lab.test.</code></td><td data-h="Used for">delegation; the parent and the zone both list them</td></tr>
+      <tr><td>SOA (6)</td><td data-h="Holds">start of authority: primary name, admin mailbox, serial, refresh, retry, expire, minimum</td><td data-h="Example"><code>ns1.lab.test. hostmaster.lab.test. 2026111601 1200 180 1209600 60</code></td><td data-h="Used for">one per zone; drives zone transfers and negative caching (section 6)</td></tr>
+      <tr><td>TXT (16)</td><td data-h="Holds">free text strings (each ≤ 255 bytes)</td><td data-h="Example"><code>lab.test. TXT "v=spf1 mx -all"</code></td><td data-h="Used for">SPF, DKIM, DMARC (email), domain ownership checks (Let's Encrypt, Google)</td></tr>
+      <tr><td>SRV (33)</td><td data-h="Holds">priority, weight, port, target for a service</td><td data-h="Example"><code>_sip._udp.lab.test. SRV 10 60 5060 sip.lab.test.</code></td><td data-h="Used for">SIP, XMPP, LDAP / Active Directory (<code>_ldap._tcp</code>), Minecraft: "which host and port runs service X"</td></tr>
+      <tr><td>PTR (12)</td><td data-h="Holds">a name, for an address (reverse lookup)</td><td data-h="Example"><code>80.0.22.10.in-addr.arpa. PTR www.lab.test.</code></td><td data-h="Used for">logs, traceroute names, mail servers checking the sender's reverse name</td></tr>
+      <tr><td>CAA (257)</td><td data-h="Holds">which certificate authorities may issue certificates for the name</td><td data-h="Example"><code>lab.test. CAA 0 issue "letsencrypt.org"</code></td><td data-h="Used for">CAs must check it before issuing (L23)</td></tr>
+      <tr><td>HTTPS (65) / SVCB (64)</td><td data-h="Holds">"service binding": how to connect: ALPN (h2, h3), port, IP hints, ECH key</td><td data-h="Example"><code>www.lab.test. HTTPS 1 . alpn="h2,h3"</code></td><td data-h="Used for">browsers learn "HTTP/3 works here" before connecting; carries the ECH key (L49)</td></tr>
+      <tr><td>DNSKEY, RRSIG, DS, NSEC</td><td data-h="Holds">DNSSEC keys, signatures, parent-to-child key hashes, signed "nothing here"</td><td data-h="Example">real <code>RRSIG</code> from cloudflare.com in tool tour 6</td><td data-h="Used for">proving answers are genuine (section 10)</td></tr>
+      <tr><td>OPT (41)</td><td data-h="Holds">not a real record: the EDNS0 "pseudo-record" in the additional section</td><td data-h="Example"><code>EDNS: version: 0, flags:; udp: 1232</code></td><td data-h="Used for">bigger UDP messages, the DO bit, cookies, error codes (section 8)</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="zones">5 · Forward and reverse zones</h3>
+  <div class="side">
+    <div>
+      <p>A <b>forward zone</b> maps names to data (<code>lab.test</code>: www → 10.22.0.80). A <b>reverse zone</b> maps addresses back to
+        names with PTR records, under the special domain <code>in-addr.arpa</code> (IPv4) or <code>ip6.arpa</code> (IPv6). Because DNS
+        reads right to left (big to small) and IP addresses read left to right, the address is written <b>backwards</b>:
+        10.22.0.80 → <code>80.0.22.10.in-addr.arpa</code>. That puts the network part high in the tree, so whoever owns 10.22.0.0/24 can be
+        delegated <code>0.22.10.in-addr.arpa</code>.</p>
+      <p>The two are <b>separate</b> zones, often run by different people: you run the forward zone of your domain, but the reverse zone of
+        your IP belongs to whoever got the IP block (your ISP or cloud provider, who may let you set the PTR). Nothing forces them to agree.</p>
+    </div>
+    <figure class="fig">
+      <svg viewBox="0 0 360 200" role="img" aria-label="Forward: www.lab.test points to 10.22.0.80 in the lab.test zone. Reverse: the address 10.22.0.80 is reversed into 80.0.22.10.in-addr.arpa, which points back to www.lab.test in the 0.22.10.in-addr.arpa zone. IPv6 uses ip6.arpa with one label per hex digit.">
+        <g font-family="monospace" font-size="12" fill="#e6edf3">
+          <text x="14" y="26" fill="#3fb950" font-family="sans-serif" font-weight="700">forward zone lab.test</text>
+          <text x="14" y="50">www.lab.test  ──A──▶  10.22.0.80</text>
+          <text x="14" y="96" fill="#f0883e" font-family="sans-serif" font-weight="700">reverse zone 0.22.10.in-addr.arpa</text>
+          <text x="14" y="120">10.22.0.80</text>
+          <text x="14" y="140" fill="#9aa7b4">  ↓ reverse the 4 bytes</text>
+          <text x="14" y="160">80.0.22.10.in-addr.arpa</text>
+          <text x="14" y="180">  ──PTR──▶ www.lab.test</text>
+          <text x="210" y="120" fill="#9aa7b4" font-size="10.5">IPv6: one label</text>
+          <text x="210" y="134" fill="#9aa7b4" font-size="10.5">per hex digit,</text>
+          <text x="210" y="148" fill="#9aa7b4" font-size="10.5">reversed, + ip6.arpa</text>
+        </g>
+      </svg>
+    </figure>
+  </div>
+
+  <h3 id="primary">6 · Primary, secondary and zone transfers</h3>
+  <p>A zone should have at least two authoritative servers, ideally on different networks (RFC 2182), so it survives one failing. The <b>primary</b>
+    (formerly "master") holds the editable copy. <b>Secondaries</b> (formerly "slaves") copy it with a <b>zone transfer</b>: <b>AXFR</b>
+    (the whole zone, over TCP) or <b>IXFR</b> (only the changes, RFC 1995). The secondary knows when to copy from the SOA numbers. Our real SOA:</p>
+  <table class="tbl">
+    <thead><tr><th>SOA field</th><th>Our value</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>MNAME</td><td data-h="Value"><code>ns1.lab.test.</code></td><td data-h="Meaning">the primary server</td></tr>
+      <tr><td>RNAME</td><td data-h="Value"><code>hostmaster.lab.test.</code></td><td data-h="Meaning">the admin's mailbox, first dot = @: hostmaster@lab.test</td></tr>
+      <tr><td>SERIAL</td><td data-h="Value"><code>2026111601</code></td><td data-h="Meaning">version number. Secondaries copy only if it went <b>up</b>. Convention: YYYYMMDDnn. Forgetting to raise it is the classic "my secondary has old data" bug</td></tr>
+      <tr><td>REFRESH</td><td data-h="Value"><code>1200</code> (20 min)</td><td data-h="Meaning">how often a secondary checks the primary's serial</td></tr>
+      <tr><td>RETRY</td><td data-h="Value"><code>180</code> (3 min)</td><td data-h="Meaning">if that check failed, try again after this</td></tr>
+      <tr><td>EXPIRE</td><td data-h="Value"><code>1209600</code> (14 days)</td><td data-h="Meaning">if the primary stays unreachable this long, the secondary stops answering for the zone (SERVFAIL)</td></tr>
+      <tr><td>MINIMUM</td><td data-h="Value"><code>60</code></td><td data-h="Meaning">today: the TTL for negative answers (NXDOMAIN/NODATA), RFC 2308</td></tr>
+    </tbody>
+  </table>
+  <p>Waiting 20 minutes is slow, so the primary also sends a <b>NOTIFY</b> (RFC 1996) to its secondaries when the zone changes. A zone
+    transfer gives away every name in the zone, so the primary must allow it only to its secondaries. In ④ build step 3, <code>ns2</code>
+    gets the full zone and the client is refused.</p>
+
+  <h3 id="message">7 · The message, byte by byte</h3>
+  <p>Questions and answers use the <b>same format</b> (RFC 1035 §4): a 12-byte header, then four sections. The header, 16 bits per row:</p>
+  <div class="hdr" aria-label="DNS header layout">
+    <div class="bits">0</div><div class="bits">1</div><div class="bits">2</div><div class="bits">3</div><div class="bits">4</div><div class="bits">5</div><div class="bits">6</div><div class="bits">7</div>
+    <div class="bits">8</div><div class="bits">9</div><div class="bits">10</div><div class="bits">11</div><div class="bits">12</div><div class="bits">13</div><div class="bits">14</div><div class="bits">15</div>
+    <div style="grid-column: span 16">ID (16 bits): a random number; the answer must carry the same one</div>
+    <div class="f">QR</div><div class="f" style="grid-column: span 4">Opcode</div><div class="f">AA</div><div class="f">TC</div><div class="f">RD</div>
+    <div class="f">RA</div><div class="f">Z</div><div class="f">AD</div><div class="f">CD</div><div class="f" style="grid-column: span 4">RCODE</div>
+    <div class="c" style="grid-column: span 16">QDCOUNT: number of questions (always 1 in practice)</div>
+    <div class="c" style="grid-column: span 16">ANCOUNT: records in the answer section</div>
+    <div class="c" style="grid-column: span 16">NSCOUNT: records in the authority section</div>
+    <div class="c" style="grid-column: span 16">ARCOUNT: records in the additional section (EDNS0's OPT counts here)</div>
+  </div>
+  <table class="tbl">
+    <thead><tr><th>Flag</th><th>Meaning when 1</th></tr></thead>
+    <tbody>
+      <tr><td>QR</td><td>this is a response (0 = query)</td></tr>
+      <tr><td>Opcode</td><td>0 = normal query (also NOTIFY = 4, UPDATE = 5)</td></tr>
+      <tr><td>AA</td><td>authoritative answer: it came from a server that owns the zone</td></tr>
+      <tr><td>TC</td><td>truncated: didn't fit, ask again over TCP (section 8)</td></tr>
+      <tr><td>RD</td><td>recursion desired: the asker wants the full walk done for it</td></tr>
+      <tr><td>RA</td><td>recursion available: this server is willing to recurse</td></tr>
+      <tr><td>AD</td><td>authenticated data: a validating resolver checked the DNSSEC signatures (in a query: "please tell me if you validated", RFC 6840)</td></tr>
+      <tr><td>CD</td><td>checking disabled: "give me the data even if DNSSEC validation fails" (a debugging switch, see SERVFAIL in ④)</td></tr>
+      <tr><td>RCODE</td><td>0 NOERROR · 1 FORMERR · 2 SERVFAIL · 3 NXDOMAIN · 4 NOTIMP · 5 REFUSED (EDNS0 adds more bits)</td></tr>
+    </tbody>
+  </table>
+  <p>Below is a <b>real</b> question and its answer, captured in our lab in ④ (<code>dig www.lab.test</code>, client 10.22.0.10 →
+    resolver 10.22.0.53, UDP port 53; only the DNS part, without the IP and UDP headers). Hover or tap the bytes.</p>
+  <div class="pkt-pick" role="group" aria-label="Choose a message">
+    <button type="button" data-msg="query" aria-pressed="true">Query (53 bytes)</button>
+    <button type="button" data-msg="response" aria-pressed="false">Response (117 bytes)</button>
+  </div>
+  <div class="hex-legend">
+    <span class="chip l7">header</span><span class="chip censor">question name</span><span class="chip l3">question type/class</span>
+    <span class="chip l4">answer</span><span class="chip l2">authority</span><span class="chip secret">additional (OPT / EDNS0)</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="dns-hex"></div>
+    <div class="hex-info" id="dns-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="callout real">
+    <strong>Three things to find in these bytes</strong>
+    <p style="margin:.3em 0">① <b>Names are labels with a length byte</b>: <code>03 77 77 77</code> = 3, "www"; <code>03 6c 61 62</code> = 3, "lab";
+      <code>04 74 65 73 74</code> = 4, "test"; <code>00</code> = the root. No dots are sent.</p>
+    <p style="margin:.3em 0">② <b>Compression</b>: in the answer, the name is just <code>c0 0c</code>. A byte starting with two 1-bits
+      (<code>c0</code>) means "pointer": the name continues at offset <code>0x0c</code> = 12, where the question's name already is. The second NS
+      record's owner is <code>c0 2e</code>: "the name at offset 46" (<code>lab.test</code>).</p>
+    <p style="margin:.3em 0">③ <b>The flags</b>: query <code>01 20</code> = RD and AD set; response <code>85 80</code> = QR, AA, RD, RA, RCODE 0. The AA is
+      there because this was the first ask: our resolver passed the authoritative server's answer through. A second ask is answered from the
+      cache, and AA disappears (④, tool tour 1).</p>
+  </div>
+  <div class="censor-view">everything. The name sits in plain text at byte 12 of the UDP payload, the type at byte 26 and the answer's IP at byte
+    42. There is no signature on the message: anyone on the path who sees the ID and the port can send a reply that the stub will accept,
+    if it arrives first. That's exactly how DNS injection works (section 12).</div>
+
+  <h3 id="transport">8 · UDP or TCP?</h3>
+  <ul>
+    <li><b>UDP port 53 by default</b>: one packet each way, no handshake, fast. The original limit was <b>512 bytes</b> of DNS message over
+      UDP (RFC 1035 §4.2.1).</li>
+    <li><b>EDNS0</b> (RFC 6891) adds the OPT pseudo-record: "I can receive UDP answers up to N bytes", plus flags (the <b>DO</b> bit: "send
+      me DNSSEC records") and options (cookies, padding, extended errors). dig and most resolvers now say <b>1232</b> bytes (DNS Flag
+      Day 2020), small enough to avoid IP fragmentation on almost any path (L16).</li>
+    <li><b>Too big anyway?</b> The server sends what fits with the <b>TC</b> bit set; the client retries the same question over <b>TCP port 53</b>.
+      Each message on TCP is prefixed with a 2-byte length. Our lab does this in ④ build step 6 (a 705-byte answer).</li>
+    <li><b>Always TCP</b>: zone transfers (AXFR/IXFR). TCP support is mandatory for all DNS servers (RFC 7766), so a firewall that only allows
+      UDP 53 is a bug.</li>
+    <li><b>Encrypted</b>: DoT uses TCP port 853, DoH uses HTTPS on 443, DoQ uses QUIC on UDP 853 (section 11).</li>
+  </ul>
+
+  <h3 id="local">9 · Before DNS: the hosts file and your stub</h3>
+  <div class="side">
+    <div>
+      <p>Programs don't speak DNS themselves. They call <code>getaddrinfo()</code> in glibc, which follows the <code>hosts:</code> line of
+        <code>/etc/nsswitch.conf</code>. On this Fedora machine (real line, tool tour 4):</p>
+      <p><code>hosts: files myhostname mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] dns</code></p>
+      <ol>
+        <li><b>files</b> = <code>/etc/hosts</code>, the descendant of 1980s HOSTS.TXT. If the name is there, DNS is never asked.</li>
+        <li><b>myhostname</b> = the machine's own name and <code>localhost</code>.</li>
+        <li><b>mdns4_minimal</b> = <code>.local</code> names via multicast DNS on the LAN.</li>
+        <li><b>resolve</b> = <b>systemd-resolved</b>, which caches and forwards to the DNS servers it learnt (DHCP, NetworkManager).</li>
+        <li><b>dns</b> = classic: read <code>/etc/resolv.conf</code> and ask that server directly.</li>
+      </ol>
+      <p>Programs that don't use glibc's resolver read <code>/etc/resolv.conf</code>, which on Fedora is a symlink to systemd-resolved's
+        stub: <code>nameserver 127.0.0.53</code>. <b><code>dig</code>, <code>nslookup</code> and <code>host</code> skip nsswitch</b>: they
+        never read <code>/etc/hosts</code>. Browsers may skip both and use their own DoH.</p>
+    </div>
+    <figure class="fig">
+      <svg viewBox="0 0 340 300" role="img" aria-label="An application calls getaddrinfo. glibc checks /etc/hosts first, then systemd-resolved at 127.0.0.53, which has its own cache and forwards to the configured DNS server, for example 1.1.1.1 or the router. dig skips all this and talks DNS directly to the server in resolv.conf.">
+        <g font-family="sans-serif" font-size="12.5" fill="#e6edf3">
+          <rect x="20" y="12" width="140" height="34" rx="6" fill="#171e26" stroke="#9aa7b4"/><text x="90" y="34" text-anchor="middle">app: curl, firefox</text>
+          <rect x="190" y="12" width="130" height="34" rx="6" fill="#171e26" stroke="#9aa7b4"/><text x="255" y="34" text-anchor="middle">dig / nslookup</text>
+          <path d="M90 46 V70" stroke="#58a6ff" stroke-width="1.6"/>
+          <rect x="20" y="70" width="140" height="34" rx="6" fill="#171e26" stroke="#58a6ff"/><text x="90" y="92" text-anchor="middle">glibc getaddrinfo()</text>
+          <path d="M90 104 V126" stroke="#58a6ff" stroke-width="1.6"/>
+          <rect x="20" y="126" width="140" height="34" rx="6" fill="#171e26" stroke="#3fb950"/><text x="90" y="148" text-anchor="middle">① /etc/hosts</text>
+          <path d="M90 160 V184" stroke="#58a6ff" stroke-width="1.6"/>
+          <rect x="20" y="184" width="300" height="40" rx="6" fill="#171e26" stroke="#f0883e"/>
+          <text x="170" y="201" text-anchor="middle">② systemd-resolved 127.0.0.53</text><text x="170" y="217" text-anchor="middle" font-size="11" fill="#9aa7b4">cache · per-link DNS servers</text>
+          <path d="M255 46 V184" stroke="#f0883e" stroke-width="1.6" stroke-dasharray="4 3"/>
+          <text x="262" y="120" font-size="10.5" fill="#f0883e">skips hosts</text>
+          <path d="M170 224 V250" stroke="#58a6ff" stroke-width="1.6"/>
+          <rect x="60" y="250" width="220" height="38" rx="6" fill="#171e26" stroke="#f85149"/><text x="170" y="274" text-anchor="middle">③ 1.1.1.1 / router (UDP 53, plain)</text>
+        </g>
+      </svg>
+    </figure>
+  </div>
+  <div class="censor-view">nothing from steps ① and ②: they stay on your machine. Step ③ leaves the machine in plain text (here:
+    <code>-DNSOverTLS</code>, DNSSEC off, tool tour 4). Whatever resolver you configure, the censor sees which one you ask and what.</div>
+
+  <h3 id="dnssec">10 · DNSSEC: signed answers (concept)</h3>
+  <p>DNSSEC (RFC 4033–4035, 2005) lets a zone <b>sign</b> its records. It adds: <b>DNSKEY</b> (the zone's public keys), <b>RRSIG</b> (a
+    signature over each RRset, with start and end dates), <b>DS</b> (a hash of the child's key, published in the <i>parent</i> zone) and
+    <b>NSEC/NSEC3</b> (signed proof that a name does <i>not</i> exist). A validating resolver checks a chain: the root's key (built in as a
+    <b>trust anchor</b>) → DS for <code>com</code> in the root → <code>com</code>'s DNSKEY → DS for <code>cloudflare.com</code> in
+    <code>com</code> → its DNSKEY → the RRSIG on the A record. If all of that checks out, it sets <b>AD</b>. If anything fails, it returns
+    <b>SERVFAIL</b> (not the data).</p>
+  <figure class="fig">
+    <svg viewBox="0 0 720 120" role="img" aria-label="The DNSSEC chain of trust: trust anchor for the root key, then DS of com signed by the root, then com's DNSKEY, then DS of cloudflare.com signed by com, then cloudflare.com's DNSKEY, then RRSIG over the A record.">
+      <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+        <g fill="#171e26" stroke="#3fb950">
+          <rect x="10" y="30" width="105" height="56" rx="8"/><rect x="130" y="30" width="105" height="56" rx="8"/><rect x="250" y="30" width="105" height="56" rx="8"/>
+          <rect x="370" y="30" width="105" height="56" rx="8"/><rect x="490" y="30" width="105" height="56" rx="8"/><rect x="610" y="30" width="100" height="56" rx="8"/>
+        </g>
+        <text x="62" y="54" text-anchor="middle" font-weight="700">root key</text><text x="62" y="72" text-anchor="middle" font-size="10.5" fill="#9aa7b4">trust anchor</text>
+        <text x="182" y="54" text-anchor="middle" font-weight="700">DS com</text><text x="182" y="72" text-anchor="middle" font-size="10.5" fill="#9aa7b4">in root zone</text>
+        <text x="302" y="54" text-anchor="middle" font-weight="700">DNSKEY</text><text x="302" y="72" text-anchor="middle" font-size="10.5" fill="#9aa7b4">com</text>
+        <text x="422" y="54" text-anchor="middle" font-weight="700">DS</text><text x="422" y="72" text-anchor="middle" font-size="10.5" fill="#9aa7b4">cloudflare.com in com</text>
+        <text x="542" y="54" text-anchor="middle" font-weight="700">DNSKEY</text><text x="542" y="72" text-anchor="middle" font-size="10.5" fill="#9aa7b4">cloudflare.com</text>
+        <text x="660" y="54" text-anchor="middle" font-weight="700">RRSIG</text><text x="660" y="72" text-anchor="middle" font-size="10.5" fill="#9aa7b4">over the A</text>
+        <g fill="#3fb950" font-size="15"><text x="116" y="62">›</text><text x="236" y="62">›</text><text x="356" y="62">›</text><text x="476" y="62">›</text><text x="596" y="62">›</text></g>
+        <text x="10" y="18" font-size="11.5" fill="#9aa7b4">each arrow: "the thing on the left vouches for the thing on the right"</text>
+        <text x="10" y="108" font-size="11.5" fill="#f85149">DNSSEC proves WHO wrote the data. It does NOT encrypt anything: the censor still reads every name.</text>
+      </g>
+    </svg>
+  </figure>
+  <p>Where it helps: a resolver that validates can't be fooled by forged answers for signed zones (the root has been signed since 2010).
+    Where it doesn't: your <b>stub</b> usually doesn't validate; it trusts the AD bit from the resolver, over a plain link that a censor can
+    forge. So against an on-path injector DNSSEC alone helps only if <i>your own machine</i> validates, and then a forged answer becomes a
+    SERVFAIL: you're still blocked, just not fooled. You'll see a real signed answer in tool tour 6 and a DNSSEC SERVFAIL in the build.</p>
+
+  <h3 id="encrypted">11 · Encrypted DNS (preview of L49)</h3>
+  <table class="tbl">
+    <thead><tr><th>Name</th><th>Transport</th><th>Standard</th><th>What the censor sees</th></tr></thead>
+    <tbody>
+      <tr><td>Do53</td><td data-h="Transport">plain UDP/TCP port 53</td><td data-h="Standard">RFC 1035 (1987)</td><td data-h="Censor sees">every name, every answer; can forge</td></tr>
+      <tr><td>DoT</td><td data-h="Transport">TLS on TCP port <b>853</b></td><td data-h="Standard">RFC 7858 (2016)</td><td data-h="Censor sees">that you use DoT (the port gives it away), the resolver's IP; easy to block by port</td></tr>
+      <tr><td>DoH</td><td data-h="Transport">HTTPS on port <b>443</b></td><td data-h="Standard">RFC 8484 (2018)</td><td data-h="Censor sees">looks like web traffic; the resolver's IP and SNI (e.g. <code>cloudflare-dns.com</code>), so it is blocked by IP/SNI</td></tr>
+      <tr><td>DoQ</td><td data-h="Transport">QUIC on UDP port <b>853</b></td><td data-h="Standard">RFC 9250 (2022)</td><td data-h="Censor sees">QUIC to port 853: easy to spot; UDP is often throttled</td></tr>
+    </tbody>
+  </table>
+  <p>Encryption protects the question <b>between you and the resolver</b>. The resolver itself still sees everything, and the TLS SNI and
+    destination IP of the site you visit next still leak (<a href="02-journey-to-youtube.html#leaks">L24's leak points</a>). systemd-resolved can
+    do DoT (<code>DNSOverTLS=yes</code> in <code>/etc/systemd/resolved.conf</code>); it's off on this machine. L49 builds these properly.</p>
+
+  <h3 id="injection">12 · How censors use DNS: injection and poisoning</h3>
+  <div class="side">
+    <div>
+      <p><b>Injection</b>: a box on the path (the ISP or the national gateway) watches UDP port 53. When it sees a banned name, it
+        <i>immediately</i> sends a forged answer with the right ID and port. It is closer than the real resolver, so its answer arrives first,
+        and the stub takes the first matching answer and ignores the real one that arrives later. In Iran the forged answer has been reported to
+        be an address in <code>10.10.34.0/24</code>; on this machine, lab 01 measured <b><code>youtube.com</code> → <code>10.10.34.36</code> in
+        48 ms</b> asking 1.1.1.1 (<a href="02-journey-to-youtube.html#tool-dig">L24, tool tour 2</a>). See the full toolbox in
+        <a href="03-censor-toolbox.html">L41</a>.</p>
+      <p><b>Cache poisoning</b>: getting a <i>resolver</i> to store a forged answer, so everyone using it gets it for the whole TTL. In 2008 Dan
+        Kaminsky showed how to do this off-path by guessing the 16-bit ID; resolvers responded by randomising the source port too
+        (RFC 5452), and later with DNSSEC and cookies (RFC 7873). A censor that controls the ISP's resolver doesn't need tricks: it simply
+        answers whatever it likes (<b>resolver-level blocking</b>), or returns NXDOMAIN or REFUSED.</p>
+    </div>
+    <div>
+      <div class="censor-view">for plain DNS: the name, the type, the resolver you asked, the answer, and the timing. The tell-tales of
+        injection: an answer that arrives faster than the resolver could reply (48 ms when the real path is ~150 ms), a private
+        <code>10.x</code> address for a public site, an answer even when you ask an IP that runs no DNS server at all (lab 01's trick),
+        and two answers to one question in a capture.</div>
+      <div class="callout warn"><strong>What does NOT fix it</strong>Changing the resolver to <code>8.8.8.8</code>: the injector sits on the
+        path to every resolver. What helps: encrypted DNS (DoH/DoT/DoQ) to a resolver the censor doesn't block, or a tunnel that carries DNS
+        inside it. Both are later lessons (L49, and the tunnels from <a href="08-tiny-tunnel.html">L51</a> on).</div>
+    </div>
+  </div>
+
+  <h3 id="hook">🧠 Memory hook: asking for directions in a city you don't know</h3>
+  <div class="memory-hook">
+    <strong>Friend · Root · TLD · Owner · Notebook</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 440 210" role="img" aria-label="You ask a friend for an address. The friend walks to a city information desk (root), which points to the district office (TLD), which points to the building owner (authoritative), who gives the address. The friend writes it in a notebook with an expiry time (TTL). A stranger on the street (the censor) shouts a fake address before the friend gets back.">
+        <g font-family="sans-serif" font-size="12" fill="#e6edf3">
+          <text x="30" y="40" font-size="26">🧑</text><text x="20" y="62" font-size="11">you (stub)</text>
+          <text x="120" y="40" font-size="26">🧭</text><text x="104" y="62" font-size="11">friend (resolver)</text>
+          <text x="110" y="100" font-size="20">📒</text><text x="134" y="98" font-size="11" fill="#58a6ff">notebook: "www = 10.22.0.80, good for 60 s"</text>
+          <text x="240" y="40" font-size="22">🌐</text><text x="228" y="62" font-size="11">info desk (root)</text>
+          <text x="320" y="40" font-size="22">🏢</text><text x="300" y="62" font-size="11">district (TLD)</text>
+          <text x="400" y="40" font-size="22">🏠</text><text x="388" y="62" font-size="11">owner (auth.)</text>
+          <path d="M150 30 H230" stroke="#f0883e" stroke-dasharray="4 3"/><path d="M262 30 H312" stroke="#f0883e" stroke-dasharray="4 3"/><path d="M344 30 H392" stroke="#f0883e" stroke-dasharray="4 3"/>
+          <text x="180" y="22" font-size="10" fill="#f0883e">"ask the district"</text><text x="330" y="22" font-size="10" fill="#f0883e">"ask the owner"</text>
+          <text x="40" y="160" font-size="24">🗣</text><text x="72" y="150" font-size="11.5" fill="#f85149">stranger on the street shouts first:</text>
+          <text x="72" y="166" font-size="11.5" fill="#f85149">"it's at 10.10.34.36!" (injection)</text>
+          <text x="20" y="198" font-size="11" fill="#9aa7b4">nobody shows ID: classic DNS has no signatures (DNSSEC adds them)</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Friend</b>: you ask one friend (the recursive resolver) to do the walking. You ask "recursively" (RD=1).</li>
+        <li><b>Root</b>: the city info desk doesn't know the building, only which district office to ask (referral).</li>
+        <li><b>TLD</b>: the district office knows which owner runs that street (NS + glue).</li>
+        <li><b>Owner</b>: only the owner gives the real address, with authority (AA).</li>
+        <li><b>Notebook</b>: the friend writes it down with an expiry time (TTL) and won't walk again until it runs out. Wrong turns ("no such
+          building") go in the notebook too (negative caching).</li>
+        <li>And the stranger who shouts first is the censor's injector.</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">one text file didn't scale, and each fix left a gap</span></h2>
+  <ul class="timeline">
+    <li class="l7">1970s HOSTS.TXT at SRI-NIC</li>
+    <li class="l7">1983 DNS (RFC 882/883)</li>
+    <li class="l7">1987 DNS (RFC 1034/1035)</li>
+    <li class="l7">1996 NOTIFY, IXFR</li>
+    <li class="l7">1998 negative caching (RFC 2308)</li>
+    <li class="l7">1999 EDNS0 · .test reserved</li>
+    <li class="l7">2000 SRV (RFC 2782)</li>
+    <li class="l7">2003 AAAA (RFC 3596)</li>
+    <li class="l7">2005 DNSSEC (RFC 4033–4035)</li>
+    <li class="censor">2008 Kaminsky poisoning</li>
+    <li class="l7">2010 root zone signed</li>
+    <li class="secret">2016 DoT (RFC 7858) · TCP (RFC 7766)</li>
+    <li class="secret">2018 DoH (RFC 8484)</li>
+    <li class="l7">2019 CAA (RFC 8659)</li>
+    <li class="secret">2022 DoQ (RFC 9250)</li>
+    <li class="l7">2023 HTTPS/SVCB (RFC 9460)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-dns">
+    <h3>📖 DNS <span class="year">1983 → 1987</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Every ARPANET host downloaded one file, <code>HOSTS.TXT</code>, kept by the Network Information Center (NIC) at
+        SRI. RFC 1034 explains why that broke: "The total network bandwidth consumed in distributing a new version by this scheme is
+        proportional to the square of the number of hosts in the network", and "Explosive growth in the number of hosts didn't bode well for
+        the future." Every change also had to go through the NIC.</dd>
+      <dt>🔧 Fix</dt><dd>Paul Mockapetris (USC/ISI) designed the Domain Name System: RFC 882/883 (November 1983), replaced by RFC 1034
+        (concepts) and RFC 1035 (implementation) in November 1987, still the base standard. Key ideas: a tree, delegation so each
+        organisation runs its own part, and caching with TTLs. The <code>/etc/hosts</code> file is the surviving piece of the old system.</dd>
+      <dt>🌍 Used today</dt><dd>Every web visit, email delivery (MX), certificate issuance (CAA, TXT checks), service discovery (SRV in Active
+        Directory), and CDNs steering you to a nearby server by answering differently depending on where you ask from.</dd>
+      <dt>🚫 NOT for</dt><dd>Secrecy or proof. Classic DNS is plain text with no signatures; a 16-bit ID and the port are its only "security".
+        Anyone on the path can read and forge it, which is why censors start here (injection), and why DNSSEC (authenticity) and
+        DoT/DoH/DoQ (privacy) were added much later. It's also not a fast-change system: caches hold old answers for the TTL.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1034">RFC 1034 §2.1</a> (quotes) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1035">RFC 1035</a> · <a href="https://www.rfc-editor.org/rfc/rfc882">RFC 882</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc883">RFC 883</a> · <a href="https://www.rfc-editor.org/rfc/rfc952">RFC 952</a> (the HOSTS.TXT format)</p>
+  </div>
+
+  <div class="card origin l7" id="why-cache">
+    <h3>📖 Caching, TTL and negative caching <span class="year">1987 · 1998</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>If every question walked from the root, root and TLD servers would drown and every lookup would take several round trips.</dd>
+      <dt>🔧 Fix</dt><dd>Every record carries a TTL set by the zone owner; resolvers may reuse it until then (RFC 1035). RFC 2308 (1998) made
+        caching "no such name" answers standard, using the SOA's last field as the negative TTL.</dd>
+      <dt>🌍 Used today</dt><dd>Typical TTLs from our real trace: TLD delegations 172800 s (2 days), cloudflare.com's A record 300 s (5 min).
+        Big resolvers answer most questions from cache in under a millisecond.</dd>
+      <dt>🚫 NOT for</dt><dd>Instant changes: lowering a TTL only helps after the old, longer TTL has run out everywhere. And a cache is a
+        target: a poisoned entry serves everyone for its whole TTL.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1035">RFC 1035 §3.2.1, §7.4</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2308">RFC 2308</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-xfr">
+    <h3>📖 Primary/secondary and zone transfers <span class="year">1987 → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>One server per zone is a single point of failure, but several servers must hold the same data.</dd>
+      <dt>🔧 Fix</dt><dd>AXFR in RFC 1034/1035, polling driven by the SOA serial and timers; IXFR (RFC 1995) and NOTIFY (RFC 1996) in 1996;
+        AXFR re-specified in RFC 5936 (2010). RFC 2182 asks for secondaries on separate networks.</dd>
+      <dt>🌍 Used today</dt><dd>Companies run a hidden primary and let DNS providers serve secondaries; Active Directory replicates zones its own way.</dd>
+      <dt>🚫 NOT for</dt><dd>Public access. An open AXFR hands an attacker your whole internal map (every host name). Allow it only to your
+        secondaries (by IP, and better with TSIG keys, RFC 8945).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5936">RFC 5936</a> · <a href="https://www.rfc-editor.org/rfc/rfc1995">RFC 1995</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1996">RFC 1996</a> · <a href="https://www.rfc-editor.org/rfc/rfc2182">RFC 2182</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8945">RFC 8945</a></p>
+  </div>
+
+  <div class="card origin l4" id="why-edns">
+    <h3>📖 EDNS0 and DNS over TCP <span class="year">1999 · 2013 · 2016</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>512 bytes over UDP and no room for new flags. IPv6 addresses, DNSSEC signatures and long TXT records don't fit.</dd>
+      <dt>🔧 Fix</dt><dd>EDNS0 (RFC 2671 in 1999, now RFC 6891, 2013): the OPT pseudo-record advertises a bigger UDP size and carries new
+        flags and options. Truncation + TCP retry was always there; RFC 7766 (2016) made TCP support mandatory.</dd>
+      <dt>🌍 Used today</dt><dd>Every dig query in this lesson carries OPT with <code>udp: 1232</code> and a cookie (RFC 7873). Extended DNS
+        Errors (RFC 8914) explain failures: our SERVFAIL said <code>EDE: 0 (Other)</code>, our REFUSED said <code>EDE: 14 (Not Ready)</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>Big UDP answers are an amplification tool for DDoS (a small spoofed question, a big answer to the victim), and
+        fragmented big answers can be forged: hence 1232 bytes and TCP fallback.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc6891">RFC 6891</a> · <a href="https://www.rfc-editor.org/rfc/rfc7766">RFC 7766</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7873">RFC 7873</a> · <a href="https://www.rfc-editor.org/rfc/rfc8914">RFC 8914</a> ·
+      <a href="https://www.dnsflagday.net/2020/">DNS Flag Day 2020</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-records">
+    <h3>📖 New record types <span class="year">2000 → 2023</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A and MX weren't enough: services on other ports, IPv6, control over certificates, and browsers wanting to know
+        "does this site speak HTTP/3?" before connecting.</dd>
+      <dt>🔧 Fix</dt><dd>SRV (RFC 2782, 2000), AAAA (RFC 3596, 2003), CAA (RFC 6844 in 2013, now RFC 8659, 2019), SVCB and HTTPS (RFC 9460,
+        November 2023). <code>.test</code> was reserved for testing by RFC 2606 (1999), which is why our lab uses <code>lab.test</code>.</dd>
+      <dt>🌍 Used today</dt><dd>SRV in Active Directory and SIP; CAA checked by every public CA; HTTPS records published by Cloudflare and
+        Google, and asked for by Chrome, Firefox and Safari.</dd>
+      <dt>🚫 NOT for</dt><dd>A TXT or HTTPS record is public: never put secrets in DNS. The HTTPS record also carries the ECH key, and a censor
+        can block the HTTPS query or strip it to disable ECH (L49).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2782">RFC 2782</a> · <a href="https://www.rfc-editor.org/rfc/rfc3596">RFC 3596</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc8659">RFC 8659</a> · <a href="https://www.rfc-editor.org/rfc/rfc9460">RFC 9460</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc2606">RFC 2606</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-dnssec">
+    <h3>📖 DNSSEC <span class="year">2005 · root signed 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Nothing proves an answer came from the zone owner. The 2008 Kaminsky attack showed resolvers' caches could be
+        poisoned off-path in seconds.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 4033, 4034, 4035 (March 2005): signatures (RRSIG), keys (DNSKEY), delegation hashes (DS), signed denial (NSEC,
+        later NSEC3 in RFC 5155). The root zone was signed in July 2010, so a single trust anchor covers the whole tree.</dd>
+      <dt>🌍 Used today</dt><dd>Many TLDs and big domains are signed (cloudflare.com: tool tour 6). Validating resolvers: 1.1.1.1, 8.8.8.8,
+        Quad9, unbound.</dd>
+      <dt>🚫 NOT for</dt><dd>Privacy: names and answers stay readable. It also doesn't stop blocking: a censor can drop the answer or force a
+        SERVFAIL. And it only protects you if the validation happens somewhere you trust.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc4033">RFC 4033</a> · <a href="https://www.rfc-editor.org/rfc/rfc4034">RFC 4034</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4035">RFC 4035</a> · <a href="https://www.iana.org/dnssec">IANA: DNSSEC and the root</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5452">RFC 5452</a> (the post-Kaminsky hardening)</p>
+  </div>
+
+  <div class="card origin secret" id="why-encrypted">
+    <h3>📖 DoT, DoH, DoQ <span class="year">2016 · 2018 · 2022</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Everyone on the path reads your DNS (RFC 7626 described the privacy problem in 2015), and DNSSEC doesn't hide it.</dd>
+      <dt>🔧 Fix</dt><dd>Wrap DNS in encryption: TLS on port 853 (RFC 7858, May 2016), HTTPS (RFC 8484, October 2018), QUIC (RFC 9250, May 2022).</dd>
+      <dt>🌍 Used today</dt><dd>Android's "Private DNS" (DoT), Firefox and Chrome secure DNS (DoH), AdGuard and NextDNS (DoQ), and many
+        circumvention apps send their DNS through DoH or through the tunnel.</dd>
+      <dt>🚫 NOT for</dt><dd>Hiding <i>that</i> you connect to a resolver: well-known DoH/DoT servers are blocked by IP and SNI. And it doesn't
+        hide the site's SNI or IP afterwards (that needs ECH and more).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc7858">RFC 7858</a> · <a href="https://www.rfc-editor.org/rfc/rfc8484">RFC 8484</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9250">RFC 9250</a> · <a href="https://www.rfc-editor.org/rfc/rfc7626">RFC 7626</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-injection">
+    <h3>📖 DNS as a censorship tool <span class="year">reported from the 2000s</span></h3>
+    <dl>
+      <dt>📜 Problem (for the censor)</dt><dd>Blocking by IP is hard when sites share CDN addresses; the name is easier to find, and DNS gives it
+        away first, in plain text.</dd>
+      <dt>🔧 Their fix</dt><dd>On-path injection of forged answers (China's GFW is the best-studied case; Iran's <code>10.10.34.x</code> answers
+        are widely reported), resolver-level lies at ISPs, and blocking well-known DoH/DoT resolvers by IP and SNI.</dd>
+      <dt>🌍 Seen today</dt><dd>On this machine: <code>youtube.com</code> asked to 1.1.1.1 came back as <code>10.10.34.36</code> in 48 ms, while
+        <code>example.com</code> returned real Cloudflare addresses (lab 01, L24).</dd>
+      <dt>🚫 What it can't do</dt><dd>Read or forge encrypted DNS, or affect names you resolve inside a tunnel. It also can't stop you from
+        connecting to an IP you already know, which is why censors combine it with IP and SNI blocking (<a href="03-censor-toolbox.html">L41</a>).</dd>
+    </dl>
+    <p class="source">Sources: measured on this machine (<a href="02-journey-to-youtube.html#tool-dig">L24</a>, lab 01) ·
+      <a href="https://ooni.org/">OONI</a> (measurement reports) · the Iran <code>10.10.34.x</code> address pattern is <i>reported</i> by OONI and researchers</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>No scores, nothing saved. Read the explanation under every option: the wrong ones teach as much as the right one.</p>
+  <div id="dns-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">your own zone, your own resolver, and every error on purpose</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    Almost everything here runs in the rootless DNS bench: five network namespaces on one virtual switch, with no route to the internet. The
+    lab's resolver knows only <code>lab.test</code>, so nothing you type there leaks out. The bench writes its own <code>resolv.conf</code> and
+    <code>hosts</code> file <i>inside its private mount namespace</i>; your real <code>/etc/resolv.conf</code> and <code>/etc/hosts</code> are not touched
+    (checked with <code>sha256sum</code> before and after every run: identical). Only tool tours 5 and 6 use the real internet: one
+    <code>dig +trace</code> and one <code>dig +dnssec</code> to a big public domain. From inside Iran, keep such tests to a few queries. Nothing needs
+    <code>sudo</code>. All output was captured on this machine (Fedora 43, kernel 7.3, dnsmasq 2.92, bind-utils/dig 9.18.51, tshark 4.6) on
+    2026-11-16. Long lines are trimmed where marked <code>… [trimmed]</code>; <code>…/</code> stands for a long scratch folder path.
+  </div>
+
+  <h3 id="setup">🛠 Setup · the DNS bench</h3>
+  <pre style="font-size:12.5px">     ns1 10.22.0.1          resolver 10.22.0.53       client 10.22.0.10       ns2 10.22.0.2
+   authoritative for      caching resolver:         dig, nslookup, host,    "secondary": allowed
+   lab.test + reverse     forwards lab.test         getent; resolv.conf     to pull the zone (AXFR)
+   0.22.10.in-addr.arpa   to ns1                    → 10.22.0.53
+        │ eth0                 │ eth0                    │ eth0                  │ eth0
+        └──── port1 ──── [ br0 in namespace "sw" ] ──── port3 ───────── port4 ───┘
+                           port2</pre>
+  <div class="term">
+    <pre class="cmd">cd packet-lab
+D=labs/bench/dns.sh</pre>
+    <pre class="out"><i>(no output: D is just a shortcut used below)</i></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">$D up</pre>
+    <pre class="out">[dns] starting holder: unshare -rnm (user + network + mount namespaces)
+[dns] holder ready (pid 555503)
+[dns] lab hosts file: mount --bind /run/dns-lab/hosts /etc/hosts (inside the lab only)
+[dns] namespace sw: ip netns add sw
+[dns] bridge: ip -n sw link add br0 type bridge
+[dns] namespace ns1: ip netns add ns1
+[dns] cable: ip link add eth0 netns ns1 type veth peer name port1 netns sw
+[dns] ns1/eth0: ip addr add 10.22.0.1/24
+[dns] namespace resolver: ip netns add resolver
+[dns] cable: ip link add eth0 netns resolver type veth peer name port2 netns sw
+[dns] resolver/eth0: ip addr add 10.22.0.53/24
+[dns] namespace client: ip netns add client
+[dns] cable: ip link add eth0 netns client type veth peer name port3 netns sw
+[dns] client/eth0: ip addr add 10.22.0.10/24
+[dns] namespace ns2: ip netns add ns2
+[dns] cable: ip link add eth0 netns ns2 type veth peer name port4 netns sw
+[dns] ns2/eth0: ip addr add 10.22.0.2/24
+[dns] ns1: dnsmasq.conf for an authoritative server, zone lab.test, TTL 60
+[dns] auth: ip netns exec ns1 dnsmasq --no-daemon --conf-file=/run/dns-lab/auth.conf &amp;
+[dns] auth: running (pid 555759)
+[dns] resolver: dnsmasq.conf for a caching resolver, lab.test -&gt; 10.22.0.1
+[dns] resolver: ip netns exec resolver dnsmasq --no-daemon --conf-file=/run/dns-lab/resolver.conf &amp;
+[dns] resolver: running (pid 555803)
+[dns] DNS lab is up: ns1 10.22.0.1 (authoritative lab.test), resolver 10.22.0.53, client 10.22.0.10
+[dns] try: dns.sh dig www.lab.test</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>unshare -rnm</code></td><td>the holder: a private user + network + mount namespace, so <code>ip netns add</code> works without sudo (L00)</td></tr>
+    <tr><td><code>mount --bind … /etc/hosts</code></td><td>inside the holder only: the lab's own hosts file appears at <code>/etc/hosts</code> for the lab's programs</td></tr>
+    <tr><td><code>ip link add … type bridge</code> + veth cables</td><td>one virtual switch, four hosts on it (L08)</td></tr>
+    <tr><td><code>dnsmasq --no-daemon --conf-file=…</code></td><td>two dnsmasq processes with different jobs: <code>auth.conf</code> makes one authoritative, <code>resolver.conf</code> makes the other a caching forwarder. <code>--no-daemon</code> because a user namespace forbids the <code>setgroups()</code> call dnsmasq's daemon mode makes</td></tr>
+  </table>
+  <p>The zone, as the authoritative server is configured (dnsmasq has no zone file; its config lines <i>are</i> the zone):</p>
+  <div class="term">
+    <pre class="cmd">$D zone</pre>
+    <pre class="out">auth-server=ns1.lab.test,eth0
+auth-zone=lab.test,10.22.0.0/24,fd00:22::/64
+auth-sec-servers=ns2.lab.test
+auth-peer=10.22.0.2
+auth-soa=2026111601,hostmaster.lab.test,1200,180,1209600
+auth-ttl=60
+host-record=ns1.lab.test,10.22.0.1
+host-record=ns2.lab.test,10.22.0.2
+host-record=www.lab.test,10.22.0.80,fd00:22::80
+host-record=mail.lab.test,10.22.0.25
+host-record=sip.lab.test,10.22.0.60
+cname=blog.lab.test,www.lab.test
+mx-host=lab.test,mail.lab.test,10
+srv-host=_sip._udp.lab.test,sip.lab.test,5060,10,60
+txt-record=lab.test,"v=spf1 mx -all"
+caa-record=lab.test,0,issue,letsencrypt.org
+dns-rr=www.lab.test,65,00010000010006026832026833
+txt-record=big.lab.test,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>auth-server=ns1.lab.test,eth0</code></td><td>answer authoritatively (AA) on eth0; this is the name in the SOA and NS records</td></tr>
+    <tr><td><code>auth-zone=lab.test,10.22.0.0/24,fd00:22::/64</code></td><td>the forward zone; the subnets also create the <b>reverse</b> zones (<code>0.22.10.in-addr.arpa</code>, and the IPv6 one) from the A/AAAA records</td></tr>
+    <tr><td><code>auth-sec-servers=ns2.lab.test</code></td><td>list ns2 as a second NS (a secondary)</td></tr>
+    <tr><td><code>auth-peer=10.22.0.2</code></td><td>only this address may do a zone transfer (AXFR)</td></tr>
+    <tr><td><code>auth-soa=serial,hostmaster,refresh,retry,expire</code></td><td>the SOA fields from ① section 6</td></tr>
+    <tr><td><code>auth-ttl=60</code></td><td>the TTL on every answer: short on purpose so you can watch it count down</td></tr>
+    <tr><td><code>host-record</code> · <code>cname</code> · <code>mx-host</code> · <code>srv-host</code> · <code>txt-record</code> · <code>caa-record</code></td><td>A/AAAA (+ PTR), CNAME, MX, SRV, TXT and CAA records</td></tr>
+    <tr><td><code>dns-rr=www.lab.test,65,0001 00 0001 0006 02 6832 02 6833</code></td><td>any record type as raw hex: type 65 = HTTPS. Priority <code>0001</code>, target <code>00</code> (= "this name"), key 1 (alpn), length 6, "h2", "h3"</td></tr>
+    <tr><td><code>txt-record=big.lab.test,…</code></td><td>three 200-character strings: an answer too big for 512 bytes (build step 6)</td></tr>
+  </table>
+  <p>The resolver's <code>resolver.conf</code>: <code>no-resolv</code> (don't read any resolv.conf for upstreams), <code>no-hosts</code>,
+    <code>server=/lab.test/10.22.0.1</code> and <code>server=/0.22.10.in-addr.arpa/10.22.0.1</code> (conditional forwarding: questions
+    under these names go to ns1), <code>cache-size=1000</code>, <code>log-queries=extra</code>. Print it with
+    <code>$D exec resolver cat /run/dns-lab/resolver.conf</code>.</p>
+
+  <h3 id="tool-dig">🛠 Tool tour 1 · <code>dig</code>: ask DNS and read every line</h3>
+  <p>The cache was empty. We ask twice, 7 seconds apart, then read the resolver's log:</p>
+  <div class="term">
+    <pre class="cmd">$D dig www.lab.test</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; www.lab.test
+;; global options: +cmd
+;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 63431
+;; <mark>flags: qr aa rd ra</mark>; QUERY: 1, ANSWER: 1, AUTHORITY: 2, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; <mark>udp: 1232</mark>
+;; QUESTION SECTION:
+;www.lab.test.			IN	A
+
+;; ANSWER SECTION:
+www.lab.test.		<mark>60</mark>	IN	A	10.22.0.80
+
+;; AUTHORITY SECTION:
+lab.test.		60	IN	NS	ns1.lab.test.
+lab.test.		60	IN	NS	ns2.lab.test.
+
+;; Query time: 0 msec
+;; SERVER: 10.22.0.53#53(10.22.0.53) (UDP)
+;; WHEN: Mon Nov 16 19:30:32 UTC 2026
+;; MSG SIZE  rcvd: 117</pre>
+    <pre class="cmd">$D dig +noall +comments +answer www.lab.test</pre>
+    <pre class="out">;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 22479
+;; <mark>flags: qr rd ra;</mark> QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; <mark>udp: 1232</mark>
+;; ANSWER SECTION:
+www.lab.test.		<mark>53</mark>	IN	A	10.22.0.80</pre>
+    <pre class="cmd">$D log resolver 6</pre>
+    <pre class="out">dnsmasq: 1 10.22.0.10/58738 query[A] www.lab.test from 10.22.0.10
+dnsmasq: 1 10.22.0.10/58738 <mark>forwarded www.lab.test</mark> to 10.22.0.1
+dnsmasq: nameserver 10.22.0.1 refused to do a recursive query
+dnsmasq: 1 10.22.0.10/58738 reply www.lab.test is 10.22.0.80
+dnsmasq: 2 10.22.0.10/33971 query[A] www.lab.test from 10.22.0.10
+dnsmasq: 2 10.22.0.10/33971 <mark>cached www.lab.test</mark> is 10.22.0.80</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>$D dig NAME</code></td><td>the bench runs <code>dig NAME</code> on the client; with no <code>@server</code>, dig asks the first <code>nameserver</code> in the client's <code>/etc/resolv.conf</code> (10.22.0.53). Default type: A</td></tr>
+    <tr><td><code>status: NOERROR, id: 34867</code></td><td>the RCODE and the 16-bit ID (the same in question and answer)</td></tr>
+    <tr><td><code>flags: qr aa rd ra</code></td><td>first answer: response, <b>authoritative</b> (passed through from ns1), recursion desired and available</td></tr>
+    <tr><td><code>flags: qr rd ra</code> + TTL <code>53</code></td><td>second answer: from the resolver's <b>cache</b>, so no <code>aa</code>, and 60 − 7 = 53 seconds left</td></tr>
+    <tr><td><code>QUERY: 1, ANSWER: 1, AUTHORITY: 2, ADDITIONAL: 1</code></td><td>the four counts of the header; ADDITIONAL 1 is the OPT record</td></tr>
+    <tr><td><code>OPT PSEUDOSECTION … udp: 1232</code></td><td>EDNS0: "I accept UDP answers up to 1232 bytes"; empty <code>flags:</code> = no DO bit</td></tr>
+    <tr><td><code>QUESTION</code> / <code>ANSWER</code> / <code>AUTHORITY</code></td><td>the sections. The authority section lists the zone's NS records</td></tr>
+    <tr><td><code>SERVER: 10.22.0.53#53 (UDP)</code></td><td>who answered, port, and transport</td></tr>
+    <tr><td><code>+noall +comments +answer</code></td><td>print nothing, then switch back on only the comment lines (header, flags) and the answer section</td></tr>
+    <tr><td>log: <code>forwarded</code> / <code>cached</code></td><td>first a miss (forwarded to ns1), then a hit. "refused to do a recursive query" just means ns1 doesn't recurse (RA = 0), which is right for an authoritative-only server</td></tr>
+  </table>
+  <p>Every record type from ① section 4, asked one by one:</p>
+  <div class="term">
+    <pre class="cmd">$D dig +noall +answer www.lab.test A</pre>
+    <pre class="out">www.lab.test.		53	IN	A	10.22.0.80</pre>
+    <pre class="cmd">$D dig +noall +answer www.lab.test AAAA</pre>
+    <pre class="out">www.lab.test.		60	IN	AAAA	fd00:22::80</pre>
+    <pre class="cmd">$D dig +noall +answer blog.lab.test CNAME</pre>
+    <pre class="out">blog.lab.test.		60	IN	CNAME	www.lab.test.</pre>
+    <pre class="cmd">$D dig +noall +answer blog.lab.test</pre>
+    <pre class="out">blog.lab.test.		60	IN	CNAME	www.lab.test.
+www.lab.test.		60	IN	A	10.22.0.80</pre>
+    <pre class="cmd">$D dig +noall +answer lab.test MX</pre>
+    <pre class="out">lab.test.		60	IN	MX	10 mail.lab.test.</pre>
+    <pre class="cmd">$D dig +noall +answer lab.test NS</pre>
+    <pre class="out">lab.test.		60	IN	NS	ns1.lab.test.
+lab.test.		60	IN	NS	ns2.lab.test.</pre>
+    <pre class="cmd">$D dig +noall +answer lab.test SOA</pre>
+    <pre class="out">lab.test.		60	IN	SOA	ns1.lab.test. hostmaster.lab.test. 2026111601 1200 180 1209600 60</pre>
+    <pre class="cmd">$D dig +noall +answer lab.test TXT</pre>
+    <pre class="out">lab.test.		60	IN	TXT	"v=spf1 mx -all"</pre>
+    <pre class="cmd">$D dig +noall +answer _sip._udp.lab.test SRV</pre>
+    <pre class="out">_sip._udp.lab.test.	60	IN	SRV	10 60 5060 sip.lab.test.</pre>
+    <pre class="cmd">$D dig +noall +answer lab.test CAA</pre>
+    <pre class="out">lab.test.		60	IN	CAA	0 issue "letsencrypt.org"</pre>
+    <pre class="cmd">$D dig +noall +answer www.lab.test HTTPS</pre>
+    <pre class="out">www.lab.test.		60	IN	HTTPS	1 . alpn="h2,h3"</pre>
+  </div>
+  <p class="muted" style="font-size:13.5px">Note <code>blog.lab.test</code>: asked for type CNAME you get only the alias; asked for A (the default)
+    the server follows the chain and returns the CNAME <i>and</i> the A record.</p>
+  <p>Reverse lookups: <code>-x</code> builds the <code>in-addr.arpa</code> name for you and asks for PTR.</p>
+  <div class="term">
+    <pre class="cmd">$D dig -x 10.22.0.80</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; -x 10.22.0.80
+;; global options: +cmd
+;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 15593
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 1, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; QUESTION SECTION:
+;<mark>80.0.22.10.in-addr.arpa.</mark>	IN	PTR
+
+;; ANSWER SECTION:
+<mark>80.0.22.10.in-addr.arpa.</mark> 60	IN	PTR	www.lab.test.
+
+;; AUTHORITY SECTION:
+0.22.10.in-addr.arpa.	60	IN	NS	ns1.lab.test.
+
+;; Query time: 0 msec
+;; SERVER: 10.22.0.53#53(10.22.0.53) (UDP)
+;; WHEN: Mon Nov 16 19:30:40 UTC 2026
+;; MSG SIZE  rcvd: 124</pre>
+    <pre class="cmd">$D dig +noall +answer -x 10.22.0.25</pre>
+    <pre class="out">25.0.22.10.in-addr.arpa. 60	IN	PTR	mail.lab.test.</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>@SERVER</code></td><td>ask this server instead of the one in resolv.conf (e.g. <code>@10.22.0.1</code>, <code>@1.1.1.1</code>)</td></tr>
+    <tr><td><code>NAME TYPE</code></td><td>A, AAAA, MX, NS, SOA, TXT, SRV, CAA, HTTPS, PTR, AXFR, ANY… (ANY is often refused or minimal today, RFC 8482)</td></tr>
+    <tr><td><code>-x ADDR</code></td><td>reverse lookup (PTR) of an IPv4 or IPv6 address</td></tr>
+    <tr><td><code>+short</code></td><td>only the data, one per line (empty output = no answer records; check the status with a full dig)</td></tr>
+    <tr><td><code>+norecurse</code></td><td>RD = 0: "answer from what you have, don't walk"; how resolvers ask authoritative servers (tool tour 5)</td></tr>
+    <tr><td><code>+trace</code></td><td>dig walks the tree itself from the root, printing each referral</td></tr>
+    <tr><td><code>+dnssec</code> · <code>+cd</code></td><td>set the DO bit (show RRSIGs) · set CD (skip the resolver's DNSSEC validation)</td></tr>
+    <tr><td><code>+tcp</code> · <code>+noedns</code> · <code>+ignore</code></td><td>use TCP · send no OPT record (512-byte limit) · don't retry over TCP when TC is set</td></tr>
+    <tr><td><code>+tries=N +timeout=S</code></td><td>retries and seconds per try (defaults: 3 tries, 5 s each)</td></tr>
+  </table>
+
+  <h3 id="tool-nslookup">🛠 Tool tour 2 · <code>nslookup</code> and <code>host</code></h3>
+  <p>Same questions, shorter answers. <code>nslookup</code> exists on Windows too, so it's the one you'll use on other people's machines.</p>
+  <div class="term">
+    <pre class="cmd">$D exec client cat /etc/resolv.conf</pre>
+    <pre class="out"># lab resolv.conf (written by dns.sh, lives only inside the lab)
+nameserver 10.22.0.53
+search lab.test</pre>
+    <pre class="cmd">$D exec client nslookup blog.lab.test</pre>
+    <pre class="out">Server:		10.22.0.53
+Address:	10.22.0.53#53
+
+blog.lab.test	canonical name = www.lab.test.
+Name:	www.lab.test
+Address: 10.22.0.80
+Name:	www.lab.test
+Address: fd00:22::80</pre>
+    <pre class="cmd">$D exec client nslookup -type=MX lab.test</pre>
+    <pre class="out">Server:		10.22.0.53
+Address:	10.22.0.53#53
+
+lab.test	mail exchanger = 10 mail.lab.test.</pre>
+    <pre class="cmd">$D exec client host -t SOA lab.test</pre>
+    <pre class="out">lab.test has SOA record ns1.lab.test. hostmaster.lab.test. 2026111601 1200 180 1209600 60</pre>
+    <pre class="cmd">$D exec client host 10.22.0.25</pre>
+    <pre class="out">25.0.22.10.in-addr.arpa domain name pointer mail.lab.test.</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>Server: / Address:</code></td><td>nslookup first says which resolver it asked (from resolv.conf)</td></tr>
+    <tr><td><code>-type=MX</code> (nslookup) · <code>-t SOA</code> (host)</td><td>the record type to ask for</td></tr>
+    <tr><td><code>host 10.22.0.25</code></td><td>given an address, <code>host</code> does the reverse lookup by itself</td></tr>
+    <tr><td><code>search lab.test</code> in resolv.conf</td><td>short names get this suffix added: <code>host www</code> would try <code>www.lab.test</code></td></tr>
+  </table>
+  <p>On Windows: <code>nslookup name</code>, <code>nslookup -type=mx name 1.1.1.1</code>, <code>ipconfig /displaydns</code> (the local cache),
+    <code>ipconfig /flushdns</code>. Not run here (no Windows), shown for reference.</p>
+
+  <h3 id="tool-hosts">🛠 Tool tour 3 · the hosts file, <code>getent</code> and the dig blind spot</h3>
+  <p><code>getent hosts NAME</code> asks the way programs do (through nsswitch: <i>files</i> first). <code>dig</code> doesn't. The lab's own
+    hosts file has <code>printer.lab.test</code>, a name the DNS server has never heard of:</p>
+  <div class="term">
+    <pre class="cmd">$D exec client cat /etc/hosts</pre>
+    <pre class="out">127.0.0.1   localhost
+::1         localhost
+# lab-only names: getent sees these, dig never does
+<mark>10.22.0.200</mark> printer.lab.test</pre>
+    <pre class="cmd">$D exec client getent hosts printer.lab.test</pre>
+    <pre class="out"><mark>10.22.0.200</mark>     printer.lab.test</pre>
+    <pre class="cmd">$D dig +short printer.lab.test</pre>
+    <pre class="out"><i>(no output)</i></pre>
+    <pre class="cmd">$D hosts-add 10.22.0.99 www.lab.test</pre>
+    <pre class="out">[dns] lab /etc/hosts: + <mark>10.22.0.99</mark> www.lab.test</pre>
+    <pre class="cmd">$D exec client getent ahosts www.lab.test</pre>
+    <pre class="out"><mark>10.22.0.99</mark>      STREAM www.lab.test
+<mark>10.22.0.99</mark>      DGRAM  
+<mark>10.22.0.99</mark>      RAW    </pre>
+    <pre class="cmd">$D exec client getent hosts www.lab.test</pre>
+    <pre class="out">fd00:22::80     www.lab.test</pre>
+    <pre class="cmd">$D dig +short www.lab.test</pre>
+    <pre class="out">10.22.0.80</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>getent hosts printer.lab.test</code></td><td>found in <code>/etc/hosts</code>: programs (curl, ping, ssh) will reach 10.22.0.200</td></tr>
+    <tr><td><code>dig +short printer.lab.test</code></td><td>nothing: dig asked DNS, which says NXDOMAIN. "dig works but my app doesn't" (or the opposite) often means a hosts entry</td></tr>
+    <tr><td><code>hosts-add 10.22.0.99 www.lab.test</code></td><td>a hosts line now <b>overrides</b> DNS for programs: <code>getent ahosts</code> gives 10.22.0.99, dig still gives 10.22.0.80</td></tr>
+    <tr><td><code>getent hosts</code> gave <code>fd00:22::80</code>?</td><td>a real surprise found while building this: <code>getent hosts</code> asks for IPv6 first; the hosts file had no IPv6 line for www, so it fell through to DNS and got the AAAA. <code>getent ahosts</code> (what <code>getaddrinfo()</code> does) asks for both and found the hosts line</td></tr>
+  </table>
+
+  <h3 id="tool-resolved">🛠 Tool tour 4 · Fedora's resolver: systemd-resolved</h3>
+  <p>Back on the real machine (read-only commands, no DNS traffic):</p>
+  <div class="term">
+    <pre class="cmd">ls -l /etc/resolv.conf</pre>
+    <pre class="out">lrwxrwxrwx. 1 root root 39 Feb 23  2026 /etc/resolv.conf -&gt; ../run/systemd/resolve/stub-resolv.conf</pre>
+    <pre class="cmd">grep -v "^#" /etc/resolv.conf</pre>
+    <pre class="out">
+nameserver 127.0.0.53
+options edns0 trust-ad
+search home</pre>
+    <pre class="cmd">grep "^hosts:" /etc/nsswitch.conf</pre>
+    <pre class="out">hosts:      files myhostname mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] dns</pre>
+    <pre class="cmd">resolvectl status | sed -n "1,4p;/Link 2 /,/Default Route/p"</pre>
+    <pre class="out">Global
+         Protocols: LLMNR=resolve -mDNS -DNSOverTLS DNSSEC=no/unsupported
+  resolv.conf mode: stub
+
+Link 2 (eno1)
+    Current Scopes: DNS LLMNR/IPv4 LLMNR/IPv6
+         Protocols: +DefaultRoute LLMNR=resolve -mDNS -DNSOverTLS
+                    DNSSEC=no/unsupported
+Current DNS Server: 1.1.1.1
+       DNS Servers: 1.1.1.1 1.0.0.1 192.168.1.1
+        DNS Domain: home
+     Default Route: yes</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>/etc/resolv.conf -&gt; …/stub-resolv.conf</code></td><td>managed by systemd-resolved; don't edit it by hand (it gets rewritten)</td></tr>
+    <tr><td><code>nameserver 127.0.0.53</code></td><td>the local stub listener of systemd-resolved; programs ask it, it asks the real servers</td></tr>
+    <tr><td><code>options edns0 trust-ad</code></td><td>use EDNS0; trust the AD bit from 127.0.0.53 (it's local)</td></tr>
+    <tr><td><code>search home</code></td><td>the search domain learnt from the router by DHCP (L12)</td></tr>
+    <tr><td><code>-DNSOverTLS DNSSEC=no/unsupported</code></td><td>no DoT and no DNSSEC validation: queries leave this machine as plain Do53</td></tr>
+    <tr><td><code>DNS Servers: 1.1.1.1 1.0.0.1 192.168.1.1</code></td><td>per-link servers (here on eno1); <code>Current DNS Server</code> is the one in use</td></tr>
+  </table>
+  <p>Other <code>resolvectl</code> commands: <code>resolvectl query NAME</code> (ask through resolved, shows which link answered),
+    <code>resolvectl flush-caches</code>, <code>resolvectl statistics</code> (cache hits/misses), <code>resolvectl dns eno1 IP</code> (sudo: set a server
+    for a link). On this machine <code>resolvectl statistics</code> failed with "Failed to issue io.systemd.Resolve.Monitor.DumpStatistics()
+    varlink call: Connection timed out" (real output); on another machine it prints the counters. To switch on DoT system-wide (not done
+    here, needs sudo): set <code>DNS=1.1.1.1#cloudflare-dns.com</code> and <code>DNSOverTLS=yes</code> in <code>/etc/systemd/resolved.conf</code>,
+    then <code>sudo systemctl restart systemd-resolved</code>.</p>
+
+  <h3 id="tool-trace">🛠 Tool tour 5 · <code>dig +trace</code>: walk the real tree (internet, one query)</h3>
+  <p>Our lab can't show the full hierarchy: dnsmasq answers authoritatively but can't hand out <b>referrals</b> (delegations), so there's no
+    lab root or TLD. So we walk the real one, once:</p>
+  <div class="term">
+    <pre class="cmd">dig +trace +nodnssec cloudflare.com</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; +trace +nodnssec cloudflare.com
+;; global options: +cmd
+.			510886	IN	NS	a.root-servers.net.
+.			510886	IN	NS	b.root-servers.net.
+.			510886	IN	NS	c.root-servers.net.
+.			510886	IN	NS	d.root-servers.net.
+.			510886	IN	NS	e.root-servers.net.
+.			510886	IN	NS	f.root-servers.net.
+.			510886	IN	NS	g.root-servers.net.
+.			510886	IN	NS	h.root-servers.net.
+.			510886	IN	NS	i.root-servers.net.
+.			510886	IN	NS	j.root-servers.net.
+.			510886	IN	NS	k.root-servers.net.
+.			510886	IN	NS	l.root-servers.net.
+.			510886	IN	NS	m.root-servers.net.
+;; Received 239 bytes from 127.0.0.53#53(127.0.0.53) in 147 ms
+
+com.			172800	IN	NS	l.gtld-servers.net.
+com.			172800	IN	NS	j.gtld-servers.net.
+com.			172800	IN	NS	d.gtld-servers.net.
+com.			172800	IN	NS	b.gtld-servers.net.
+com.			172800	IN	NS	g.gtld-servers.net.
+com.			172800	IN	NS	c.gtld-servers.net.
+com.			172800	IN	NS	k.gtld-servers.net.
+com.			172800	IN	NS	f.gtld-servers.net.
+com.			172800	IN	NS	h.gtld-servers.net.
+com.			172800	IN	NS	i.gtld-servers.net.
+com.			172800	IN	NS	m.gtld-servers.net.
+com.			172800	IN	NS	a.gtld-servers.net.
+com.			172800	IN	NS	e.gtld-servers.net.
+;; Received 839 bytes from 202.12.27.33#53(m.root-servers.net) in 162 ms
+
+cloudflare.com.		172800	IN	NS	ns3.cloudflare.com.
+cloudflare.com.		172800	IN	NS	ns5.cloudflare.com.
+cloudflare.com.		172800	IN	NS	ns4.cloudflare.com.
+cloudflare.com.		172800	IN	NS	ns6.cloudflare.com.
+cloudflare.com.		172800	IN	NS	ns7.cloudflare.com.
+;; Received 573 bytes from 192.42.93.30#53(g.gtld-servers.net) in 175 ms
+
+;; UDP setup with 2400:cb00:2049:1::a29f:21#53(2400:cb00:2049:1::a29f:21) for cloudflare.com failed: network unreachable.
+;; no servers could be reached
+;; UDP setup with 2400:cb00:2049:1::a29f:21#53(2400:cb00:2049:1::a29f:21) for cloudflare.com failed: network unreachable.
+;; no servers could be reached
+;; UDP setup with 2400:cb00:2049:1::a29f:21#53(2400:cb00:2049:1::a29f:21) for cloudflare.com failed: network unreachable.
+;; UDP setup with 2400:cb00:2049:1::a29f:7e2#53(2400:cb00:2049:1::a29f:7e2) for cloudflare.com failed: network unreachable.
+cloudflare.com.		300	IN	A	104.16.133.229
+cloudflare.com.		300	IN	A	104.16.132.229
+;; Received 75 bytes from 162.159.8.55#53(ns4.cloudflare.com) in 153 ms</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>+trace</code></td><td>dig gets the root NS list from your resolver (here 127.0.0.53, cached: TTL 510886), then asks each level itself with RD = 0</td></tr>
+    <tr><td><code>+nodnssec</code></td><td>skip the DNSSEC records +trace would otherwise print (shorter)</td></tr>
+    <tr><td><code>from 202.12.27.33 (m.root-servers.net)</code></td><td>a root server's referral: "com is served by a…m.gtld-servers.net" (TTL 172800 = 2 days)</td></tr>
+    <tr><td><code>from 192.42.93.30 (g.gtld-servers.net)</code></td><td>the .com TLD's referral to cloudflare.com's own servers</td></tr>
+    <tr><td><code>from 162.159.8.55 (ns4.cloudflare.com)</code></td><td>the authoritative answer: two A records, TTL 300</td></tr>
+    <tr><td><code>UDP setup with 2400:cb00:… failed: network unreachable</code></td><td>dig first picked IPv6 addresses of the name servers, but this machine has no IPv6 route; it then fell back to IPv4. Add <code>-4</code> to avoid the noise</td></tr>
+  </table>
+  <p>The same "iterative" question in our lab: ask the authoritative server directly, with RD = 0. No <code>ra</code> in the answer (ns1
+    doesn't recurse), and <code>aa</code> because it owns the zone:</p>
+  <div class="term">
+    <pre class="cmd">$D dig @10.22.0.1 +norecurse www.lab.test</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; @10.22.0.1 +norecurse www.lab.test
+; (1 server found)
+;; global options: +cmd
+;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 9062
+;; <mark>flags: qr aa;</mark> QUERY: 1, ANSWER: 1, AUTHORITY: 2, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; QUESTION SECTION:
+;www.lab.test.			IN	A
+
+;; ANSWER SECTION:
+www.lab.test.		60	IN	A	10.22.0.80
+
+;; AUTHORITY SECTION:
+lab.test.		60	IN	NS	ns1.lab.test.
+lab.test.		60	IN	NS	ns2.lab.test.
+
+;; Query time: 0 msec
+;; SERVER: 10.22.0.1#53(10.22.0.1) (UDP)
+;; WHEN: Mon Nov 16 19:30:40 UTC 2026
+;; MSG SIZE  rcvd: 117</pre>
+  </div>
+  <div class="censor-view">for <code>+trace</code>: every step in plain UDP, to well-known root and TLD addresses. An injector that matches on the
+    name answers at whichever step it sees the name first, so a forged answer can appear in the middle of a trace (often at the first hop
+    abroad).</div>
+
+  <h3 id="tool-dnssec">🛠 Tool tour 6 · <code>dig +dnssec</code>: a signed answer (internet, one query)</h3>
+  <div class="term">
+    <pre class="cmd">dig +dnssec @1.1.1.1 cloudflare.com A</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; +dnssec @1.1.1.1 cloudflare.com A
+; (1 server found)
+;; global options: +cmd
+;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 13343
+;; flags: qr rd ra ad; QUERY: 1, ANSWER: 3, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags: do; udp: 1232
+;; QUESTION SECTION:
+;cloudflare.com.			IN	A
+
+;; ANSWER SECTION:
+cloudflare.com.		300	IN	A	104.16.132.229
+cloudflare.com.		300	IN	A	104.16.133.229
+cloudflare.com.		300	IN	RRSIG	A 13 2 300 20261117202456 20261115182456 34505 cloudflare.com. ONMKmvNCGGkPjVIYp … [trimmed]
+
+;; Query time: 121 msec
+;; SERVER: 1.1.1.1#53(1.1.1.1) (UDP)
+;; WHEN: Mon Nov 16 19:25:20 UTC 2026
+;; MSG SIZE  rcvd: 185</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>+dnssec</code></td><td>sets the DO bit: <code>EDNS: … flags: do</code></td></tr>
+    <tr><td><code>flags: … ad</code></td><td>1.1.1.1 validated the chain (root → com → cloudflare.com) and says "authentic". Your stub has to trust 1.1.1.1 for this</td></tr>
+    <tr><td><code>RRSIG A 13 2 300 20261117202456 20261115182456 34505 cloudflare.com. …</code></td><td>the signature over the A RRset: algorithm 13 (ECDSA P-256), 2 labels, original TTL 300, valid until / from (UTC), key tag 34505, signer, signature</td></tr>
+  </table>
+  <p>A short validity window (two days here) means the zone re-signs often. Try <code>dig +dnssec cloudflare.com DNSKEY</code> (the zone's keys) and
+    <code>dig cloudflare.com DS</code> (the hash the parent <code>com</code> publishes). Not run here, to keep internet use minimal.</p>
+
+  <h3 id="tool-tshark">🛠 Tool tour 7 · capture DNS with tcpdump and read it with tshark</h3>
+  <div class="term">
+    <pre class="cmd">$D capture-start dns-lab.pcap</pre>
+    <pre class="out">[dns] capture: tcpdump -i eth0 -w …/dns-lab.pcap 'port 53' (in client)</pre>
+    <pre class="cmd">$D dig +short www.lab.test</pre>
+    <pre class="out">10.22.0.80</pre>
+    <pre class="cmd">$D dig +noedns +short big.lab.test TXT | cut -c1-40</pre>
+    <pre class="out">"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</pre>
+    <pre class="cmd">$D capture-stop</pre>
+    <pre class="out">[dns] capture: stopping tcpdump pid 558438</pre>
+    <pre class="cmd">tshark -r dns-lab.pcap</pre>
+    <pre class="out">    1   0.000000   10.22.0.10 → 10.22.0.53   DNS 95 Standard query 0xbcc7 A www.lab.test OPT
+    2   0.000222   10.22.0.53 → 10.22.0.10   DNS 159 Standard query response 0xbcc7 A www.lab.test A 10.22.0.80 NS ns1.lab.test NS ns2.lab.test OPT
+    3   0.046163   10.22.0.10 → 10.22.0.53   DNS 72 <mark class="leak">Standard query 0x8149 TXT big.lab.test
+</mark>    4   0.046417   10.22.0.53 → 10.22.0.10   DNS 72 Standard query response 0x8149 TXT big.lab.test
+    5   0.046529   10.22.0.10 → 10.22.0.53   TCP 74 35435 → 53 <mark>[SYN]</mark> Seq=0 Win=64660 Len=0 MSS=1220 SACK_PERM TSval=1150474211 TSecr=0 WS=1024
+    6   0.046547   10.22.0.53 → 10.22.0.10   TCP 74 53 → 35435 [SYN, ACK] Seq=0 Ack=1 Win=65160 Len=0 MSS=1460 … [trimmed]
+    7   0.046556   10.22.0.10 → 10.22.0.53   TCP 66 35435 → 53 [ACK] Seq=1 Ack=1 Win=65536 Len=0 TSval=1150474211 TSecr=4171159940
+    8   0.046601   10.22.0.10 → 10.22.0.53   DNS 98 <mark class="leak">Standard query 0x2d0f TXT big.lab.test
+</mark>    9   0.046607   10.22.0.53 → 10.22.0.10   TCP 66 53 → 35435 [ACK] Seq=1 Ack=33 Win=65536 Len=0 TSval=4171159940 TSecr=1150474211
+   10   0.046878   10.22.0.53 → 10.22.0.10   DNS 773 Standard query response 0x2d0f TXT big.lab.test TXT NS ns1.lab.test NS ns2.lab.test
+   11   0.046885   10.22.0.10 → 10.22.0.53   TCP 66 35435 → 53 [ACK] Seq=33 Ack=708 Win=65536 Len=0 TSval=1150474212 TSecr=4171159941
+   12   0.046952   10.22.0.10 → 10.22.0.53   TCP 66 35435 → 53 [FIN, ACK] Seq=33 Ack=708 Win=65536 Len=0 TSval=1150474212 TSecr=4171159941
+   13   0.046960   10.22.0.53 → 10.22.0.10   TCP 66 53 → 35435 [FIN, ACK] Seq=708 Ack=34 Win=65536 Len=0 TSval=4171159941 TSecr=1150474212
+   14   0.046963   10.22.0.10 → 10.22.0.53   TCP 66 35435 → 53 [ACK] Seq=34 Ack=709 Win=65536 Len=0 TSval=1150474212 TSecr=4171159941</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>capture-start FILE</code></td><td>runs <code>tcpdump -i eth0 -Z root -U -w FILE 'port 53'</code> in the client: UDP <i>and</i> TCP port 53</td></tr>
+    <tr><td>frames 1–2</td><td>the query and answer of ① section 7's hex view (53 and 117 bytes of DNS inside 95 and 159-byte frames)</td></tr>
+    <tr><td>frames 3–4</td><td>the big TXT over UDP without EDNS: the answer is 72 bytes, empty, with TC set</td></tr>
+    <tr><td>frames 5–14</td><td>dig retries over <b>TCP</b>: handshake, the same question, a 705-byte answer, FIN</td></tr>
+  </table>
+  <p>Useful filters: <code>dns</code>, <code>dns.flags.response == 0</code> (questions), <code>dns.flags.rcode != 0</code> (errors),
+    <code>dns.qry.name contains "lab"</code>, <code>dns.flags.truncated == 1</code>, <code>dns.resp.ttl</code>, <code>tcp.port == 53</code>. Open
+    the file in Wireshark to click through the same fields as the hex view. Field-by-field dump:
+    <code>tshark -r dns-lab.pcap -Y "frame.number&lt;=2" -V -O dns</code>.</p>
+
+  <h3 id="build">🏗 Build scenario · your own zone, your own resolver, and every error</h3>
+  <ol>
+    <li><b>Bring it up</b> (setup above): <code>$D up</code>. Check with <code>$D dig www.lab.test</code> (tool tour 1).</li>
+    <li><b>Read every record type</b> and a reverse lookup (tool tour 1). Find the PTR the reverse zone made by itself from
+      <code>host-record</code>.</li>
+    <li><b>Zone transfer, allowed and refused.</b> From ns2 (an <code>auth-peer</code>) and from the client:
+      <div class="term">
+    <pre class="cmd">$D exec ns2 dig @10.22.0.1 lab.test AXFR</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; @10.22.0.1 lab.test AXFR
+; (1 server found)
+;; global options: +cmd
+lab.test.		60	IN	SOA	ns1.lab.test. hostmaster.lab.test. 2026111601 1200 180 1209600 60
+lab.test.		60	IN	NS	ns1.lab.test.
+lab.test.		60	IN	NS	ns2.lab.test.
+lab.test.		60	IN	MX	10 mail.lab.test.
+_sip._udp.lab.test.	60	IN	SRV	10 60 5060 sip.lab.test.
+www.lab.test.		60	IN	HTTPS	1 . alpn="h2,h3"
+lab.test.		60	IN	CAA	0 issue "letsencrypt.org"
+big.lab.test.		60	IN	TXT	"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa … [trimmed]
+lab.test.		60	IN	TXT	"v=spf1 mx -all"
+blog.lab.test.		60	IN	CNAME	www.lab.test.
+ns2.lab.test.		60	IN	A	10.22.0.2
+www.lab.test.		60	IN	A	10.22.0.80
+www.lab.test.		60	IN	AAAA	fd00:22::80
+ns1.lab.test.		60	IN	A	10.22.0.1
+sip.lab.test.		60	IN	A	10.22.0.60
+mail.lab.test.		60	IN	A	10.22.0.25
+lab.test.		60	IN	SOA	ns1.lab.test. hostmaster.lab.test. 2026111601 1200 180 1209600 60
+;; Query time: 0 msec
+;; SERVER: 10.22.0.1#53(10.22.0.1) <mark>(TCP)</mark>
+;; WHEN: Mon Nov 16 19:30:40 UTC 2026
+;; XFR size: 17 records (messages 1, bytes 1181)</pre>
+    <pre class="cmd">$D dig @10.22.0.1 lab.test AXFR</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; @10.22.0.1 lab.test AXFR
+; (1 server found)
+;; global options: +cmd
+; <mark class="leak">Transfer failed.</mark></pre>
+    <pre class="cmd">$D log auth 3</pre>
+    <pre class="out">dnsmasq: auth[AXFR] lab.test from 10.22.0.10
+dnsmasq: <mark class="leak">ignoring zone transfer request from 10.22.0.10</mark>
+dnsmasq: config error is REFUSED (EDE: not ready)</pre>
+  </div>
+      The whole zone in one TCP message (17 records, the SOA at both ends marks start and end). From the client: refused, and the
+      server's log says why. dnsmasq can't <i>be</i> a secondary (only a primary that allows transfers), so ns2 just shows the pull.</li>
+    <li><b>Watch the cache count down.</b> Set a 10-second TTL, ask every 4 seconds:
+      <div class="term">
+    <pre class="cmd">$D ttl 10</pre>
+    <pre class="out">[dns] auth: stopping dnsmasq pid 555759
+[dns] ns1: dnsmasq.conf for an authoritative server, zone lab.test, TTL 10
+[dns] auth: ip netns exec ns1 dnsmasq --no-daemon --conf-file=/run/dns-lab/auth.conf &amp;
+[dns] auth: running (pid 556488)</pre>
+    <pre class="cmd">for i in 1 2 3 4; do printf "%s  " "$(date +%T)"; $D dig +noall +answer sip.lab.test; sleep 4; done</pre>
+    <pre class="out">19:30:40  sip.lab.test.	<mark>	10	</mark>IN	A	10.22.0.60
+19:30:44  sip.lab.test.		5	IN	A	10.22.0.60
+19:30:49  sip.lab.test.		1	IN	A	10.22.0.60
+19:30:53  sip.lab.test.	<mark>	10	</mark>IN	A	10.22.0.60</pre>
+    <pre class="cmd">$D log resolver 12 | grep -E "forwarded|cached"</pre>
+    <pre class="out">dnsmasq: 16 10.22.0.10/34547 <mark>forwarded</mark> sip.lab.test to 10.22.0.1
+dnsmasq: 17 10.22.0.10/40181 <mark>cached</mark> sip.lab.test is 10.22.0.60
+dnsmasq: 18 10.22.0.10/39060 <mark>cached</mark> sip.lab.test is 10.22.0.60
+dnsmasq: 19 10.22.0.10/56853 <mark>forwarded</mark> sip.lab.test to 10.22.0.1</pre>
+    <pre class="cmd">$D cache | tail -n 5</pre>
+    <pre class="out">server 10.22.0.1#53: queries sent 15, retried 0, failed 0, nxdomain replies 0, avg. latency 0ms
+Host                           Address                                  Flags      Expires                  Source
+------------------------------ ---------------------------------------- ---------- ------------------------ ------------
+bind                                                                    !F I    C                          
+sip.lab.test                   10.22.0.60                               4F         Mon Nov 16 19:31:03 2026</pre>
+    <pre class="cmd">$D ttl 60</pre>
+    <pre class="out">[dns] auth: stopping dnsmasq pid 556488
+[dns] ns1: dnsmasq.conf for an authoritative server, zone lab.test, TTL 60
+[dns] auth: ip netns exec ns1 dnsmasq --no-daemon --conf-file=/run/dns-lab/auth.conf &amp;
+[dns] auth: running (pid 556965)</pre>
+  </div>
+      10 → 6 → 2 → expired → asked ns1 again → 10. The cache dump shows the entry with its expiry time.</li>
+    <li><b>Break it, and read the errors like a sysadmin.</b>
+      <p><b>a) A name that doesn't exist</b>: NXDOMAIN, with the zone's SOA in the authority section (its last number is how long this
+        "no" may be cached):</p>
+      <div class="term">
+    <pre class="cmd">$D dig nope.lab.test</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; nope.lab.test
+;; global options: +cmd
+;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, <mark class="leak">status: NXDOMAIN</mark>, id: 1535
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; QUESTION SECTION:
+;nope.lab.test.			IN	A
+
+;; AUTHORITY SECTION:
+<mark>lab.test.		60	IN	SOA	ns1.lab.test. hostmaster.lab.test. 2026111601 1200 180 1209600 60</mark>
+
+;; Query time: 0 msec
+;; SERVER: 10.22.0.53#53(10.22.0.53) (UDP)
+;; WHEN: Mon Nov 16 19:30:58 UTC 2026
+;; MSG SIZE  rcvd: 117</pre>
+  </div>
+      <p><b>b) The name exists, the type doesn't</b> (mail has no AAAA): NOERROR with 0 answers, called <b>NODATA</b>. Not an error, but
+        apps report it as "no address":</p>
+      <div class="term">
+    <pre class="cmd">$D dig +noall +comments +authority mail.lab.test AAAA</pre>
+    <pre class="out">;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, <mark>status: NOERROR</mark>, id: 51472
+;; flags: qr aa rd ra; QUERY: 1, <mark class="leak">ANSWER: 0</mark>, AUTHORITY: 1, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; AUTHORITY SECTION:
+lab.test.		60	IN	SOA	ns1.lab.test. hostmaster.lab.test. 2026111601 1200 180 1209600 60</pre>
+  </div>
+      <p><b>c) The resolver won't answer for that name</b>: our resolver knows only lab.test, so anything else is REFUSED (in real life: a
+        resolver that serves only its own customers, or an ACL):</p>
+      <div class="term">
+    <pre class="cmd">$D dig +noall +comments example.com</pre>
+    <pre class="out">;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, <mark class="leak">status: REFUSED</mark>, id: 4160
+;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; EDE: 14 (Not Ready)</pre>
+  </div>
+      <p><b>d) SERVFAIL</b>: make the resolver validate DNSSEC with a wrong trust anchor. Nothing in the lab is signed, so nothing can be
+        proven, and the resolver must fail. Then the classic check: <code>+cd</code> (checking disabled) gets the data, so the record is fine
+        and <b>DNSSEC</b> is the problem:</p>
+      <div class="term">
+    <pre class="cmd">$D dnssec-break</pre>
+    <pre class="out">[dns] resolver: stopping dnsmasq pid 555803
+[dns] resolver: dnsmasq.conf for a caching resolver, lab.test -&gt; 10.22.0.1 (DNSSEC: broken trust anchor)
+[dns] resolver: ip netns exec resolver dnsmasq --no-daemon --conf-file=/run/dns-lab/resolver.conf &amp;
+[dns] resolver: running (pid 557161)</pre>
+    <pre class="cmd">$D dig sip.lab.test</pre>
+    <pre class="out">
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; sip.lab.test
+;; global options: +cmd
+;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, <mark class="leak">status: SERVFAIL</mark>, id: 11936
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; <mark>EDE: 0 (Other)</mark>
+;; QUESTION SECTION:
+;sip.lab.test.			IN	A
+
+;; Query time: 0 msec
+;; SERVER: 10.22.0.53#53(10.22.0.53) (UDP)
+;; WHEN: Mon Nov 16 19:30:58 UTC 2026
+;; MSG SIZE  rcvd: 47</pre>
+    <pre class="cmd">$D dig +cd +noall +comments +answer sip.lab.test</pre>
+    <pre class="out">;; Got answer:
+;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 60318
+;; <mark>flags: qr aa rd ra cd</mark>; QUERY: 1, ANSWER: 1, AUTHORITY: 2, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; ANSWER SECTION:
+sip.lab.test.		60	IN	A	10.22.0.60</pre>
+    <pre class="cmd">$D log resolver 3</pre>
+    <pre class="out">dnsmasq: 2 10.22.0.10/47589 forwarded sip.lab.test to 10.22.0.1
+dnsmasq: nameserver 10.22.0.1 refused to do a recursive query
+dnsmasq: 2 10.22.0.10/47589 reply sip.lab.test is 10.22.0.60</pre>
+    <pre class="cmd">$D dnssec-fix</pre>
+    <pre class="out">[dns] resolver: stopping dnsmasq pid 557161
+[dns] resolver: dnsmasq.conf for a caching resolver, lab.test -&gt; 10.22.0.1
+[dns] resolver: ip netns exec resolver dnsmasq --no-daemon --conf-file=/run/dns-lab/resolver.conf &amp;
+[dns] resolver: running (pid 557306)</pre>
+  </div>
+      <p><b>e) Timeout</b>: point the resolver at a forwarder that doesn't exist. The resolver waits forever, so dig gives up: 3 tries × 5 s
+        (this command took <b>15.0 s</b>, measured):</p>
+      <div class="term">
+    <pre class="cmd">$D forward-to 10.22.0.99</pre>
+    <pre class="out">[dns] resolver: stopping dnsmasq pid 557306
+[dns] resolver: dnsmasq.conf for a caching resolver, lab.test -&gt; 10.22.0.99
+[dns] resolver: ip netns exec resolver dnsmasq --no-daemon --conf-file=/run/dns-lab/resolver.conf &amp;
+[dns] resolver: running (pid 557407)</pre>
+    <pre class="cmd">$D dig sip.lab.test</pre>
+    <pre class="out">;; communications error to 10.22.0.53#53: <mark class="leak">timed out</mark>
+;; communications error to 10.22.0.53#53: <mark class="leak">timed out</mark>
+;; communications error to 10.22.0.53#53: <mark class="leak">timed out</mark>
+
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; sip.lab.test
+;; global options: +cmd
+;; no servers could be reached</pre>
+    <pre class="cmd">$D forward-to ns1</pre>
+    <pre class="out">[dns] resolver: stopping dnsmasq pid 557407
+[dns] resolver: dnsmasq.conf for a caching resolver, lab.test -&gt; 10.22.0.1
+[dns] resolver: ip netns exec resolver dnsmasq --no-daemon --conf-file=/run/dns-lab/resolver.conf &amp;
+[dns] resolver: running (pid 557916)</pre>
+  </div>
+      <p><b>f) Nothing listens</b>: stop the resolver. The kernel answers with ICMP port unreachable, so dig fails <i>at once</i> with
+        "connection refused", unlike the slow timeout:</p>
+      <div class="term">
+    <pre class="cmd">$D resolver-stop</pre>
+    <pre class="out">[dns] resolver: stopping dnsmasq pid 557916</pre>
+    <pre class="cmd">$D dig www.lab.test</pre>
+    <pre class="out">;; communications error to 10.22.0.53#53: <mark class="leak">connection refused</mark>
+;; communications error to 10.22.0.53#53: <mark class="leak">connection refused</mark>
+;; communications error to 10.22.0.53#53: <mark class="leak">connection refused</mark>
+
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; www.lab.test
+;; global options: +cmd
+;; <mark>no servers could be reached</mark></pre>
+    <pre class="cmd">$D resolver-start</pre>
+    <pre class="out">[dns] resolver: dnsmasq.conf for a caching resolver, lab.test -&gt; 10.22.0.1
+[dns] resolver: ip netns exec resolver dnsmasq --no-daemon --conf-file=/run/dns-lab/resolver.conf &amp;
+[dns] resolver: running (pid 558045)</pre>
+  </div>
+    </li>
+    <li><b>Too big for UDP.</b> The 600-character TXT answer, without EDNS (512-byte limit), first with <code>+ignore</code> so you see the
+      truncated reply, then letting dig retry over TCP, then with EDNS (fits in 1232):
+      <div class="term">
+    <pre class="cmd">$D dig +noedns +ignore big.lab.test TXT | grep -E "flags|SERVER|MSG"</pre>
+    <pre class="out">;; <mark class="leak">flags: qr aa tc rd ra</mark>; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 0
+;; SERVER: 10.22.0.53#53(10.22.0.53) (UDP)
+;; <mark>MSG SIZE  rcvd: 30</mark></pre>
+    <pre class="cmd">$D dig +noedns big.lab.test TXT | grep -E "Trunc|flags|SERVER|MSG"</pre>
+    <pre class="out">;; <mark>Truncated, retrying in TCP mode.</mark>
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 2, ADDITIONAL: 0
+;; SERVER: 10.22.0.53#53(10.22.0.53) <mark>(TCP)</mark>
+;; <mark>MSG SIZE  rcvd: 705</mark></pre>
+    <pre class="cmd">$D dig big.lab.test TXT | grep -E "flags|udp:|SERVER|MSG"</pre>
+    <pre class="out">;; flags: qr aa rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 2, ADDITIONAL: 1
+; EDNS: version: 0, flags:; udp: 1232
+;; SERVER: 10.22.0.53#53(10.22.0.53) (UDP)
+;; <mark>MSG SIZE  rcvd: 716</mark></pre>
+  </div>
+    </li>
+    <li><b>Capture it</b> (tool tour 7) and open <code>dns-lab.pcap</code> in Wireshark.</li>
+    <li><b>Clean up</b>: the servers and tcpdump are stopped first, then the holder; the kernel frees everything.
+      <div class="term">
+    <pre class="cmd">$D down</pre>
+    <pre class="out">[dns] no capture running
+[dns] resolver: stopping dnsmasq pid 558045
+[dns] auth: stopping dnsmasq pid 556965
+[dns] stopping holder pid 555503; the kernel frees every namespace, bridge and cable
+[dns] bench is down</pre>
+  </div>
+    </li>
+  </ol>
+
+  <h4 id="errors">Read the error like a sysadmin</h4>
+  <table class="tbl errs">
+    <thead><tr><th>You see</th><th>Who said it</th><th>Usual causes</th><th>Next command</th></tr></thead>
+    <tbody>
+      <tr><td>NXDOMAIN</td><td data-h="Who">the zone's authoritative server (via the resolver)</td><td data-h="Causes">typo; record really missing; wrong search domain; the name was deleted (or the resolver lies: censorship by NXDOMAIN)</td><td data-h="Next"><code>dig NAME</code> and read the SOA in AUTHORITY: which zone said no? Then ask its NS directly: <code>dig @NS NAME +norecurse</code></td></tr>
+      <tr><td>NOERROR, ANSWER: 0</td><td data-h="Who">the authoritative server</td><td data-h="Causes">the name exists but not this type (no AAAA, no MX)</td><td data-h="Next"><code>dig NAME ANY</code> won't help (RFC 8482); try the types you expect one by one</td></tr>
+      <tr><td>SERVFAIL</td><td data-h="Who">the resolver</td><td data-h="Causes">DNSSEC broken (expired signatures, wrong DS); all authoritative servers unreachable or "lame" (not really serving the zone); a secondary past EXPIRE</td><td data-h="Next"><code>dig +cd NAME</code> (works = DNSSEC); look at the EDE line; <code>dig +trace NAME</code> to find the broken step</td></tr>
+      <tr><td>REFUSED</td><td data-h="Who">the server you asked</td><td data-h="Causes">it's not your resolver (ACL), it's authoritative-only and the name isn't its zone, or zone transfer not allowed</td><td data-h="Next">check <code>SERVER:</code> in dig's output: are you asking the right one?</td></tr>
+      <tr><td>connection timed out; no servers could be reached</td><td data-h="Who">dig itself (nobody answered)</td><td data-h="Causes">resolver down or unreachable, firewall dropping UDP 53, a resolver waiting for a dead upstream, a censor dropping</td><td data-h="Next"><code>ping</code> the resolver; <code>dig @OTHER</code>; try <code>+tcp</code>; capture to see if the query leaves</td></tr>
+      <tr><td>connection refused</td><td data-h="Who">the resolver's kernel (ICMP / RST)</td><td data-h="Causes">host up, nothing listening on port 53</td><td data-h="Next"><code>ss -ulnp sport = :53</code> on the server</td></tr>
+      <tr><td>right answer in dig, wrong in the app</td><td data-h="Who">your own machine</td><td data-h="Causes"><code>/etc/hosts</code>, a stale local cache (resolved, browser), the app's own DoH</td><td data-h="Next"><code>getent ahosts NAME</code>, <code>resolvectl query NAME</code>, <code>resolvectl flush-caches</code></td></tr>
+      <tr><td>old IP after a change</td><td data-h="Who">some cache</td><td data-h="Causes">the TTL hasn't run out yet; a secondary didn't get the new serial</td><td data-h="Next"><code>dig @each-NS NAME SOA</code> (same serial everywhere?), compare TTLs</td></tr>
+    </tbody>
+  </table>
+
+  <h4>✅ Checklist (values found on this machine)</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span>First answer <code>flags: qr aa rd ra</code>, TTL 60; second <code>flags: qr rd ra</code>, TTL 53 (log: <code>forwarded</code>, then <code>cached</code>)</span></label></li>
+    <li><label><input type="checkbox"> <span>All 11 record types answered; <code>dig -x 10.22.0.80</code> → <code>www.lab.test.</code> from the auto-built reverse zone</span></label></li>
+    <li><label><input type="checkbox"> <span>AXFR from ns2: <code>XFR size: 17 records</code> over TCP; from the client: <code>Transfer failed.</code> and <code>ignoring zone transfer request from 10.22.0.10</code></span></label></li>
+    <li><label><input type="checkbox"> <span>TTL countdown 10 → 6 → 2 → 10, log <code>forwarded, cached, cached, forwarded</code></span></label></li>
+    <li><label><input type="checkbox"> <span>NXDOMAIN with SOA <code>… 2026111601 1200 180 1209600 60</code>; NODATA <code>NOERROR, ANSWER: 0</code>; <code>REFUSED</code> with <code>EDE: 14 (Not Ready)</code></span></label></li>
+    <li><label><input type="checkbox"> <span>SERVFAIL with <code>EDE: 0 (Other)</code> under a broken trust anchor; <code>+cd</code> → NOERROR <code>10.22.0.60</code></span></label></li>
+    <li><label><input type="checkbox"> <span>Dead forwarder: 3 × <code>timed out</code>, 15.0 s; resolver stopped: 3 × <code>connection refused</code>, instant, exit code 9</span></label></li>
+    <li><label><input type="checkbox"> <span>No EDNS: <code>flags: qr aa tc rd ra</code>, 30 bytes; then <code>Truncated, retrying in TCP mode.</code>, 705 bytes over TCP; with EDNS: 716 bytes over UDP</span></label></li>
+    <li><label><input type="checkbox"> <span><code>getent</code> sees <code>printer.lab.test</code> (10.22.0.200), <code>dig</code> doesn't; a hosts line beats DNS for programs (10.22.0.99 vs 10.22.0.80)</span></label></li>
+    <li><label><input type="checkbox"> <span>Host: <code>nameserver 127.0.0.53</code>, <code>-DNSOverTLS DNSSEC=no/unsupported</code>, servers <code>1.1.1.1 1.0.0.1 192.168.1.1</code>; real <code>/etc/resolv.conf</code> and <code>/etc/hosts</code> unchanged (same sha256)</span></label></li>
+    <li><label><input type="checkbox"> <span>Internet: trace root (m, 202.12.27.33) → com (g, 192.42.93.30) → ns4.cloudflare.com → <code>104.16.133.229, 104.16.132.229</code>; DNSSEC <code>ad</code> + RRSIG key tag 34505</span></label></li>
+  </ul>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong><code>aa</code> in one answer, not in the next</strong>The first came through from the authoritative server; the second
+      from the resolver's cache. Normal. To see the owner's answer every time, ask it directly: <code>dig @10.22.0.1</code>.</div>
+    <div class="card"><strong>The TTL is different every time you ask</strong>You're reading a cache. The authoritative TTL is the one from
+      <code>dig @NS</code>. A TTL that never goes down means you're asking an authoritative server (or a cache that rewrites TTLs).</div>
+    <div class="card"><strong><code>dig</code> works, <code>ping NAME</code> or the browser doesn't (or the opposite)</strong><code>/etc/hosts</code>, nsswitch
+      order, a stale systemd-resolved cache or the browser's own DoH. Compare <code>getent ahosts NAME</code> with <code>dig NAME</code>.</div>
+    <div class="card"><strong><code>getent hosts</code> shows an IPv6 address you didn't expect</strong>It asks IPv6 first and fell through to DNS
+      (tool tour 3). Use <code>getent ahosts</code>, which behaves like real programs.</div>
+    <div class="card"><strong><code>;; Warning: Message parser reports malformed message packet.</code></strong>The answer isn't valid DNS. It happened
+      while building this lab: our raw HTTPS record hex had one extra <code>00</code> byte. On the real internet it can also mean a broken
+      middlebox, or a crude forged answer.</div>
+    <div class="card"><strong><code>UDP setup with 2400:… failed: network unreachable</code> in <code>+trace</code></strong>No IPv6 on your machine;
+      dig tries the next server. Add <code>-4</code>.</div>
+    <div class="card"><strong><code>;; Truncated, retrying in TCP mode.</code></strong>The answer was bigger than the UDP size; dig retried over TCP 53.
+      If it then hangs, a firewall blocks TCP 53 (which breaks DNS for big answers and DNSSEC).</div>
+    <div class="card"><strong><code>REFUSED</code> from a public resolver or your router</strong>You're asking a server that doesn't serve you: an
+      authoritative-only server, an ACL, or a resolver that only answers its own network.</div>
+    <div class="card"><strong><code>SERVFAIL</code> for one domain only</strong>Its DNSSEC is broken or its servers are down. <code>dig +cd</code> works →
+      DNSSEC. Check <a href="https://dnsviz.net/">dnsviz.net</a> (from a network where that's allowed).</div>
+    <div class="card"><strong>A private address (<code>10.10.34.36</code>) for a famous site</strong>Injection by the censor (L24, L41). Confirm: a
+      capture shows two answers, the fake one too fast; asking an IP that runs no DNS still "answers" (lab 01).</div>
+    <div class="card"><strong><code>dnsmasq: no root trust anchor provided for DNSSEC</code></strong>(found while building this lab) dnsmasq's
+      <code>dnssec</code> option insists on a <code>trust-anchor=.,…</code> line for the root; without it, it won't start.</div>
+    <div class="card"><strong>Lab servers keep running after <code>down</code></strong>(found while building this lab) processes started with
+      <code>ip netns exec</code> aren't children of the holder and keep its namespaces alive. <code>dns.sh down</code> stops them first; if you
+      kill things by hand, stop them by PID, never with <code>pkill</code>.</div>
+    <div class="card"><strong><code>dig +norecurse</code> to our dnsmasq resolver still forwards</strong>dnsmasq forwards non-recursive questions
+      anyway (seen in this lab). A real recursive resolver (unbound, BIND) answers <code>+norecurse</code> only from its cache: a handy way
+      to ask "is this name cached?".</div>
+  </div>
+
+  <div class="callout real">
+    <strong>Next level (optional, not run here): a full hierarchy with <code>nsd</code> and <code>unbound</code></strong>
+    dnsmasq can't delegate and can't recurse from the root, so our resolver is a <b>forwarder</b>, not an iterative resolver. With
+    <code>sudo dnf install nsd unbound ldns-utils</code> you could run one <code>nsd</code> each for a lab root zone, a <code>test</code> TLD and
+    <code>lab.test</code> (with NS and glue between them), give <code>unbound</code> a <code>root-hints</code> file pointing at your lab root, and
+    then <code>dig +trace</code> and <code>+norecurse</code> work inside the lab, a real secondary (<code>nsd</code> with
+    <code>request-xfr</code>) pulls the zone on NOTIFY, and <code>ldns-signzone</code> signs it for DNSSEC. These packages aren't installed on
+    this machine and weren't run for this page, so no config or output is shown for them here.
+  </div>
+
+  <h3 id="exact-bytes">🧪 Optional: the exact bytes (Python lab 01)</h3>
+  <p>Lab 01 builds the same question by hand, without EDNS0, so it's 30 bytes instead of dig's 53 (dig adds the 11-byte OPT record and a
+    12-byte cookie option). Run it offline:</p>
+  <div class="term">
+    <pre class="cmd">python3 labs/01_dns_by_hand.py www.lab.test</pre>
+    <pre class="out">DNS query for 'www.lab.test': 30 bytes (UDP payload)
+
+0000  14 06 01 00 00 01 00 00 00 00 00 00 03 77 77 77  |.............www|
+0010  03 6c 61 62 04 74 65 73 74 00 00 01 00 01        |.lab.test.....|
+
+Field by field:
+  [ 0- 1] id             14 06                                    Transaction ID 0x1406. The answer must echo it back.
+  [ 2- 3] flags          01 00                                    0x0100 = 'recursion desired': please find the answer for me.
+  [ 4- 5] qdcount        00 01                                    1 question follows.
+  [ 6-11] an/ns/arcount  00 00 00 00 00 00                        0 answers / authority / additional records (it's a question).
+  [12-25] qname          03 77 77 77 03 6c 61 62 04 74 65 73 74 00 The domain 'www.lab.test' in PLAIN TEXT - this is what a censor reads.
+  [26-29] qtype+qclass   00 01 00 01                              Type A (IPv4), class IN.</pre>
+  </div>
+  <p>Sending it to a resolver and the injection test (<code>--send</code>, <code>--listen</code>) are in
+    <a href="02-journey-to-youtube.html#exact-bytes">L24's Python section</a>.</p>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: DNS</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The walk</h3>
+        <ul>
+          <li>app → glibc (nsswitch: <code>/etc/hosts</code> first) → stub (systemd-resolved 127.0.0.53) → recursive resolver</li>
+          <li>stub asks RD=1 (recursive); resolver asks RD=0 (iterative): root → TLD → authoritative</li>
+          <li>root/TLD give referrals (NS + glue); authoritative answers with AA</li>
+          <li>everything cached for its TTL; NXDOMAIN cached for the SOA minimum</li>
+          <li>13 root names (a–m), anycast · <code>.test</code> reserved for labs</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Records</h3>
+        <ul>
+          <li>A · AAAA · CNAME (alias) · MX (pref + host) · NS · SOA · TXT (SPF/DKIM) · SRV (prio weight port host) · PTR (reverse) · CAA · HTTPS/SVCB (alpn, ECH)</li>
+          <li>reverse: 10.22.0.80 → <code>80.0.22.10.in-addr.arpa</code>; IPv6 → <code>ip6.arpa</code>, one label per hex digit</li>
+          <li>SOA: primary · admin · serial (must go up) · refresh · retry · expire · minimum</li>
+          <li>AXFR (all, TCP) · IXFR (changes) · NOTIFY · allow only your secondaries</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The message</h3>
+        <ul>
+          <li>12-byte header: ID · flags · QD AN NS AR counts</li>
+          <li>flags: QR AA TC RD RA AD CD · RCODE 0 NOERROR, 2 SERVFAIL, 3 NXDOMAIN, 5 REFUSED</li>
+          <li>names: length + label … 00 · <code>c0 XX</code> = pointer (compression)</li>
+          <li>UDP 53 (512 B, EDNS0 → 1232) · TC=1 → retry TCP 53 · AXFR TCP · DoT 853/TCP · DoH 443 · DoQ 853/UDP</li>
+          <li>DNSSEC: DNSKEY · RRSIG · DS · NSEC; AD = validated; signs, never encrypts</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>dig NAME TYPE</code> · <code>@SERVER</code> · <code>+short</code> · <code>+noall +answer</code> · <code>-x IP</code></li>
+          <li><code>dig +trace -4 NAME</code> · <code>+norecurse</code> · <code>+dnssec</code> · <code>+cd</code> · <code>+tcp</code> · <code>+noedns</code></li>
+          <li><code>nslookup -type=MX NAME [SERVER]</code> · <code>host -t SOA NAME</code> · <code>host IP</code></li>
+          <li><code>getent ahosts NAME</code> · <code>resolvectl status | query | flush-caches</code></li>
+          <li>tshark: <code>dns</code> · <code>dns.flags.rcode != 0</code> · <code>dns.flags.truncated == 1</code> · <code>tcp.port == 53</code></li>
+          <li>NXDOMAIN = no name · ANSWER 0 = no such type · SERVFAIL = resolver failed (+cd?) · REFUSED = wrong server · timeout = nobody answered</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc1034">RFC 1034</a> · <a href="https://www.rfc-editor.org/rfc/rfc1035">RFC 1035</a> (§4: the message format) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc9499">RFC 9499</a> (DNS terminology) · <a href="https://www.rfc-editor.org/rfc/rfc6891">RFC 6891</a> ·
+    <a href="https://www.rfc-editor.org/rfc/rfc4033">RFC 4033</a> · <a href="https://www.rfc-editor.org/rfc/rfc9460">RFC 9460</a> ·
+    <a href="https://www.iana.org/assignments/dns-parameters/">IANA DNS parameters</a> (every type and RCODE number) ·
+    <a href="https://root-servers.org/">root-servers.org</a> ·
+    <code>man dig</code>, <code>man dnsmasq</code>, <code>man resolv.conf</code>, <code>man nsswitch.conf</code>, <code>man systemd-resolved</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L20-tcp-udp.html"><small>← previous</small>L20 · TCP &amp; UDP in depth</a>
+    <a href="02-journey-to-youtube.html"><small>next →</small>L24 · Journey to YouTube</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+/* ══════════ ① section 2: the recursive walk (names/IPs from the real dig +trace on this machine) ══════════ */
+const UDP = ["UDP 53", "l4"];
+const TRACE_BADGE = { kind: "measured", text: "dig +trace, this machine (tool tour 5)" };
+PacketLab.createScene(document.getElementById("resolve-scene"), {
+  title: "Your stub resolver, the ISP's on-path censor, the 1.1.1.1 recursive resolver, a root server, the .com TLD server and cloudflare.com's authoritative server",
+  nodes: [
+    { id: "stub", kind: "laptop", label: "You (stub)", sub: "127.0.0.53", x: 40, y: 330, compact: { x: 40, y: 420 } },
+    { id: "isp", kind: "censor", label: "ISP / censor", sub: "on the path", x: 180, y: 200, compact: { x: 60, y: 230 } },
+    { id: "res", kind: "resolver", label: "Resolver", sub: "1.1.1.1", x: 330, y: 330, compact: { x: 200, y: 340 } },
+    { id: "root", kind: "server", label: "Root", sub: "m.root · 202.12.27.33", x: 500, y: 170, compact: { x: 340, y: 160 }, ghostUntil: 1 },
+    { id: "tld", kind: "server", label: ".com TLD", sub: "g.gtld · 192.42.93.30", x: 620, y: 330, compact: { x: 360, y: 340 }, ghostUntil: 2 },
+    { id: "auth", kind: "server", label: "Authoritative", sub: "ns4 · 162.159.8.55", x: 500, y: 480, compact: { x: 320, y: 520 }, ghostUntil: 3 },
+  ],
+  links: [["stub", "isp"], ["isp", "res"], ["res", "root"], ["res", "tld"], ["res", "auth"]],
+  metrics: [
+    { id: "stub", label: "Stub ↔ resolver", unit: "ms" },
+    { id: "root", label: "Root", unit: "ms" },
+    { id: "tld", label: ".com", unit: "ms" },
+    { id: "auth", label: "Authoritative", unit: "ms" },
+  ],
+  total: { label: "Total", unit: "ms" },
+  steps: [
+    { title: "You ask once, recursively", short: "Ask", highlight: ["stub", "res"], badge: TRACE_BADGE,
+      text: "<p>Your stub sends one question to its resolver: <code>cloudflare.com A?</code> with <b>RD = 1</b> (\"do the whole walk for me\"). One UDP packet, about 50 bytes.</p><p>In the trace, the first answer (the root list, from the local stub) took <b>147 ms</b>: the stub had to ask upstream.</p>",
+      censor: "the whole question in plain text: <code>cloudflare.com</code>, type A, and which resolver you use.",
+      packets: [{ from: "stub", to: "res", type: "request", layers: [UDP, ["cloudflare.com A? RD=1", "l7"]] }],
+      metrics: { stub: { value: 147, note: "first trace line" } },
+      keyIdea: "<b>Recursive</b> = \"get me the final answer\". Your machine asks one question; the resolver does the walking.",
+      changed: [["+", "a recursive query (RD = 1)"], ["~", "stub ↔ resolver: – → <b>147 ms</b>"]] },
+    { title: "Cache miss: ask a root server", short: "Root", highlight: ["root"], badge: TRACE_BADGE,
+      text: "<p>Nothing in the cache, so the resolver starts at the top. It already knows the 13 root names (built-in <b>root hints</b>). It asks <code>m.root-servers.net</code> (202.12.27.33) with <b>RD = 0</b>. The root doesn't know cloudflare.com; it answers with a <b>referral</b>: \"com is served by a…m.gtld-servers.net\", plus their addresses (glue). TTL 172800 s (2 days).</p>",
+      censor: "the resolver's question to the root, also in plain text (unless the resolver uses QNAME minimisation, RFC 9156, and only asks the root about <code>com</code>).",
+      packets: [
+        { from: "res", to: "root", type: "request", layers: [UDP, ["cloudflare.com A? RD=0", "l7"]] },
+        { from: "root", to: "res", type: "response", layers: [["referral: com NS a…m.gtld", "l7"]] }],
+      metrics: { root: { value: 162, note: "m.root" } },
+      keyIdea: "<b>Iterative</b> = \"answer or point me on\". A referral is a pointer, not the answer.",
+      changed: [["+", "root server"], ["+", "referral to the .com servers (cached 2 days)"], ["~", "total: 147 → 309 ms"]] },
+    { title: "Ask the .com TLD", short: ".com", highlight: ["tld"], badge: TRACE_BADGE,
+      text: "<p>Next the resolver asks <code>g.gtld-servers.net</code> (192.42.93.30). Another referral: \"cloudflare.com is served by ns3…ns7.cloudflare.com\" (the TLD holds the delegation, not the data).</p>",
+      packets: [
+        { from: "res", to: "tld", type: "request", layers: [UDP, ["cloudflare.com A? RD=0", "l7"]] },
+        { from: "tld", to: "res", type: "response", layers: [["referral: NS ns3…ns7.cloudflare.com", "l7"]] }],
+      metrics: { tld: { value: 175, note: "g.gtld" } },
+      keyIdea: "Each level only knows who runs the level below it.",
+      changed: [["+", ".com TLD server"], ["+", "referral to cloudflare.com's own servers"], ["~", "total: 309 → 484 ms"]] },
+    { title: "Ask the authoritative server", short: "Auth.", highlight: ["auth"], badge: TRACE_BADGE,
+      text: "<p>Finally <code>ns4.cloudflare.com</code> (162.159.8.55) owns the zone. It answers with <b>AA = 1</b>: <code>104.16.132.229</code> and <code>104.16.133.229</code>, TTL 300.</p>",
+      packets: [
+        { from: "res", to: "auth", type: "request", layers: [UDP, ["cloudflare.com A? RD=0", "l7"]] },
+        { from: "auth", to: "res", type: "response", layers: [["AA=1 · A 104.16.132.229 · TTL 300", "l4"]] }],
+      metrics: { auth: { value: 153, note: "ns4.cloudflare.com" } },
+      keyIdea: "<b>AA = 1</b> (authoritative answer): this server owns the data. Everyone else only repeats it.",
+      changed: [["+", "authoritative server"], ["+", "the real answer: <code>104.16.132.229</code>, TTL 300"], ["~", "total: 484 → 637 ms"]] },
+    { title: "Cache everything, answer you", short: "Answer", highlight: ["res", "stub"], camera: { fit: ["stub", "isp", "res"] },
+      badge: { kind: "measured", text: "dig +trace; total = our sum" },
+      text: "<p>On the way back the resolver <b>caches</b> all three answers: the com delegation (2 days), the cloudflare.com delegation (2 days) and the A record (5 min). It answers your stub with <b>RA = 1</b> and AA = 0 (it isn't the owner). Your stub (systemd-resolved) caches it too.</p><p>Four round trips: about <b>640 ms</b> before your browser can even start connecting.</p>",
+      censor: "the answer, in plain text: which IP you're about to connect to.",
+      notes: { res: "cached: A · TTL 300" },
+      packets: [{ from: "res", to: "stub", type: "response", layers: [UDP, ["A 104.16.132.229 · TTL 300 · RA=1", "l4"]] }],
+      keyIdea: "A full walk costs one round trip per level. That's why every resolver caches.",
+      changed: [["+", "three answers in the resolver's cache"], ["~", "total: <b>637 ms</b> (our sum)"]] },
+    { kind: "case", title: "Case 1 · Someone asks again 30 s later: a cache hit", short: "Case: cache", reset: true,
+      highlight: ["res"], camera: { fit: ["stub", "isp", "res"] }, badge: { kind: "illustrative", text: "cache-hit time: typical, not measured here" },
+      text: "<p>Change <b>one</b> thing: the time. Another user of the same resolver asks the same name 30 s later. Zero trips up the tree: the answer comes from the cache in about a millisecond (plus the trip to the resolver), with <b>TTL 270</b> (300 − 30). A question for <code>blog.cloudflare.com</code> would skip the root and TLD too: the delegation is cached.</p><p>At TTL 0 the record expires and the next question walks to the authoritative server again.</p>",
+      notes: { res: "cache hit · TTL 270" },
+      packets: [
+        { from: "stub", to: "res", type: "request", layers: [UDP, ["cloudflare.com A? RD=1", "l7"]] },
+        { from: "res", to: "stub", type: "response", layers: [["from cache · TTL 270", "l4"]] }],
+      metrics: { stub: { value: "≈ 1 + trip", note: "from cache" }, root: { value: "skipped" }, tld: { value: "skipped" }, auth: { value: "skipped" },
+                 total: { value: "one trip", note: "no walk" } },
+      keyIdea: "The TTL in a cached answer is the time <b>left</b>: 300 → 270 → … → 0, then a fresh walk.",
+      changed: [["~", "time: first question → 30 s later"], ["-", "root, .com and authoritative trips: not needed"], ["~", "TTL: 300 → <b>270</b>"]] },
+    { kind: "case", title: "Case 2 · In Iran: the injector answers first", short: "Case: inject", reset: true,
+      highlight: ["isp"], camera: { fit: ["stub", "isp", "res"] }, badge: { kind: "measured", text: "lab 01 (L24 tool tour 2): 48 ms" },
+      text: "<p>Change <b>one</b> thing: the name. For a banned name the box on the path doesn't wait. It sees <code>youtube.com</code> go by and <b>immediately</b> sends a forged answer with the same ID and port: <code>10.10.34.36</code>. It arrives first, so your stub believes it; the real answer arrives later and is ignored.</p><p>Measured on this machine in L24: <b>48 ms</b>, faster than the ~150 ms a real round trip takes.</p>",
+      censor: "it IS the censor here. It needs no keys: classic DNS has no signatures, only a 16-bit ID it can read off the question.",
+      notes: { isp: "youtube.com → answer first!" },
+      packets: [
+        { from: "stub", to: "res", type: "request", layers: [UDP, ["youtube.com A? RD=1", "l7"]], parallel: true },
+        { wait: 350 },
+        { from: "isp", to: "stub", fate: "forged", layers: [["FORGED: A 10.10.34.36", "censor"]] },
+        { from: "res", to: "stub", type: "response", layers: [["real answer (too late, ignored)", "secret"]] }],
+      metrics: { stub: { value: 48, tone: "censor", note: "forged answer" }, total: { value: "wrong IP", tone: "censor", note: "10.10.34.36 after 48 ms" } },
+      keyLabel: "🔍 How you can tell",
+      keyIdea: "Too fast (48 ms vs ~150 ms), a private <code>10.x</code> address for a public site, and two answers to one question in a capture.",
+      changed: [["~", "name: <code>cloudflare.com</code> → <code>youtube.com</code>"], ["+", "a forged answer, <code>10.10.34.36</code>, first"], ["-", "the real answer: arrives, ignored"]] },
+  ],
+});
+
+/* ══════════ ① section 3: TTL cache simulation ══════════ */
+(function ttlWidget() {
+  const root = document.getElementById("ttl-widget");
+  const ZONE_TTL = 60;
+  const ZONE = {
+    "www.lab.test": { answer: "A 10.22.0.80" },
+    "mail.lab.test": { answer: "A 10.22.0.25" },
+    "nope.lab.test": { answer: "NXDOMAIN", negative: true },
+  };
+  const cache = new Map();
+  const rows = root.querySelector("[data-rows]");
+  const log = root.querySelector("[data-log]");
+  const clockOut = root.querySelector("[data-clock]");
+  const speedSelect = root.querySelector("[data-speed]");
+  let clock = 0;
+
+  const ttlLeft = (entry) => Math.max(0, Math.ceil(entry.expires - clock));
+
+  function addLog(cls, text) {
+    const item = document.createElement("li");
+    item.className = cls;
+    item.textContent = `t=${Math.floor(clock)} s  ${text}`;
+    log.prepend(item);
+    while (log.children.length > 30) log.lastChild.remove();
+  }
+
+  function render() {
+    clockOut.textContent = String(Math.floor(clock));
+    if (!cache.size) {
+      rows.innerHTML = '<tr><td colspan="4" class="muted">cache is empty: ask something</td></tr>';
+      return;
+    }
+    rows.innerHTML = "";
+    cache.forEach((entry, name) => {
+      const left = ttlLeft(entry);
+      const percent = (left / ZONE_TTL) * 100;
+      const barClass = entry.negative ? "neg" : (left <= 10 ? "low" : "");
+      const row = document.createElement("tr");
+      row.innerHTML = `<td>${name}</td><td class="col-ans">${entry.answer}</td><td>${left}</td>` +
+        `<td class="col-bar"><div class="ttl-bar" role="img" aria-label="${left} of ${ZONE_TTL} seconds left"><i class="${barClass}" style="width:${percent}%"></i></div></td>`;
+      rows.append(row);
+    });
+  }
+
+  function expireOld() {
+    cache.forEach((entry, name) => {
+      if (ttlLeft(entry) === 0) {
+        cache.delete(name);
+        addLog("miss", `${name}: TTL reached 0, removed from the cache`);
+      }
+    });
+  }
+
+  function ask(name) {
+    const entry = cache.get(name);
+    const record = ZONE[name];
+    if (entry && ttlLeft(entry) > 0) {
+      const what = record.negative ? "NXDOMAIN (negative cache)" : record.answer;
+      addLog(record.negative ? "neg" : "hit", `${name}: HIT, answered from cache: ${what}, dig shows TTL ${ttlLeft(entry)}, no aa flag`);
+    } else {
+      cache.set(name, { answer: record.answer, negative: Boolean(record.negative), expires: clock + ZONE_TTL });
+      addLog(record.negative ? "neg" : "miss", record.negative
+        ? `${name}: MISS, forwarded to ns1: NXDOMAIN; cached as a "no" for ${ZONE_TTL} s (the SOA minimum)`
+        : `${name}: MISS, forwarded to ns1 (10.22.0.1): ${record.answer}, cached for ${ZONE_TTL} s, dig shows TTL ${ZONE_TTL} and aa`);
+    }
+    render();
+  }
+
+  root.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.ask) ask(button.dataset.ask);
+    if (button.hasAttribute("data-flush")) {
+      cache.clear();
+      addLog("neg", "cache flushed (dnsmasq: kill -HUP; systemd-resolved: resolvectl flush-caches)");
+      render();
+    }
+  });
+
+  const TICK_MS = 250;
+  setInterval(() => {
+    if (document.hidden) return;
+    clock += (TICK_MS / 1000) * Number(speedSelect.value);
+    expireOld();
+    render();
+  }, TICK_MS);
+  render();
+})();
+
+/* ══════════ ① section 7: the real query and response, byte by byte ══════════ */
+const QUERY_HEX = "bcc70120000100000000000103777777036c61620474657374000001000100002904d000000000000c000a0008370a0dd9ed06565f";
+const RESPONSE_HEX = "bcc78580000100010002000103777777036c616204746573740000010001c00c000100010000003c00040a160050036c6162047465737400000200010000003c000e036e7331036c6162047465737400c02e000200010000003c000e036e7332036c616204746573740000002904d0000000000000";
+const txid = `0x${QUERY_HEX.slice(0, 4)}`;
+const HEADER = (flagsMeaning, counts) => [
+  { name: "ID", start: 0, end: 2, cls: "l7", meaning: `Transaction ID ${txid}, chosen at random by dig. The response must carry the same ID, and the stub accepts the first reply that matches ID + port.` },
+  { name: "Flags", start: 2, end: 4, cls: "l7", meaning: flagsMeaning },
+  { name: "QDCOUNT", start: 4, end: 6, cls: "l7", meaning: "1 question." },
+  { name: "ANCOUNT", start: 6, end: 8, cls: "l7", meaning: counts[0] },
+  { name: "NSCOUNT", start: 8, end: 10, cls: "l7", meaning: counts[1] },
+  { name: "ARCOUNT", start: 10, end: 12, cls: "l7", meaning: counts[2] },
+  { name: "QNAME", start: 12, end: 26, cls: "censor", meaning: "<code>03</code> www <code>03</code> lab <code>04</code> test <code>00</code>: each label with its length, ending with the empty root label. No dots on the wire. In plain text at byte 12: this is what an injector matches on." },
+  { name: "QTYPE", start: 26, end: 28, cls: "l3", meaning: "1 = A (an IPv4 address). AAAA would be 28, MX 15, HTTPS 65." },
+  { name: "QCLASS", start: 28, end: 30, cls: "l3", meaning: "1 = IN (internet). Practically always 1." },
+];
+const OPT = (start, dataMeaning, dataLength) => [
+  { name: "OPT: owner name", start, end: start + 1, cls: "secret", meaning: "<code>00</code> = the root name. OPT isn't a real record, it's EDNS0 hiding in the additional section." },
+  { name: "OPT: TYPE", start: start + 1, end: start + 3, cls: "secret", meaning: "41 = OPT (EDNS0, RFC 6891)." },
+  { name: "OPT: UDP payload size", start: start + 3, end: start + 5, cls: "secret", meaning: "<code>04 d0</code> = 1232: “I can receive UDP messages up to 1232 bytes” (instead of 512). This field replaces the CLASS field." },
+  { name: "OPT: extended RCODE", start: start + 5, end: start + 6, cls: "secret", meaning: "High bits of the RCODE (0)." },
+  { name: "OPT: EDNS version", start: start + 6, end: start + 7, cls: "secret", meaning: "Version 0." },
+  { name: "OPT: flags (DO bit)", start: start + 7, end: start + 9, cls: "secret", meaning: "0: DO bit off, “don't send me DNSSEC records”. <code>dig +dnssec</code> sets it (tool tour 6)." },
+  { name: "OPT: RDLENGTH", start: start + 9, end: start + 11, cls: "secret", meaning: dataMeaning },
+].concat(dataLength ? [
+  { name: "EDNS option: COOKIE", start: start + 11, end: start + 15, cls: "secret", meaning: "Option code 10 = COOKIE (RFC 7873), length 8." },
+  { name: "Client cookie", start: start + 15, end: start + 23, cls: "secret", meaning: "8 random bytes. A server that supports cookies sends them back with its own, which makes blind forging harder. dnsmasq doesn't support cookies, so the response has none." },
+] : []);
+const RR = (prefix, start, nameEnd, nameMeaning, type, rdataMeaning, rdataLength, cls) => [
+  { name: `${prefix}: NAME`, start, end: nameEnd, cls, meaning: nameMeaning },
+  { name: `${prefix}: TYPE`, start: nameEnd, end: nameEnd + 2, cls, meaning: type },
+  { name: `${prefix}: CLASS`, start: nameEnd + 2, end: nameEnd + 4, cls, meaning: "1 = IN." },
+  { name: `${prefix}: TTL`, start: nameEnd + 4, end: nameEnd + 8, cls, meaning: "<code>00 00 00 3c</code> = 60 seconds (32 bits): how long it may be cached." },
+  { name: `${prefix}: RDLENGTH`, start: nameEnd + 8, end: nameEnd + 10, cls, meaning: `${rdataLength} bytes of data follow.` },
+  { name: `${prefix}: RDATA`, start: nameEnd + 10, end: nameEnd + 10 + rdataLength, cls, meaning: rdataMeaning },
+];
+const MESSAGES = {
+  query: {
+    hex: QUERY_HEX,
+    fields: HEADER("<code>01 20</code> = 0000 0001 0010 0000: QR 0 (query), opcode 0, <b>RD 1</b> (recurse for me), and <b>AD 1</b>: dig asks “tell me if you validated DNSSEC” (RFC 6840).",
+      ["0: a question has no answers.", "0.", "1: the OPT record (EDNS0)."])
+      .concat(OPT(30, "12 bytes of options follow.", 12)),
+  },
+  response: {
+    hex: RESPONSE_HEX,
+    fields: HEADER("<code>85 80</code> = 1000 0101 1000 0000: <b>QR 1</b> (response), opcode 0, <b>AA 1</b> (authoritative: passed through from ns1), TC 0, RD 1 (copied from the query), <b>RA 1</b> (this server recurses), AD 0, RCODE 0 = NOERROR.",
+      ["1 answer record.", "2 authority records (the zone's NS).", "1: the OPT record."])
+      .concat(RR("Answer", 30, 32, "<code>c0 0c</code>: a <b>compression pointer</b> (first two bits 11) to offset 12, where the question already spelled www.lab.test.", "1 = A.", "<code>0a 16 00 50</code> = 10.22.0.80, the answer.", 4, "l4"))
+      .concat(RR("Authority 1", 46, 56, "<code>03</code> lab <code>04</code> test <code>00</code> = lab.test, spelled out (dnsmasq didn't compress it; it could have pointed into the question).", "2 = NS.", "ns1.lab.test, spelled out (14 bytes).", 14, "l2"))
+      .concat(RR("Authority 2", 80, 82, "<code>c0 2e</code>: pointer to offset 46 (0x2e) = lab.test, the previous record's name.", "2 = NS.", "ns2.lab.test (14 bytes).", 14, "l2"))
+      .concat(OPT(106, "0: no options in the answer (no cookie support in dnsmasq).", 0)),
+  },
+};
+const dnsHex = document.getElementById("dns-hex");
+const dnsInfo = document.getElementById("dns-info");
+function showMessage(kind) {
+  const message = MESSAGES[kind];
+  PacketLab.createHexView(dnsHex, dnsInfo, message.fields, message.hex, 16);
+  dnsInfo.className = "hex-info";
+  dnsInfo.innerHTML = '<span class="muted">← hover or tap a byte</span>';
+  document.querySelectorAll("[data-msg]").forEach((button) =>
+    button.setAttribute("aria-pressed", String(button.dataset.msg === kind)));
+}
+document.querySelectorAll("[data-msg]").forEach((button) =>
+  button.addEventListener("click", () => showMessage(button.dataset.msg)));
+showMessage("query");
+
+/* ══════════ ③ questions ══════════ */
+PacketLab.createQuiz(document.getElementById("dns-quiz"), [
+  { tag: "what",
+    prompt: "What makes a DNS server <b>authoritative</b> for <code>lab.test</code>?",
+    options: [
+      { text: "It answers quickly and caches a lot.",
+        explain: "That describes a good recursive resolver. Speed and caching have nothing to do with authority." },
+      { text: "It holds the zone's own data (it's listed in the zone's NS records) and answers with the AA flag.", correct: true,
+        explain: "Right. Authority comes from delegation: the parent (<code>test</code>) points to it with NS records. In our lab, ns1 answered <code>flags: qr aa</code> with no <code>ra</code>: it owns the data and doesn't recurse." },
+      { text: "It's one of the 13 root servers.",
+        explain: "Root servers are authoritative only for the root zone. They know who runs <code>test</code>, not what's in <code>lab.test</code>." },
+      { text: "It has DNSSEC switched on.",
+        explain: "DNSSEC lets you <i>prove</i> data came from the authoritative server, but an unsigned zone (like ours) is still authoritative." },
+    ] },
+  { tag: "why",
+    prompt: "Why was DNS invented in 1983?",
+    options: [
+      { text: "To encrypt host names so nobody could see where you connect.",
+        explain: "Encryption was never a goal: DNS is plain text to this day. Encrypted DNS (DoT) arrived only in 2016." },
+      { text: "Because one central HOSTS.TXT file, downloaded by every host, couldn't keep up with the growing network.", correct: true,
+        explain: "Right. RFC 1034: distribution cost grew with the square of the number of hosts, and every change went through the NIC. DNS split the job: delegation (everyone runs their own part) plus caching." },
+      { text: "To replace IP addresses, which were running out.",
+        explain: "That's IPv6's and NAT's job (L13, L14). DNS maps names to addresses; it doesn't create addresses." },
+      { text: "Because routers needed names to forward packets.",
+        explain: "Routers forward by IP prefix only (L15). Names are for humans and applications." },
+    ] },
+  { tag: "where",
+    prompt: "On the Fedora machine used for this course, where does <code>curl</code> send its DNS question first, according to the real <code>/etc/resolv.conf</code>?",
+    options: [
+      { text: "Straight to a root server.",
+        explain: "Only a recursive resolver (or <code>dig +trace</code>) talks to root servers. Applications use a stub." },
+      { text: "To 1.1.1.1 directly.",
+        explain: "1.1.1.1 is where systemd-resolved forwards to (<code>Current DNS Server: 1.1.1.1</code>), but curl doesn't ask it directly." },
+      { text: "To <code>127.0.0.53</code>, systemd-resolved's local stub, after glibc has checked <code>/etc/hosts</code>.", correct: true,
+        explain: "Right: <code>nameserver 127.0.0.53</code>, and nsswitch says <code>files</code> first. resolved caches and forwards to 1.1.1.1 / 1.0.0.1 / the router, in plain text (<code>-DNSOverTLS</code>)." },
+      { text: "To the router at 192.168.1.1 over DoH.",
+        explain: "The router is one of the configured servers, but nothing here uses DoH: resolved shows <code>-DNSOverTLS</code> and plain port 53." },
+    ] },
+  { tag: "how",
+    prompt: "A resolver with an empty cache must resolve <code>cloudflare.com</code>. In what order does it ask?",
+    options: [
+      { text: "The authoritative server for cloudflare.com, then the .com TLD, then the root.",
+        explain: "Backwards. It can't know who is authoritative for cloudflare.com until the TLD tells it." },
+      { text: "A root server → a .com TLD server → cloudflare.com's authoritative server, each with RD=0; the first two give referrals.", correct: true,
+        explain: "Right, exactly as in the real <code>+trace</code>: m.root → g.gtld-servers.net → ns4.cloudflare.com. The stub asked once, recursively; the resolver asked three times, iteratively." },
+      { text: "It broadcasts the question to the whole internet and takes the first answer.",
+        explain: "No broadcasts beyond your LAN (that's mDNS, for <code>.local</code> names only). The tree tells it exactly whom to ask." },
+      { text: "It asks the root, and the root asks the others on its behalf.",
+        explain: "Root servers don't recurse (no RA). They only give referrals, which is why they can serve the whole planet." },
+    ] },
+  { tag: "how",
+    prompt: "You change <code>www.example.org</code> from one IP to another. The record had TTL 3600. A friend still reaches the old IP 40 minutes later. Why?",
+    options: [
+      { text: "DNS changes take 48 hours to propagate across the internet.",
+        explain: "There's no propagation process. \"48 hours\" is a myth from long TTLs on delegations; your answer depends only on caches." },
+      { text: "Some cache on their path (resolver, systemd-resolved, browser) stored the old answer and may keep it up to 3600 s.", correct: true,
+        explain: "Right. That cache will ask again when its TTL hits 0 (watch it in build step 4: 10 → 6 → 2 → asked again). Next time, lower the TTL a day before the change." },
+      { text: "The secondary server ignored the change because it only copies once a day.",
+        explain: "Possible if you forgot to raise the SOA serial, but then everyone asking that secondary would see the old IP forever, not just for 40 minutes." },
+      { text: "Their ISP blocks the new IP.",
+        explain: "Then they'd get errors connecting to it, not an old DNS answer." },
+    ] },
+  { tag: "what",
+    prompt: "<code>dig mail.lab.test AAAA</code> returns <code>status: NOERROR</code> with <code>ANSWER: 0</code>. What does that mean?",
+    options: [
+      { text: "The name doesn't exist.",
+        explain: "That would be NXDOMAIN. Here the name exists (it has an A record)." },
+      { text: "The server failed and returned nothing.",
+        explain: "A failure is SERVFAIL. NOERROR means the server answered fine." },
+      { text: "NODATA: the name exists, but has no record of this type (no IPv6 address).", correct: true,
+        explain: "Right. The SOA in the authority section tells the resolver how long to cache this \"no\" (60 s here). Apps print it as \"no address\", same as NXDOMAIN, which confuses people." },
+      { text: "The answer was too big, so it was dropped.",
+        explain: "Too big gives the TC flag and a TCP retry (build step 6), not an empty NOERROR." },
+    ] },
+  { tag: "how",
+    prompt: "A UDP answer comes back with the <b>TC</b> flag set and no records. What does dig do, and why?",
+    options: [
+      { text: "Gives up: the record is corrupt.",
+        explain: "TC isn't corruption. It's a deliberate \"this didn't fit\"." },
+      { text: "Asks the same question again over TCP port 53, where there's no size limit.", correct: true,
+        explain: "Right: <code>;; Truncated, retrying in TCP mode.</code>, then a 705-byte answer over TCP in our capture. EDNS0 (1232 bytes) makes TC rarer, and RFC 7766 makes TCP support mandatory." },
+      { text: "Asks over UDP again with a bigger EDNS buffer of 65535 bytes.",
+        explain: "Clients don't do that: such big UDP answers would be fragmented, and fragments get lost or forged. TCP is the fallback." },
+      { text: "Switches to DoH.",
+        explain: "Nothing switches to encrypted DNS automatically on TC. DoH is a separate configuration." },
+    ] },
+  { tag: "notfor",
+    prompt: "What does DNSSEC <b>not</b> give you?",
+    options: [
+      { text: "Proof that the answer came from the zone owner.",
+        explain: "That's exactly what it gives (RRSIG chain up to the root's key), when someone validates it." },
+      { text: "Signed proof that a name doesn't exist.",
+        explain: "It does give that: NSEC/NSEC3 records." },
+      { text: "Privacy: the censor can still read every name you ask.", correct: true,
+        explain: "Right. DNSSEC signs, it never encrypts. Look at tool tour 6: the RRSIG is right there next to the plain A record. Privacy needs DoT/DoH/DoQ (L49)." },
+      { text: "A way for a validating resolver to reject forged answers.",
+        explain: "It does give that: a forged answer for a signed zone fails validation and becomes SERVFAIL." },
+    ] },
+  { tag: "notfor",
+    prompt: "Why doesn't <code>dig</code> show the entry you added to <code>/etc/hosts</code>?",
+    options: [
+      { text: "dig speaks DNS directly to a server; it never reads /etc/hosts or nsswitch.", correct: true,
+        explain: "Right. dig is a DNS-protocol tool, not a \"how will my programs resolve this\" tool. For that, use <code>getent ahosts NAME</code> (tool tour 3: getent saw <code>printer.lab.test</code>, dig didn't)." },
+      { text: "The hosts file needs a reboot to take effect.",
+        explain: "No: glibc reads it on every lookup. <code>getent</code> saw our new line at once." },
+      { text: "Hosts entries are only for IPv6.",
+        explain: "Hosts lines can be IPv4 or IPv6; ours were IPv4." },
+      { text: "dig only shows authoritative answers.",
+        explain: "dig shows whatever the server returns, cached or not (our second dig showed a cached answer)." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran: \"<code>dig youtube.com</code> gives <code>10.10.34.36</code>. Should I just switch my resolver to 8.8.8.8?\" Best reply?",
+    options: [
+      { text: "“Yes, 8.8.8.8 is Google, it will give you the real IP.”",
+        explain: "The forged answer doesn't come from your resolver; it's injected on the path. Asking 8.8.8.8 over plain UDP gets the same forged reply first (L24 measured it with 1.1.1.1)." },
+      { text: "“That's an injected answer from the path. Changing resolvers won't help while the query is plain; you need encrypted DNS to an unblocked resolver, or a tunnel.”", correct: true,
+        explain: "Right. The giveaways: a private 10.x address and a too-fast reply. DoH/DoT/DoQ can't be read or forged (though well-known resolvers get blocked by IP/SNI), and a tunnel carries DNS inside. Even then the site's SNI and IP can still be blocked (L41)." },
+      { text: "“Add youtube.com to your hosts file with any Google IP and it's solved.”",
+        explain: "It removes the DNS step, but YouTube is also blocked by SNI and IP. And Google's IPs change; a stale hosts line breaks things silently." },
+      { text: "“Use dig +dnssec, it will fix the answer.”",
+        explain: "Your stub doesn't validate, and even if it did, a forged answer would become SERVFAIL, not the real IP. DNSSEC detects forgery; it doesn't get you past it." },
+    ] },
+  { tag: "scenario",
+    prompt: "A colleague's server can't resolve <code>shop.example</code>: <code>status: SERVFAIL</code>. <code>dig +cd shop.example</code> returns the right address. What's going on?",
+    options: [
+      { text: "The domain doesn't exist.",
+        explain: "Then the answer would be NXDOMAIN, and +cd wouldn't produce an address." },
+      { text: "The resolver is down.",
+        explain: "A down resolver gives a timeout or \"connection refused\", not a SERVFAIL. And +cd got an answer from it." },
+      { text: "DNSSEC validation fails for that zone (expired signature, wrong DS…): with checking disabled the data is fine.", correct: true,
+        explain: "Right, the classic test, exactly as in build step 5d (SERVFAIL with a broken trust anchor, NOERROR with +cd). Tell the zone's owner; check it with dnsviz.net. Don't switch validation off globally." },
+      { text: "The answer was too big for UDP.",
+        explain: "That gives TC and a TCP retry, not SERVFAIL." },
+    ] },
+  { tag: "why",
+    prompt: "Why does the <code>test</code> zone need to hand out a <b>glue</b> record (the IP of <code>ns1.lab.test</code>) along with the NS record for <code>lab.test</code>?",
+    hint: "To find the address of ns1.lab.test, whom would you have to ask?",
+    reveal: "<p>Because the name server's own name is <i>inside</i> the zone it serves. To look up <code>ns1.lab.test</code> you'd ask the servers of <code>lab.test</code>, which is ns1.lab.test itself: a chicken-and-egg loop. So the parent also gives its address (glue) in the referral's additional section. In the real trace, the root's referral for <code>com</code> was 839 bytes: besides the 13 NS names it carries their addresses (A and AAAA), so the resolver can go straight on. Glue isn't needed when the name server lives in another zone (e.g. a zone served by <code>ns1.provider.net</code>).</p>" },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

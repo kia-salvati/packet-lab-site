@@ -1,0 +1,1237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Measuring censorship safely (OONI)</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    /* Tables that stack on phones */
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    .tbl code { font-size: 12.5px; }
+    @media (max-width: 760px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .ok-t { color: var(--ok); } .bad-t { color: var(--censor); } .dim-t { color: var(--text-dim); }
+
+    /* ── Memory hook ── */
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 0; list-style: none; }
+    .hook-list li { display: flex; gap: 10px; align-items: baseline; margin: 5px 0; }
+    .hook-list .n { flex: none; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; text-align: center;
+      font: 700 12px var(--mono); color: #0d1117; background: var(--c); }
+
+    /* ── Verdict ladder (how Web Connectivity decides "blocking") ── */
+    .ladder-btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .ladder-btns button { min-height: 40px; }
+    .ladder-btns button[aria-pressed="true"] { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+    .ladder { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+    .ladder li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) auto; gap: 8px; align-items: center;
+      border: 1px solid var(--line); border-left: 5px solid var(--c, var(--line)); border-radius: 8px; padding: 8px 10px;
+      background: var(--bg-raised); transition: background .25s, box-shadow .25s; }
+    .ladder li .rn { font: 700 14px var(--mono); color: var(--c); }
+    .ladder li .rt { font-size: 14px; min-width: 0; }
+    .ladder li .rt small { display: block; color: var(--text-dim); font-size: 12.5px; }
+    .ladder li .rs { font: 700 12.5px var(--mono); white-space: nowrap; }
+    .ladder li.pass { box-shadow: 0 0 0 2px var(--ok); } .ladder li.pass .rs { color: var(--ok); }
+    .ladder li.fail { box-shadow: 0 0 0 2px var(--censor); background: color-mix(in srgb, var(--censor) 14%, var(--bg-raised)); }
+    .ladder li.fail .rs { color: var(--censor); }
+    .ladder li.skip { opacity: .55; } .ladder li.skip .rs { color: var(--secret); }
+    @media (max-width: 600px) {
+      .ladder li { grid-template-columns: 1.6em minmax(0, 1fr); }
+      .ladder li .rs { grid-column: 2; white-space: normal; }
+    }
+    .ladder-out { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg-sunken); font-size: 14px; }
+    .ladder-out code.v { font-size: 14px; color: var(--censor); }
+    .ladder-out code.v.okv { color: var(--ok); }
+
+    /* ── Annotated JSON viewer ("hex view", but for JSON fields) ── */
+    .jv-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .jv-tabs button { min-height: 40px; }
+    .jv-tabs button[aria-selected="true"] { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+    .jv-wrap { display: grid; gap: 12px; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; }
+    @media (max-width: 760px) { .jv-wrap { grid-template-columns: 1fr; } }
+    .jv { font: 12.5px/1.6 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 10px 12px; max-height: 560px; overflow-y: auto; }
+    .jv .jl { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-dim); }
+    .jv .jl .val { color: var(--text); }
+    .jv .jsep { margin: 6px 0; border-top: 1px dashed var(--line); color: var(--text-dim); font-size: 11.5px; padding-top: 4px; }
+    .jk { font: inherit; color: var(--text); background: color-mix(in srgb, var(--g) 14%, transparent); border: 0;
+      border-bottom: 2px solid var(--g); border-radius: 3px; padding: 0 3px; margin: 0; cursor: pointer; }
+    .jk:hover, .jk:focus-visible { background: color-mix(in srgb, var(--g) 35%, transparent); outline: none; }
+    .jk.on { background: color-mix(in srgb, var(--g) 55%, transparent); color: #fff; }
+    .jv-info { position: sticky; top: 70px; border: 1px solid var(--line); border-left: 5px solid var(--g, var(--line));
+      border-radius: var(--radius); background: var(--bg-raised); padding: 10px 12px; font-size: 14px; }
+    @media (max-width: 760px) {
+      .jv-info { order: -1; position: static; }
+      .jv { max-height: 440px; }
+    }
+    .jv-info .name { font: 700 14px var(--mono); overflow-wrap: anywhere; }
+    .jv-info .val { font: 12.5px var(--mono); color: var(--text); background: var(--bg-sunken); padding: 4px 6px; border-radius: 6px;
+      margin: 6px 0; overflow-wrap: anywhere; }
+    .jv-info .grp { font-size: 12px; color: var(--text-dim); }
+    .jv-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; font-size: 12.5px; }
+    .jv-legend span { border-bottom: 2px solid var(--g); padding: 0 4px; background: color-mix(in srgb, var(--g) 14%, transparent); border-radius: 3px; }
+    .g-meta { --g: var(--secret); } .g-net { --g: var(--l2); } .g-dns { --g: var(--l7); } .g-tcp { --g: var(--l4); }
+    .g-tls { --g: var(--l3); } .g-ctl { --g: #39c5cf; } .g-verdict { --g: var(--censor); } .g-api { --g: var(--warn); }
+    .consent { font: 13px/1.55 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L45 · Ch 11 · Measuring censorship safely (OONI) · ~55 min (30 reading + 25 hands-on)</span>
+  <h1>Measuring censorship safely (OONI)</h1>
+  <p class="lede">"Telegram is down on MCI." "Shatel unblocked Instagram." Every day you hear claims like these. Some are true,
+    some are a slow server, and some are a phone with a broken VPN. In this lesson you learn how researchers turn a hunch into
+    <b>evidence</b>: test from inside, test the same thing from outside (a <b>control</b>), compare layer by layer, and repeat it
+    on many networks over many days. You'll read <b>real OONI measurements from Iran</b>, published today, field by field, then
+    run the same comparison yourself against your own lab censor. The one question we keep asking: <b>how do I know it's blocking,
+    and how sure am I?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li>explain <b>baselines, control measurements and vantage points</b>, and why one result alone proves little</li>
+        <li>describe what OONI's <b>Web Connectivity</b> test does (DNS, TCP, TLS/HTTP against a control) and how it picks
+          <code>dns</code>, <code>tcp_ip</code>, <code>http-failure</code> or <code>http-diff</code></li>
+        <li><b>read a real OONI measurement JSON</b> field by field, and tell an <b>anomaly</b> from a <b>confirmed</b> block</li>
+        <li>query the <b>OONI API</b> with <code>curl</code> + <code>jq</code> and compare networks (ASNs) over a week</li>
+        <li>weigh the <b>personal and legal risks</b> of running OONI Probe in Iran, and know what OONI publishes about you</li>
+        <li>pick the right project for the question: OONI, Censored Planet, IODA, Cloudflare Radar, GFW Report, net4people</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>curl</code> + <code>jq</code>: read the public OONI API (read-only, no probing)</li>
+        <li><code>base64</code> + <code>xxd</code>: decode a raw DNS answer stored inside a measurement</li>
+        <li><code>dig</code>, <code>ncat</code>, <code>openssl s_client</code>, <code>curl</code>, <code>traceroute</code>: an
+          OONI-style comparison in your own lab (<code>labs/bench/censor.sh</code>)</li>
+        <li><b>OONI Probe CLI</b>: how to install it, what its consent screen says (we <b>don't</b> run it here)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="05-hands-on.html">L43 · Diagnose a block</a>: the DNS-vs-IP-vs-SNI method</li>
+        <li><a href="L42-build-a-censor.html">L42 · Build your own censor</a>: the lab bench used in ④</li>
+        <li><a href="L22-dns.html">L22 · DNS</a> and <a href="L23-tls-certificates.html">L23 · TLS</a>: what the layers are</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">one measurement, from both sides</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Measurement</b>: one test of one thing (one website, one app) from one place at one time, saved as a record.
+    <b>Vantage point</b>: the place a measurement is taken from (your phone on Irancell, a server in Germany). What you see depends
+    on where you stand. <b>Probe</b>: the program (and the device) taking the measurement from inside the network under test.
+    <b>Control measurement</b>: the same test taken at the same time from a vantage point that is <i>not</i> censored, so you
+    know what "normal" looks like. OONI's control server is called the <b>test helper</b>. <b>Baseline</b>: what "normal" looks
+    like over time (normal latency, normal traffic, the normal DNS answer), so you can spot a change. <b>Anomaly</b>: a result
+    that differs from the control in a way that <i>may</i> mean interference. <b>Confirmed</b>: a result that matches a known
+    censorship fingerprint (a known block page or a known fake DNS answer), so there is no doubt. <b>False positive</b>: an
+    anomaly that wasn't censorship (a flaky server, a timeout, a site that shows different pages per country).
+    <b>ASN</b> (Autonomous System Number): the number of a network operator on the internet, e.g. <code>AS197207</code> = MCI.
+    <b>Bogon</b>: an address that should never appear on the public internet, such as <code>10.10.34.36</code>.
+    <b>Injector</b>: a censor box on the path that answers DNS questions itself, faster than the real server.
+  </div>
+
+  <h3 id="anatomy">The anatomy of a Web Connectivity measurement</h3>
+  <p>This animation replays a <b>real</b> measurement: an OONI Probe on <b>Respina (AS42337)</b> in Iran tested
+    <code>https://www.facebook.com/</code> at 20:37 UTC on 2026-11-16. Every number comes from the published JSON you'll read
+    below and in ④. Watch the two sides: the <b>probe</b> inside, the <b>test helper</b> (control) outside, and the strip on top, where
+    the verdict ladder fills in rung by rung. The last <b>case</b> changes the vantage point: a second real measurement, on TCI, 11 minutes
+    later. Click any step on the timeline, or use <b>Next</b>.</p>
+  <div id="ooni-scene"></div>
+  <p class="muted" style="font-size:13px">Where it comes from: the published OONI records read in ④ (tool tours 2–4): measurement A
+    (Respina AS42337, 20:37 UTC) and measurement B (TCI AS58224, 20:48 UTC), both 2026-11-16. Times are the probes' own (<code>t0</code> → <code>t</code>).
+    We didn't run these probes; the filter is drawn as one box, though a record can't show where on the path it sits.</p>
+
+  <h3 id="ladder">How OONI turns the comparison into one word</h3>
+  <p>The probe and the control each produce results for DNS, TCP, TLS and HTTP. OONI walks down this ladder and stops at the
+    <b>first</b> rung where the probe fails but the control didn't. That rung names the <code>blocking</code> value. Pick a case:</p>
+  <div class="ladder-btns" id="ladder-btns" role="group" aria-label="Choose a case">
+    <button type="button" data-case="ok">✔ reachable</button>
+    <button type="button" data-case="dns">dns</button>
+    <button type="button" data-case="tcp_ip">tcp_ip</button>
+    <button type="button" data-case="httpfail">http-failure</button>
+    <button type="button" data-case="httpdiff">http-diff</button>
+  </div>
+  <ol class="ladder" id="ladder-list">
+    <li style="--c:var(--l7)" data-rung="dns"><span class="rn">1</span><span class="rt"><b>DNS</b>: do the probe's IPs match the
+      control's?<small>Same IPs, or IPs in the same ASN = <code>consistent</code>. A bogon only the probe got = <code>inconsistent</code>.</small></span><span class="rs">–</span></li>
+    <li style="--c:var(--l4)" data-rung="tcp"><span class="rn">2</span><span class="rt"><b>TCP</b>: can the probe connect to the IPs
+      the control could reach?<small>Fails with timeout/refused while the control succeeded → the IP or port is blocked.</small></span><span class="rs">–</span></li>
+    <li style="--c:var(--l3)" data-rung="tls"><span class="rn">3</span><span class="rt"><b>TLS / HTTP</b>: did the probe get a final
+      response?<small>A reset or timeout <i>during</i> the handshake or request, after TCP worked → SNI/HTTP interference.</small></span><span class="rs">–</span></li>
+    <li style="--c:var(--l2)" data-rung="diff"><span class="rn">4</span><span class="rt"><b>HTTP diff</b> (plain <code>http://</code>
+      only): does the page match the control's?<small>Status code, body length (≥ 70 % of the control's), uncommon headers,
+      title words. A mismatch → a block page.</small></span><span class="rs">–</span></li>
+  </ol>
+  <div class="ladder-out" id="ladder-out" aria-live="polite"><span class="muted">← pick a case above</span></div>
+  <p class="muted" style="font-size:13.5px">Rules from OONI's Web Connectivity spec (ts-017). For an <code>https://</code> URL, rung 4 never runs:
+    if a valid TLS handshake gave a final response, it's the real site, so <code>blocking</code> is <code>false</code>.
+    The <b>dns</b> and <b>http-failure</b> cases replay the two real Iran measurements used on this page; <b>tcp_ip</b>
+    and <b>http-diff</b> are illustrations of the spec's rules.</p>
+
+  <div class="callout censor">
+    <strong>👁 What the censor sees when someone runs OONI Probe</strong>
+    Everything a normal visit shows (the DNS question for <code>www.facebook.com</code>, the IP, the SNI), <b>plus</b> TLS
+    connections to OONI's servers (here <code>5.th.ooni.org</code>, the test helper, and the upload server). OONI Probe is
+    <b>not a privacy tool</b>: it does nothing to hide that it's running. The censor can't read the encrypted report, but it can
+    see who talks to OONI, and when. A test list of 100+ sensitive websites in a row is also a very recognisable pattern.
+  </div>
+
+  <h3 id="json-viewer">How to read a result: the annotated JSON viewer</h3>
+  <p>Like the hex view in earlier lessons, but for JSON fields. These are the <b>real</b> published measurements (trimmed: long
+    lists cut, the same values kept). Tap any coloured key to see what it means and what it tells a researcher (the explanation box sits beside the JSON, or above it on a phone).</p>
+  <div class="jv-tabs" role="tablist" aria-label="Choose a measurement">
+    <button type="button" role="tab" id="jv-tab-dns" data-m="dns" aria-selected="true">A · AS42337 Respina: <code>blocking: "dns"</code></button>
+    <button type="button" role="tab" id="jv-tab-tls" data-m="tls" aria-selected="false">B · AS58224 TCI: <code>blocking: "http-failure"</code></button>
+  </div>
+  <div class="jv-legend" aria-label="Colour legend">
+    <span class="g-meta">metadata</span><span class="g-net">where (network)</span><span class="g-dns">DNS</span>
+    <span class="g-tcp">TCP</span><span class="g-tls">TLS / HTTP</span><span class="g-ctl">control</span>
+    <span class="g-verdict">verdict</span><span class="g-api">API analysis</span>
+  </div>
+  <div class="jv-wrap">
+    <div class="jv" id="jv" role="tabpanel" aria-labelledby="jv-tab-dns"></div>
+    <div class="jv-info" id="jv-info" aria-live="polite"><span class="muted">tap a coloured key</span></div>
+  </div>
+
+  <h3 id="dns-bytes">Zoom in: the fake DNS answer, byte by byte</h3>
+  <p>Measurement A stores the raw DNS reply it got from "8.8.8.8" (base64 in <code>raw_response</code>). Decoded on this machine
+    with <code>base64 -d | xxd</code> (④, tool tour 3), it's 50 bytes. Hover or tap the bytes; the
+    <span class="chip censor">red</span> 4 bytes are the fake address.</p>
+  <div class="hex-wrap">
+    <div class="hex" id="dns-hex"></div>
+    <div class="hex-info" id="dns-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view">this answer <b>is</b> the censor's work. It came back in 3 ms, which is about the time for a packet to
+    reach the ISP and come back, not to reach Google's servers abroad. The real reply (if any) arrives later and is ignored.
+    The bytes look like a perfectly normal DNS answer; only the comparison with the control exposes them.</div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: "My window, a friend's window, many days"</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 320 190" role="img" aria-label="Two houses looking at the same shop. From your window a wall blocks the view; your friend in another city sees the shop. A calendar with many ticks and a small warning sign complete the picture.">
+        <rect x="10" y="60" width="80" height="90" rx="6" fill="#171e26" stroke="#b083f0" stroke-width="2"/>
+        <rect x="30" y="80" width="40" height="30" fill="#0a0e12" stroke="#b083f0"/>
+        <text x="50" y="170" font-size="11" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">me (probe)</text>
+        <rect x="105" y="70" width="12" height="80" fill="#f85149"/>
+        <text x="111" y="62" font-size="10" fill="#f85149" text-anchor="middle" font-family="sans-serif">wall?</text>
+        <rect x="140" y="95" width="60" height="55" rx="4" fill="#171e26" stroke="#f0883e" stroke-width="2"/>
+        <text x="170" y="128" font-size="11" fill="#f0883e" text-anchor="middle" font-family="sans-serif">the site</text>
+        <rect x="225" y="60" width="80" height="90" rx="6" fill="#171e26" stroke="#39c5cf" stroke-width="2"/>
+        <rect x="245" y="80" width="40" height="30" fill="#0a0e12" stroke="#39c5cf"/>
+        <text x="265" y="170" font-size="11" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">friend (control)</text>
+        <line x1="70" y1="95" x2="104" y2="105" stroke="#9aa7b4" stroke-dasharray="3 3"/>
+        <line x1="245" y1="95" x2="200" y2="115" stroke="#39c5cf" stroke-dasharray="3 3"/>
+        <g font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">
+          <circle cx="22" cy="48" r="11" fill="#b083f0"/><text x="22" y="52" fill="#0d1117">1</text>
+          <circle cx="298" cy="48" r="11" fill="#39c5cf"/><text x="298" y="52" fill="#0d1117">2</text>
+          <circle cx="170" cy="82" r="11" fill="#f0883e"/><text x="170" y="86" fill="#0d1117">3</text>
+        </g>
+        <rect x="120" y="8" width="80" height="40" rx="5" fill="#171e26" stroke="#d29922"/>
+        <text x="160" y="22" font-size="10" fill="#d29922" text-anchor="middle" font-family="monospace">✓✓✗✓✗✗✗✗</text>
+        <text x="160" y="38" font-size="10" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">many days</text>
+        <circle cx="212" cy="20" r="11" fill="#d29922"/><text x="212" y="24" fill="#0d1117" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">4</text>
+        <path d="M250 8 L266 36 L234 36 Z" fill="none" stroke="#f85149" stroke-width="2"/>
+        <text x="250" y="32" font-size="13" fill="#f85149" text-anchor="middle" font-family="sans-serif">!</text>
+        <circle cx="276" cy="20" r="11" fill="#f85149"/><text x="276" y="24" fill="#0d1117" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">5</text>
+      </svg>
+      <ol class="hook-list">
+        <li><span class="n" style="--c:var(--l2)">1</span><span><b>Me</b>: I look out my window at the shop (the probe, inside the network).</span></li>
+        <li><span class="n" style="--c:#39c5cf">2</span><span><b>Friend</b>: at the same moment, a friend in another city looks at the same shop (the control).</span></li>
+        <li><span class="n" style="--c:var(--l7)">3</span><span><b>Compare</b>: step by step. Is it the address (DNS), the road (TCP), the door (TLS) or the shop window (HTTP) that differs?</span></li>
+        <li><span class="n" style="--c:var(--warn)">4</span><span><b>Many</b>: one dark window could be a power cut. Many windows, many streets (ASNs), many days = evidence.</span></li>
+        <li><span class="n" style="--c:var(--censor)">5</span><span><b>Mind</b>: people can see you staring at the shop. Measuring has a cost; know it before you do it.</span></li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Me · Friend · Compare · Many · Mind.</b> Every censorship project on this page is a different
+      way of doing these five things.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">evidence over rumour</span></h2>
+
+  <ul class="timeline" aria-label="Timeline">
+    <li style="--c:var(--l2)">2012 OONI launched (a Tor Project project)</li>
+    <li style="--c:var(--l7)">2018 Censored Planet starts remote measurements</li>
+    <li style="--c:var(--l2)">2020 OONI becomes independent (1 Jan)</li>
+    <li style="--c:var(--l3)">2020 Cloudflare Radar launches (30 Sep)</li>
+    <li style="--c:var(--l4)">2021 IODA moves from CAIDA to Georgia Tech (Aug)</li>
+    <li style="--c:var(--censor)">2023 GFW Report et al.: how the GFW blocks fully encrypted traffic (USENIX Security)</li>
+  </ul>
+
+  <div class="card origin l4" id="why-baseline">
+    <h3>📖 Baselines and control measurements <span class="year">the scientific method, applied to networks</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>"The network is slow" or "the site is blocked" means nothing unless you know what <i>normal</i> is.
+        A site can fail because it's down for everyone, because your Wi-Fi is bad, or because a censor is in the way. One
+        observation can't tell these apart.</dd>
+      <dt>🔧 Fix</dt><dd>Two ideas from experimental science. A <b>baseline</b>: record what normal looks like over time (latency,
+        throughput, error counters, the usual DNS answers) and look for changes. A <b>control</b>: repeat the exact same test at
+        the same moment from a place where the thing you suspect (the censor) is absent. If only the inside fails, the
+        difference is <i>on the path</i>.</dd>
+      <dt>🌍 Used today</dt><dd>Network operators keep performance baselines for every link so alarms fire on a change, not on a
+        number. OONI's test helper is a live control for every web test. IODA and Cloudflare Radar compare today's traffic
+        from a country with its usual curve: a cliff means a shutdown.</dd>
+      <dt>🚫 NOT for</dt><dd>A baseline from last month, another city or another ISP is <b>not</b> a control: too many things
+        changed. And a control only helps if it really is outside the censor: a "control" server inside Iran sees the same
+        filters you do.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://github.com/ooni/spec/blob/master/nettests/ts-017-web-connectivity.md">OONI spec ts-017 (control via test helper)</a> ·
+      <a href="https://www.caida.org/projects/ioda/">CAIDA: IODA</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-ooni">
+    <h3>📖 OONI and Web Connectivity <span class="year">2012 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Before 2012, censorship reports were mostly anecdotes and news stories: hard to verify, hard to
+        compare, easy for a government to deny.</dd>
+      <dt>🔧 Fix</dt><dd>The <b>Open Observatory of Network Interference</b> started in 2012 as free software under the Tor Project
+        (a 2012 FOCI paper by Arturo Filastò and Jacob Appelbaum); it became independent on 1 January 2020. Volunteers run
+        <b>OONI Probe</b> (mobile, desktop, CLI), and every result is published openly. Its main test, <b>Web Connectivity</b>,
+        resolves the site, connects to every IP, does TLS and fetches the page, and asks the test helper to do the same from
+        outside. Other tests: <b>WhatsApp, Telegram, Signal, Facebook Messenger</b> (can the app's servers be reached?),
+        <b>Tor</b> and <b>Psiphon</b> (does the circumvention tool bootstrap?), <b>NDT</b> and <b>DASH</b> (speed and video
+        streaming, run with M-Lab), and two middlebox tests (HTTP Invalid Request Line, HTTP Header Field Manipulation).</dd>
+      <dt>🌍 Used today</dt><dd>Journalists, human-rights groups and researchers cite OONI data; Iran is heavily
+        measured (the API holds about 1,477 Web Connectivity measurements of <code>www.facebook.com</code> from
+        Iran in the week before this lesson was written, see ④).</dd>
+      <dt>🚫 NOT for</dt><dd>It is <b>not a privacy tool</b> (its own consent screen says so) and <b>not a bypass tool</b>.
+        A single <b>anomaly</b> is not proof: OONI's FAQ says anomalies may be false positives and advises looking at results over
+        a timeline. And <code>blocking</code> names only the <i>first</i> failing layer: measurement A is <code>"dns"</code>,
+        yet the same record shows an SNI reset too.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ooni.org/about/">ooni.org/about (founded 2012)</a> ·
+      <a href="https://www.usenix.org/conference/foci12/workshop-program/presentation/filast%C3%B2">FOCI 2012: Filastò &amp; Appelbaum</a> ·
+      <a href="https://archives.seul.org/or/project/Feb-2020/msg00015.html">OONI monthly report, Jan 2020 (independent from 1 Jan 2020)</a> ·
+      <a href="https://ooni.org/support/faq/">OONI FAQ (anomaly vs confirmed, test list)</a> ·
+      <a href="https://github.com/ooni/spec/blob/master/nettests/ts-017-web-connectivity.md">ts-017 spec</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-data">
+    <h3>📖 OONI Explorer and the OONI API <span class="year">open data</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Evidence that only one lab can see is weak evidence. Others must be able to check it.</dd>
+      <dt>🔧 Fix</dt><dd>Every uploaded measurement is public. <b>OONI Explorer</b> (<code>explorer.ooni.org</code>) is the web
+        front-end: search by country, ASN, site, date. The <b>OONI API</b> (<code>api.ooni.io</code>, docs at
+        <code>/apidocs</code>) serves the same data as JSON: a list endpoint with OONI's analysis (anomaly, confirmed, blocking type,
+        fingerprints), a raw endpoint with the whole measurement, and an aggregation endpoint that counts.</dd>
+      <dt>🌍 Used today</dt><dd>Research papers, monitoring dashboards and your own <code>curl | jq</code> one-liners in ④.</dd>
+      <dt>🚫 NOT for</dt><dd>It shows only where volunteers ran tests: no measurement ≠ no censorship. And it can't tell you the
+        probe's situation (a VPN that half-works, a broken router).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://api.ooni.io/apidocs/">OONI API docs</a> · <a href="https://ooni.org/data/">ooni.org/data</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-risk">
+    <h3>⚖️ Running OONI Probe in Iran: the risks, honestly <span class="year">read before you decide</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Measuring censorship <i>from inside</i> is exactly what a censor may not want. OONI's risks page says:
+        <i>"In some countries, using OONI Probe may result in criminal prosecution, fines, or even imprisonment."</i>
+        It doesn't name countries; it notes that active measurement may be framed as anti-government activity or a security
+        matter, and urges you to talk to a lawyer licensed in your country first. "Users run OONI Probe at their own risk."</dd>
+      <dt>🔧 What OONI publishes</dt><dd>By default: the <b>time</b>, your <b>country code</b> and your network's <b>ASN</b>
+        (all derived from your IP), plus the network's name, the DNS resolver you use and the full test results. OONI says it does
+        <b>not aim to collect your IP address</b>: in the real records below, <code>probe_ip</code> is replaced by
+        <code>127.0.0.1</code>. But the data policy warns your IP <i>might</i> be collected unintentionally (inside HTTP headers or
+        other metadata), and the <b>NDT speed test is run by M-Lab, which publishes your IP</b> regardless of OONI's settings.
+        OONI Probe has a setting to not upload results.</dd>
+      <dt>🌍 Your choices</dt><dd>① <b>Read, don't probe</b>: thousands of Iranian measurements are already public; reading them
+        through the API (this lesson's main path) creates no new risk on the ground beyond visiting a website.
+        ② Run tests only in your <b>own lab</b> (④'s build). ③ If you ever consider running OONI Probe for real, read OONI's
+        risks page and data policy in full, understand the consent quiz, think about who shares your connection (home, office,
+        SIM in your name), and remember that turning off upload keeps the data private but also means it isn't evidence.
+        Nothing in this course asks you to run it.</dd>
+      <dt>🚫 NOT for</dt><dd>It is not anonymous, not a VPN, and using it behind a VPN measures the VPN's network, not yours. It was
+        never designed to hide the user; it was designed to make the network's behaviour public.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ooni.org/about/risks/">OONI: Potential risks</a> ·
+      <a href="https://ooni.org/about/data-policy/">OONI data policy</a> ·
+      <a href="https://github.com/ooni/probe-cli/blob/master/cmd/ooniprobe/internal/cli/onboard/onboard.go">probe-cli onboarding source (consent quiz)</a></p>
+  </div>
+
+  <h3 id="projects">Other projects: different vantage points, different questions</h3>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Project</th><th>Vantage point</th><th>Good for</th><th>🚫 NOT for</th></tr></thead>
+    <tr><td><b>OONI</b></td><td data-h="Vantage">volunteers' phones and computers <i>inside</i> the country</td>
+      <td data-h="Good for">which site/app is blocked, how (DNS/TCP/TLS), on which ISP</td>
+      <td data-h="NOT for">places with no volunteers; a single user's device problems</td></tr>
+    <tr><td><b>Censored Planet</b> (University of Michigan)</td><td data-h="Vantage"><i>remote</i>: servers abroad talk to
+      public DNS resolvers and web/echo servers inside the country (techniques Augur, Satellite, Quack, Hyperquack)</td>
+      <td data-h="Good for">long, steady time series in many countries with no volunteer at risk</td>
+      <td data-h="NOT for">what a home or mobile user sees (the in-country endpoints are mostly in data centres)</td></tr>
+    <tr><td><b>IODA</b> (Georgia Tech, from CAIDA)</td><td data-h="Vantage"><i>outside-in</i>: BGP routing, active pings,
+      and a "network telescope" of unused addresses</td>
+      <td data-h="Good for">shutdowns: is a network or region reachable at all?</td>
+      <td data-h="NOT for">which website is blocked; filtering that keeps the network up</td></tr>
+    <tr><td><b>Cloudflare Radar</b> (since 30 Sep 2020)</td><td data-h="Vantage">traffic reaching Cloudflare's own network</td>
+      <td data-h="Good for">traffic drops per country/ASN, protocol trends (HTTP/3, IPv6), outage reports</td>
+      <td data-h="NOT for">per-site blocking of sites not on Cloudflare; one company's view only</td></tr>
+    <tr><td><b>GFW Report</b></td><td data-h="Vantage">researchers' own deep experiments (mostly China)</td>
+      <td data-h="Good for">how a censor works inside (e.g. the 2023 USENIX Security paper on blocking fully encrypted traffic)</td>
+      <td data-h="NOT for">daily Iran status</td></tr>
+    <tr><td><b>net4people/bbs</b></td><td data-h="Vantage">a GitHub forum of users, tool authors and researchers</td>
+      <td data-h="Good for">early warnings, first-hand reports, links to data</td>
+      <td data-h="NOT for">proof: posts vary in quality. Treat a post as a hypothesis, then check it with data.</td></tr>
+  </table></div>
+  <p class="source">Sources: <a href="https://censoredplanet.org/">censoredplanet.org</a> (CCS 2020 paper) ·
+    <a href="https://ioda.inetintel.cc.gatech.edu/">IODA</a> · <a href="https://blog.apnic.net/2024/09/11/ioda-internet-outage-detection-and-analysis/">APNIC blog on IODA's signals (2024)</a> ·
+    <a href="https://blog.cloudflare.com/introducing-cloudflare-radar/">Introducing Cloudflare Radar (2020-09-30)</a> ·
+    <a href="https://www.usenix.org/conference/usenixsecurity23/presentation/wu-mingshi">Wu et al., USENIX Security 2023</a> ·
+    <a href="https://github.com/net4people/bbs">github.com/net4people/bbs</a></p>
+  <div class="callout warn">
+    <strong>Remote measurement has an ethical cost too</strong>
+    Censored Planet's style avoids putting a volunteer at risk, but it makes servers inside the country appear to ask for blocked
+    content. Its researchers choose infrastructure servers (not home users) for this reason. Every method trades risk somewhere.
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">think like a researcher</span></h2>
+  <div id="ooni-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">read real data, then measure your own lab</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    Everything here is <b>read-only</b> or <b>inside your own lab</b>. Tool tours 1–4 download already-published OONI data from
+    <code>api.ooni.io</code> (like visiting a website: a few requests, no probing of anyone). The build scenario runs only inside
+    rootless network namespaces on your machine. <b>Do not run real OONI Probe tests against blocked sites</b> as part of this
+    lesson; we didn't on this machine. All output below was captured on this Fedora 43 machine on 2026-11-16 around 20:55 UTC.
+  </div>
+
+  <h3 id="tool-list">🛠 Tool tour 1 · <code>curl</code> + <code>jq</code>: list recent measurements</h3>
+  <div class="term">
+    <pre class="cmd">curl -s 'https://api.ooni.io/api/v1/measurements?probe_cc=IR&amp;test_name=web_connectivity&amp;domain=www.facebook.com&amp;limit=5&amp;order_by=measurement_start_time&amp;order=desc' -o list.json
+jq -r '.results[] | [.measurement_start_time, .probe_asn, .anomaly, .confirmed, .scores.analysis.blocking_type] | @tsv' list.json</pre>
+    <pre class="out">2026-11-16T20:48:29.000000Z	AS58224	true	false	http-failure
+2026-11-16T20:37:04.000000Z	<mark>AS42337	true	true	dns</mark>
+2026-11-16T20:33:16.000000Z	AS44244	true	true	dns
+2026-11-16T20:26:34.000000Z	AS58224	true	false	http-failure
+2026-11-16T20:22:44.000000Z	AS197207	true	true	dns</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>/api/v1/measurements</code></td><td>the list endpoint: one summary row per measurement, with OONI's analysis</td></tr>
+    <tr><td><code>probe_cc=IR</code></td><td>probe's country code (from its IP)</td></tr>
+    <tr><td><code>test_name=web_connectivity</code></td><td>only website tests (others: <code>telegram</code>, <code>signal</code>, <code>whatsapp</code>, <code>tor</code>, <code>psiphon</code>, <code>ndt</code>…)</td></tr>
+    <tr><td><code>domain=www.facebook.com</code></td><td>exact host name: <code>facebook.com</code> is a different input</td></tr>
+    <tr><td><code>limit=5&amp;order_by=…&amp;order=desc</code></td><td>the 5 newest. Without <code>since</code>, the API looks back 30 days (its <code>next_url</code> showed <code>since=2026-10-18</code>)</td></tr>
+    <tr><td><code>-s</code> · <code>-o list.json</code></td><td>curl: silent; save to a file so you query it offline again and again</td></tr>
+    <tr><td><code>jq -r '… | @tsv'</code></td><td>pick five fields from each result and print them as a tab-separated row (<code>-r</code> = raw text, no quotes)</td></tr>
+  </table>
+  <p>Read it: five Iranian networks (MCI = AS197207, Irancell = AS44244, Respina = AS42337, TCI = AS58224) in half an hour.
+    Three are <b>confirmed</b> DNS blocks; TCI's two are <b>anomalies</b> of type <code>http-failure</code>. Each row has a
+    <code>measurement_uid</code> (not shown) that you use next.</p>
+
+  <h3 id="tool-raw">🛠 Tool tour 2 · the raw measurement: metadata and verdict</h3>
+  <div class="term">
+    <pre class="cmd">curl -s 'https://api.ooni.io/api/v1/raw_measurement?measurement_uid=20261116203725.345407_IR_webconnectivity_b26e401aa7d1ecaf' -o m.json
+jq '{probe_cc, probe_asn, probe_network_name, probe_ip, resolver_ip, resolver_network_name, software_name, test_name, input}' m.json</pre>
+    <pre class="out">{
+  "probe_cc": "IR",
+  "probe_asn": "AS42337",
+  "probe_network_name": "Respina Networks &amp; Beyond PJSC",
+  "probe_ip": <mark>"127.0.0.1"</mark>,
+  "resolver_ip": "172.253.1.213",
+  "resolver_network_name": "Google LLC",
+  "software_name": "ooniprobe-cli-unattended",
+  "test_name": "web_connectivity",
+  "input": "https://www.facebook.com/"
+}</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">jq '.test_keys | {blocking, accessible, dns_consistency, http_experiment_failure}' m.json</pre>
+    <pre class="out">{
+  "blocking": <mark class="leak">"dns"</mark>,
+  "accessible": false,
+  "dns_consistency": "inconsistent",
+  "http_experiment_failure": "generic_timeout_error"
+}</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>/api/v1/raw_measurement?measurement_uid=…</code></td><td>the whole record exactly as the probe uploaded it (13 KB here)</td></tr>
+    <tr><td><code>{probe_cc, probe_asn, …}</code></td><td>jq "object construction": build a new object with just these keys</td></tr>
+    <tr><td><code>.test_keys | {…}</code></td><td>go inside <code>test_keys</code> (the results) and pick the verdict fields</td></tr>
+  </table>
+  <p><code>probe_ip</code> is <code>127.0.0.1</code>: OONI's placeholder, not the volunteer's IP. <code>software_name</code> ends in
+    <code>-unattended</code>: a scheduled automatic run, not someone clicking "Run".</p>
+
+  <h3 id="tool-compare">🛠 Tool tour 3 · probe vs control, layer by layer</h3>
+  <div class="term">
+    <pre class="cmd">jq -c '.test_keys.queries[] | {engine, query_type, resolver_address, answers: [.answers[]? | .ipv4 // .ipv6 // .hostname]}' m.json
+jq -c '.test_keys.control.dns' m.json</pre>
+    <pre class="out">{"engine":"udp","query_type":"A","resolver_address":"8.8.8.8:53","answers":[<mark class="leak">"10.10.34.36"</mark>]}
+{"engine":"udp","query_type":"AAAA","resolver_address":"8.8.8.8:53","answers":["2001:4188:2:600:10:10:34:36"]}
+{"engine":"getaddrinfo","query_type":"ANY","resolver_address":"","answers":["10.10.34.36","2001:4188:2:600:10:10:34:36","www.facebook.com."]}
+{"failure":null,"addrs":[<mark>"157.240.0.35"</mark>,"2a03:2880:f177:185:face:b00c:0:25de"]}</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">jq -c '.test_keys.tcp_connect[] | {ip, port, failure: .status.failure}' m.json
+jq -c '.test_keys.control.tcp_connect' m.json</pre>
+    <pre class="out">{"ip":"2001:4188:2:600:10:10:34:36","port":443,"failure":"network_unreachable"}
+{"ip":"10.10.34.36","port":443,"failure":<mark class="leak">"generic_timeout_error"</mark>}
+{"ip":"2a03:2880:f177:185:face:b00c:0:25de","port":443,"failure":"network_unreachable"}
+{"ip":"157.240.0.35","port":443,"failure":<mark>null</mark>}
+{"157.240.0.35:443":{"status":true,"failure":null},"[2001:4188:2:600:10:10:34:36]:443":{"status":false,"failure":"generic_timeout_error"},"[2a03:2880:f177:185:face:b00c:0:25de]:443":{"status":true,"failure":null}}</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">jq -r '.test_keys.queries[0].raw_response' m.json | base64 -d | xxd</pre>
+    <pre class="out">00000000: 2c31 8180 0001 0001 0000 0000 0377 7777  ,1...........www
+00000010: 0866 6163 6562 6f6f 6b03 636f 6d00 0001  .facebook.com...
+00000020: 0001 c00c 0001 0001 0000 01a2 0004 <mark class="leak">0a0a</mark>  ................
+00000030: <mark class="leak">2224</mark>                                     "$</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>.queries[]</code></td><td>every DNS lookup the probe did: <code>udp</code> = straight to 8.8.8.8; <code>getaddrinfo</code> = the system's own resolver</td></tr>
+    <tr><td><code>.answers[]? | .ipv4 // .ipv6 // .hostname</code></td><td><code>?</code> = skip if missing; <code>//</code> = "or": take whichever field exists</td></tr>
+    <tr><td><code>.control.dns</code> · <code>.control.tcp_connect</code></td><td>what the test helper got from outside, for the same name and the same IPs</td></tr>
+    <tr><td><code>-c</code></td><td>compact: one JSON object per line</td></tr>
+    <tr><td><code>base64 -d | xxd</code></td><td>decode the stored DNS packet and print it as hex + ASCII (the bytes in the ① hex view)</td></tr>
+  </table>
+  <p>The probe's IPs (<code>10.10.34.36</code>, a private bogon, ASN 0) don't overlap with the control's (<code>157.240.0.35</code>,
+    Facebook's AS32934): <b>inconsistent</b>. TCP to the fake address timed out after 10 s (<code>t0</code> 2.51 → <code>t</code>
+    12.51), while the control's address connected. That's why <code>blocking</code> = <code>"dns"</code>. And the timing:</p>
+  <div class="term">
+    <pre class="cmd">jq '.test_keys.queries[0] | .t - .t0' m.json</pre>
+    <pre class="out"><mark class="leak">0.002980318</mark></pre>
+  </div>
+  <p>3 ms from question to answer: far too quick for Google's servers abroad. Something close by answered.</p>
+
+  <h3 id="tool-tls">🛠 Tool tour 4 · measurement B: when DNS is fine but TLS dies</h3>
+  <div class="term">
+    <pre class="cmd">curl -s 'https://api.ooni.io/api/v1/raw_measurement?measurement_uid=20261116204824.890189_IR_webconnectivity_f0cb2d7759006093' -o m2.json
+jq -c '.test_keys.tls_handshakes[] | {address, server_name, failure}' m2.json
+jq -c '.test_keys.control.tls_handshake' m2.json</pre>
+    <pre class="out">{"address":"57.144.244.1:443","server_name":"www.facebook.com","failure":<mark class="leak">"connection_reset"</mark>}
+{"57.144.244.1:443":{"server_name":"www.facebook.com","status":true,"failure":null},"[2a03:2880:f37c:1:face:b00c:0:25de]:443":{"server_name":"www.facebook.com","status":true,"failure":null}}</pre>
+  </div>
+  <p>On TCI (AS58224) the system resolver answered <code>57.144.244.1</code>, the same IP the control got
+    (<code>dns_consistency: "consistent"</code>), TCP connected, and the ClientHello with <code>SNI = www.facebook.com</code> was
+    answered with a reset about 57 ms later. The control's handshake to the same IP and SNI worked. Verdict:
+    <code>"http-failure"</code>, <b>anomaly</b> but <b>not confirmed</b>: a reset has no unique fingerprint, so OONI won't call it
+    certain from one record. You could (L43's method): same pattern, many ASNs, many days.</p>
+
+  <h3 id="tool-agg">🛠 Tool tour 5 · aggregation: from one record to evidence</h3>
+  <div class="term">
+    <pre class="cmd">curl -s 'https://api.ooni.io/api/v1/aggregation?probe_cc=IR&amp;domain=www.facebook.com&amp;test_name=web_connectivity&amp;since=2026-11-09&amp;until=2026-11-16' | jq .result</pre>
+    <pre class="out">{
+  "anomaly_count": 234,
+  "confirmed_count": 1036,
+  "failure_count": 77,
+  "ok_count": 130,
+  "measurement_count": 1477
+}</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">curl -s '…same query…&amp;axis_x=probe_asn' -o agg_asn.json
+jq -c '.result | sort_by(-.measurement_count) | .[:8][] | {probe_asn, measurement_count, confirmed_count, anomaly_count, failure_count, ok_count}' agg_asn.json</pre>
+    <pre class="out">{"probe_asn":58224,"measurement_count":498,"confirmed_count":231,"anomaly_count":205,"failure_count":59,"ok_count":3}
+{"probe_asn":197207,"measurement_count":251,"confirmed_count":231,"anomaly_count":12,"failure_count":3,"ok_count":5}
+{"probe_asn":44244,"measurement_count":189,"confirmed_count":177,"anomaly_count":6,"failure_count":3,"ok_count":3}
+{"probe_asn":31549,"measurement_count":125,"confirmed_count":13,"anomaly_count":6,"failure_count":8,<mark>"ok_count":98</mark>}
+{"probe_asn":50810,"measurement_count":64,"confirmed_count":62,"anomaly_count":0,"failure_count":1,"ok_count":1}
+{"probe_asn":57218,"measurement_count":60,"confirmed_count":60,"anomaly_count":0,"failure_count":0,"ok_count":0}
+{"probe_asn":206065,"measurement_count":46,"confirmed_count":46,"anomaly_count":0,"failure_count":0,"ok_count":0}
+{"probe_asn":34369,"measurement_count":35,"confirmed_count":34,"anomaly_count":1,"failure_count":0,"ok_count":0}</pre>
+  </div>
+  <p class="muted">The second command's URL is the first one plus <code>&amp;axis_x=probe_asn</code> (shortened here). ASN names
+    from RIPEstat: 58224 TCI, 197207 MCI, 44244 Irancell, 31549 Aria Shatel, 50810 Mobinnet, 57218 RighTel, 206065 Pasargad Arian
+    (FDI), 34369 Shatel Mobile.</p>
+  <table class="parts">
+    <tr><td><code>/api/v1/aggregation</code></td><td>counts instead of records</td></tr>
+    <tr><td><code>since=…&amp;until=…</code></td><td>a 7-day window (dates in UTC)</td></tr>
+    <tr><td><code>axis_x=probe_asn</code></td><td>one row per network instead of one total</td></tr>
+    <tr><td><code>sort_by(-.measurement_count) | .[:8]</code></td><td>jq: biggest first, keep the top 8</td></tr>
+  </table>
+  <p>Now it's evidence: 1,036 confirmed out of 1,477, across 8+ networks. Two things a researcher notices: on TCI most rows are
+    <b>anomalies</b>, not confirmations (its method is the SNI reset from tour 4, which has no fingerprint), and on
+    <b>Aria Shatel (AS31549)</b> 98 of 125 were <b>ok</b>. That's a question, not an answer: a less-filtered path? A few probes
+    there behind a VPN or a proxy? You'd look at that ASN's individual records and other domains before saying anything.</p>
+
+  <h3 id="tool-apps">🛠 Tool tour 6 · app tests: Telegram and Signal</h3>
+  <div class="term">
+    <pre class="cmd">jq -c '.test_keys | {telegram_http_blocking, telegram_tcp_blocking, telegram_web_status, telegram_web_failure}' raw_telegram.json
+jq -c '.test_keys.tls_handshakes[:3][] | {address, server_name, failure}' raw_signal.json</pre>
+    <pre class="out">{"telegram_http_blocking":true,"telegram_tcp_blocking":false,"telegram_web_status":"blocked","telegram_web_failure":"connection_refused"}
+{"address":"13.248.212.111:443","server_name":"chat.signal.org","failure":"connection_reset"}
+{"address":"40.122.45.194:443","server_name":"cdsi.signal.org","failure":"connection_reset"}
+{"address":"142.251.13.121:443","server_name":"storage.signal.org","failure":"connection_reset"}</pre>
+  </div>
+  <p class="muted">Downloaded the same way as tour 2 (raw measurements <code>20261116205535.928906_IR_telegram_7ae4b9789c7c8c85</code>,
+    Irancell, and <code>20261116205219.599839_IR_signal_6130222dcec70248</code>, TCI). App tests don't use a test helper: they
+    know the app's real server addresses in advance and simply check whether they're reachable.</p>
+  <p>The probe's DNS gave <code>web.telegram.org</code> = <code>10.10.34.35</code> (another bogon; connecting to it was refused),
+    and all 12 TCP connects in this record failed, e.g. data-centre IP <code>149.154.175.50</code> timed out on ports 443 and 80.
+    Yet <code>telegram_tcp_blocking</code> says <code>false</code>: a reminder to read the raw lists and the test's own spec, not
+    only the summary flags. Signal's servers sit behind Amazon, Microsoft and Google addresses, so IP blocking would
+    hurt those clouds; instead every handshake with a Signal SNI was reset.</p>
+
+  <h3 id="build">🏗 Build scenario · be your own OONI: probe vs control in your lab</h3>
+  <p>Web Connectivity's idea needs only two vantage points and four tools. <code>labs/bench/censor.sh</code> (from L42) already
+    has both: <code>client</code> (inside, behind the censor) and <code>control</code> (the "abroad" side, outside the censor).
+    We use it as-is.</p>
+  <ol>
+    <li>Use a private state folder and bring the lab up (no sudo, no censorship yet):
+      <pre><code>export BENCH_STATE_DIR="$XDG_RUNTIME_DIR/l45-bench"
+labs/bench/censor.sh up</code></pre></li>
+    <li><b>Baseline</b>: run the same DNS question from both sides, with no censor rules. Note the client's normal time
+      (~80 ms: two 40 ms "international" links).</li>
+    <li>Switch on Iran-like censorship: <code>censor.sh only dns</code> then <code>censor.sh on sni-rst</code>.</li>
+    <li>Repeat DNS, TCP, TLS and HTTP <b>from both sides</b>, and write each pair in the table below.</li>
+    <li>Run <code>traceroute</code> from the client before and after: does the path show the censorship?</li>
+    <li><code>censor.sh down</code>, then check <code>/etc/resolv.conf</code> is unchanged (it was here:
+      <code>md5sum</code> <code>ff910c50…</code> before and after).</li>
+  </ol>
+
+  <p class="term-label">Real run on this machine (2026-11-16, 21:01 UTC). Baseline, no censorship:</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh client dig +noall +answer +stats @198.51.100.53 blocked.lab.test A</pre>
+    <pre class="out">blocked.lab.test.	300	IN	A	198.51.100.20
+;; Query time: <mark>80 msec</mark>
+;; SERVER: 198.51.100.53#53(198.51.100.53) (UDP)
+;; WHEN: Mon Nov 16 21:01:14 UTC 2026
+;; MSG SIZE  rcvd: 61</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh client traceroute -n -T -p 443 -q 1 -w 2 198.51.100.20</pre>
+    <pre class="out">traceroute to 198.51.100.20 (198.51.100.20), 30 hops max, 60 byte packets
+ 1  10.42.0.1  0.085 ms
+ 2  198.51.100.20  80.195 ms</pre>
+  </div>
+  <p class="term-label">With <code>dns</code> + <code>sni-rst</code> on:</p>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh client dig +noall +answer +stats @198.51.100.53 blocked.lab.test A</pre>
+    <pre class="out">blocked.lab.test.	300	IN	A	<mark class="leak">10.10.34.36</mark>
+;; Query time: <mark class="leak">0 msec</mark>
+;; SERVER: 198.51.100.53#53(198.51.100.53) (UDP)
+;; WHEN: Mon Nov 16 21:01:15 UTC 2026
+;; MSG SIZE  rcvd: 61</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh control dig +noall +answer +stats @198.51.100.53 blocked.lab.test A</pre>
+    <pre class="out">blocked.lab.test.	300	IN	A	198.51.100.20
+;; Query time: 0 msec
+;; SERVER: 198.51.100.53#53(198.51.100.53) (UDP)
+;; WHEN: Mon Nov 16 21:01:15 UTC 2026
+;; MSG SIZE  rcvd: 61</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh client ncat -vz -w 3 10.10.34.36 443
+labs/bench/censor.sh client ncat -vz -w 3 198.51.100.20 443</pre>
+    <pre class="out">Ncat: Version 7.92 ( https://nmap.org/ncat )
+Ncat: Network is unreachable.
+Ncat: Version 7.92 ( https://nmap.org/ncat )
+Ncat: Connected to 198.51.100.20:443.
+Ncat: 0 bytes sent, 0 bytes received in 0.09 seconds.</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh client sh -c "openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test -CAfile /run/censor-lab/ca.pem -brief &lt;/dev/null 2&gt;&amp;1 | head -4"</pre>
+    <pre class="out">Connecting to 198.51.100.20
+<mark class="leak">write:errno=104</mark></pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh control sh -c "openssl s_client -connect 198.51.100.20:443 -servername blocked.lab.test -CAfile /run/censor-lab/ca.pem -brief &lt;/dev/null 2&gt;&amp;1 | head -4"</pre>
+    <pre class="out">Connecting to 198.51.100.20
+CONNECTION ESTABLISHED
+Protocol version: TLSv1.3
+Ciphersuite: TLS_AES_256_GCM_SHA384</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh client curl -sS --max-time 5 --cacert /run/censor-lab/ca.pem --resolve blocked.lab.test:443:198.51.100.20 https://blocked.lab.test/ -o /dev/null -w 'http_code=%{http_code} size=%{size_download}\n'
+labs/bench/censor.sh control curl -sS --max-time 5 --cacert /run/censor-lab/ca.pem https://blocked.lab.test/</pre>
+    <pre class="out">curl: (35) Recv failure: Connection reset by peer
+http_code=000 size=0
+hello from blocked.lab.test (198.51.100.20)</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">labs/bench/censor.sh client traceroute -n -T -p 443 -q 1 -w 2 198.51.100.20</pre>
+    <pre class="out">traceroute to 198.51.100.20 (198.51.100.20), 30 hops max, 60 byte packets
+ 1  10.42.0.1  0.064 ms
+ 2  198.51.100.20  80.139 ms</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>censor.sh client CMD</code> / <code>control CMD</code></td><td>run CMD inside the client namespace (inside the censor) or the server namespace (outside it): your two vantage points</td></tr>
+    <tr><td><code>dig +noall +answer +stats @198.51.100.53</code></td><td>ask the trusted resolver "abroad" directly; show only the answer and the timing</td></tr>
+    <tr><td><code>ncat -v -z -w 3 IP 443</code></td><td>TCP connect only (<code>-z</code>, send nothing), verbose, 3 s timeout: OONI's <code>tcp_connect</code></td></tr>
+    <tr><td><code>openssl s_client -connect … -servername NAME -CAfile … -brief</code></td><td>a TLS handshake with this SNI, checked against the lab CA, short report: OONI's <code>tls_handshakes</code>. <code>errno=104</code> = ECONNRESET</td></tr>
+    <tr><td><code>curl --resolve NAME:443:IP</code></td><td>fetch the page but force the real IP, skipping the poisoned DNS: tests the TLS/HTTP layer alone</td></tr>
+    <tr><td><code>traceroute -n -T -p 443 -q 1 -w 2</code></td><td>trace the path with TCP SYNs to port 443, no name lookups, one probe per hop, 2 s wait</td></tr>
+  </table>
+
+  <p>Write your results the way OONI would:</p>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Layer</th><th>Client (probe)</th><th>Control</th><th>OONI-style key</th></tr></thead>
+    <tr><td>DNS</td><td data-h="Client" class="bad-t">10.10.34.36 in 0 ms (baseline: 198.51.100.20 in 80 ms)</td><td data-h="Control" class="ok-t">198.51.100.20</td><td data-h="Key"><code>dns_consistency: "inconsistent"</code></td></tr>
+    <tr><td>TCP to probe's IP</td><td data-h="Client" class="bad-t">10.10.34.36: network unreachable</td><td data-h="Control" class="dim-t">(not needed)</td><td data-h="Key"><code>tcp_connect</code> failure</td></tr>
+    <tr><td>TCP to control's IP</td><td data-h="Client" class="ok-t">198.51.100.20: connected</td><td data-h="Control" class="ok-t">connected</td><td data-h="Key">TCP fine</td></tr>
+    <tr><td>TLS, SNI=blocked.lab.test</td><td data-h="Client" class="bad-t">reset (errno 104)</td><td data-h="Control" class="ok-t">TLSv1.3 established</td><td data-h="Key"><code>connection_reset</code></td></tr>
+    <tr><td>HTTP</td><td data-h="Client" class="bad-t">curl (35) reset</td><td data-h="Control" class="ok-t">200, "hello from blocked.lab.test"</td><td data-h="Key"><code>accessible: false</code></td></tr>
+    <tr><td>Verdict</td><td data-h="Client" colspan="2">first failing rung = DNS</td><td data-h="Key"><code>blocking: "dns"</code> (plus an SNI reset, like real measurement A)</td></tr>
+  </table></div>
+
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Baseline client DNS time: <b>80 ms</b>; censored: <b>0 ms</b>. A faster answer is the injector's signature.</label></li>
+    <li><label><input type="checkbox"> Client vs control DNS answers differ: <code>10.10.34.36</code> vs <code>198.51.100.20</code>.</label></li>
+    <li><label><input type="checkbox"> TCP to the real IP works from the client: the block is not an IP block.</label></li>
+    <li><label><input type="checkbox"> TLS with SNI <code>blocked.lab.test</code> resets on the client, works on the control. (Bonus: with <code>-servername ok.lab.test</code> on the same IP it works here: "CONNECTION ESTABLISHED".)</label></li>
+    <li><label><input type="checkbox"> <code>traceroute</code> output is <b>the same</b> before and after (hop 1 <code>10.42.0.1</code>, hop 2 the server): the path tool can't see DNS or SNI filtering.</label></li>
+    <li><label><input type="checkbox"> Lab down, <code>/etc/resolv.conf</code> unchanged (<code>md5sum</code> matched before/after).</label></li>
+  </ul>
+  <p class="muted"><code>censor.sh diagnose</code> runs a bigger battery of these pairs automatically and names the techniques; on this
+    run its verdict was "dns … differs from the control" and "sni-rst: … SNI=ok.lab.test on the same IP works". L43 covers it.</p>
+
+  <h3 id="ooniprobe">🛠 OONI Probe CLI: installable here? (described, not run)</h3>
+  <div class="term">
+    <pre class="cmd">command -v ooniprobe miniooni || echo "not installed"
+dnf search ooni
+go version; echo "exit=$?"</pre>
+    <pre class="out">not installed
+Updating and loading repositories:
+Repositories loaded.
+No matches found.
+zsh:1: command not found: go
+exit=127</pre>
+  </div>
+  <p class="muted">Go isn't installed either (exit 127 = command not found). The <code>go</code> line was run as <code>zsh -c '…'</code>, hence the <code>zsh:1:</code> prefix.</p>
+  <p>There's <b>no Fedora package</b>. The official install page offers Debian/Ubuntu (an apt repository at
+    <code>deb.ooni.org</code>, with a Tor-only mirror if that's blocked; <code>sudo apt-get install ooniprobe-cli</code>), macOS
+    (<code>brew install ooniprobe</code>), and the desktop/mobile apps. On Fedora the two routes are a Debian/Ubuntu container
+    (<code>toolbox</code> or <code>podman</code>, both present here) using that apt repo, or building from source per the
+    <code>ooni/probe-cli</code> README (<code>./script/go.bash build -v -ldflags '-s -w' ./cmd/ooniprobe</code>, which fetches the
+    exact Go version it wants). We did neither: installing is harmless, but <b>running</b> it here would send real tests.</p>
+  <p>What it would do: <code>ooniprobe run websites</code> walks a test list (Citizen Lab's global list plus the Iran list) with
+    Web Connectivity, <code>run im</code> tests the messaging apps, <code>run circumvention</code> Tor and Psiphon,
+    <code>run performance</code> NDT and DASH; results go to a local database (<code>ooniprobe list</code>,
+    <code>ooniprobe show</code>) and are uploaded unless you switched that off. Before any of that, the first run forces this
+    <b>informed-consent</b> screen. Text copied from <code>cmd/ooniprobe/internal/cli/onboard/onboard.go</code> in probe-cli
+    (source, not captured on this machine):</p>
+  <div class="consent">What is OONI Probe?
+Your tool for detecting internet censorship!
+OONI Probe checks whether your provider blocks access to sites and services. Run OONI Probe to collect evidence of internet censorship and to measure your network performance.
+
+Heads Up
+• Anyone monitoring your internet activity (such as your government or ISP) may be able to see that you are running OONI Probe.
+• The network data you will collect will automatically be published (unless you opt-out in the settings).
+• You may test objectionable sites.
+• Read the documentation to learn more.
+
+Pop Quiz!
+? Anyone monitoring my internet activity may be able to see that I am running OONI Probe.  [true / false]
+   (wrong answer → "OONI Probe is not a privacy tool. Therefore, anyone monitoring your internet activity may be able to see which software you are running.")
+? The network data I will collect will automatically be published (unless I opt-out in the settings).  [true / false]
+? Do you want to change the default settings?  → "Can we automatically publish your OONI Probe test results?"</div>
+  <p class="muted">In the source the defaults are <code>IncludeIP = false</code>, <code>IncludeNetwork = true</code>,
+    <code>UploadResults = true</code>. <code>ooniprobe onboard --yes</code> skips the quiz: that's how the "-unattended" runs in tour 1
+    were set up. Skipping it doesn't make the risks go away.</p>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>The API returns <code>"results": []</code></strong>
+      The <code>domain</code> must match exactly (<code>www.facebook.com</code> ≠ <code>facebook.com</code>), the default window is
+      the last 30 days, and test names use underscores (<code>web_connectivity</code>). Try OONI Explorer's search to find the exact input.</div>
+    <div class="card"><strong><code>explorer.ooni.org</code> doesn't load, but <code>api.ooni.io</code> does</strong>
+      Seen on this machine today: <code>curl</code> to explorer.ooni.org failed to connect while the API answered. Different hosts can
+      be filtered differently. The API has the same data; check the site from another network before calling it blocked.</div>
+    <div class="card"><strong><code>jq: error … number and null cannot be subtracted</code></strong>
+      Fields differ between test versions. Measurement B (test_version 0.4.3, Windows) has <code>t0: null</code>; A (0.5.28) has
+      real <code>t0</code>. Write <code>(.t0 // 0)</code> or check <code>test_version</code> first.</div>
+    <div class="card"><strong><code>"probe_ip": "127.0.0.1"</code></strong>
+      Not a bug: OONI replaces the volunteer's IP with this placeholder. Country, ASN and network name are still published.</div>
+    <div class="card"><strong><code>anomaly: true</code>, <code>confirmed: false</code></strong>
+      Something differed from the control, but it didn't match a known fingerprint (block page, known fake IP). Could be a reset
+      (likely censorship) or a timeout (maybe a flaky line). Look at many records and the failure strings before concluding.</div>
+    <div class="card"><strong><code>"failure": true</code> in the list</strong>
+      The measurement itself broke (no control, the probe lost its connection). It's not evidence of anything; skip it.</div>
+    <div class="card"><strong>One ASN is mostly <code>ok</code> while the others are blocked</strong>
+      Like Aria Shatel above. Possibilities: different filtering on that network, probes behind a VPN/proxy, or a few probes
+      dominating the count. Open individual records (<code>resolver_ip</code>, <code>probe_network_name</code>) before telling anyone "it's unblocked on Shatel".</div>
+    <div class="card"><strong><code>resolver_asn: "AS0"</code></strong>
+      OONI couldn't map the resolver's IP to a network (measurement B). It doesn't mean "no resolver".</div>
+    <div class="card"><strong>In the lab, the fake IP gives "Network is unreachable"; in real data it's "generic_timeout_error"</strong>
+      Same meaning, different path: the lab's censor has no route to 10.0.0.0/8 and says so at once; Iran's network silently
+      drops packets to <code>10.10.34.36</code>, so the probe waits 10 s.</div>
+    <div class="card"><strong>curl says <code>(7) Could not connect</code> in the lab instead of <code>(35)</code></strong>
+      You forgot <code>--resolve</code>, so curl used the poisoned DNS answer and never reached the TLS step. That's exactly why
+      OONI tests the control's IPs too.</div>
+  </div>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: measuring censorship</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <p><b>Me · Friend · Compare · Many · Mind.</b> Probe inside, control outside, compare layer by layer, repeat across ASNs and days, know the risk.</p>
+    <p><b>Web Connectivity ladder</b> (first failing rung wins): DNS consistent? → TCP connects? → TLS/HTTP final response? → (http:// only) page matches?
+      ⇒ <code>dns</code> · <code>tcp_ip</code> · <code>http-failure</code> · <code>http-diff</code> · <code>false</code> = reachable · <code>null</code> = can't tell.</p>
+    <p><b>Anomaly</b> = differs from control, maybe a false positive. <b>Confirmed</b> = matched a known block page / fake DNS IP. <b>Failure</b> = test broke, ignore.</p>
+    <p><b>Key fields</b>: <code>probe_cc probe_asn probe_network_name resolver_ip input</code> ·
+      <code>test_keys.queries[].answers</code> vs <code>test_keys.control.dns.addrs</code> ·
+      <code>test_keys.tcp_connect[].status.failure</code> · <code>test_keys.tls_handshakes[].failure</code> ·
+      <code>test_keys.{dns_consistency, blocking, accessible}</code>.</p>
+    <pre><code>API=https://api.ooni.io/api/v1
+curl -s "$API/measurements?probe_cc=IR&amp;test_name=web_connectivity&amp;domain=www.facebook.com&amp;limit=5" | jq -r '.results[] | [.measurement_start_time,.probe_asn,.anomaly,.confirmed,.scores.analysis.blocking_type] | @tsv'
+curl -s "$API/raw_measurement?measurement_uid=UID" -o m.json
+jq '.test_keys | {blocking, accessible, dns_consistency}' m.json
+jq -r '.test_keys.queries[0].raw_response' m.json | base64 -d | xxd
+curl -s "$API/aggregation?probe_cc=IR&amp;domain=…&amp;since=YYYY-MM-DD&amp;until=YYYY-MM-DD&amp;axis_x=probe_asn" | jq .result</code></pre>
+    <p><b>Failure strings</b>: <code>generic_timeout_error</code> (silence) · <code>connection_reset</code> (RST, often SNI filtering) ·
+      <code>connection_refused</code> · <code>network_unreachable</code> · <code>dns_nxdomain_error</code>.</p>
+    <p><b>Which project?</b> Site/app blocked on my ISP → OONI. Long-term, no volunteers → Censored Planet. Shutdown → IODA, Cloudflare Radar.
+      How a censor works → GFW Report. First rumours → net4people (then verify).</p>
+    <p><b>Safety</b>: OONI Probe is not a privacy tool; the ISP can see it running; results are public (ASN, country, time, network; IP
+      replaced by 127.0.0.1, but NDT/M-Lab publishes IPs); legal risk is real in some countries. Reading published data is the low-risk path.</p>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more</strong>
+    <a href="https://github.com/ooni/spec/blob/master/nettests/ts-017-web-connectivity.md">OONI spec: Web Connectivity (ts-017)</a> ·
+    <a href="https://github.com/ooni/spec/tree/master/data-formats">OONI data formats</a> ·
+    <a href="https://ooni.org/support/faq/">OONI FAQ</a> · <a href="https://ooni.org/about/risks/">OONI risks</a> ·
+    <a href="https://api.ooni.io/apidocs/">OONI API docs</a> ·
+    <a href="https://censoredplanet.org/">Censored Planet</a> · <a href="https://ioda.inetintel.cc.gatech.edu/">IODA</a> ·
+    <a href="https://radar.cloudflare.com/">Cloudflare Radar</a> · <a href="https://gfw.report/">GFW Report</a> ·
+    <a href="https://github.com/net4people/bbs">net4people/bbs</a>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="06-fingerprints.html"><small>← previous</small>L44 · Fingerprints</a>
+    <a class="next" href="04-evasion-ideas.html"><small>next →</small>L46 · Evasion map</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+
+  /* ── ① The anatomy scene: real measurement A (AS42337, 2026-11-16 20:37 UTC), then measurement B as a case ── */
+  const IP = ["IP", "l3"];
+  const OONI_A = { kind: "measured", text: "OONI measurement A · AS42337 · 2026-11-16 20:37 UTC" };
+  const OONI_B = { kind: "measured", text: "OONI measurement B · AS58224 · 2026-11-16 20:48 UTC" };
+  PacketLab.createScene(document.getElementById("ooni-scene"), {
+    title: "An OONI Probe inside Iran behind the ISP and national filter, Google DNS, the fake address 10.10.34.36, Facebook's server, and OONI's test helper (the control) abroad",
+    nodes: [
+      { id: "probe", kind: "laptop", label: "OONI Probe", sub: "Respina AS42337", x: 60, y: 320, compact: { x: 40, y: 400 } },
+      { id: "fw", kind: "censor", label: "ISP filter", sub: "national", x: 240, y: 210, compact: { x: 160, y: 250 } },
+      { id: "dns", kind: "resolver", label: "Resolver", sub: "8.8.8.8 (Google)", x: 420, y: 90, compact: { x: 330, y: 110 } },
+      { id: "bogon", kind: "box", label: "Fake IP", sub: "10.10.34.36", x: 250, y: 450, compact: { x: 150, y: 560 }, ghostUntil: 5 },
+      { id: "site", kind: "server", label: "Facebook", sub: "157.240.0.35", x: 460, y: 400, compact: { x: 320, y: 520 }, ghostUntil: 3 },
+      { id: "th", kind: "server", label: "Test helper", sub: "control, abroad", x: 640, y: 230, compact: { x: 360, y: 330 }, ghostUntil: 2 },
+    ],
+    links: [["probe", "fw"], ["fw", "dns"], ["fw", "bogon"], ["fw", "site"], ["fw", "th"], ["th", "site"]],
+    metrics: [
+      { id: "dns", label: "① DNS" },
+      { id: "tcp", label: "② TCP" },
+      { id: "tls", label: "③ TLS" },
+      { id: "verdict", label: "blocking" },
+    ],
+    steps: [
+      { title: "The probe picks a URL", short: "URL", highlight: ["probe"], camera: { fit: ["probe", "fw", "dns"] }, badge: OONI_A,
+        text: "<p>The probe takes the next entry from its test list: <code>https://www.facebook.com/</code>. It will measure every layer itself, and ask a <b>control</b> outside Iran to do the same at the same time.</p><p>The strip on top is OONI's verdict ladder (below this scene): each rung fills in as probe and control results arrive.</p>",
+        changed: [["+", "URL: <code>https://www.facebook.com/</code>"]] },
+      { title: "DNS, from inside: an answer in 3 ms", short: "DNS", highlight: ["fw"], badge: OONI_A,
+        text: "<p>The probe asks <code>8.8.8.8</code> for the A record. An answer arrives in <b>3 ms</b>: <code>10.10.34.36</code>, a private address. (Its system resolver, via getaddrinfo, gives the same.)</p>",
+        censor: "the name <code>www.facebook.com</code> in plain UDP. It doesn't let the question through: it answers first, with the fake address.",
+        notes: { fw: "answers first" },
+        packets: [
+          { from: "probe", to: "dns", until: "fw", type: "request", layers: [IP, ["UDP 53", "l4"], ["A? www.facebook.com", "l7"]] },
+          { from: "fw", to: "probe", type: "forged", layers: [IP, ["UDP", "l4"], ["A = 10.10.34.36 (3 ms)", "censor"]] }],
+        metrics: { dns: { value: "10.10.34.36", note: "probe only, so far · 3 ms" } },
+        keyLabel: "🔍 How you can tell",
+        keyIdea: "3 ms is far too quick for Google's servers abroad: something close by answered.",
+        changed: [["~", "probe DNS: – → <code>10.10.34.36</code> in 3 ms"]] },
+      { title: "Ask the control", short: "Ask control", highlight: ["th"], badge: OONI_A,
+        text: "<p>The probe sends the test helper the URL and <b>the IPs it got</b> (<code>x_control_request</code>: <code>10.10.34.36:443</code>, <code>:80</code>…), over HTTPS to <code>5.th.ooni.org</code>.</p>",
+        censor: "a TLS connection to an OONI server. The content is encrypted, but <b>that you're running OONI Probe</b> is visible.",
+        packets: [{ from: "probe", to: "th", type: "encrypted", layers: [IP, ["TCP 443", "l4"], ["🔒 URL + my IPs", "secret"]] }],
+        changed: [["+", "test helper <code>5.th.ooni.org</code>"]] },
+      { title: "The control measures from outside", short: "Control", highlight: ["th", "site"], badge: OONI_A,
+        text: "<p>The test helper resolves the name (<code>157.240.0.35</code>), connects, does TLS with the same SNI and fetches the page: <b>HTTP 200, 63,075 bytes</b>. This is the baseline for this exact moment.</p>",
+        censor: "nothing: this happens outside Iran.",
+        packets: [
+          { from: "th", to: "site", type: "request", layers: [IP, ["TCP SYN", "l4"], ["TLS SNI www.facebook.com", "l7"]] },
+          { from: "site", to: "th", type: "response", layers: [IP, ["TCP", "l4"], ["HTTP 200 · 63075 B", "l7"]] }],
+        changed: [["+", "Facebook's real address, <code>157.240.0.35</code>"], ["+", "control: DNS ✔ TCP ✔ TLS ✔ HTTP 200"]] },
+      { title: "Control results come back: rung ① fails", short: "Compare DNS", highlight: ["probe"], badge: OONI_A,
+        text: "<p>The probe now holds <code>control.dns</code>, <code>control.tcp_connect</code>, <code>control.tls_handshake</code> and <code>control.http_request</code>. First rung: probe <code>{10.10.34.36}</code> vs control <code>{157.240.0.35}</code>: no overlap, same ASN neither, and the probe's is a bogon.</p>",
+        packets: [{ from: "th", to: "probe", type: "encrypted", layers: [IP, ["TCP", "l4"], ["🔒 control: 157.240.0.35 ✔ ✔ 200", "secret"]] }],
+        metrics: { dns: { value: "✗ differs", tone: "censor", note: "10.10.34.36 vs 157.240.0.35" } },
+        changed: [["~", "rung ① DNS: → <b>inconsistent</b>"]] },
+      { title: "TCP to the fake address: 10 s of nothing", short: "TCP", highlight: ["bogon"], badge: OONI_A,
+        text: "<p>The probe connects to <code>10.10.34.36:443</code>. Nothing answers. After <b>10 s</b>: <code>generic_timeout_error</code>.</p>",
+        censor: "SYNs to a private address. They go nowhere.",
+        notes: { bogon: "no server here" },
+        packets: [
+          { from: "probe", to: "bogon", type: "handshake", layers: [IP, ["SYN → 10.10.34.36:443", "l4"]], fate: "drop", until: "bogon" },
+          { wait: 500 },
+          { from: "probe", to: "bogon", type: "handshake", layers: [IP, ["SYN (retry): 10 s, no answer", "l4"]], fate: "drop", until: "bogon" }],
+        metrics: { tcp: { value: "✗ timeout", tone: "censor", note: "10 s to the fake IP" } },
+        changed: [["+", "the fake address, a dead end"], ["~", "probe TCP: <code>generic_timeout_error</code>"]] },
+      { title: "Try the control's IP: TCP works, TLS is reset", short: "TLS reset", highlight: ["fw", "site"], badge: OONI_A,
+        text: "<p>Using the control's address, TCP to <code>157.240.0.35:443</code> <b>connects</b>. The ClientHello with SNI <code>www.facebook.com</code> gets <code>connection_reset</code> within 5 ms. A second layer of blocking.</p>",
+        censor: "SNI = <code>www.facebook.com</code> in the ClientHello, so it forges a TCP reset back to the probe.",
+        notes: { fw: "SNI on the list → RST" },
+        packets: [
+          { from: "probe", to: "site", type: "handshake", layers: [IP, ["TCP SYN", "l4"]] },
+          { from: "site", to: "probe", type: "handshake", layers: [IP, ["SYN-ACK", "l4"]] },
+          { from: "probe", to: "site", until: "fw", type: "handshake", layers: [IP, ["TCP", "l4"], ["ClientHello SNI www.facebook.com", "l7"]] },
+          { from: "fw", to: "probe", type: "forged", layers: [IP, ["TCP RST (forged)", "censor"]] }],
+        metrics: { tcp: { value: "✔ real IP connects", note: "the fake IP timed out" }, tls: { value: "✗ reset", tone: "censor", note: "control: ✔ same SNI" } },
+        changed: [["~", "TCP to <code>157.240.0.35</code>: ✔"], ["+", "a forged RST on the ClientHello"]] },
+      { title: "Compare: the verdict", short: "Verdict", highlight: ["probe"], badge: OONI_A,
+        text: "<p><b>DNS</b>: probe {10.10.34.36} vs control {157.240.0.35}: no overlap, a bogon → <code>dns_consistency: \"inconsistent\"</code>. No final response → <code>accessible: false</code>. First failing rung = DNS → <code>blocking: \"dns\"</code>. OONI's analysis also matched the fake IP to its fingerprint <code>ooni.ir_10dot10_ipv4_1</code> → <b>confirmed</b>.</p>",
+        metrics: { verdict: { value: "\"dns\"", tone: "censor", note: "confirmed · ooni.ir_10dot10_ipv4_1" } },
+        keyIdea: "<code>blocking</code> names only the <b>first</b> failing rung. The SNI reset is in the record too: always read the layers, not just the word.",
+        changed: [["~", "blocking: – → <b>\"dns\"</b>"], ["+", "confirmed: matches a known Iran fingerprint"]] },
+      { title: "Upload and publish", short: "Upload", highlight: ["probe"], badge: OONI_A,
+        text: "<p>The report (20.9 s of testing) goes to OONI and is published: time, <code>IR</code>, <code>AS42337</code>, \"Respina Networks &amp; Beyond PJSC\", resolver <code>172.253.1.213</code> (Google), all results. <code>probe_ip</code> is stored as <code>127.0.0.1</code>.</p>",
+        censor: "one more TLS connection to OONI. Over months, a pattern of daily OONI uploads from one line.",
+        packets: [{ from: "probe", to: "th", type: "encrypted", layers: [IP, ["TCP 443", "l4"], ["🔒 report → OONI", "secret"]] }],
+        changed: [["+", "a public record anyone can read (④)"]] },
+      { kind: "case", title: "Case · another network, 11 minutes later: DNS fine, TLS reset", short: "Case: TCI", reset: true,
+        highlight: ["fw"], badge: OONI_B,
+        labels: { probe: "TCI AS58224", dns: "system resolver", site: "57.144.244.1" },
+        text: "<p>Change the vantage point: measurement B, on <b>TCI (AS58224)</b>. The system resolver answered <code>57.144.244.1</code>, the same IP the control got: <code>dns_consistency: \"consistent\"</code>. TCP connected. The ClientHello with SNI <code>www.facebook.com</code> was answered with a reset about <b>57 ms</b> later; the control's handshake to the same IP and SNI worked.</p>",
+        censor: "the SNI <code>www.facebook.com</code>. The DNS question passed untouched on this network.",
+        notes: { fw: "SNI → RST" },
+        packets: [
+          { from: "probe", to: "dns", type: "request", layers: [IP, ["UDP 53", "l4"], ["A? www.facebook.com", "l7"]] },
+          { from: "dns", to: "probe", type: "response", layers: [IP, ["UDP", "l4"], ["A = 57.144.244.1", "l7"]] },
+          { from: "probe", to: "site", type: "handshake", layers: [IP, ["TCP SYN", "l4"]] },
+          { from: "site", to: "probe", type: "handshake", layers: [IP, ["SYN-ACK", "l4"]] },
+          { from: "probe", to: "site", until: "fw", type: "handshake", layers: [IP, ["TCP", "l4"], ["ClientHello SNI www.facebook.com", "l7"]] },
+          { from: "fw", to: "probe", type: "forged", layers: [IP, ["TCP RST (~57 ms)", "censor"]] }],
+        metrics: { dns: { value: "✔ same", note: "57.144.244.1 on both sides" }, tcp: { value: "✔ connects" },
+                   tls: { value: "✗ reset", tone: "censor", note: "control: ✔ same IP + SNI" },
+                   verdict: { value: "\"http-failure\"", tone: "censor", note: "anomaly, not confirmed" } },
+        keyLabel: "🔍 Why not “confirmed”?",
+        keyIdea: "A reset has no unique fingerprint, so OONI won't call it certain from one record. Same pattern, many ASNs, many days (L43's method) is how you get there.",
+        changed: [["~", "network: Respina AS42337 → TCI AS58224"], ["~", "rung ① DNS: ✗ → ✔"], ["~", "blocking: \"dns\" → <b>\"http-failure\"</b>"]] },
+      { kind: "recap", title: "Recap: same site, two networks, two verdicts", short: "Recap", reset: true, highlight: ["fw"],
+        badge: { kind: "measured", text: "OONI measurements A and B, 2026-11-16" },
+        labels: { probe: "Respina · TCI", dns: "8.8.8.8 · system", site: "facebook.com" },
+        text: "<p>Both probes hit an SNI reset. On Respina the DNS lie came first, so the record says <code>\"dns\"</code> (confirmed by fingerprint). On TCI DNS was honest, so the first failing rung was TLS: <code>\"http-failure\"</code> (an anomaly, not confirmed).</p><p>The control made both verdicts possible: without its <code>157.240.0.35</code> and its <code>200</code>, “it didn't load” could have been a broken server.</p>",
+        censor: "on both networks: the name, twice (DNS and SNI). Respina's filter acted on both; TCI's on the SNI.",
+        metrics: { dns: "A ✗ · B ✔", tcp: "A ✗ fake IP · B ✔", tls: { value: "A ✗ · B ✗", tone: "censor", note: "reset on both" },
+                   verdict: { value: "A \"dns\" · B \"http-failure\"", tone: "censor" } },
+        keyIdea: "A verdict is <b>one place, one time, one rung</b>. Read the layers, and compare networks and days before you call it policy.",
+        changed: [["+", "A (Respina): blocking \"dns\", confirmed"], ["+", "B (TCI): blocking \"http-failure\", anomaly"]] },
+    ],
+  });
+
+  /* ── ① Verdict ladder ── */
+  const LADDER_CASES = {
+    ok:       { dns: "pass", tcp: "pass", tls: "pass", diff: "skip", value: "false", okv: true,
+      text: "Probe and control agree; the probe got a final response over valid TLS. For <code>https://</code> that ends it: <code>blocking: false</code>, <code>accessible: true</code>." },
+    dns:      { dns: "fail", tcp: "skip", tls: "skip", diff: "skip", value: "\"dns\"",
+      text: "Real measurement A (Respina): probe got <code>10.10.34.36</code>, control <code>157.240.0.35</code>; TCP to the fake IP timed out. Later rungs failed too (SNI reset) but the first failure names it." },
+    tcp_ip:   { dns: "pass", tcp: "fail", tls: "skip", diff: "skip", value: "\"tcp_ip\"",
+      text: "Illustration: DNS matched, but every TCP connect from the probe timed out or was refused while the control connected. An IP or port block (L42's <code>ip</code> / <code>prefix</code> technique)." },
+    httpfail: { dns: "pass", tcp: "pass", tls: "fail", diff: "skip", value: "\"http-failure\"",
+      text: "Real measurement B (TCI): DNS consistent (<code>57.144.244.1</code> both sides), TCP connected, the TLS handshake with SNI <code>www.facebook.com</code> got <code>connection_reset</code>. SNI filtering." },
+    httpdiff: { dns: "pass", tcp: "pass", tls: "pass", diff: "fail", value: "\"http-diff\"",
+      text: "Illustration, plain <code>http://</code> only: the probe got a page, but status/body length/headers/title don't match the control's: a block page was injected instead of the site." },
+  };
+  const ladderButtons = document.querySelectorAll("#ladder-btns button");
+  function showLadderCase(name) {
+    const chosen = LADDER_CASES[name];
+    ladderButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.case === name)));
+    document.querySelectorAll("#ladder-list li").forEach((rung) => {
+      const state = chosen[rung.dataset.rung];
+      rung.className = state;
+      rung.querySelector(".rs").textContent = { pass: "✔ same as control", fail: "✗ differs", skip: "– not reached" }[state];
+    });
+    document.getElementById("ladder-out").innerHTML =
+      `<code class="v${chosen.okv ? " okv" : ""}">blocking: ${chosen.value}</code><br>${chosen.text}`;
+  }
+  ladderButtons.forEach((button) => button.addEventListener("click", () => showLadderCase(button.dataset.case)));
+  showLadderCase("dns");
+
+  /* ── ① Annotated JSON viewer. Lines: { d: depth, k: key, v: value text, g: group, m: meaning } or { d, t: literal } ── */
+  const MEASUREMENTS = {
+    dns: [
+      { t: "{", d: 0 },
+      { d: 1, k: "measurement_start_time", v: "\"2026-11-16 20:37:04\"", g: "meta", m: "When the test started, always <b>UTC</b>. Compare with news/IODA timelines in UTC too." },
+      { d: 1, k: "probe_cc", v: "\"IR\"", g: "net", m: "Country, looked up from the probe's IP. Always published." },
+      { d: 1, k: "probe_asn", v: "\"AS42337\"", g: "net", m: "The network the probe used (Respina). Always published. This is the most important \"where\": censorship in Iran differs by ISP." },
+      { d: 1, k: "probe_network_name", v: "\"Respina Networks & Beyond PJSC\"", g: "net", m: "The ASN's registered name." },
+      { d: 1, k: "probe_ip", v: "\"127.0.0.1\"", g: "net", m: "A <b>placeholder</b>: OONI does not publish the volunteer's IP. (It may still leak in rare places such as HTTP headers; NDT/M-Lab publishes IPs.)" },
+      { d: 1, k: "resolver_ip", v: "\"172.253.1.213\"", g: "net", m: "Which DNS resolver the probe's system uses, found by asking a \"whoami\" name. Here a Google address: the device uses Google DNS, and the censor still answered." },
+      { d: 1, k: "software_name", v: "\"ooniprobe-cli-unattended\"", g: "meta", m: "The command-line probe on Linux, run automatically on a schedule." },
+      { d: 1, k: "test_name", v: "\"web_connectivity\"", g: "meta", m: "Which test. Decides which <code>test_keys</code> exist." },
+      { d: 1, k: "test_version", v: "\"0.5.28\"", g: "meta", m: "Field names and details change between versions (B is 0.4.3). Check it before writing jq filters." },
+      { d: 1, k: "input", v: "\"https://www.facebook.com/\"", g: "meta", m: "The URL tested, from the test list." },
+      { d: 1, k: "test_helpers", v: "{ \"backend\": { \"address\": \"https://5.th.ooni.org\" } }", g: "ctl", m: "The control server used for this measurement. Its connection is visible to the ISP." },
+      { d: 1, k: "test_runtime", v: "20.888605941", g: "meta", m: "Seconds the test took. Long runtimes usually mean timeouts (here a 10 s TCP timeout)." },
+      { d: 1, t: "\"test_keys\": {" },
+      { d: 2, t: "\"queries\": [ {" },
+      { d: 3, k: "engine", v: "\"udp\"", g: "dns", m: "A raw UDP query sent straight to a public resolver, bypassing the system. (<code>getaddrinfo</code> = the system resolver.)" },
+      { d: 3, k: "resolver_address", v: "\"8.8.8.8:53\"", g: "dns", m: "The query was addressed to Google Public DNS." },
+      { d: 3, k: "answers", v: "[ { \"answer_type\": \"A\", \"ipv4\": \"10.10.34.36\" } ]", g: "dns", m: "<b>The fake answer.</b> 10.10.34.36 is a private (bogon) address widely reported as Iran's answer for blocked names for years. OONI's fingerprint DB knows it." },
+      { d: 3, k: "t0 → t", v: "0.001124443 → 0.004104761", g: "dns", m: "Start and end in seconds since the test began: the reply took <b>3 ms</b>. Too fast for Google abroad: an on-path injector answered." },
+      { d: 3, k: "raw_response", v: "\"LDGBgAABAAEAAAAAA3d3dwhmYWNlYm9vawNjb20AAAEAAcAMAAEAAQAAAaIABAoKIiQ=\"", g: "dns", m: "The DNS reply bytes, base64. Decoded in the hex view below: the last 4 bytes are <code>0a 0a 22 24</code> = 10.10.34.36." },
+      { d: 2, t: "}, … AAAA → 2001:4188:2:600:10:10:34:36, getaddrinfo → same ]" },
+      { d: 2, t: "\"tcp_connect\": [" },
+      { d: 3, k: "{ ip: 10.10.34.36, port: 443 }", v: "\"failure\": \"generic_timeout_error\"  (t0 2.509 → t 12.510)", g: "tcp", m: "TCP to the fake IP: <b>no answer for 10 s</b>. Nothing lives there; packets are dropped." },
+      { d: 3, k: "{ ip: 157.240.0.35, port: 443 }", v: "\"success\": true", g: "tcp", m: "TCP to the <b>control's</b> IP works. So the IP isn't blocked: the DNS lie is the first problem." },
+      { d: 2, t: "]," },
+      { d: 2, k: "tls_handshakes", v: "[ { \"address\": \"157.240.0.35:443\", \"server_name\": \"www.facebook.com\", \"failure\": \"connection_reset\" } ]", g: "tls", m: "A second layer: even with the right IP, the ClientHello with this SNI is reset within ~4 ms. SNI filtering (L42's <code>sni-rst</code>)." },
+      { d: 2, t: "\"control\": {" },
+      { d: 3, k: "dns", v: "{ \"addrs\": [\"157.240.0.35\", \"2a03:2880:f177:185:face:b00c:0:25de\"] }", g: "ctl", m: "What the test helper resolved from outside: Facebook's real addresses (AS32934)." },
+      { d: 3, k: "tcp_connect", v: "{ \"157.240.0.35:443\": { \"status\": true } … }", g: "ctl", m: "The control connected to the real IP." },
+      { d: 3, k: "tls_handshake", v: "{ \"157.240.0.35:443\": { \"server_name\": \"www.facebook.com\", \"status\": true } }", g: "ctl", m: "The control's handshake with the <b>same SNI</b> worked: so the reset only happens on the probe's path." },
+      { d: 3, k: "http_request", v: "{ \"status_code\": 200, \"body_length\": 63075 }", g: "ctl", m: "The page the probe should have got." },
+      { d: 2, t: "}," },
+      { d: 2, k: "dns_consistency", v: "\"inconsistent\"", g: "verdict", m: "Probe and control IPs share neither addresses nor ASN, and the probe's is a bogon." },
+      { d: 2, k: "http_experiment_failure", v: "\"generic_timeout_error\"", g: "verdict", m: "Why the probe's own page fetch failed (it used the fake IP)." },
+      { d: 2, k: "accessible", v: "false", g: "verdict", m: "No legitimate final response." },
+      { d: 2, k: "blocking", v: "\"dns\"", g: "verdict", m: "The <b>first</b> rung that failed. It doesn't list the SNI reset: always read the layers, not just this word." },
+      { d: 1, t: "}" },
+      { t: "}", d: 0 },
+      { sep: "from /api/v1/measurements (OONI's analysis, not in the raw file)" },
+      { d: 0, k: "anomaly", v: "true", g: "api", m: "Differs from the control in a way that may be interference." },
+      { d: 0, k: "confirmed", v: "true", g: "api", m: "Matched a known fingerprint, so OONI is sure." },
+      { d: 0, k: "scores.fingerprints[0]", v: "{ \"name\": \"ooni.ir_10dot10_ipv4_1\", \"location_found\": \"dns\", \"expected_countries\": [\"IR\"] }", g: "api", m: "<b>Why</b> it's confirmed: the DNS answer matched OONI's Iran fingerprint for the 10.10.x.x fake address." },
+    ],
+    tls: [
+      { t: "{", d: 0 },
+      { d: 1, k: "measurement_start_time", v: "\"2026-11-16 20:48:29\"", g: "meta", m: "UTC start time, 11 minutes after measurement A." },
+      { d: 1, k: "probe_asn", v: "\"AS58224\"", g: "net", m: "TCI (Iran Telecommunication Company), the biggest fixed-line network." },
+      { d: 1, k: "probe_network_name", v: "\"Iran Telecommunication Company PJS\"", g: "net", m: "The ASN's registered name." },
+      { d: 1, k: "probe_ip", v: "\"127.0.0.1\"", g: "net", m: "Placeholder again: not the volunteer's IP." },
+      { d: 1, k: "resolver_ip", v: "\"104.22.123.154\"", g: "net", m: "The system resolver seen by the whoami trick. <code>resolver_asn</code> is <code>AS0</code>: OONI couldn't map it to a network." },
+      { d: 1, k: "software_name", v: "\"ooniprobe-desktop-unattended\"", g: "meta", m: "The desktop app (annotations say Windows), scheduled run, version 3.29.0." },
+      { d: 1, k: "test_version", v: "\"0.4.3\"", g: "meta", m: "An older Web Connectivity version: no <code>x_</code> fields, and <code>t0</code> is <code>null</code>." },
+      { d: 1, k: "test_runtime", v: "4.4355067", g: "meta", m: "Only 4.4 s: no long timeouts, the failure was a quick reset." },
+      { d: 1, t: "\"test_keys\": {" },
+      { d: 2, k: "queries[0]", v: "{ \"engine\": \"system\", \"answers\": [\"57.144.244.1\"] }", g: "dns", m: "The system resolver returned a real Facebook address. No DNS lie on this path." },
+      { d: 2, k: "tcp_connect[0]", v: "{ \"ip\": \"57.144.244.1\", \"port\": 443, \"status\": { \"success\": true } }  (t 4.2075)", g: "tcp", m: "TCP connected." },
+      { d: 2, k: "tls_handshakes[0]", v: "{ \"server_name\": \"www.facebook.com\", \"failure\": \"connection_reset\" }  (t 4.2644)", g: "tls", m: "<b>Reset 57 ms after the connect</b>, right after the ClientHello. Classic SNI filtering with a forged RST." },
+      { d: 2, k: "requests[0].failure", v: "\"connection_reset\"", g: "tls", m: "So the HTTP request never happened." },
+      { d: 2, k: "control.dns.addrs", v: "[\"57.144.244.1\", \"2a03:2880:f37c:1:face:b00c:0:25de\"]", g: "ctl", m: "Same IP as the probe: the comparison says DNS is fine." },
+      { d: 2, k: "control.tls_handshake", v: "{ \"57.144.244.1:443\": { \"server_name\": \"www.facebook.com\", \"status\": true } }", g: "ctl", m: "Same IP, same SNI: works from outside. The reset is on the probe's path." },
+      { d: 2, k: "control.http_request", v: "{ \"status_code\": 200, \"body_length\": 966, \"title\": \"Redirecting...\" }", g: "ctl", m: "Facebook served the control a small redirect page. Bodies differ per location; that's why https sites don't use the body diff." },
+      { d: 2, k: "dns_consistency", v: "\"consistent\"", g: "verdict", m: "Probe and control agree on DNS." },
+      { d: 2, k: "http_experiment_failure", v: "\"connection_reset\"", g: "verdict", m: "The failure string that names the mechanism." },
+      { d: 2, k: "accessible", v: "false", g: "verdict", m: "No final response." },
+      { d: 2, k: "blocking", v: "\"http-failure\"", g: "verdict", m: "DNS ok, TCP ok, TLS/HTTP failed → http-failure. Despite the name, it covers TLS-layer interference." },
+      { d: 1, t: "}" },
+      { t: "}", d: 0 },
+      { sep: "from /api/v1/measurements (OONI's analysis, not in the raw file)" },
+      { d: 0, k: "anomaly", v: "true", g: "api", m: "Differs from the control." },
+      { d: 0, k: "confirmed", v: "false", g: "api", m: "No fingerprint: a TCP reset looks the same whoever sends it, so OONI won't be \"absolutely sure\" from one record. 205 of TCI's 498 Facebook tests that week were anomalies like this." },
+    ],
+  };
+  const GROUP_NAMES = { meta: "metadata", net: "where (network)", dns: "DNS", tcp: "TCP", tls: "TLS / HTTP", ctl: "control", verdict: "verdict", api: "API analysis" };
+  const jsonView = document.getElementById("jv");
+  const jsonInfo = document.getElementById("jv-info");
+  const escapeText = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  function renderMeasurement(name) {
+    const lines = MEASUREMENTS[name];
+    jsonView.innerHTML = lines.map((line, index) => {
+      if (line.sep) return `<div class="jsep">${escapeText(line.sep)}</div>`;
+      const indent = "  ".repeat(line.d);
+      if (line.t) return `<div class="jl">${indent}${escapeText(line.t)}</div>`;
+      return `<div class="jl">${indent}<button type="button" class="jk g-${line.g}" data-i="${index}">"${escapeText(line.k)}"</button>: <span class="val">${escapeText(line.v)}</span></div>`;
+    }).join("");
+    document.querySelectorAll(".jv-tabs button").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.m === name)));
+    jsonView.setAttribute("aria-labelledby", `jv-tab-${name}`);
+    jsonView.dataset.m = name;
+    const verdictIndex = lines.findIndex((line) => line.k === "blocking");
+    selectField(verdictIndex);
+  }
+  function selectField(index) {
+    const line = MEASUREMENTS[jsonView.dataset.m][index];
+    if (!line || !line.k) return;
+    jsonView.querySelectorAll(".jk").forEach((key) => key.classList.toggle("on", key.dataset.i === String(index)));
+    jsonInfo.className = `jv-info g-${line.g}`;
+    jsonInfo.innerHTML = `<div class="name">${escapeText(line.k)}</div><div class="grp">${GROUP_NAMES[line.g]}</div>
+      <div class="val">${escapeText(line.v)}</div><div>${line.m}</div>`;
+  }
+  jsonView.addEventListener("click", (event) => {
+    const key = event.target.closest(".jk");
+    if (key) selectField(Number(key.dataset.i));
+  });
+  document.querySelectorAll(".jv-tabs button").forEach((tab) => tab.addEventListener("click", () => renderMeasurement(tab.dataset.m)));
+  renderMeasurement("dns");
+
+  /* ── ① Hex view: the injected DNS answer (decoded raw_response of measurement A) ── */
+  const dnsHex = "2c3181800001000100000000037777770866616365626f6f6b03636f6d0000010001c00c00010001000001a200040a0a2224";
+  const dnsFields = [
+    { name: "Transaction ID", start: 0, end: 2, cls: "secret", meaning: "0x2c31: copied from the question so the client accepts the answer. An on-path injector sees the question, so it can copy it." },
+    { name: "Flags", start: 2, end: 4, cls: "l3", meaning: "0x8180: a response, recursion desired + available, no error. A perfectly normal-looking reply." },
+    { name: "Counts", start: 4, end: 12, cls: "l3", meaning: "1 question, 1 answer, 0 authority, 0 additional records." },
+    { name: "Question name", start: 12, end: 30, cls: "l7", meaning: "Length-prefixed labels: 3 'www', 8 'facebook', 3 'com', 0 = end." },
+    { name: "Question type/class", start: 30, end: 34, cls: "l7", meaning: "Type A (IPv4 address), class IN (internet)." },
+    { name: "Answer name (pointer)", start: 34, end: 36, cls: "l4", meaning: "0xc00c: 'same name as at byte 12' (DNS name compression)." },
+    { name: "Answer type/class", start: 36, end: 40, cls: "l4", meaning: "A, IN." },
+    { name: "TTL", start: 40, end: 44, cls: "l4", meaning: "0x000001a2 = 418 seconds: how long the client may cache the lie." },
+    { name: "Data length", start: 44, end: 46, cls: "l4", meaning: "4 bytes of address follow." },
+    { name: "Address = 10.10.34.36", start: 46, end: 50, cls: "censor", big: true, meaning: "0a 0a 22 24 = 10.10.34.36: a private address, Iran's well-known fake answer. Only the control comparison (or a known fingerprint) proves it's fake." },
+  ];
+  const dnsView = PacketLab.createHexView(document.getElementById("dns-hex"), document.getElementById("dns-info"), dnsFields, dnsHex);
+  dnsView.select(dnsFields.length - 1);
+
+  /* ── ③ Check it ── */
+  PacketLab.createQuiz(document.getElementById("ooni-quiz"), [
+    { tag: "what",
+      prompt: "What is a <b>control measurement</b>?",
+      options: [
+        { text: "The same test, at the same time, from a vantage point outside the suspected censor.", correct: true,
+          explain: "Right. It shows what the result <i>should</i> be right now. A difference that appears only inside points at the path in between." },
+        { text: "Running the same test twice from your own phone.",
+          explain: "That's repetition from the same vantage point: useful against flukes, but both runs pass the same censor, so neither can show what's normal." },
+        { text: "A list of sites the government has officially blocked.",
+          explain: "That's a block list (and Iran doesn't publish one). A control is a measurement, not a list." },
+        { text: "Your average ping over the last month.",
+          explain: "That's a baseline: normal over <i>time</i>. Useful for spotting changes, but it isn't taken at the same moment from outside the censor." },
+      ] },
+    { tag: "what",
+      prompt: "A published OONI record from Iran shows <code>\"probe_ip\": \"127.0.0.1\"</code>. What does that mean?",
+      options: [
+        { text: "OONI replaced the volunteer's IP with a placeholder; country, ASN and network name are still published.", correct: true,
+          explain: "Right. OONI's data policy says it doesn't aim to collect IPs. The rest of the location (country + ASN) is still public, and IPs can still leak in rare places (headers, M-Lab's NDT)." },
+        { text: "The probe was run on a server, testing itself.",
+          explain: "No: the probe reached Facebook and an OONI server, so it was on a real network. 127.0.0.1 is just what's stored." },
+        { text: "The measurement is broken and should be ignored.",
+          explain: "Broken measurements show <code>failure: true</code> in the list endpoint. Every normal record has this placeholder." },
+        { text: "The volunteer was using a VPN.",
+          explain: "Nothing in this field says so. A VPN would show up as a foreign <code>probe_cc</code>/<code>probe_asn</code>, not as 127.0.0.1." },
+      ] },
+    { tag: "why",
+      prompt: "Why does Web Connectivity need a <b>test helper</b> abroad at all? Couldn't the probe just check whether the page loads?",
+      options: [
+        { text: "Because a failed load alone can't be told apart from a site that's down, slow or different per country; the helper's same-moment result says what normal is.", correct: true,
+          explain: "Right. Without the control you get \"it failed\", not \"it failed <i>here</i> but worked outside\". That difference is the whole evidence." },
+        { text: "Because the probe can't do DNS by itself.",
+          explain: "It can and does (UDP to 8.8.8.8, and getaddrinfo). The helper repeats it from outside for comparison." },
+        { text: "To tunnel the probe's traffic around the censor.",
+          explain: "No: OONI Probe is not a bypass tool. The helper only measures and reports back." },
+        { text: "To hide the probe's identity from the ISP.",
+          explain: "The opposite: talking to <code>th.ooni.org</code> is visible. OONI says plainly it is not a privacy tool." },
+      ] },
+    { tag: "where",
+      prompt: "Last night your whole province lost international internet for three hours. Where do you look first for evidence?",
+      options: [
+        { text: "IODA and Cloudflare Radar: they watch reachability and traffic volume per region/ASN from outside.", correct: true,
+          explain: "Right. A shutdown is a cliff in BGP, ping and traffic signals. They don't need anyone inside to run anything." },
+        { text: "OONI Web Connectivity results for facebook.com.",
+          explain: "During a full cut, probes can't upload, so OONI shows a gap, not a shutdown. OONI is for which sites/apps are blocked and how." },
+        { text: "GFW Report.",
+          explain: "GFW Report studies how censors work (mostly China) in depth; it doesn't track daily outages in Iran." },
+        { text: "A net4people thread: if people say so, that's enough.",
+          explain: "Reports there are a good start, but they're hypotheses. Check them with outside-in data." },
+      ] },
+    { tag: "how",
+      prompt: "When does Web Connectivity mark <code>dns_consistency</code> as <code>\"inconsistent\"</code>?",
+      options: [
+        { text: "When the probe's IPs don't match the control's by address or ASN (e.g. the probe got a bogon like 10.10.34.36).", correct: true,
+          explain: "Right. Matching addresses or the same ASN = consistent. CDNs give different IPs per country, which is why the ASN check exists." },
+        { text: "Whenever the probe's IPs differ at all from the control's.",
+          explain: "That would flag every CDN site as blocked. Same-ASN answers (another Facebook IP) count as consistent." },
+        { text: "When the DNS answer took longer than 1 second.",
+          explain: "Timing isn't part of the rule (though a 3 ms answer is a good extra clue for <i>you</i>)." },
+        { text: "When the TLS handshake fails.",
+          explain: "That's a later rung (http-failure). DNS consistency only compares DNS answers." },
+      ] },
+    { tag: "how",
+      prompt: "DNS is consistent, TCP connects, then the TLS handshake gets <code>connection_reset</code>. What does Web Connectivity report?",
+      options: [
+        { text: "<code>blocking: \"http-failure\"</code>: interference at the TLS/HTTP step, typically SNI filtering.", correct: true,
+          explain: "Right, like measurement B on TCI. The name says http, but it covers TLS too: no final response after TCP worked." },
+        { text: "<code>blocking: \"tcp_ip\"</code>.",
+          explain: "TCP worked, so it's not an IP block. tcp_ip means the connect itself failed while the control's succeeded." },
+        { text: "<code>blocking: \"http-diff\"</code>.",
+          explain: "http-diff needs a page that differs from the control (a block page). Here there's no page at all, and https never uses the diff." },
+        { text: "<code>blocking: false</code>, because DNS was fine.",
+          explain: "<code>false</code> needs a final response matching the control. A reset means no response." },
+      ] },
+    { tag: "notfor",
+      prompt: "You find <b>one</b> anomalous measurement for a news site on Shatel yesterday. What can you claim?",
+      options: [
+        { text: "Only that something differed once; you need more measurements (other days, other ASNs, failure types) before saying \"blocked\".", correct: true,
+          explain: "Right. OONI's own FAQ: anomalies may be false positives (flaky servers, timeouts, per-country content) and should be read over a timeline." },
+        { text: "That Shatel blocks the site.",
+          explain: "Too strong. One anomaly, not confirmed, is a hint. Look for the pattern first." },
+        { text: "That the whole country blocks the site.",
+          explain: "Even stronger and less supported: one network, one moment." },
+        { text: "Nothing: anomalies are always wrong.",
+          explain: "Also wrong. Many real blocks (e.g. SNI resets) only ever appear as anomalies. They become evidence through repetition." },
+      ] },
+    { tag: "notfor",
+      prompt: "A friend wants to run OONI Probe \"because it's like a VPN, it'll keep me safe while testing\". Your answer?",
+      options: [
+        { text: "It's the opposite of a privacy tool: the ISP can see it running and results are published; it doesn't bypass or hide anything.", correct: true,
+          explain: "Right. Its own consent quiz says so. Whether to run it is a personal risk decision; reading published data is the low-risk alternative." },
+        { text: "Right, OONI encrypts everything so nobody can tell.",
+          explain: "The reports are encrypted in transit, but the connections to OONI servers and to the tested sites are visible." },
+        { text: "It's safe as long as they turn off uploading.",
+          explain: "Turning off upload keeps results private, but the tests still run over the line and are still visible on the network." },
+        { text: "It's safe if run behind a VPN.",
+          explain: "Then it measures the VPN's network, not theirs, and the results say little about Iranian ISPs." },
+      ] },
+    { tag: "scenario",
+      prompt: "A Telegram channel posts: \"Signal is unblocked on MCI since this morning!\" How do you check it like a researcher, without running any probe yourself?",
+      options: [
+        { text: "Query the OONI API for <code>test_name=signal&amp;probe_cc=IR</code> on AS197207 for today and the last days, and compare with other ASNs.", correct: true,
+          explain: "Right. Read-only, low risk, and you see many measurements: if MCI's turn <code>ok</code> while others stay blocked, the claim has support. If there are no MCI measurements today, you can't say." },
+        { text: "Open Signal once on your phone: if it connects, it's true.",
+          explain: "One observation from one vantage point, and your phone may be using a proxy or a cached connection. That's a rumour with one more data point." },
+        { text: "Trust it: the channel has many subscribers.",
+          explain: "Popularity isn't evidence. Evidence over rumour." },
+        { text: "Ping signal.org: if it replies, it's unblocked.",
+          explain: "Signal is blocked by SNI resets (tour 6): ICMP to the IPs can succeed while the app still fails." },
+      ] },
+    { tag: "scenario",
+      prompt: "You read a record: probe DNS answer <code>10.10.34.36</code> in 3 ms, control <code>157.240.0.35</code>; TCP to 157.240.0.35 OK; TLS with SNI reset. <code>blocking</code> says <code>\"dns\"</code>. What do you tell a friend who asks \"so if I fix DNS (DoH), it'll work?\"",
+      options: [
+        { text: "\"No: the same record shows an SNI reset too. DoH fixes the DNS lie, but the TLS handshake to the right IP is still reset.\"", correct: true,
+          explain: "Right. <code>blocking</code> names only the first failing rung. Read the whole record: here it shows two layers (exactly measurement A)." },
+        { text: "\"Yes, the verdict says dns, so DNS is the only problem.\"",
+          explain: "That's the trap. The verdict stops at the first failure; later layers are still in the JSON." },
+        { text: "\"No: the IP is blocked.\"",
+          explain: "TCP to 157.240.0.35 succeeded, so the IP isn't blocked." },
+        { text: "\"Can't tell: OONI doesn't test TLS.\"",
+          explain: "It does: <code>tls_handshakes</code> holds every handshake with its SNI and failure." },
+      ] },
+    { tag: "how",
+      prompt: "Measurement B (TCI) is plainly blocked: control works, probe gets a reset. Why does OONI still say <code>confirmed: false</code>?",
+      hint: "What would OONI need to be \"absolutely sure\"? What does a TCP reset look like?",
+      reveal: "<p>OONI only confirms when it finds a <b>fingerprint</b> that only a censor produces: a known block page or a known fake DNS address (like 10.10.34.36). A TCP reset has no signature: servers, load balancers and flaky middleboxes send resets too. So a single reset stays an <b>anomaly</b>. The evidence comes from the pattern: the same SNI reset on the same ASN, hundreds of times, while the control always works (TCI: 205 anomalies out of 498 that week).</p>" },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

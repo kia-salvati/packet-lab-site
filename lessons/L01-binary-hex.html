@@ -1,0 +1,1583 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bits, bytes, binary &amp; hex</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── Bit switches: one byte as 8 light switches ── */
+    .switch-board { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin: 14px 0; }
+    .switch-row { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; max-width: 560px; margin: 0 auto; }
+    .switch-row.nibble { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 260px; }
+    .bit { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+    .bit .place { font: 700 12px var(--mono); color: var(--text-dim); }
+    .bit .power { font: 11px var(--mono); color: var(--text-dim); opacity: .8; }
+    .bit-btn { width: 100%; max-width: 52px; height: 78px; padding: 0; position: relative; border-radius: 12px;
+      background: #21262d; border: 2px solid var(--line); }
+    .bit-btn .knob { position: absolute; left: 50%; width: 70%; height: 30px; transform: translateX(-50%); top: calc(100% - 36px);
+      border-radius: 8px; background: var(--secret); transition: top .25s cubic-bezier(.3,1.4,.5,1), background .25s; }
+    .bit-btn[aria-pressed="true"] { border-color: var(--c, var(--l4)); background: color-mix(in srgb, var(--c, var(--l4)) 16%, #21262d); }
+    .bit-btn[aria-pressed="true"] .knob { top: 6px; background: var(--c, var(--l4)); }
+    .bit .val { font: 700 18px var(--mono); }
+    .nib-hi { --c: var(--l3); } .nib-lo { --c: var(--l7); }
+    .readout { display: flex; flex-wrap: wrap; gap: 8px 18px; justify-content: center; margin: 12px 0 4px; font: 15px var(--mono); }
+    .readout b { font-size: 20px; }
+    .readout .sum { flex-basis: 100%; text-align: center; color: var(--text-dim); font-size: 13.5px; overflow-wrap: anywhere; }
+    .nibble-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    @media (max-width: 560px) { .nibble-pair { grid-template-columns: 1fr; } }
+    .nibble-box { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; text-align: center; }
+    .nibble-box .digit { font: 700 44px/1.1 var(--mono); color: var(--c); }
+    .hex-table { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; margin-top: 12px; font: 12px var(--mono); }
+    .hex-table span { border: 1px solid var(--line); border-radius: 6px; padding: 3px 2px; text-align: center; color: var(--text-dim); }
+    .hex-table span.on { border-color: var(--l7); color: var(--text); background: color-mix(in srgb, var(--l7) 22%, transparent); }
+    @media (max-width: 560px) { .hex-table { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+    /* ── Worked examples ── */
+    .work { font: 13.5px/1.7 var(--mono); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 12px 14px; overflow-x: auto; white-space: pre; }
+    .convert-grid .card { margin: 0; }
+    .decode-table { min-width: 620px; }  /* scrolls sideways on phones instead of squeezing 6 columns */
+    @media (max-width: 560px) { main ol { padding-left: 1.3em; } }
+    .work .hl { color: var(--l7); font-weight: 700; }
+
+    /* ── Byte ruler: offsets of a real dump ── */
+    .ruler { font: 13px/1 var(--mono); overflow-x: auto; background: var(--bg-sunken); border: 1px solid var(--line);
+      border-radius: var(--radius); padding: 10px; }
+    .ruler-grid { display: grid; grid-template-columns: 5ch repeat(16, 3ch); gap: 3px; width: max-content; }
+    .ruler-grid .h { color: var(--warn); text-align: center; font-weight: 700; padding: 3px 0; }
+    .ruler-grid .r { color: var(--text-dim); padding: 4px 0; }
+    .ruler-grid button { font: 13px var(--mono); padding: 4px 0; min-height: 0; border-radius: 4px; background: transparent;
+      border: 1px solid transparent; color: var(--c, var(--text-dim)); }
+    .ruler-grid button[aria-pressed="true"] { background: var(--warn); color: #0d1117; }
+    .ruler-grid .h.on { background: color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 4px; }
+    @media (max-width: 560px) {
+      .ruler { padding: 8px 6px; }
+      .ruler-grid { grid-template-columns: 4.2ch repeat(16, 2.5ch); gap: 1px; }
+      .ruler-grid, .ruler-grid button { font-size: 10.5px; }
+    }
+    .ruler-info { margin-top: 10px; font-size: 14.5px; min-height: 3.2em; }
+
+    /* ── Practice and ASCII widgets ── */
+    .drill { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 14px 0; }
+    .drill .q { font: 700 22px var(--mono); margin: 10px 0; overflow-wrap: anywhere; }
+    .drill .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .drill select { width: auto; }
+    .drill input[type=text] { max-width: 280px; }
+    .drill .result { margin-top: 10px; font-weight: 600; }
+    .drill .result.right { color: var(--ok); } .drill .result.wrong { color: var(--censor); }
+    .drill .steps { margin-top: 8px; }
+    .drill .tally { font: 13px var(--mono); color: var(--text-dim); margin-left: auto; }
+    .ascii-out td, .ascii-out th { font-family: var(--mono); font-size: 13.5px; padding: 5px 8px; }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 700px) { .hook-grid { grid-template-columns: 1fr; } .hook-grid svg { max-width: 320px; margin: 0 auto; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 0; list-style: none; }
+    .hook-list li { display: flex; gap: 10px; align-items: baseline; margin: 5px 0; }
+    .hook-list .n { flex: none; min-width: 24px; padding: 0 5px; height: 24px; line-height: 24px; border-radius: 12px; text-align: center;
+      font: 700 12px var(--mono); color: #0d1117; background: var(--c); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L01 · Ch 0 · Bits, bytes, binary &amp; hex · ~40 min (20 reading + 20 hands-on)</span>
+  <h1>Bits, bytes, binary &amp; hex</h1>
+  <p class="lede">Every packet is a row of switches that are on or off. Addresses, ports, masks and headers are all
+    just numbers made of those switches. In this lesson you learn to count the way computers count, read the hex that
+    Wireshark shows you, and then decode a real captured packet <b>by hand</b>. The question we keep asking:
+    <b>what number is hiding in these bytes?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>count</b> in binary and explain place value (why <code>11000000</code> is 192)</li>
+        <li><b>convert</b> between decimal, binary and hex by hand, and check yourself with <code>printf</code>, <code>python3</code> and <code>bc</code></li>
+        <li><b>read</b> an <code>xxd</code> dump: offsets, bytes, the ASCII column, and "network byte order"</li>
+        <li><b>decode</b> a MAC address, an IPv4 address and a port from a real packet you captured</li>
+        <li><b>pull a field out of a byte</b> with AND and shifts (the basis of subnet masks)</li>
+        <li><b>explain</b> why hex exists, and why hex is <i>not</i> encryption</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>printf</code>, <code>python3</code>, <code>bc</code> (number conversions)</li>
+        <li><code>xxd</code>, <code>od</code> (show the bytes of any file)</li>
+        <li><code>pasta</code> + <code>tshark</code> (capture one packet with no sudo, then check your decoding)</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L00-lab-bench.html">L00 &quot;Your lab bench&quot;</a>: a terminal and Wireshark/tshark installed.
+          You only need to be able to type commands.</li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">flip switches, count, convert, then read real bytes</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Bit</b> (binary digit): one switch, <code>0</code> (off) or <code>1</code> (on). <b>Binary</b> (base 2): writing numbers with
+    only the digits 0 and 1. <b>Decimal</b> (base 10): the normal way, digits 0–9. <b>Byte</b>: 8 bits in a row. Networking
+    standards call it an <b>octet</b> ("eight"), to be sure it means exactly 8. <b>Nibble</b>: half a byte, 4 bits.
+    <b>Hexadecimal</b> or <b>hex</b> (base 16): digits 0–9 then <code>a b c d e f</code> for 10–15; one hex digit = one nibble.
+    <b>Place value</b>: how much a digit is worth because of <i>where</i> it stands. <b>Power of 2</b>: 2 multiplied by itself
+    some number of times (2³ = 2×2×2 = 8). <b>Prefixes</b>: <code>0b</code> means "binary follows", <code>0x</code> means
+    "hex follows" (so <code>0x10</code> is sixteen, not ten). <b>Offset</b>: how many bytes from the start of the data.
+    <b>Endianness</b>: which end of a many-byte number is stored or sent first. <b>Bitwise operation</b>: maths done on each bit column separately (AND, OR, XOR, shift). <b>Mask</b>: a pattern of 1s that picks which bits to keep. <b>Encoding</b>: a reversible way to write bytes (hex, base64); not encryption. <b>ASCII</b>: a table that gives every English
+    letter, digit and symbol a number from 0 to 127.
+  </div>
+
+  <h3 id="switches">1 · One byte = eight switches</h3>
+  <p>Click the switches. Each one has a fixed <b>worth</b> written above it: 128, 64, 32, 16, 8, 4, 2, 1. A switch that is
+    on adds its worth; a switch that is off adds nothing. The total is the byte's value. Try to make
+    <b>192</b> (the first number of a home address like <code>192.168.1.10</code>), then press <b>Count up</b> and watch
+    the rightmost switch flip every time, the next one every second time, and so on.</p>
+  <div class="switch-board" id="bit-board" aria-label="Eight bit switches">
+    <div class="switch-row" id="bit-row"></div>
+    <div class="readout" aria-live="polite">
+      <span>binary <b id="bit-bin">00000000</b></span>
+      <span>decimal <b id="bit-dec">0</b></span>
+      <span>hex <b id="bit-hex">0x00</b></span>
+      <span class="sum" id="bit-sum">all switches off = 0</span>
+    </div>
+    <div class="btn-row" style="justify-content:center">
+      <button type="button" class="primary" id="bit-count">▶ Count up</button>
+      <button type="button" id="bit-clear">Clear</button>
+      <button type="button" data-preset="192">192</button>
+      <button type="button" data-preset="168">168</button>
+      <button type="button" data-preset="80">80</button>
+      <button type="button" data-preset="255">255</button>
+      <button type="button" id="bit-random">🎲 Random</button>
+    </div>
+  </div>
+  <p>Notice three things. ① With all 8 on you get <b>255</b>, the biggest byte. With all off, <b>0</b>. That's
+    <b>256 different patterns</b> (0 to 255), which is why every number in an IPv4 address is between 0 and 255.
+    ② Each switch is worth <b>double</b> the one to its right. ③ Each switch is worth <b>one more</b> than all the switches
+    to its right together (128 = 64+32+16+8+4+2+1 + 1). That's why counting carries over, exactly like 9 → 10 in decimal.</p>
+
+  <h3 id="place-value">2 · Place value: decimal and binary work the same way</h3>
+  <p>You already know place value from decimal: in <code>153</code> the <code>1</code> is worth 100 because of where it
+    stands. Each place is worth <b>10×</b> the place to its right. Binary is the same idea with <b>2×</b>:</p>
+  <div class="table-scroll"><table>
+    <tr><th>System</th><th>Digits</th><th>Place values (right to left)</th><th>Example</th></tr>
+    <tr><td>Decimal (base 10)</td><td><code>0–9</code></td><td>1, 10, 100, 1000 … (10⁰, 10¹, 10², 10³)</td><td><code>153</code> = 1×100 + 5×10 + 3×1</td></tr>
+    <tr><td>Binary (base 2)</td><td><code>0 1</code></td><td>1, 2, 4, 8, 16, 32, 64, 128 … (2⁰ … 2⁷)</td><td><code>10011001</code> = 128 + 16 + 8 + 1 = 153</td></tr>
+    <tr><td>Hex (base 16)</td><td><code>0–9 a–f</code></td><td>1, 16, 256, 4096 … (16⁰ … 16³)</td><td><code>0x99</code> = 9×16 + 9×1 = 153</td></tr>
+    <tr><td>Octal (base 8)</td><td><code>0–7</code></td><td>1, 8, 64, 512 …</td><td><code>0o231</code> = 2×64 + 3×8 + 1 = 153</td></tr>
+  </table></div>
+  <p>Same number, four spellings. Octal (3 bits per digit) is rare in networking; you meet it in file permissions
+    (<code>chmod 755</code>). Binary is what the machine stores. Decimal is for humans. Hex is the bridge between the two.</p>
+
+  <h3 id="powers">3 · Powers of 2: the numbers you'll see everywhere</h3>
+  <p>Count the switches, not the value: <b>n</b> bits give <b>2ⁿ</b> different patterns. Learn this short table by heart;
+    it comes back in subnetting (L11), ports, and every header.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Bits</th><th>2ⁿ patterns</th><th>Where you meet it</th></tr>
+    <tr><td>1</td><td>2</td><td>one flag: SYN on/off, a MAC address's "unicast/group" bit</td></tr>
+    <tr><td>4</td><td>16</td><td>one nibble = one hex digit; the IPv4 "version" field (value 4)</td></tr>
+    <tr><td>8</td><td>256</td><td>one byte: each part of <code>192.168.1.153</code> is 0–255; a <code>/24</code> network has 8 bits left = 256 addresses</td></tr>
+    <tr><td>10</td><td>1024</td><td>"kibi" (KiB). Also ports 0–1023 are the "well-known" ports</td></tr>
+    <tr><td>16</td><td>65 536</td><td>a TCP/UDP port is 16 bits, so ports go 0–65535</td></tr>
+    <tr><td>32</td><td>4 294 967 296</td><td>an IPv4 address is 32 bits: about 4.3 billion addresses, which is why they ran out</td></tr>
+    <tr><td>48</td><td>≈ 2.8 × 10¹⁴</td><td>a MAC address (Ethernet card address) is 48 bits = 6 bytes</td></tr>
+    <tr><td>128</td><td>≈ 3.4 × 10³⁸</td><td>an IPv6 address is 128 bits = 16 bytes</td></tr>
+  </table></div>
+  <p class="muted">Values printed by this machine: <code>python3 -c 'print(2**8, 2**10, 2**16, 2**32)'</code> →
+    <code>256 1024 65536 4294967296</code>.</p>
+  <div class="callout real">
+    <strong>Two traps with sizes</strong>
+    <p style="margin:.3em 0"><b>Bits vs bytes.</b> Internet speeds are in <b>bits</b> per second (Mbps, small b); file sizes are in
+      <b>bytes</b> (MB, big B). Divide by 8: a 100 Mbps line moves at most 12.5 MB of data per second.</p>
+    <p style="margin:.3em 0"><b>1000 vs 1024.</b> A kilobyte (kB) is 1000 bytes; a kibibyte (KiB) is 1024 = 2¹⁰ bytes. Disks and
+      network speeds use 1000s; memory and many Linux tools use 1024s. That's why a "1 TB" disk shows as about 931 GiB.</p>
+  </div>
+
+  <h3 id="convert">4 · Converting by hand, step by step</h3>
+  <p>Six methods (four ideas, two of them in both directions) cover every case. Each worked example uses a number from the real packet you'll decode in ④.</p>
+  <div class="grid convert-grid">
+    <div class="card">
+      <strong>A · Binary → decimal: add the worths</strong>
+      <p style="margin:.3em 0">Write the worths over the bits; add the ones under a <code>1</code>.</p>
+<div class="work">worth  128 64 32 16  8  4  2  1
+bits     1  1  0  0  0  0  0  0
+         128 + 64             = <span class="hl">192</span></div>
+    </div>
+    <div class="card">
+      <strong>B · Decimal → binary: take away the biggest worth</strong>
+      <p style="margin:.3em 0">Go left to right: if the worth fits, write 1 and subtract; otherwise write 0.</p>
+<div class="work">153: 128 fits → 1, left 25
+      64 32 no → 0 0
+      16 fits → 1, left 9
+       8 fits → 1, left 1
+     4 2 no → 0 0
+       1 fits → 1, left 0
+153 = <span class="hl">1001 1001</span></div>
+    </div>
+    <div class="card">
+      <strong>B′ · Decimal → binary: divide by 2</strong>
+      <p style="margin:.3em 0">Divide by 2 again and again; write the remainders; read them <b>bottom to top</b>.</p>
+<div class="work">153 ÷ 2 = 76 r 1   ↑ read
+ 76 ÷ 2 = 38 r 0   │ up
+ 38 ÷ 2 = 19 r 0   │
+ 19 ÷ 2 =  9 r 1   │
+  9 ÷ 2 =  4 r 1   │
+  4 ÷ 2 =  2 r 0   │
+  2 ÷ 2 =  1 r 0   │
+  1 ÷ 2 =  0 r 1   │
+153 = <span class="hl">10011001</span></div>
+    </div>
+    <div class="card">
+      <strong>C · Binary ↔ hex: cut into nibbles</strong>
+      <p style="margin:.3em 0">Split into groups of 4 from the right. Each group is one hex digit (8 4 2 1 inside a nibble).</p>
+<div class="work">1001 1010
+ │     └ 8+2   = 10 = <span class="hl">a</span>
+ └ 8+1         =  9 = <span class="hl">9</span>
+1001 1010 = <span class="hl">0x9a</span>
+and back: 0xc0 → c=1100, 0=0000
+         = <span class="hl">1100 0000</span></div>
+    </div>
+    <div class="card">
+      <strong>D · Hex → decimal: digits × 16ⁿ</strong>
+      <p style="margin:.3em 0">Same as A, but the worths are 1, 16, 256, 4096.</p>
+<div class="work">0x8c26
+ 8 × 4096 = 32768
+ c × 256  = 12 × 256 = 3072
+ 2 × 16   =    32
+ 6 × 1    =     6
+total     = <span class="hl">35878</span></div>
+    </div>
+    <div class="card">
+      <strong>E · Decimal → hex: divide by 16</strong>
+      <p style="margin:.3em 0">Like B′, with 16. Remainders 10–15 become a–f. Read bottom to top.</p>
+<div class="work">35878 ÷ 16 = 2242 r 6   ↑
+ 2242 ÷ 16 =  140 r 2   │
+  140 ÷ 16 =    8 r 12 = c
+    8 ÷ 16 =    0 r 8   │
+35878 = <span class="hl">0x8c26</span></div>
+    </div>
+  </div>
+  <p><b>Tip:</b> for anything bigger than a byte, go through hex. Converting 35878 to binary directly is slow; converting
+    <code>0x8c26</code> is instant: <code>8</code>=1000, <code>c</code>=1100, <code>2</code>=0010, <code>6</code>=0110 →
+    <code>1000 1100 0010 0110</code>.</p>
+
+  <h3 id="nibbles">5 · Why hex? Four switches = one hex digit</h3>
+  <p>Four bits have 2⁴ = 16 patterns, and hex has exactly 16 digits. So every nibble is <b>one</b> hex digit, and every
+    byte is <b>two</b>. Flip the nibbles below: the left one is the <span class="chip l3">high nibble</span> (worth ×16), the
+    right one the <span class="chip l7">low nibble</span>. Try to make <code>0x9a</code>, the first byte of the packet in ④.</p>
+  <div class="switch-board" id="nibble-board">
+    <div class="nibble-pair">
+      <div class="nibble-box nib-hi"><div class="muted" style="font-size:13px">high nibble (×16)</div>
+        <div class="switch-row nibble" id="nib-hi-row"></div><div class="digit" id="nib-hi-digit">0</div></div>
+      <div class="nibble-box nib-lo"><div class="muted" style="font-size:13px">low nibble (×1)</div>
+        <div class="switch-row nibble" id="nib-lo-row"></div><div class="digit" id="nib-lo-digit">0</div></div>
+    </div>
+    <div class="readout" aria-live="polite"><span>byte <b id="nib-hex">0x00</b></span><span>decimal <b id="nib-dec">0</b></span>
+      <span class="sum" id="nib-sum">0 × 16 + 0 = 0</span></div>
+    <div class="hex-table" id="hex-table" aria-label="The 16 hex digits and their 4-bit patterns"></div>
+  </div>
+  <p>Compare the same byte three ways: <code>10011010</code> (8 characters, easy to misread), <code>154</code> (short,
+    but you can't see the bits), <code>9a</code> (2 characters, and each one maps to exactly 4 bits). That's the whole
+    reason every packet tool shows hex.</p>
+
+  <h3 id="ruler">6 · The byte ruler: reading offsets in a dump</h3>
+  <p>A hex dump prints 16 bytes per row. The number at the left is the <b>offset</b> (in hex) of the first byte in that
+    row; the column header says how far along the row you are. So a byte's offset = <b>row + column</b>. Click any byte
+    of this <b>real</b> captured packet (a TCP SYN from this machine to example.com, captured in ④):</p>
+  <div class="ruler"><div class="ruler-grid" id="ruler-grid"></div></div>
+  <div class="ruler-info" id="ruler-info"><span class="muted">← click a byte. Try row <code>0010</code>, column <code>a</code>.</span></div>
+  <p>Rows go <code>0000</code>, <code>0010</code>, <code>0020</code>…: each row starts 16 (<code>0x10</code>) bytes after the last.
+    Offsets in hex look odd at first, but they make columns line up: offset <code>0x1a</code> is always row
+    <code>0x10</code>, column <code>a</code>.</p>
+
+  <h3 id="packet-view">7 · The same packet, by field</h3>
+  <p>Now the bytes are coloured by what they mean. Hover over (or tap) them. The
+    <span class="chip l2">purple</span> bytes are Ethernet (MAC addresses), <span class="chip l3">blue</span> is IPv4,
+    <span class="chip l4">green</span> is TCP. Every field is just a number, written in a fixed number of bytes.</p>
+  <div class="hex-legend">
+    <span class="chip l2">Ethernet (L2)</span><span class="chip l3">IPv4 (L3)</span><span class="chip l4">TCP (L4)</span>
+    <span class="chip secret">TCP options</span>
+  </div>
+  <div class="hex-wrap">
+    <div class="hex" id="syn-hex"></div>
+    <div class="hex-info" id="syn-info"><span class="muted">← hover a byte</span></div>
+  </div>
+  <div class="censor-view">every byte, exactly like this. Hex is only a way of <i>printing</i> bytes for humans; a DPI box
+    doesn't need to "decode" anything. Bytes 26–33 are your address and your destination, bytes 34–37 the ports.</div>
+
+  <h3 id="endian">8 · Network byte order: the big end goes first</h3>
+  <p>A port needs 2 bytes, an IPv4 address 4. In which order do those bytes travel? The internet's rule (RFC 791, 1981):
+    <b>the most significant byte first</b>, called <b>big-endian</b> or <b>network byte order</b>. Port 80 is
+    <code>0x0050</code>, so it goes out as <code>00</code> then <code>50</code>. Your PC's processor (x86) stores numbers
+    the other way round in memory (<b>little-endian</b>), so programs convert before sending (the C function
+    <code>htons()</code> = "host to network, short").</p>
+  <p>Press <b>Next</b> (or click a step on the timeline) to follow port 80 from memory to the wire, then see what
+    happens when a program forgets to convert.</p>
+  <div id="endian-scene"></div>
+
+  <h3 id="ascii">9 · Text is numbers too: ASCII</h3>
+  <p>ASCII gives every English character a number from 0 to 127: <code>A</code>=65, <code>a</code>=97, space=32,
+    <code>0</code>=48. So the word <b>you</b> is the three bytes <code>79 6f 75</code>: <code>y</code>=0x79=121,
+    <code>o</code>=0x6f=111, <code>u</code>=0x75=117. That's why the right-hand column of <code>xxd</code> can show text:
+    it prints each byte as its ASCII character (and a <code>.</code> when the byte isn't printable). Type anything:</p>
+  <div class="drill">
+    <label for="ascii-in" class="muted" style="font-size:13px">Text to turn into bytes</label>
+    <input type="text" id="ascii-in" value="you" maxlength="24" autocomplete="off" spellcheck="false">
+    <div class="table-scroll"><table class="ascii-out" id="ascii-out"></table></div>
+    <p class="muted" id="ascii-note" style="margin:.4em 0 0;font-size:14px"></p>
+  </div>
+  <p>Try a Persian word like <code>سلام</code>: ASCII has no Persian letters, so computers use <b>UTF-8</b>, which spends
+    2 bytes on each of these letters (<code>d8 b3 d9 84 d8 a7 d9 85</code>, checked with <code>xxd</code> in ④). The first
+    128 UTF-8 codes are exactly ASCII, so English text looks the same in both.</p>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: a byte is a light-switch panel with two halves</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 320 170" role="img" aria-label="A panel of eight switches split into two groups of four. Above the switches are their worths 128, 64, 32, 16 and 8, 4, 2, 1. The left group reads 9 and the right group reads a, together 0x9a, which is 154.">
+        <rect x="6" y="20" width="308" height="110" rx="12" fill="#171e26" stroke="#9aa7b4" stroke-width="2"/>
+        <line x1="160" y1="26" x2="160" y2="124" stroke="#9aa7b4" stroke-dasharray="4 4"/>
+        <g font-family="monospace" font-size="11" fill="#9aa7b4" text-anchor="middle">
+          <text x="26" y="40">128</text><text x="62" y="40">64</text><text x="98" y="40">32</text><text x="134" y="40">16</text>
+          <text x="186" y="40">8</text><text x="222" y="40">4</text><text x="258" y="40">2</text><text x="294" y="40">1</text>
+        </g>
+        <g stroke-width="2">
+          <rect x="14" y="48" width="24" height="44" rx="5" fill="#58a6ff33" stroke="#58a6ff"/><rect x="18" y="52" width="16" height="16" rx="3" fill="#58a6ff"/>
+          <rect x="50" y="48" width="24" height="44" rx="5" fill="none" stroke="#6e7681"/><rect x="54" y="72" width="16" height="16" rx="3" fill="#6e7681"/>
+          <rect x="86" y="48" width="24" height="44" rx="5" fill="none" stroke="#6e7681"/><rect x="90" y="72" width="16" height="16" rx="3" fill="#6e7681"/>
+          <rect x="122" y="48" width="24" height="44" rx="5" fill="#58a6ff33" stroke="#58a6ff"/><rect x="126" y="52" width="16" height="16" rx="3" fill="#58a6ff"/>
+          <rect x="174" y="48" width="24" height="44" rx="5" fill="#f0883e33" stroke="#f0883e"/><rect x="178" y="52" width="16" height="16" rx="3" fill="#f0883e"/>
+          <rect x="210" y="48" width="24" height="44" rx="5" fill="none" stroke="#6e7681"/><rect x="214" y="72" width="16" height="16" rx="3" fill="#6e7681"/>
+          <rect x="246" y="48" width="24" height="44" rx="5" fill="#f0883e33" stroke="#f0883e"/><rect x="250" y="52" width="16" height="16" rx="3" fill="#f0883e"/>
+          <rect x="282" y="48" width="24" height="44" rx="5" fill="none" stroke="#6e7681"/><rect x="286" y="72" width="16" height="16" rx="3" fill="#6e7681"/>
+        </g>
+        <g font-family="monospace" font-weight="700" text-anchor="middle">
+          <text x="80" y="118" font-size="20" fill="#58a6ff">9</text>
+          <text x="240" y="118" font-size="20" fill="#f0883e">a</text>
+          <text x="160" y="158" font-size="16" fill="#e6edf3">0x9a = 9×16 + 10 = 154</text>
+        </g>
+        <text x="160" y="13" font-family="sans-serif" font-size="11" fill="#9aa7b4" text-anchor="middle">big end ← sent first</text>
+      </svg>
+      <ol class="hook-list">
+        <li><span class="n" style="--c:var(--l4)">8</span><span><b>Eight switches</b>, each worth double its right-hand neighbour: 128 64 32 16 | 8 4 2 1.</span></li>
+        <li><span class="n" style="--c:var(--l3)">2</span><span><b>Two halves</b> (nibbles) of 4 switches; each half is <b>one hex digit</b>, 0–f.</span></li>
+        <li><span class="n" style="--c:var(--l7)">256</span><span><b>256 patterns</b>: 0 to 255, <code>0x00</code> to <code>0xff</code>.</span></li>
+        <li><span class="n" style="--c:var(--censor)">↑</span><span><b>Big end first</b>: on the network, the most significant byte of a number travels first.</span></li>
+      </ol>
+    </div>
+    <p style="margin:.6em 0 0"><b>Eight switches · two halves · 256 patterns · big end first.</b> Every address and header
+      field in this course is just several of these panels in a row.</p>
+  </div>
+
+  <h3 id="masks">10 · Bit masks: AND, OR, XOR and shifts</h3>
+  <p>Not in the exam book, but you need it the moment you read a real header or a subnet mask. Programs (and Wireshark, and
+    a censor's DPI box) pull single fields out of a byte with four <b>bitwise</b> operations. They work column by column on
+    the bits, with no carrying:</p>
+  <div class="table-scroll"><table>
+    <tr><th>Operation</th><th>Rule for each column</th><th>Used for · example (real output in ④)</th></tr>
+    <tr><td><b>AND</b> <code>&amp;</code></td><td>1 only if <b>both</b> are 1</td><td>keep some bits, clear the rest ("masking"); subnet masks · <code>153 &amp; 0b11110000</code> = 144</td></tr>
+    <tr><td><b>OR</b> <code>|</code></td><td>1 if <b>either</b> is 1</td><td>switch bits on (set a flag) · <code>153 | 0b00000111</code> = 159</td></tr>
+    <tr><td><b>XOR</b> <code>^</code></td><td>1 if they're <b>different</b></td><td>flip bits; a basic step inside ciphers and checksums · <code>153 ^ 0xff</code> = 102</td></tr>
+    <tr><td><b>Shift</b> <code>&gt;&gt; n</code></td><td>move all bits n places right; the ones that fall off are lost</td><td>read the high nibble · <code>0x45 &gt;&gt; 4</code> = 4 (and <code>0x45 &amp; 0x0f</code> = 5 for the low one)</td></tr>
+  </table></div>
+  <p>That last row is exactly how a program reads byte 14 of the packet: <code>0x45 &gt;&gt; 4</code> = IP version 4,
+    <code>0x45 &amp; 0x0f</code> = header length 5 (× 4 bytes). And a <b>subnet mask</b> is just an AND: in
+    <code>192.168.1.153/24</code> the mask is 24 ones then 8 zeros (<code>255.255.255.0</code>), and address AND mask =
+    the network, <code>192.168.1.0</code>. Lesson L11 builds all of subnetting on this. Try it on one byte:</p>
+  <div class="switch-board" id="mask-board">
+    <p class="muted" style="margin:0 0 4px;font-size:13px;text-align:center">value</p>
+    <div class="switch-row" id="mask-value-row"></div>
+    <p class="muted" style="margin:10px 0 4px;font-size:13px;text-align:center">mask</p>
+    <div class="switch-row" id="mask-mask-row"></div>
+    <div class="readout" aria-live="polite">
+      <label class="muted" style="font-size:13px">operation
+        <select id="mask-op" style="width:auto"><option value="and">AND &amp;</option><option value="or">OR |</option><option value="xor">XOR ^</option></select></label>
+      <span class="sum" id="mask-sum"></span>
+    </div>
+    <div class="btn-row" style="justify-content:center">
+      <button type="button" data-mask-preset="153,240">153 &amp; 0xf0 (high nibble)</button>
+      <button type="button" data-mask-preset="69,15">0x45 &amp; 0x0f (header length)</button>
+      <button type="button" data-mask-preset="153,0">153 &amp; mask .0 (a /24's last byte)</button>
+      <button type="button" data-mask-preset="2,2">flags 0x02 &amp; SYN bit</button>
+    </div>
+  </div>
+
+  <h3 id="practice">11 · Practice: conversion drill</h3>
+  <p>Random numbers, as many as you like. Type the answer (prefixes like <code>0x</code>/<code>0b</code>, spaces and upper case
+    are all fine) and press <b>Check</b>. You'll get the worked steps either way. Nothing is saved.</p>
+  <div class="drill" id="drill">
+    <div class="controls">
+      <label class="muted" for="drill-mode" style="font-size:13px">Kind</label>
+      <select id="drill-mode">
+        <option value="dec-bin">decimal → binary</option>
+        <option value="bin-dec">binary → decimal</option>
+        <option value="dec-hex">decimal → hex</option>
+        <option value="hex-dec">hex → decimal</option>
+        <option value="bin-hex">binary → hex</option>
+        <option value="hex-bin">hex → binary</option>
+        <option value="mix">mixed (random kind)</option>
+      </select>
+      <label class="muted" for="drill-size" style="font-size:13px">Size</label>
+      <select id="drill-size">
+        <option value="8">1 byte (0–255)</option>
+        <option value="4">1 nibble (0–15)</option>
+        <option value="16">2 bytes (a port, 0–65535)</option>
+      </select>
+      <span class="tally" id="drill-tally">0 / 0 right</span>
+    </div>
+    <div class="q" id="drill-question" aria-live="polite"></div>
+    <div class="controls">
+      <input type="text" id="drill-answer" autocomplete="off" spellcheck="false" aria-label="Your answer" placeholder="your answer">
+      <button type="button" class="primary" id="drill-check">Check</button>
+      <button type="button" id="drill-show">Show steps</button>
+      <button type="button" id="drill-next">Next ▶</button>
+    </div>
+    <div class="result" id="drill-result" aria-live="polite"></div>
+    <div class="steps" id="drill-steps"></div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY IT EXISTS ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">who named the bit and the byte, and why 8 won</span></h2>
+  <p>None of this was obvious in the 1940s and 50s. Early machines used 6-bit characters, 36-bit words and decimal
+    circuits. The words and sizes you use today come from a handful of decisions.</p>
+  <ul class="timeline" aria-label="Timeline">
+    <li class="l4">1947 Tukey: "bit"</li>
+    <li class="l4">1948 Shannon prints "bits"</li>
+    <li class="l3">1952 the word "hexadecimal"</li>
+    <li class="l2">1956 Buchholz: "byte" (IBM Stretch)</li>
+    <li class="l7">1963 ASCII (ASA X3.4-1963)</li>
+    <li class="l2">1964 IBM System/360: 8-bit bytes</li>
+    <li class="l3">1966 hex A–F becomes the norm</li>
+    <li class="censor">1980 "big-endian" (IEN 137)</li>
+    <li class="l3">1981 IPv4: big end first (RFC 791)</li>
+  </ul>
+
+  <div class="card origin l4" id="why-bit">
+    <h3>💡 The bit <span class="year">1947 → 1948</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Engineers building relay and vacuum-tube machines, and telephone engineers measuring how much a line
+        could carry, needed a <b>unit of information</b>: something you can count, like metres or kilograms.
+        "Binary digit" was long and clumsy.</dd>
+      <dt>🔧 Fix</dt><dd>The statistician <b>John W. Tukey</b> (Bell Labs) shortened "binary digit" to <b>bit</b>; his memo is
+        reported as 9 January 1947. <b>Claude Shannon</b> put it in print in "A Mathematical Theory of Communication"
+        (<i>Bell System Technical Journal</i>, July and October 1948): units in base 2 "may be called binary digits, or more
+        briefly <i>bits</i>, a word suggested by J. W. Tukey. A device with two stable positions, such as a relay or a
+        flip-flop circuit, can store one bit of information."</dd>
+      <dt>🌍 Used today</dt><dd>Line speeds (100 Mbps), header diagrams in every RFC (fields measured in bits), subnet masks
+        (<code>/24</code> = the first 24 bits), crypto key sizes (256-bit keys).</dd>
+      <dt>🚫 NOT for</dt><dd>A bit has <b>no meaning on its own</b>. <code>1</code> can be "SYN is set", "this MAC is
+        locally made", or part of the number 192. Meaning comes only from an agreed <b>layout</b> (a header format). That's
+        also why the same bytes can be read wrongly (wrong offset, wrong byte order), which you'll see in ④.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf">Shannon 1948, §1</a>
+      (quote checked in the PDF) · Tukey memo date as reported by
+      <a href="https://en.wikipedia.org/wiki/Bit">Wikipedia "Bit"</a> (no scan of the memo found online).</p>
+  </div>
+
+  <div class="card origin l2" id="why-byte">
+    <h3>📦 The byte <span class="year">June 1956</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Machines of the time worked on whole <b>words</b> (often 36 bits). To handle characters, you
+        needed a name for "a group of bits smaller than a word that the machine handles as one unit". At first the group
+        size varied: 1 to 6 bits.</dd>
+      <dt>🔧 Fix</dt><dd><b>Werner Buchholz</b>, designing IBM's <b>Stretch</b> computer (IBM 7030), coined <b>byte</b> in an
+        internal memo of June 1956, deliberately respelling "bite" so it couldn't be misread or mistyped as "bit". Stretch
+        moved to 8-bit bytes later that year. He told the story himself in <i>Byte</i> magazine (February 1977, "The Word
+        'Byte' Comes of Age…").</dd>
+      <dt>🌍 Used today</dt><dd>Every file size, every memory address (one address per byte), and every packet: Wireshark's
+        "74 bytes on wire". RFCs say <b>octet</b> because old machines had bytes of other sizes.</dd>
+      <dt>🚫 NOT for</dt><dd>A byte is a <b>container</b>, not a character. In ASCII one byte = one letter, but a Persian letter
+        takes 2 bytes in UTF-8, and an emoji 4. "Number of bytes" and "number of characters" are different things.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://en.wikipedia.org/wiki/Byte">Wikipedia "Byte"</a>, which cites Buchholz's
+      Stretch Memo No. 39G (11 June 1956), his book <i>Planning a Computer System</i> (1962, ch. 4) and his
+      <i>Byte</i> letter (vol. 2 no. 2, Feb 1977, p. 144). One source dates the memo to July 1956; June is the date
+      Buchholz himself gave.</p>
+  </div>
+
+  <div class="card origin l7" id="why-ascii">
+    <h3>🔤 ASCII <span class="year">1963 (lower case 1967)</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Every maker of teleprinters and computers had its own code for letters. A tape from one machine
+        was gibberish on another, so data couldn't be exchanged.</dd>
+      <dt>🔧 Fix</dt><dd>The American Standards Association published <b>ASA X3.4-1963</b>, the American Standard Code for
+        Information Interchange, on 17 June 1963: a <b>7-bit</b> code (128 values, 0–127). The first edition had no lower-case
+        letters; they were added in the 1967 revision.</dd>
+      <dt>🌍 Used today</dt><dd>HTTP/1.1 requests (<code>GET / HTTP/1.1</code> in ④ is pure ASCII), DNS names, email headers,
+        and the first 128 characters of UTF-8, the encoding of almost every web page.</dd>
+      <dt>🚫 NOT for</dt><dd>Any language other than English (no Persian, no accents). That's why UTF-8 exists. Also ASCII is
+        <b>not hiding</b> anything: a protocol written in ASCII (HTTP, SMTP, a plain-text SNI) can be read straight out of
+        the bytes, which is exactly what keyword-filtering censors do.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://ethw.org/Milestones:American_Standard_Code_for_Information_Interchange_ASCII%2C_1963">IEEE Milestone: ASCII, 1963</a> ·
+      <a href="https://computinghistory.org.uk/det/5942/First%20edition%20of%20the%20ASCII%20standard%20is%20published">Centre for Computing History</a> (17 June 1963).</p>
+  </div>
+
+  <div class="card origin l2" id="why-360">
+    <h3>🏢 Why 8 bits won: IBM System/360 <span class="year">7 April 1964</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>In the early 1960s byte and word sizes varied wildly (6-bit characters, 36-bit words…), and each
+        new computer family needed its programs rewritten.</dd>
+      <dt>🔧 Fix</dt><dd>IBM announced the <b>System/360</b> on 7 April 1964: one compatible family, with <b>byte-addressed</b>
+        memory and an <b>8-bit byte</b>, taking over many ideas from Stretch. 8 bits fit a 7-bit ASCII character with a bit to
+        spare, or two 4-bit decimal digits. The 360 was so widely sold that 8 bits became everyone's byte.</dd>
+      <dt>🌍 Used today</dt><dd>Every PC, phone and router: memory is counted in 8-bit bytes, and network standards are
+        built from octets.</dd>
+      <dt>🚫 NOT for</dt><dd>8 bits isn't a law of nature; it's a convention that won. Older documents (and some DSP chips)
+        use other sizes, which is why RFCs still say "octet".</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.ibm.com/history/system-360">IBM History: System/360</a> ("pioneered the
+      8-bit byte") · <a href="https://en.wikipedia.org/wiki/Byte">Wikipedia "Byte"</a> (System/360 led to the adoption of the
+      8-bit size; cites Bemer 2000 and Buchholz 1977).</p>
+  </div>
+
+  <div class="card origin l3" id="why-hex">
+    <h3>🔢 Hexadecimal <span class="year">1950s → 1966</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Long rows of 0s and 1s are impossible to read without mistakes. People needed a short way to write
+        binary that still showed the bits.</dd>
+      <dt>🔧 Fix</dt><dd>Base 16, because 4 bits make exactly one digit. The Bendix G-15 manual (1956) put it plainly: "a group of
+        four bits can represent any one of sixteen different numbers". Early machines used different symbols for 10–15
+        (Bendix G-15: <code>u–z</code>; ILLIAC I: <code>K S N J F L</code>). The word "hexadecimal" is first recorded in 1952.
+        <code>A–F</code> became the standard after IBM's System/360 manuals adopted it (around 1966).</dd>
+      <dt>🌍 Used today</dt><dd>Wireshark and <code>xxd</code> dumps, MAC addresses (<code>9a:55:9a:55:9a:55</code>), IPv6
+        addresses, colours in CSS (<code>#58a6ff</code>), key fingerprints, memory addresses.</dd>
+      <dt>🚫 NOT for</dt><dd><b>Hiding anything.</b> Hex is a way to <i>print</i> bytes, not a transformation of them. Anyone can
+        turn <code>796f75</code> back into <code>you</code> with no key. A config link "encoded" in hex or base64 is still
+        plain text to a censor's software.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://en.wikipedia.org/wiki/Hexadecimal">Wikipedia "Hexadecimal"</a> (history section; cites the
+      Bendix G15D Programmer's Reference Manual §2.1.3, Gill et al. <i>ILLIAC Programming</i> 1956, Fröberg 1952, and the
+      System/360 Fortran IV manual). The 1966 date is as reported there.</p>
+  </div>
+
+  <div class="card origin censor" id="why-endian">
+    <h3>🥚 Network byte order <span class="year">1980 → 1981</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Some computers stored the big end of a number first, others the little end. If two machines
+        disagree, port <code>0x0050</code> (80) arrives as <code>0x5000</code> (20480).</dd>
+      <dt>🔧 Fix</dt><dd><b>Danny Cohen</b>'s note <b>IEN 137</b> "On Holy Wars and a Plea for Peace" (1 April 1980) named the two
+        camps <b>Big-Endians</b> and <b>Little-Endians</b>, after the egg war in <i>Gulliver's Travels</i>, and pleaded for one
+        agreed order. <b>RFC 791</b> (IPv4, September 1981), Appendix B: "When a multi-octet quantity is transmitted the most
+        significant octet is transmitted first." RFC 1700 adds that in diagrams "the bit labeled 0 is the most significant bit".</dd>
+      <dt>🌍 Used today</dt><dd>Every IP, TCP and UDP header, DNS, TLS lengths: all big-endian. That's why you can read
+        <code>c0 a8 01 99</code> left to right as <code>192.168.1.153</code>.</dd>
+      <dt>🚫 NOT for</dt><dd>It's a rule for the <b>wire</b>, not for memory: your x86 CPU is little-endian (this machine's
+        <code>lscpu</code>: "Byte Order: Little Endian"), and some file formats are too, like the pcap file header you'll see in ④.
+        Forgetting to convert is a classic bug.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/ien/ien137.txt">IEN 137</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791, Appendix B and §2.3</a> ("fixed length of four octets (32 bits)") ·
+      <a href="https://www.rfc-editor.org/rfc/rfc1700">RFC 1700 "Data Notations"</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc793">RFC 793 §3.1</a> (ports: 16 bits) ·
+      <a href="https://www.rfc-editor.org/rfc/rfc7042">RFC 7042 §2</a> (48-bit MAC, local/group bits).</p>
+  </div>
+
+  <div class="callout censor">
+    <strong>🚫 Two myths to drop now</strong>
+    <p style="margin:.3em 0"><b>"Hex is encryption."</b> No. Hex, binary, decimal and base64 are <b>encodings</b>: different ways to
+      write the same bytes, reversible by anyone without a key. Encryption (lesson 2's TLS) needs a secret key.</p>
+    <p style="margin:.3em 0"><b>"Binary is more secure."</b> No. Everything is already binary on the wire. A "binary protocol"
+      is just one that isn't ASCII text; DPI boxes parse binary headers (IP, TCP, TLS) all day long. Lesson 2's SNI was
+      found in binary bytes at a fixed offset.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <p>Each question is tagged with what it trains. Wrong answers are fine: read every explanation. For more number practice,
+    use the <a href="#practice">conversion drill</a> above.</p>
+  <div id="l01-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO IT FOR REAL ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">convert with real tools, then decode a real packet by hand</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠️ Safety first</strong>
+    The conversion tools touch nothing but your own terminal. The build scenario sends <b>one</b> normal web request to
+    <code>example.com</code> (a site made for examples) and records only your own packets. No scanning, no loops. Every output
+    below is <b>real</b>, from this machine on 2026-11-15 (Fedora, tshark 4.6.9, capture made inside <code>pasta</code>).
+  </div>
+
+  <h3 id="tool-printf">🛠 Tool tour 1 · <code>printf</code>: the shell's built-in converter</h3>
+  <div class="term">
+    <pre class="cmd">printf '%x\n' 255</pre>
+    <pre class="out">ff</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">printf '%d\n' 0x50; printf '%d\n' 0x8c26</pre>
+    <pre class="out">80
+35878</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">printf '%d.%d.%d.%d\n' 0xc0 0xa8 0x01 0x99</pre>
+    <pre class="out">192.168.1.153</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">printf '%o\n' 8</pre>
+    <pre class="out">10</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>printf 'FORMAT' ARGS</code></td><td>print the arguments using a format. Each <code>%…</code> in the format takes the next argument.</td></tr>
+    <tr><td><code>%x</code></td><td>print as he<b>x</b> (lower case; <code>%X</code> = upper case, <code>%02x</code> = at least 2 digits, padded with 0)</td></tr>
+    <tr><td><code>%d</code></td><td>print as <b>d</b>ecimal. An argument starting with <code>0x</code> is read as hex, so this converts hex → decimal.</td></tr>
+    <tr><td><code>%o</code></td><td>print as <b>o</b>ctal (8 in octal is <code>10</code>)</td></tr>
+    <tr><td><code>\n</code></td><td>new line at the end</td></tr>
+  </table>
+  <p class="muted">The third command decodes four bytes of a real packet into an IPv4 address in one line. Bash's
+    <code>printf</code> has no binary format; use Python or <code>bc</code> for that.</p>
+
+  <h3 id="tool-python">🛠 Tool tour 2 · <code>python3 -c</code>: binary, hex and back</h3>
+  <div class="term">
+    <pre class="cmd">python3 -c 'print(bin(192))'</pre>
+    <pre class="out">0b11000000</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">python3 -c 'print(bin(0xc0), hex(192), int("11000000", 2), int("c0", 16))'</pre>
+    <pre class="out">0b11000000 0xc0 192 192</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">python3 -c 'print(f"{35878:016b}", f"{35878:04x}")'</pre>
+    <pre class="out">1000110000100110 8c26</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>python3 -c '…'</code></td><td>run the Python code in quotes and exit</td></tr>
+    <tr><td><code>bin(n)</code> / <code>hex(n)</code></td><td>number → text in binary / hex, with the <code>0b</code> / <code>0x</code> prefix</td></tr>
+    <tr><td><code>int("…", 2)</code> / <code>int("…", 16)</code></td><td>text in base 2 / base 16 → number</td></tr>
+    <tr><td><code>0xc0</code>, <code>0b1010</code></td><td>Python understands these prefixes directly in code</td></tr>
+    <tr><td><code>f"{n:016b}"</code></td><td>format <code>n</code> as <b>b</b>inary, padded with zeros to <b>16</b> digits (<code>04x</code> = hex, 4 digits). Padding shows all the bits of a 16-bit port.</td></tr>
+  </table>
+
+  <h3 id="tool-bc">🛠 Tool tour 3 · <code>bc</code>: any base, with two traps</h3>
+  <div class="term">
+    <pre class="cmd">echo 'obase=2; 192' | bc</pre>
+    <pre class="out">11000000</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">echo 'obase=16; 35878' | bc</pre>
+    <pre class="out">8C26</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">echo 'ibase=16; C0A8' | bc</pre>
+    <pre class="out">49320</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">echo 'obase=16; ibase=2; 11000000' | bc</pre>
+    <pre class="out">C0</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>bc</code></td><td>"basic calculator": reads maths from its input, prints the result</td></tr>
+    <tr><td><code>obase=N</code></td><td><b>o</b>utput base: print results in base N</td></tr>
+    <tr><td><code>ibase=N</code></td><td><b>i</b>nput base: read the numbers you type in base N</td></tr>
+    <tr><td><code>echo '…' |</code></td><td>send the text into bc through a pipe</td></tr>
+  </table>
+  <p><b>Trap 1: hex digits must be UPPER case.</b> In bc, lower-case letters are variable names, so <code>c0</code> is a variable (worth 0):</p>
+  <div class="term">
+    <pre class="cmd">echo 'ibase=16; c0' | bc</pre>
+    <pre class="out"><mark class="leak">0</mark></pre>
+  </div>
+  <p><b>Trap 2: set <code>obase</code> before <code>ibase</code>.</b> After <code>ibase=16</code>, the <code>10</code> in
+    <code>obase=10</code> is read as hex, i.e. sixteen, so you get hex instead of decimal:</p>
+  <div class="term">
+    <pre class="cmd">echo 'ibase=16; obase=10; FF' | bc</pre>
+    <pre class="out"><mark class="leak">FF</mark></pre>
+  </div>
+
+  <h3 id="tool-xxd">🛠 Tool tour 4 · <code>xxd</code> and <code>od</code>: see the bytes of anything</h3>
+  <div class="term">
+    <pre class="cmd">echo -n you | xxd</pre>
+    <pre class="out">00000000: <mark>796f 75</mark>                                  you</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>echo -n you</code></td><td>print <code>you</code> with <b>n</b>o newline at the end (otherwise you'd also see <code>0a</code>, the newline byte)</td></tr>
+    <tr><td><code>xxd</code></td><td>hex dump: offset, then the bytes in hex (in pairs by default), then the ASCII column</td></tr>
+    <tr><td><code>00000000:</code></td><td>the offset of the first byte of this row, in hex</td></tr>
+    <tr><td><code>796f 75</code></td><td><code>y</code>=0x79, <code>o</code>=0x6f, <code>u</code>=0x75. xxd groups 2 bytes by default; that's only spacing.</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">echo -n you | od -An -tx1 -c</pre>
+    <pre class="out">  79  6f  75
+   y   o   u</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>od</code></td><td>"octal dump", the older tool (in every Linux and Unix)</td></tr>
+    <tr><td><code>-An</code></td><td><b>A</b>ddress radix <b>n</b>one: don't print offsets</td></tr>
+    <tr><td><code>-tx1</code></td><td>output <b>t</b>ype he<b>x</b>, <b>1</b> byte per number</td></tr>
+    <tr><td><code>-c</code></td><td>also show each byte as a <b>c</b>haracter, under it</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">echo -n A | xxd -b</pre>
+    <pre class="out">00000000: 01000001                                               A</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">echo 796f75 | xxd -r -p</pre>
+    <pre class="out">you</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">echo -n سلام | xxd</pre>
+    <pre class="out">00000000: d8b3 d984 d8a7 d985                      ........</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-b</code></td><td>show <b>b</b>its instead of hex (<code>A</code> = 65 = <code>01000001</code>)</td></tr>
+    <tr><td><code>-r -p</code></td><td><b>r</b>everse: turn <b>p</b>lain hex text back into bytes. No key, no password: hex is not encryption.</td></tr>
+    <tr><td><code>-g1</code></td><td>(used below) group <b>1</b> byte at a time, so every byte stands alone like in Wireshark</td></tr>
+    <tr><td><code>-s N -l M</code></td><td>(used below) <b>s</b>kip to offset N, show <b>l</b>ength M bytes</td></tr>
+  </table>
+  <p class="muted">The Persian word is 4 letters but 8 bytes (UTF-8, 2 bytes each); the ASCII column shows dots because
+    none of those bytes is a printable ASCII character.</p>
+
+  <p><b>Byte order, measured.</b> The same two bytes <code>00 50</code> read as a 16-bit number, first the way this
+    (little-endian) PC reads memory, then in network order:</p>
+  <div class="term">
+    <pre class="cmd">printf '\x00\x50' | od -An -tu2; printf '\x00\x50' | od -An -tu2 --endian=big</pre>
+    <pre class="out"> <mark class="leak">20480</mark>
+    <mark>80</mark></pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>printf '\x00\x50'</code></td><td>write two raw bytes, <code>0x00</code> and <code>0x50</code></td></tr>
+    <tr><td><code>-tu2</code></td><td>read them as an <b>u</b>nsigned number of <b>2</b> bytes</td></tr>
+    <tr><td><code>--endian=big</code></td><td>read the big end first (network order). Without it, od uses this CPU's order: little-endian.</td></tr>
+  </table>
+  <div class="term">
+    <pre class="cmd">lscpu | grep -i 'byte order'</pre>
+    <pre class="out">Byte Order:                              Little Endian</pre>
+  </div>
+
+  <h3 id="tool-bitwise">🛠 Tool tour 5 · bit masks and base64 in the shell</h3>
+  <div class="term">
+    <pre class="cmd">python3 -c 'print(0x45 &gt;&gt; 4, 0x45 &amp; 0x0f, hex(0x002 &amp; 0x02), 0xa002 &gt;&gt; 12)'</pre>
+    <pre class="out">4 5 0x2 10</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">python3 -c 'print(153 &amp; 0b11110000, 153 | 0b00000111, 153 ^ 0xff)'</pre>
+    <pre class="out">144 159 102</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">printf '%d\n' $(( 0x45 &gt;&gt; 4 )) $(( 0x45 &amp; 0xf )) $(( 0x99 &amp; 0xf0 ))</pre>
+    <pre class="out">4
+5
+144</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">python3 -c 'import ipaddress; print(ipaddress.ip_interface("192.168.1.153/24").network)'</pre>
+    <pre class="out">192.168.1.0/24</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>&gt;&gt; 4</code></td><td>shift right 4 places: keeps the high nibble (<code>0x45</code> → 4 = IP version)</td></tr>
+    <tr><td><code>&amp; 0x0f</code></td><td>AND with <code>0000 1111</code>: keeps the low nibble (5 = header length in 4-byte units)</td></tr>
+    <tr><td><code>0x002 &amp; 0x02</code></td><td>is the SYN bit (worth 2) on in the TCP flags? Non-zero = yes</td></tr>
+    <tr><td><code>0xa002 &gt;&gt; 12</code></td><td>the top 4 bits of bytes 46–47 of the SYN: TCP header length 10 (× 4 = 40 bytes)</td></tr>
+    <tr><td><code>$(( … ))</code></td><td>the shell's own arithmetic; it understands <code>0x</code>, <code>&amp;</code>, <code>|</code>, <code>^</code>, <code>&gt;&gt;</code></td></tr>
+    <tr><td><code>ipaddress.ip_interface(…).network</code></td><td>Python's standard library doing "address AND mask" for you</td></tr>
+  </table>
+  <p><b>base64</b>, the other encoding you'll meet in proxy links and config files: it writes every 3 bytes as 4 printable
+    characters (6 bits each, 2⁶ = 64 symbols). Like hex, it's reversible by anyone:</p>
+  <div class="term">
+    <pre class="cmd">printf 'you' | base64; echo eW91 | base64 -d</pre>
+    <pre class="out">eW91
+you</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>base64</code></td><td>encode the input's bytes as base64 text</td></tr>
+    <tr><td><code>-d</code></td><td><b>d</b>ecode: base64 text back to the original bytes. No key.</td></tr>
+  </table>
+
+  <h3 id="build">🏗 Build scenario · Decode a real packet by hand</h3>
+  <p>Goal: capture one real packet, dump its bytes, and find by hand the <b>MAC addresses</b>, the <b>IPv4 addresses</b> and
+    the <b>ports</b>. Then let tshark check your work.</p>
+  <ol>
+    <li><b>Capture</b> one web request with no sudo. <code>pasta</code> runs <code>curl</code> in a private copy of your
+      network (a network namespace) and records every packet to a file:
+      <div class="term">
+        <pre class="cmd">pasta --config-net --pcap l01.pcap -- curl -4 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' http://example.com</pre>
+        <pre class="out">No interfaces with usable IPv6 routes
+IPv6: no external interface as template, use local mode
+Saving packet capture to l01.pcap
+200 104.20.23.154</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>--config-net</code></td><td>give the private namespace an address and a route out, copied from your real card</td></tr>
+        <tr><td><code>--pcap l01.pcap</code></td><td>record every packet the command sends or receives into this file</td></tr>
+        <tr><td><code>-- curl …</code></td><td>the command to run inside. <code>-4</code> IPv4 only, <code>-s</code> silent, <code>-o /dev/null</code> throw the page away</td></tr>
+        <tr><td><code>-w '%{http_code} %{remote_ip}\n'</code></td><td>afterwards, print the HTTP status and the IP curl connected to</td></tr>
+        <tr><td><code>http://</code></td><td>plain HTTP on purpose: port 80, and the request is readable ASCII (packet 6)</td></tr>
+      </table>
+      <p class="muted">The IPv6 lines are pasta saying this machine has no IPv6 route; harmless. If you <i>are</i> in the
+        <code>wireshark</code> group you can capture with Wireshark instead (lesson 02, step 0).</p></li>
+    <li><b>List</b> the packets and pick the first TCP one, the <b>SYN</b> (packet 3):
+      <div class="term">
+        <pre class="cmd">tshark -r l01.pcap</pre>
+        <pre class="out">    1   0.000000 fe80::a45f:3aff:fed0:123c → ff02::2      ICMPv6 70 Router Solicitation from a6:5f:3a:d0:12:3c
+    2   0.000003 a6:5f:3a:d0:12:3c → 9a:55:9a:55:9a:55 ARP 42 192.168.1.153 is at a6:5f:3a:d0:12:3c
+    <mark>3   0.005087 192.168.1.153 → 104.20.23.154 TCP 74 35878 → 80 [SYN]</mark> Seq=0 Win=65480 Len=0 MSS=65480 SACK_PERM TSval=4103023159 TSecr=0 WS=1024
+    4   0.142238 104.20.23.154 → 192.168.1.153 TCP 62 80 → 35878 [SYN, ACK] Seq=0 Ack=1 Win=65535 Len=0 MSS=61440 WS=256
+    5   0.142284 192.168.1.153 → 104.20.23.154 TCP 54 35878 → 80 [ACK] Seq=1 Ack=1 Win=65536 Len=0
+    6   0.142355 192.168.1.153 → 104.20.23.154 HTTP 129 GET / HTTP/1.1
+    7   0.142451 104.20.23.154 → 192.168.1.153 TCP 60 [TCP ZeroWindow] 80 → 35878 [ACK] Seq=1 Ack=1 Win=0 Len=0
+    8   0.275148 104.20.23.154 → 192.168.1.153 HTTP 987 HTTP/1.1 200 OK  (text/html)
+    9   0.275197 192.168.1.153 → 104.20.23.154 TCP 54 35878 → 80 [ACK] Seq=76 Ack=934 Win=72704 Len=0
+   10   0.275522 192.168.1.153 → 104.20.23.154 TCP 54 35878 → 80 [FIN, ACK] Seq=76 Ack=934 Win=72704 Len=0
+   11   0.275685 104.20.23.154 → 192.168.1.153 TCP 60 [TCP ZeroWindow] 80 → 35878 [ACK] Seq=934 Ack=77 Win=0 Len=0</pre>
+      </div>
+      <p class="muted">Don't read the answers off this list yet: cover it with your hand, and decode the bytes first.</p></li>
+    <li><b>Dump packet 3's bytes.</b> tshark can print them directly:
+      <div class="term">
+        <pre class="cmd">tshark -r l01.pcap -Y "frame.number==3" -x</pre>
+        <pre class="out">0000  9a 55 9a 55 9a 55 a6 5f 3a d0 12 3c 08 00 45 00   .U.U.U._:..&lt;..E.
+0010  00 3c 97 6d 40 00 40 06 61 5f c0 a8 01 99 68 14   .&lt;.m@.@.a_....h.
+0020  17 9a 8c 26 00 50 cb c3 b3 1a 00 00 00 00 a0 02   ...&amp;.P..........
+0030  ff c8 e2 13 00 00 02 04 ff c8 04 02 08 0a f4 8f   ................
+0040  2a 37 00 00 00 00 01 03 03 0a                     *7........</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>-r l01.pcap</code></td><td><b>r</b>ead the saved capture (no special rights needed)</td></tr>
+        <tr><td><code>-Y "frame.number==3"</code></td><td>display filter: only packet number 3</td></tr>
+        <tr><td><code>-x</code></td><td>print the packet's bytes as a hex dump (with an ASCII column)</td></tr>
+      </table>
+      <p>Or save the raw bytes to a file with a few lines of Python, then use <code>xxd</code> like on any file. A pcap file is
+        a 24-byte file header, then for each packet a 16-byte record header followed by the packet's bytes:</p>
+<pre><code>python3 - &lt;&lt;'EOF'
+import struct
+data = open("l01.pcap", "rb").read()
+offset, number = 24, 0                      # skip the 24-byte file header
+while offset &lt; len(data):
+    _, _, length, _ = struct.unpack("&lt;IIII", data[offset:offset + 16])  # little-endian record header
+    offset += 16; number += 1
+    if number == 3: open("syn.bin", "wb").write(data[offset:offset + length])
+    offset += length
+EOF</code></pre>
+      <div class="term">
+        <pre class="cmd">xxd -g1 syn.bin</pre>
+        <pre class="out">00000000: <mark>9a 55 9a 55 9a 55 a6 5f 3a d0 12 3c</mark> 08 00 45 00  .U.U.U._:..&lt;..E.
+00000010: 00 3c 97 6d 40 00 40 06 61 5f <mark>c0 a8 01 99 68 14</mark>  .&lt;.m@.@.a_....h.
+00000020: <mark>17 9a 8c 26 00 50</mark> cb c3 b3 1a 00 00 00 00 a0 02  ...&amp;.P..........
+00000030: ff c8 e2 13 00 00 02 04 ff c8 04 02 08 0a f4 8f  ................
+00000040: 2a 37 00 00 00 00 01 03 03 0a                    *7........</pre>
+      </div>
+      <p class="muted">Highlights added by this lesson. <code>od -An -tx1 syn.bin</code> prints the same bytes without
+        offsets. Notice <code>&lt;IIII</code> in the script: the pcap format's own headers are <b>little-endian</b>. Its first 4 bytes
+        (the "magic number" <code>0xa1b2c3d4</code>) show it: <code>xxd -l 4 -g1 l01.pcap</code> → <code>d4 c3 b2 a1</code>.</p></li>
+    <li><b>Decode by hand.</b> You need one map: where each field starts. The offsets come from the header layouts
+      (Ethernet 14 bytes, then IPv4 20 bytes, then TCP), which lessons L03 and L06 explain fully:
+      <div class="table-scroll"><table class="decode-table">
+        <tr><th>Field</th><th>Offset (dec / hex)</th><th>Size</th><th>Bytes in the dump</th><th>Your work</th><th>Value</th></tr>
+        <tr><td><span class="chip l2">Destination MAC</span></td><td>0 / <code>0x00</code></td><td>6</td><td><code>9a 55 9a 55 9a 55</code></td><td>just add colons</td><td><code>9a:55:9a:55:9a:55</code></td></tr>
+        <tr><td><span class="chip l2">Source MAC</span></td><td>6 / <code>0x06</code></td><td>6</td><td><code>a6 5f 3a d0 12 3c</code></td><td>just add colons</td><td><code>a6:5f:3a:d0:12:3c</code></td></tr>
+        <tr><td><span class="chip l2">EtherType</span></td><td>12 / <code>0x0c</code></td><td>2</td><td><code>08 00</code></td><td><code>0x0800</code> means "IPv4 follows"</td><td>IPv4</td></tr>
+        <tr><td><span class="chip l3">Source IP</span></td><td>26 / <code>0x1a</code></td><td>4</td><td><code>c0 a8 01 99</code></td><td>c0=12×16, a8=10×16+8, 01=0×16+1, 99=9×16+9</td><td><code>192.168.1.153</code></td></tr>
+        <tr><td><span class="chip l3">Destination IP</span></td><td>30 / <code>0x1e</code></td><td>4</td><td><code>68 14 17 9a</code></td><td>6×16+8, 1×16+4, 1×16+7, 9×16+10</td><td><code>104.20.23.154</code></td></tr>
+        <tr><td><span class="chip l4">Source port</span></td><td>34 / <code>0x22</code></td><td>2</td><td><code>8c 26</code></td><td>big end first: 0x8c26 = 140×256 + 38</td><td>35878</td></tr>
+        <tr><td><span class="chip l4">Destination port</span></td><td>36 / <code>0x24</code></td><td>2</td><td><code>00 50</code></td><td>0×256 + 5×16</td><td>80 (HTTP)</td></tr>
+      </table></div>
+      Pull out just those bytes with <code>xxd</code>, then let <code>printf</code> confirm your arithmetic:
+      <div class="term">
+        <pre class="cmd">xxd -s 26 -l 8 -g1 syn.bin</pre>
+        <pre class="out">0000001a: c0 a8 01 99 68 14 17 9a                          ....h...</pre>
+      </div>
+      <div class="term">
+        <pre class="cmd">printf '%d.%d.%d.%d\n' 0x68 0x14 0x17 0x9a</pre>
+        <pre class="out">104.20.23.154</pre>
+      </div></li>
+    <li><b>Read two single bits</b> of the first MAC byte. <code>0x9a</code> = <code>1001 1010</code>. In a MAC address's first byte,
+      the lowest bit (worth 1) says <b>unicast</b> (0) or <b>group</b> (1), and the next bit (worth 2) says <b>globally unique</b>
+      (0, set by the factory) or <b>locally administered</b> (1, made up by software). Here: worth-1 bit = 0 → unicast;
+      worth-2 bit = 1 → locally made. Makes sense: pasta invented these addresses. (<code>0xa6</code> = <code>1010 0110</code>: same answer.)</li>
+    <li><b>Check with tshark.</b> Print the same fields, decoded by Wireshark's dissectors:
+      <div class="term">
+        <pre class="cmd">tshark -r l01.pcap -Y "frame.number==3" -T fields -E header=y -e eth.dst -e eth.src -e eth.type -e ip.src -e ip.dst -e tcp.srcport -e tcp.dstport</pre>
+        <pre class="out">eth.dst	eth.src	eth.type	ip.src	ip.dst	tcp.srcport	tcp.dstport
+9a:55:9a:55:9a:55	a6:5f:3a:d0:12:3c	0x0800	192.168.1.153	104.20.23.154	35878	80</pre>
+      </div>
+      <table class="parts">
+        <tr><td><code>-T fields</code></td><td>output only the fields named by each <code>-e</code>, separated by tabs</td></tr>
+        <tr><td><code>-E header=y</code></td><td>print the field names as a first line</td></tr>
+        <tr><td><code>-e eth.dst</code> …</td><td>one field each: Ethernet destination/source, EtherType, IP source/destination, TCP ports</td></tr>
+      </table>
+      And the detailed view, which even shows the two MAC bits you just read:
+      <div class="term">
+        <pre class="cmd">tshark -r l01.pcap -Y "frame.number==3" -O eth,ip,tcp -V</pre>
+        <pre class="out">Frame 3: Packet, 74 bytes on wire (592 bits), 74 bytes captured (592 bits)
+Ethernet II, Src: a6:5f:3a:d0:12:3c (a6:5f:3a:d0:12:3c), Dst: 9a:55:9a:55:9a:55 (9a:55:9a:55:9a:55)
+    Destination: 9a:55:9a:55:9a:55 (9a:55:9a:55:9a:55)
+        <mark>.... ..1. .... .... .... .... = LG bit: Locally administered address</mark> (this is NOT the factory default)
+        <mark>.... ...0 .... .... .... .... = IG bit: Individual address (unicast)</mark>
+    …
+    Type: IPv4 (0x0800)
+Internet Protocol Version 4, Src: 192.168.1.153, Dst: 104.20.23.154
+    <mark>0100 .... = Version: 4</mark>
+    <mark>.... 0101 = Header Length: 20 bytes (5)</mark>
+    …
+    Total Length: 60
+    Time to Live: 64
+    Protocol: TCP (6)
+    Source Address: 192.168.1.153
+    Destination Address: 104.20.23.154
+    …
+Transmission Control Protocol, Src Port: 35878, Dst Port: 80, Seq: 0, Len: 0
+    Source Port: 35878
+    Destination Port: 80
+    …
+    Sequence Number (raw): 3418600218
+    1010 .... = Header Length: 40 bytes (10)
+    Flags: 0x002 (SYN)</pre>
+      </div>
+      <p class="muted">Trimmed (marked …): the GeoIP lines, checksums and TCP options are cut. The
+        <code>0100 ....</code> notation is Wireshark showing you which <b>bits</b> of a byte a field uses: byte 14 is
+        <code>0x45</code> = <code>0100 0101</code>, high nibble = version 4, low nibble = 5 × 4 bytes = 20-byte header.</p></li>
+    <li><b>Bonus: find ASCII in packet 6.</b> The HTTP request is text, so the ASCII column reads it for you:
+      <div class="term">
+        <pre class="cmd">xxd -s 54 -g1 get.bin | head -3</pre>
+        <pre class="out">00000036: 47 45 54 20 2f 20 48 54 54 50 2f 31 2e 31 0d 0a  GET / HTTP/1.1..
+00000046: 48 6f 73 74 3a 20 65 78 61 6d 70 6c 65 2e 63 6f  Host: example.co
+00000056: 6d 0d 0a 55 73 65 72 2d 41 67 65 6e 74 3a 20 63  m..User-Agent: c</pre>
+      </div>
+      <p class="muted"><code>get.bin</code> = packet 6, saved with the same script (<code>if number == 6</code>). Its data starts at
+        offset 54 (<code>0x36</code>) = 14 Ethernet + 20 IP + 20 TCP bytes. <code>0d 0a</code> = "carriage return, line feed", the end
+        of each HTTP line. A censor reading plain HTTP sees <code>Host: example.com</code> exactly like this.</p></li>
+  </ol>
+
+  <h4>✅ Checklist</h4>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><b>Capture made.</b> <code>tshark -r l01.pcap</code> lists the SYN. Real: packet 3, 74 bytes.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Destination MAC by hand.</b> Bytes 0–5. Real: <code>9a:55:9a:55:9a:55</code> (pasta's virtual gateway).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Source MAC by hand.</b> Bytes 6–11. Real: <code>a6:5f:3a:d0:12:3c</code> (yours will differ: pasta makes a new one each run).</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Two MAC bits read.</b> <code>0x9a</code> = <code>1001 1010</code>: unicast, locally administered. Matches tshark's LG/IG lines.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Source IP by hand.</b> Offset <code>0x1a</code>. Real: <code>c0 a8 01 99</code> = <code>192.168.1.153</code>.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Destination IP by hand.</b> Offset <code>0x1e</code>. Real: <code>68 14 17 9a</code> = <code>104.20.23.154</code>, the IP curl printed.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Ports by hand, big end first.</b> Offset <code>0x22</code>. Real: <code>8c 26</code> = 35878 (random), <code>00 50</code> = 80.</span></label></li>
+    <li><label><input type="checkbox"> <span><b>Checked with tshark.</b> <code>-T fields</code> line matches every value above.</span></label></li>
+  </ul>
+
+  <h4 id="troubleshoot">🔍 If you see X, it means Y</h4>
+  <div class="if-then">
+    <div class="card"><strong>Your port reads 20480 instead of 80</strong>
+      You read the 2 bytes little end first (<code>50 00</code>). Network order is big end first: <code>00 50</code> = 80.</div>
+    <div class="card"><strong>Your IP looks like 153.1.168.192</strong>
+      Same mistake, 4 bytes reversed. Read the bytes in the order they appear in the dump.</div>
+    <div class="card"><strong>Your "IP" is nonsense like 64.6.28.95</strong>
+      You started at the wrong offset (that's bytes 22–25: TTL, protocol and checksum). Recount: row <code>0010</code> + column
+      <code>a</code> = <code>0x1a</code> = 26. Hex offsets: <code>0x10</code> is 16, not 10.</div>
+    <div class="card"><strong>The dump starts with <code>45 00</code>, not with a MAC address</strong>
+      The capture has no Ethernet header (for example tcpdump on <code>-i any</code> writes "Linux cooked" headers, and some
+      tunnel interfaces carry only IP). Check the first line of <code>tshark -r FILE -V</code>; the IP header then starts at 0
+      (or 16 for cooked captures), and every offset shifts.</div>
+    <div class="card"><strong><code>bc</code> prints 0 or the wrong base</strong>
+      Hex digits must be upper case (<code>C0</code>, not <code>c0</code>), and set <code>obase</code> before <code>ibase</code>.</div>
+    <div class="card"><strong><code>echo you | xxd</code> shows an extra <code>0a</code></strong>
+      That's the newline <code>echo</code> adds. Use <code>echo -n</code> or <code>printf 'you'</code>.</div>
+    <div class="card"><strong>A different MAC or source port from the ones shown here</strong>
+      Normal. Your source port is picked at random for each connection, and pasta invents MACs per run. The <i>positions</i> stay the same.</div>
+    <div class="card"><strong>No SYN to port 80, only port 443</strong>
+      You used <code>https://</code>. Fine for decoding (the port is then <code>01 bb</code> = 443), but the bonus step needs
+      plain <code>http://</code> to see ASCII.</div>
+    <div class="card"><strong><code>pasta: command not found</code></strong>
+      It ships with Podman on Fedora: <code>sudo dnf install passt</code>. Or capture with Wireshark if you're in the
+      <code>wireshark</code> group (lesson 02, step 0).</div>
+  </div>
+
+  <h3 id="exact-bytes">🧪 Optional: more bytes to decode</h3>
+  <p>Every Python lab in this course prints real bytes. For instance <code>python3 labs/01_dns_by_hand.py example.com</code>
+    builds a DNS query offline: decode its 2-byte ID and the ASCII name inside it the same way. No separate lab for this
+    lesson: <code>printf</code>, <code>python3</code>, <code>bc</code> and <code>xxd</code> are the lab.</p>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: bits, bytes, binary &amp; hex</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>Sizes</h3>
+        <ul>
+          <li>bit = 0/1 · nibble = 4 bits = 1 hex digit · byte (octet) = 8 bits = 2 hex digits</li>
+          <li>n bits → 2ⁿ patterns: 2⁴=16 · 2⁸=256 · 2¹⁰=1024 · 2¹⁶=65536 · 2³²≈4.3 billion</li>
+          <li>MAC 48 bits (6 B) · IPv4 32 (4 B) · port 16 (2 B) · IPv6 128 (16 B)</li>
+          <li>Mbps (bits) ÷ 8 = MB/s (bytes) · kB 1000 vs KiB 1024</li>
+        </ul>
+        <h3>Worths</h3>
+        <ul>
+          <li>bits: 128 64 32 16 | 8 4 2 1 · hex places: 4096 256 16 1</li>
+          <li>hex: a=10 b=11 c=12 d=13 e=14 f=15 · <code>0x</code> hex, <code>0b</code> binary</li>
+          <li>Nibbles: 0000 0 · 0001 1 · 0101 5 · 1000 8 · 1001 9 · 1010 a · 1100 c · 1111 f</li>
+          <li>Network byte order = big end first (RFC 791). x86 memory = little-endian.</li>
+          <li>ASCII: <code>A</code>=0x41 · <code>a</code>=0x61 · <code>0</code>=0x30 · space=0x20 · <code>you</code>=<code>79 6f 75</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Methods</h3>
+        <ul>
+          <li>bin→dec: add the worths of the 1s</li>
+          <li>dec→bin: subtract worths 128…1, or ÷2 and read remainders bottom-up</li>
+          <li>bin↔hex: groups of 4 from the right</li>
+          <li>masks: <code>&amp;</code> keep · <code>|</code> set · <code>^</code> flip · <code>&gt;&gt;4</code> high nibble · <code>&amp;0x0f</code> low nibble</li>
+          <li>dec→hex: ÷16, remainders bottom-up · hex→dec: digit × 16ⁿ</li>
+        </ul>
+        <h3>Commands</h3>
+        <ul>
+          <li><code>printf '%x\n' 255</code> · <code>printf '%d\n' 0x50</code></li>
+          <li><code>python3 -c 'print(bin(192), int("c0",16))'</code></li>
+          <li><code>echo 'obase=2; 192' | bc</code> · <code>echo 'ibase=16; C0' | bc</code> (UPPER case)</li>
+          <li><code>echo -n you | xxd</code> · <code>xxd -g1 -s 26 -l 4 FILE</code> · <code>xxd -r -p</code></li>
+          <li><code>od -An -tx1 FILE</code> · <code>od -An -tu2 --endian=big</code></li>
+          <li><code>printf you | base64</code> · <code>base64 -d</code> · <code>$(( 0x45 &gt;&gt; 4 ))</code></li>
+          <li><code>tshark -r F -Y "frame.number==3" -x</code></li>
+          <li>Ethernet+IPv4+TCP offsets: MACs 0/6 · src IP 26 · dst IP 30 · ports 34/36</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/ien/ien137.txt">Danny Cohen, "On Holy Wars and a Plea for Peace" (IEN 137)</a>, short and funny ·
+    <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> (look at the header diagram in §3.1: every field in bits) ·
+    <code>man ascii</code> (the whole table in your terminal) · <code>man xxd</code>.
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L00-lab-bench.html"><small>← previous</small>L00 · Your lab bench</a>
+    <a class="next" href="01-packets-and-layers.html"><small>next →</small>L03 · Packets &amp; layers</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+  PacketLab.markCurrentNav();
+
+  /* ── Shared number helpers ── */
+  const toBinary = (value, width) => value.toString(2).padStart(width, "0");
+  const toHex = (value, width) => value.toString(16).padStart(width, "0");
+  const groupNibbles = (bits) => bits.replace(/(.{4})(?=.)/g, "$1 ");
+  const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* Builds a row of bit-switch buttons; onChange receives the new value. Returns { set(value), get() }. */
+  function createSwitchRow(row, bitCount, onChange, labelPrefix) {
+    const buttons = [];
+    for (let position = bitCount - 1; position >= 0; position -= 1) {
+      const worth = 2 ** position;
+      const cell = document.createElement("div");
+      cell.className = "bit";
+      cell.innerHTML = `<span class="place">${worth}</span><span class="power">2<sup>${position}</sup></span>
+        <button type="button" class="bit-btn" aria-pressed="false" aria-label="${labelPrefix} bit worth ${worth}"><span class="knob"></span></button>
+        <span class="val">0</span>`;
+      const button = cell.querySelector("button");
+      button.dataset.worth = String(worth);
+      buttons.push(button);
+      row.append(cell);
+    }
+    let value = 0;
+    function set(newValue) {
+      value = newValue;
+      buttons.forEach((button) => {
+        const on = (value & Number(button.dataset.worth)) !== 0;
+        button.setAttribute("aria-pressed", String(on));
+        button.parentElement.querySelector(".val").textContent = on ? "1" : "0";
+      });
+      onChange(value);
+    }
+    row.addEventListener("click", (event) => {
+      const button = event.target.closest(".bit-btn");
+      if (button) set(value ^ Number(button.dataset.worth));
+    });
+    set(0);
+    return { set, get: () => value };
+  }
+
+  /* ── 1 · Eight bit switches ── */
+  (function setUpByteBoard() {
+    const binaryOut = document.getElementById("bit-bin");
+    const decimalOut = document.getElementById("bit-dec");
+    const hexOut = document.getElementById("bit-hex");
+    const sumOut = document.getElementById("bit-sum");
+    const countButton = document.getElementById("bit-count");
+    let countTimer = null;
+
+    function describe(value) {
+      binaryOut.textContent = toBinary(value, 8);
+      decimalOut.textContent = String(value);
+      hexOut.textContent = "0x" + toHex(value, 2);
+      const worths = [128, 64, 32, 16, 8, 4, 2, 1].filter((worth) => value & worth);
+      sumOut.textContent = worths.length ? `${worths.join(" + ")} = ${value}` : "all switches off = 0";
+    }
+    const byteRow = createSwitchRow(document.getElementById("bit-row"), 8, describe, "Byte");
+
+    function stopCounting() {
+      clearInterval(countTimer);
+      countTimer = null;
+      countButton.textContent = "▶ Count up";
+    }
+    countButton.addEventListener("click", () => {
+      if (countTimer) { stopCounting(); return; }
+      countButton.textContent = "⏸ Stop";
+      countTimer = setInterval(() => {
+        const next = byteRow.get() + 1;
+        if (next > 255) { stopCounting(); return; }
+        byteRow.set(next);
+      }, prefersReducedMotion ? 250 : 450);
+    });
+    document.getElementById("bit-clear").addEventListener("click", () => { stopCounting(); byteRow.set(0); });
+    document.getElementById("bit-random").addEventListener("click", () => { stopCounting(); byteRow.set(Math.floor(Math.random() * 256)); });
+    document.querySelectorAll("#bit-board [data-preset]").forEach((button) =>
+      button.addEventListener("click", () => { stopCounting(); byteRow.set(Number(button.dataset.preset)); }));
+  })();
+
+  /* ── 5 · Two nibbles = one byte ── */
+  (function setUpNibbleBoard() {
+    const table = document.getElementById("hex-table");
+    for (let digit = 0; digit < 16; digit += 1) {
+      const cell = document.createElement("span");
+      cell.dataset.digit = String(digit);
+      cell.innerHTML = `<b>${toHex(digit, 1)}</b> ${toBinary(digit, 4)}`;
+      table.append(cell);
+    }
+    const state = { high: 0, low: 0 };
+    function describe() {
+      const value = state.high * 16 + state.low;
+      document.getElementById("nib-hi-digit").textContent = toHex(state.high, 1);
+      document.getElementById("nib-lo-digit").textContent = toHex(state.low, 1);
+      document.getElementById("nib-hex").textContent = "0x" + toHex(value, 2);
+      document.getElementById("nib-dec").textContent = String(value);
+      document.getElementById("nib-sum").textContent =
+        `${toHex(state.high, 1)} (=${state.high}) × 16 + ${toHex(state.low, 1)} (=${state.low}) = ${value}   ·   ${toBinary(state.high, 4)} ${toBinary(state.low, 4)}`;
+      table.querySelectorAll("span").forEach((cell) => {
+        const digit = Number(cell.dataset.digit);
+        cell.classList.toggle("on", digit === state.low || digit === state.high);
+      });
+    }
+    createSwitchRow(document.getElementById("nib-hi-row"), 4, (value) => { state.high = value; describe(); }, "High nibble");
+    createSwitchRow(document.getElementById("nib-lo-row"), 4, (value) => { state.low = value; describe(); }, "Low nibble");
+  })();
+
+  /* ── The real packet: TCP SYN, frame 3 of l01.pcap (captured on this machine with pasta) ── */
+  const SYN_HEX = "9a559a559a55a65f3ad0123c08004500003c976d40004006615fc0a801996814179a8c260050cbc3b31a00000000a002ffc8e21300000204ffc80402080af48f2a37000000000103030a";
+  const SYN_FIELDS = [
+    { name: "Destination MAC", start: 0, end: 6, cls: "l2", big: true, meaning: "6 bytes, written with colons: <code>9a:55:9a:55:9a:55</code>. Here: pasta's virtual router. No decimal conversion: MACs are always shown in hex." },
+    { name: "Source MAC", start: 6, end: 12, cls: "l2", big: true, meaning: "<code>a6:5f:3a:d0:12:3c</code>, the namespace's own made-up card address." },
+    { name: "EtherType", start: 12, end: 14, cls: "l2", meaning: "<code>0x0800</code> = \"an IPv4 packet follows\". (<code>0x86dd</code> would mean IPv6.)" },
+    { name: "Version + header length", start: 14, end: 15, cls: "l3", meaning: "<code>0x45</code> = <code>0100 0101</code>: high nibble 4 = IPv4, low nibble 5 = 5 × 4 = 20-byte header. Two fields in one byte!" },
+    { name: "DSCP / ECN", start: 15, end: 16, cls: "l3", meaning: "Priority bits, all 0 = normal traffic." },
+    { name: "Total length", start: 16, end: 18, cls: "l3", meaning: "<code>0x003c</code> = 60 bytes of IP packet (74 − 14 Ethernet bytes)." },
+    { name: "Identification", start: 18, end: 20, cls: "l3", meaning: "<code>0x976d</code> = 38765, a label used if the packet must be split." },
+    { name: "Flags + fragment offset", start: 20, end: 22, cls: "l3", meaning: "<code>0x4000</code>: the bit worth 0x4000 = \"Don't Fragment\" is set." },
+    { name: "TTL", start: 22, end: 23, cls: "l3", meaning: "<code>0x40</code> = 64 hops left before the packet is thrown away." },
+    { name: "Protocol", start: 23, end: 24, cls: "l3", meaning: "<code>0x06</code> = 6 = TCP follows. (17 = UDP.)" },
+    { name: "Header checksum", start: 24, end: 26, cls: "l3", meaning: "<code>0x615f</code>: lets the receiver detect damaged headers. Not encryption, not a signature." },
+    { name: "Source IP", start: 26, end: 30, cls: "l3", big: true, meaning: "<code>c0 a8 01 99</code> → 192.168.1.153. Each byte is one of the four numbers." },
+    { name: "Destination IP", start: 30, end: 34, cls: "l3", big: true, meaning: "<code>68 14 17 9a</code> → 104.20.23.154 (example.com, a Cloudflare address)." },
+    { name: "Source port", start: 34, end: 36, cls: "l4", big: true, meaning: "<code>8c 26</code> big end first → 0x8c26 = 35878. Picked at random by your computer." },
+    { name: "Destination port", start: 36, end: 38, cls: "l4", big: true, meaning: "<code>00 50</code> → 0x0050 = 80 = HTTP." },
+    { name: "Sequence number", start: 38, end: 42, cls: "l4", meaning: "<code>0xcbc3b31a</code> = 3418600218, a random starting number for counting bytes (lesson 02)." },
+    { name: "Acknowledgment number", start: 42, end: 46, cls: "l4", meaning: "0: nothing to acknowledge yet in a SYN." },
+    { name: "Header length + flags", start: 46, end: 48, cls: "l4", meaning: "<code>a0 02</code>: high nibble <code>a</code> = 10 × 4 = 40-byte TCP header; <code>0x002</code> = only the SYN bit (worth 2) is on." },
+    { name: "Window", start: 48, end: 50, cls: "l4", meaning: "<code>0xffc8</code> = 65480 bytes the sender can receive." },
+    { name: "TCP checksum", start: 50, end: 52, cls: "l4", meaning: "<code>0xe213</code>, error detection." },
+    { name: "Urgent pointer", start: 52, end: 54, cls: "l4", meaning: "0, unused." },
+    { name: "TCP options", start: 54, end: 74, cls: "secret", meaning: "20 bytes of options: MSS = <code>ffc8</code> = 65480, SACK allowed, timestamps, window scale. Each option = type byte, length byte, value." },
+  ];
+  const synView = PacketLab.createHexView(document.getElementById("syn-hex"), document.getElementById("syn-info"), SYN_FIELDS, SYN_HEX);
+  synView.select(SYN_FIELDS.findIndex((field) => field.name === "Source IP"));
+
+  /* ── 6 · Byte ruler: offset = row + column ── */
+  (function setUpByteRuler() {
+    const bytes = PacketLab.hexToBytes(SYN_HEX);
+    const grid = document.getElementById("ruler-grid");
+    const info = document.getElementById("ruler-info");
+    const fieldAt = (offset) => SYN_FIELDS.find((field) => offset >= field.start && offset < field.end);
+    grid.insertAdjacentHTML("beforeend", `<span class="h">off</span>` +
+      Array.from({ length: 16 }, (_, column) => `<span class="h" data-col="${column}">${toHex(column, 1)}</span>`).join(""));
+    for (let rowStart = 0; rowStart < bytes.length; rowStart += 16) {
+      grid.insertAdjacentHTML("beforeend", `<span class="r">${toHex(rowStart, 4)}</span>`);
+      for (let column = 0; column < 16; column += 1) {
+        const offset = rowStart + column;
+        if (offset >= bytes.length) { grid.insertAdjacentHTML("beforeend", "<span></span>"); continue; }
+        const field = fieldAt(offset);
+        grid.insertAdjacentHTML("beforeend", `<button type="button" class="${field ? field.cls : ""}" data-offset="${offset}"
+          aria-pressed="false" aria-label="offset ${offset}">${toHex(bytes[offset], 2)}</button>`);
+      }
+    }
+    grid.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-offset]");
+      if (!button) return;
+      const offset = Number(button.dataset.offset);
+      const rowStart = offset - (offset % 16);
+      const column = offset % 16;
+      const value = bytes[offset];
+      const field = fieldAt(offset);
+      grid.querySelectorAll("button").forEach((other) => other.setAttribute("aria-pressed", String(other === button)));
+      grid.querySelectorAll(".h[data-col]").forEach((head) => head.classList.toggle("on", Number(head.dataset.col) === column));
+      info.innerHTML = `Offset = row <code>0x${toHex(rowStart, 2)}</code> (${rowStart}) + column <code>0x${toHex(column, 1)}</code> (${column})
+        = <b><code>0x${toHex(offset, 2)}</code> = byte ${offset}</b>. Value <code>${toHex(value, 2)}</code> =
+        <code>${groupNibbles(toBinary(value, 8))}</code> = ${value}.` +
+        (field ? ` Part of: <b>${field.name}</b>.` : "");
+    });
+    grid.querySelector('button[data-offset="26"]').click();
+  })();
+
+  /* ── 8 · Byte order scene ── */
+  const byteFlight = (byte, cls) => ({ from: "nic", to: "server", duration: 800, label: byte, layers: [[byte, cls]] });
+  const BYTE_ORDER = { kind: "illustrative", text: "the byte values are exact; the picture is a concept" };
+  PacketLab.createScene(document.getElementById("endian-scene"), {
+    title: "Your program's memory, the network card, the wire that anyone can read, and the server 104.20.23.154",
+    nodes: [
+      { id: "app", kind: "laptop", label: "Your program", sub: "x86 memory", x: 60, y: 300, compact: { x: 40, y: 360 } },
+      { id: "nic", kind: "box", label: "Network card", glyph: "🔌", x: 210, y: 210, compact: { x: 140, y: 230 } },
+      { id: "wire", kind: "censor", label: "The wire", sub: "anyone reads", x: 360, y: 300, compact: { x: 250, y: 360 } },
+      { id: "server", kind: "server", label: "Server", sub: "104.20.23.154", x: 510, y: 210, compact: { x: 350, y: 230 } },
+    ],
+    links: [["app", "nic"], ["nic", "wire"], ["wire", "server"]],
+    metrics: [
+      { id: "mem", label: "In memory" },
+      { id: "onwire", label: "On the wire" },
+      { id: "read", label: "Server reads" },
+    ],
+    steps: [
+      { title: "One number, two bytes", short: "2 bytes", highlight: ["app"], badge: BYTE_ORDER,
+        text: "<p>Ports go up to 65535, far more than one byte (0–255) can hold, so TCP gives every port 2 bytes. Even port 80 is written as <code>0x0050</code>. The <b>big end</b> is <code>00</code> (worth ×256), the <b>little end</b> is <code>50</code> (worth ×1).</p>",
+        keyIdea: "Port 80 = <code>0x0050</code>: big end <code>00</code>, little end <code>50</code>.",
+        notes: { app: "port 80 = 0x0050" },
+        changed: [["+", "port 80, as 2 bytes"]] },
+      { title: "In memory: little end first", short: "Memory", highlight: ["app", "nic"], badge: BYTE_ORDER,
+        text: "<p>On an x86 PC the program keeps 80 in memory as <code>50 00</code> (little-endian). Before writing it into the packet, it calls <code>htons(80)</code> (\"host to network, short\") which swaps it to <code>00 50</code>.</p>",
+        packets: [{ from: "app", to: "nic", type: "request", label: "htons → 00 50", layers: [["memory: 50 00", "secret"], ["htons → 00 50", "l4"]] }],
+        metrics: { mem: "50 00" },
+        changed: [["+", "in memory: <code>50 00</code>"], ["~", "<code>htons()</code> swaps it to <code>00 50</code>"]] },
+      { title: "On the wire: big end first", short: "Wire", highlight: ["wire", "server"], badge: BYTE_ORDER,
+        text: "<p>The bytes leave in network byte order: <code>00</code>, then <code>50</code>. The server reads 0×256 + 0x50 = <b>80</b>.</p>",
+        censor: "both bytes, in order: <code>00 50</code> = port 80. Nothing is hidden by writing it in hex or binary.",
+        packets: [byteFlight("00", "l4"), byteFlight("50", "l4")],
+        metrics: { onwire: "00 50", read: "port 80" },
+        keyIdea: "Network byte order = <b>big end first</b>.",
+        changed: [["+", "on the wire: <code>00</code>, then <code>50</code>"], ["+", "the server reads <b>80</b>"]] },
+      { title: "Same rule for addresses", short: "Address", reset: true, highlight: ["wire", "server"], badge: BYTE_ORDER,
+        text: "<p>An IPv4 address is 4 bytes, sent big end first, so the dotted form reads left to right: <code>c0 a8 01 99</code> = 192.168.1.153.</p>",
+        censor: "<code>c0 a8 01 99</code> → 192.168.1.153, your address. Every router and DPI box reads it the same way.",
+        packets: ["c0", "a8", "46", "99"].map((byte) => ({ ...byteFlight(byte, "l3"), duration: 650 })),
+        metrics: { onwire: "c0 a8 01 99", read: "192.168.1.153" },
+        changed: [["~", "a port (2 bytes) → an IPv4 address (4 bytes)"], ["+", "on the wire: <code>c0 a8 01 99</code>, left to right"]] },
+      { kind: "case", title: "Case: forget to convert, and it breaks", short: "No htons", reset: true, highlight: ["server"], badge: BYTE_ORDER,
+        text: "<p>If a program forgets <code>htons()</code>, the bytes go out as <code>50 00</code> and the server reads 0x5000 = <b>20480</b>: a connection to the wrong port. You can measure this yourself with <code>od --endian</code> in ④.</p>",
+        censor: "a connection to port 20480. The wire has no idea what you <i>meant</i>; it only has bytes.",
+        notes: { server: "port 20480?!" },
+        packets: [{ from: "app", to: "server", fate: "forged", label: "50 00", layers: [["50", "censor"], ["00", "censor"]] }],
+        metrics: { mem: "50 00", onwire: "50 00", read: { value: "port 20480", tone: "censor" } },
+        keyIdea: "Same two bytes, wrong order: a completely different number.",
+        changed: [["-", "no <code>htons()</code>"], ["~", "on the wire: <code>00 50</code> → <code>50 00</code>"], ["~", "server reads: 80 → <b>20480</b>"]] },
+    ],
+  });
+
+  /* ── 9 · ASCII / UTF-8 explorer ── */
+  (function setUpAsciiExplorer() {
+    const input = document.getElementById("ascii-in");
+    const table = document.getElementById("ascii-out");
+    const note = document.getElementById("ascii-note");
+    const encoder = new TextEncoder();
+    const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    function render() {
+      const rows = [];
+      let byteTotal = 0;
+      for (const character of input.value) {
+        const bytes = Array.from(encoder.encode(character));
+        byteTotal += bytes.length;
+        const shown = character === " " ? "␠ (space)" : escapeHtml(character);
+        rows.push(`<tr><td>${shown}</td><td>${bytes.length === 1 ? bytes[0] : "—"}</td>
+          <td>${bytes.map((b) => toHex(b, 2)).join(" ")}</td><td>${bytes.map((b) => toBinary(b, 8)).join(" ")}</td>
+          <td>${bytes.length === 1 && bytes[0] < 128 ? "ASCII" : `UTF-8, ${bytes.length} bytes`}</td></tr>`);
+      }
+      table.innerHTML = "<tr><th>char</th><th>decimal</th><th>hex</th><th>binary</th><th>code</th></tr>" + rows.join("");
+      const characterCount = Array.from(input.value).length;
+      note.textContent = characterCount
+        ? `${characterCount} character(s) = ${byteTotal} byte(s). Hex for xxd: ${Array.from(encoder.encode(input.value)).map((b) => toHex(b, 2)).join(" ")}`
+        : "Type something above.";
+    }
+    input.addEventListener("input", render);
+    render();
+  })();
+
+  /* ── 10 · Bit masks: value OP mask, column by column ── */
+  (function setUpMaskBoard() {
+    const OPERATIONS = {
+      and: { symbol: "&", apply: (a, b) => a & b, rule: "1 only where both are 1" },
+      or: { symbol: "|", apply: (a, b) => a | b, rule: "1 where either is 1" },
+      xor: { symbol: "^", apply: (a, b) => a ^ b, rule: "1 where they differ" },
+    };
+    const operationSelect = document.getElementById("mask-op");
+    const sumOut = document.getElementById("mask-sum");
+    const state = { value: 0, mask: 0 };
+    function describe() {
+      const operation = OPERATIONS[operationSelect.value];
+      const result = operation.apply(state.value, state.mask);
+      sumOut.innerHTML = `${groupNibbles(toBinary(state.value, 8))} (${state.value})<br>${operation.symbol} ${groupNibbles(toBinary(state.mask, 8))} (${state.mask})<br>` +
+        `= <b>${groupNibbles(toBinary(result, 8))}</b> = <b>${result}</b> = 0x${toHex(result, 2)}<br><span class="muted">${operation.rule}</span>`;
+    }
+    const valueRow = createSwitchRow(document.getElementById("mask-value-row"), 8, (value) => { state.value = value; describe(); }, "Value");
+    const maskRow = createSwitchRow(document.getElementById("mask-mask-row"), 8, (value) => { state.mask = value; describe(); }, "Mask");
+    operationSelect.addEventListener("change", describe);
+    document.querySelectorAll("#mask-board [data-mask-preset]").forEach((button) => button.addEventListener("click", () => {
+      const [value, mask] = button.dataset.maskPreset.split(",").map(Number);
+      operationSelect.value = "and";
+      valueRow.set(value);
+      maskRow.set(mask);
+    }));
+    document.querySelector("#mask-board [data-mask-preset]").click();
+  })();
+
+  /* ── 11 · Conversion drill ── */
+  (function setUpDrill() {
+    const BASES = {
+      dec: { name: "decimal", prefix: "", format: (value) => String(value), parse: (text) => /^\d+$/.test(text) ? Number(text) : NaN },
+      bin: { name: "binary", prefix: "0b", format: (value, bits) => groupNibbles(toBinary(value, bits)),
+             parse: (text) => /^[01]+$/.test(text) ? parseInt(text, 2) : NaN },
+      hex: { name: "hex", prefix: "0x", format: (value, bits) => toHex(value, bits / 4),
+             parse: (text) => /^[0-9a-f]+$/.test(text) ? parseInt(text, 16) : NaN },
+    };
+    const MODES = ["dec-bin", "bin-dec", "dec-hex", "hex-dec", "bin-hex", "hex-bin"];
+    const els = {
+      mode: document.getElementById("drill-mode"), size: document.getElementById("drill-size"),
+      question: document.getElementById("drill-question"), answer: document.getElementById("drill-answer"),
+      result: document.getElementById("drill-result"), steps: document.getElementById("drill-steps"),
+      tally: document.getElementById("drill-tally"),
+    };
+    const score = { right: 0, tried: 0 };
+    let current = null;
+
+    /* Accept spaces, colons, underscores, upper case and the target base's own prefix (0x for hex, 0b for binary). */
+    function normalize(text, base) {
+      const cleaned = text.trim().toLowerCase().replace(/[\s_:]/g, "");
+      const prefix = BASES[base].prefix;
+      return prefix && cleaned.startsWith(prefix) ? cleaned.slice(prefix.length) : cleaned;
+    }
+
+    /* Worked steps, written the same way as the methods in section 4. */
+    function workedSteps({ from, to, value, bits }) {
+      const lines = [];
+      const binary = toBinary(value, bits);
+      const worths = Array.from({ length: bits }, (_, i) => 2 ** (bits - 1 - i));
+      if (from === "bin" && to === "dec") {
+        const width = String(worths[0]).length;   // line the bits up under their worths
+        lines.push(`worths: ${worths.map((worth) => String(worth).padStart(width)).join(" ")}`,
+                   `bits:   ${binary.split("").map((bit) => bit.padStart(width)).join(" ")}`);
+        const used = worths.filter((worth, i) => binary[i] === "1");
+        lines.push(`add the worths under a 1: ${used.join(" + ") || "0"} = ${value}`);
+      }
+      if (from === "dec" && to === "bin") {
+        let left = value;
+        lines.push("take away the biggest worth that fits, left to right:");
+        worths.forEach((worth) => {
+          if (worth <= left) { lines.push(`  ${worth} fits → 1, left ${left - worth}`); left -= worth; }
+          else lines.push(`  ${worth} doesn't fit → 0`);
+        });
+        lines.push(`${value} = ${groupNibbles(binary)}`);
+      }
+      if ((from === "bin" && to === "hex") || (from === "hex" && to === "bin")) {
+        const nibbles = groupNibbles(binary).split(" ");
+        lines.push("cut into nibbles of 4 bits (from the right); each nibble = 1 hex digit:");
+        nibbles.forEach((nibble) => lines.push(`  ${nibble} = ${parseInt(nibble, 2)} = ${toHex(parseInt(nibble, 2), 1)}`));
+        lines.push(`${groupNibbles(binary)} = 0x${toHex(value, bits / 4)}`);
+      }
+      if (from === "hex" && to === "dec") {
+        const digits = toHex(value, bits / 4).split("");
+        lines.push("each digit × its worth (…, 4096, 256, 16, 1):");
+        digits.forEach((digit, i) => {
+          const worth = 16 ** (digits.length - 1 - i);
+          lines.push(`  ${digit} (=${parseInt(digit, 16)}) × ${worth} = ${parseInt(digit, 16) * worth}`);
+        });
+        lines.push(`total = ${value}`);
+      }
+      if (from === "dec" && to === "hex") {
+        let left = value;
+        lines.push("divide by 16, write the remainders, read them bottom to top:");
+        do {
+          const quotient = Math.floor(left / 16);
+          lines.push(`  ${left} ÷ 16 = ${quotient} r ${left % 16}${left % 16 > 9 ? " = " + toHex(left % 16, 1) : ""}`);
+          left = quotient;
+        } while (left > 0);
+        lines.push(`${value} = 0x${toHex(value, 1)}`);
+      }
+      return `<div class="work">${lines.join("\n")}</div>`;
+    }
+
+    function newQuestion() {
+      const mode = els.mode.value === "mix" ? MODES[Math.floor(Math.random() * MODES.length)] : els.mode.value;
+      const [from, to] = mode.split("-");
+      const bits = Number(els.size.value);
+      const value = Math.floor(Math.random() * 2 ** bits);
+      current = { from, to, value, bits, checked: false };
+      const shown = BASES[from].prefix + BASES[from].format(value, bits);
+      els.question.innerHTML = `${shown} <span class="muted" style="font:400 15px var(--sans)">→ in ${BASES[to].name}?</span>`;
+      els.answer.value = "";
+      els.result.textContent = "";
+      els.result.className = "result";
+      els.steps.innerHTML = "";
+    }
+
+    function check() {
+      if (!current) return;
+      const typed = normalize(els.answer.value, current.to);
+      if (!typed) { els.result.textContent = "Type an answer first."; els.result.className = "result"; return; }
+      const guess = BASES[current.to].parse(typed);
+      const correct = guess === current.value;
+      if (!current.checked) { score.tried += 1; if (correct) score.right += 1; current.checked = true; }
+      els.tally.textContent = `${score.right} / ${score.tried} right`;
+      const answerText = BASES[current.to].prefix + BASES[current.to].format(current.value, current.bits);
+      els.result.className = `result ${correct ? "right" : "wrong"}`;
+      els.result.textContent = correct ? `✔ Right: ${answerText}` :
+        Number.isNaN(guess) ? `✗ That isn't a valid ${BASES[current.to].name} number. The answer is ${answerText}.`
+                            : current.to === "dec" ? `✗ Not quite: the answer is ${answerText}.`
+                            : `✗ Not quite. Your answer equals ${guess} in decimal; the right answer is ${answerText}.`;
+      els.steps.innerHTML = workedSteps(current);
+    }
+
+    document.getElementById("drill-check").addEventListener("click", check);
+    document.getElementById("drill-show").addEventListener("click", () => { if (current) els.steps.innerHTML = workedSteps(current); });
+    document.getElementById("drill-next").addEventListener("click", () => { newQuestion(); els.answer.focus({ preventScroll: true }); });
+    els.answer.addEventListener("keydown", (event) => { if (event.key === "Enter") check(); });
+    els.mode.addEventListener("change", newQuestion);
+    els.size.addEventListener("change", newQuestion);
+    newQuestion();
+  })();
+
+  /* ── ③ Check it ── */
+  PacketLab.createQuiz(document.getElementById("l01-quiz"), [
+    { tag: "what",
+      prompt: "What is a byte, and how many different values can one byte hold?",
+      options: [
+        { text: "8 bits; 256 values (0 to 255).", correct: true,
+          explain: "Right. 8 switches give 2⁸ = 256 patterns. The biggest is <code>11111111</code> = 255 = <code>0xff</code>." },
+        { text: "8 bits; 255 values (1 to 255).",
+          explain: "Close, but 0 (<code>00000000</code>) is a value too. 0 to 255 is 256 values." },
+        { text: "4 bits; 16 values.",
+          explain: "That's a <b>nibble</b>, half a byte, which is one hex digit." },
+        { text: "10 bits; 1024 values.",
+          explain: "1024 = 2¹⁰ is a kibibyte's size in bytes, not the size of a byte." },
+      ] },
+    { tag: "why",
+      prompt: "Why do Wireshark, <code>xxd</code> and almost every network tool show bytes in hex instead of decimal?",
+      options: [
+        { text: "Because hex hides the data from people who aren't experts.",
+          explain: "No. Hex hides nothing: <code>xxd -r -p</code> turns it back into bytes with no key. It's a way of printing." },
+        { text: "Because one hex digit is exactly 4 bits, so every byte is exactly 2 digits and you can still see the bits.", correct: true,
+          explain: "Right. 16 = 2⁴, so hex lines up perfectly with nibbles. Decimal doesn't: 154 tells you nothing about which bits are on; <code>9a</code> = <code>1001 1010</code> does." },
+        { text: "Because computers store numbers in base 16.",
+          explain: "Computers store binary (base 2). Hex is only a human-friendly way to write binary." },
+        { text: "Because hex numbers are smaller.",
+          explain: "The <i>number</i> is the same; only its spelling is shorter. <code>0x9a</code> and 154 are the same value." },
+      ] },
+    { tag: "why",
+      prompt: "Why did the 8-bit byte become the standard almost everywhere?",
+      options: [
+        { text: "IBM's System/360 (1964), a hugely popular computer family, used 8-bit bytes and byte-addressed memory, and the rest of the industry followed.", correct: true,
+          explain: "Right. Buchholz named the byte in 1956 for IBM Stretch, but System/360's success made 8 bits everyone's byte. 8 bits also fit one 7-bit ASCII character or two 4-bit decimal digits." },
+        { text: "Because ASCII has exactly 256 characters.",
+          explain: "ASCII (1963) is a <b>7-bit</b> code: 128 characters. 8 bits gave a bit to spare." },
+        { text: "Because the internet requires it.",
+          explain: "The 8-bit byte is older than the internet (1964 vs IPv4 in 1981). RFCs even say \"octet\" because other byte sizes still existed." },
+        { text: "Because 8 is the largest number of bits a circuit can store.",
+          explain: "Machines of the time had 36-bit and bigger words. 8 was a choice, not a limit." },
+      ] },
+    { tag: "where",
+      prompt: "Where does the 16-bit size of a TCP/UDP port show up in practice?",
+      options: [
+        { text: "Port numbers can only go from 0 to 65535.", correct: true,
+          explain: "Right. 16 bits → 2¹⁶ = 65536 values, 0–65535. In the packet you decoded, port 80 took 2 bytes: <code>00 50</code>." },
+        { text: "Each part of an IP address is between 0 and 255.",
+          explain: "True fact, wrong field: that's because each IPv4 part is <b>8</b> bits, not 16." },
+        { text: "A MAC address has 6 parts.",
+          explain: "That's the 48-bit MAC (6 bytes), not the port." },
+      ] },
+    { tag: "how",
+      prompt: "In a dump you see the byte <code>c0</code>. What is it in decimal and binary?",
+      options: [
+        { text: "192 = <code>1100 0000</code>", correct: true,
+          explain: "Right. <code>c</code> = 12 = <code>1100</code>, <code>0</code> = <code>0000</code>. 12 × 16 + 0 = 192, or 128 + 64 = 192." },
+        { text: "120 = <code>0111 1000</code>",
+          explain: "That reads \"c0\" as if c were a decimal digit. In hex, c = 12, and its place is worth 16." },
+        { text: "12 = <code>0000 1100</code>",
+          explain: "That's <code>0x0c</code>. In <code>c0</code> the c is in the 16s place." },
+        { text: "208 = <code>1101 0000</code>",
+          explain: "That's <code>0xd0</code> (d = 13, 13 × 16 = 208). One digit off." },
+      ] },
+    { tag: "how",
+      prompt: "A program sends TCP port 443 (<code>0x01bb</code>). In which order do the two bytes travel on the wire?",
+      options: [
+        { text: "<code>bb</code> then <code>01</code>, the little end first.",
+          explain: "That's how a little-endian x86 PC keeps it in <i>memory</i>. On the wire the rule is the opposite." },
+        { text: "<code>01</code> then <code>bb</code>: network byte order sends the most significant byte first.", correct: true,
+          explain: "Right. RFC 791: \"the most significant octet is transmitted first\". A dump shows <code>01 bb</code>, and 1 × 256 + 187 = 443." },
+        { text: "It depends on the computer sending it.",
+          explain: "That's exactly the chaos the rule removed. Memory order depends on the CPU; wire order is always big-endian for IP/TCP/UDP." },
+      ] },
+    { tag: "how",
+      prompt: "A pcap file starts with <code>d4 c3 b2 a1</code>, but the format's magic number is <code>0xa1b2c3d4</code>. What does that tell you?",
+      hint: "Read the four bytes backwards. Which kind of machine wrote it?",
+      reveal: "<p>The 4-byte number was written <b>little end first</b> (<code>d4</code> is the least significant byte). The pcap file format stores its own headers in the byte order of the machine that wrote it, here an x86 PC. That's why the Python script in ④ unpacks the record headers with <code>&lt;</code> (little-endian), while the <i>packet bytes</i> inside are in network order (big-endian). A reader that sees <code>a1 b2 c3 d4</code> knows the file came from a big-endian machine. Two byte orders in one file: always ask \"whose rule applies to these bytes?\"</p>" },
+    { tag: "how",
+      prompt: "A program reads the IPv4 byte <code>0x45</code> and wants only the header length (the low nibble). Which operation does it use?",
+      options: [
+        { text: "<code>0x45 &amp; 0x0f</code>, which keeps the low 4 bits and clears the high 4: result 5.", correct: true,
+          explain: "Right. AND with <code>0000 1111</code> is a mask. 5 × 4 = 20-byte header. To get the high nibble (version 4) it would use <code>0x45 &gt;&gt; 4</code>." },
+        { text: "<code>0x45 | 0x0f</code>",
+          explain: "OR switches bits <i>on</i>: <code>0100 0101 | 0000 1111</code> = <code>0100 1111</code> = 0x4f. That changes the byte instead of extracting a part." },
+        { text: "<code>0x45 ^ 0x0f</code>",
+          explain: "XOR flips the low 4 bits: result 0x4a. Useful for flipping, not for reading a field." },
+        { text: "Divide 0x45 by 10.",
+          explain: "Decimal thinking. Nibbles are a base-16 split: the low nibble is the remainder of dividing by <b>16</b> (69 mod 16 = 5), which is what <code>&amp; 0x0f</code> computes." },
+      ] },
+    { tag: "notfor",
+      prompt: "Your config file stores a server password as hex: <code>70617373</code>. What is true?",
+      options: [
+        { text: "It's safe: hex is a kind of encryption.",
+          explain: "Hex is an encoding: <code>echo 70617373 | xxd -r -p</code> prints <code>pass</code>. No key needed." },
+        { text: "It's not protected at all: anyone can turn hex back into the original bytes. Hex is for printing bytes, not for hiding them.", correct: true,
+          explain: "Right. Hex, binary and base64 are reversible by anyone. Real protection needs encryption with a secret key, or file permissions." },
+        { text: "It's safe as long as nobody knows the hex alphabet.",
+          explain: "The \"alphabet\" is 0–9 and a–f, and every tool on earth knows it. Security that depends on nobody knowing the format isn't security." },
+        { text: "It's safer in binary: <code>01110000 01100001…</code>",
+          explain: "Binary is the same bytes written longer. Equally readable for any program." },
+      ] },
+    { tag: "notfor",
+      prompt: "What is ASCII (1963) NOT able to do?",
+      options: [
+        { text: "Represent the English letters A–Z.",
+          explain: "It does (upper case from 1963, lower case from the 1967 revision)." },
+        { text: "Represent Persian (or any non-English) letters: it has only 128 codes, so UTF-8 uses several bytes per Persian letter.", correct: true,
+          explain: "Right. <code>سلام</code> is 4 letters but 8 bytes in UTF-8 (<code>d8 b3 d9 84 d8 a7 d9 85</code>). UTF-8's first 128 codes are ASCII, so English stays 1 byte per letter." },
+        { text: "Be read straight out of a packet.",
+          explain: "The opposite: ASCII protocols like HTTP/1.1 are readable straight from <code>xxd</code>'s right-hand column. You saw <code>Host: example.com</code>." },
+      ] },
+    { tag: "scenario",
+      prompt: "An <code>xxd -g1</code> dump of an Ethernet + IPv4 packet shows, at offset <code>0x1a</code>, the bytes <code>c0 a8 01 99</code>. What are they?",
+      options: [
+        { text: "The source IPv4 address 192.168.1.153.", correct: true,
+          explain: "Right. Offset 0x1a = 26 = 14 (Ethernet) + 12 (into the IP header) = source address. c0=192, a8=168, 01=1, 99=153." },
+        { text: "The destination MAC address.",
+          explain: "MACs are at offsets 0 and 6, and they're 6 bytes, not 4." },
+        { text: "The address 153.1.168.192.",
+          explain: "That's the bytes read backwards. Network order is big end first: read them as they appear." },
+        { text: "Encrypted data that can't be read without a key.",
+          explain: "IP headers are never encrypted (even inside HTTPS). Any router, and any censor, reads this address." },
+      ] },
+    { tag: "scenario",
+      prompt: "A friend in Tehran shares a proxy link that looks like a long string of hex (or base64) and says: “It's encoded, so the filtering system can't see the server address inside.” What do you tell them?",
+      hint: "Can you undo hex without a key? And when does the filtering system even see the link?",
+      reveal: "<p>Encoding is not encryption. Anyone, including a censor's software, can decode hex (<code>xxd -r -p</code>) or base64 (<code>base64 -d</code>) instantly; there's no key. Also, the link itself is only a way to give your app its settings: when the app <b>connects</b>, the server's IP address and port are in every IP/TCP header in plain binary (bytes 26–37 of the packet you decoded), whatever the link looked like. What actually protects a connection is encryption and the shape of the traffic (lessons 2, 4 and 6). And sharing links in a channel the censor reads is a leak of its own.</p>" },
+  ]);
+
+  document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>

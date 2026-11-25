@@ -1,0 +1,1192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Troubleshooting Break-Fix Lab</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    /* ── page-specific widgets ── */
+    .loop-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 330px) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .loop-grid { grid-template-columns: 1fr; } .loop-grid svg { max-width: 330px; margin: 0 auto; } }
+    .loop-grid svg, .hook-svg { width: 100%; height: auto; display: block; }
+    .w-box { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: 12px 14px; margin: 12px 0; }
+    .w-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+    .w-row button { min-height: 44px; }
+    .w-row button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+    .w-label { font: 700 12.5px var(--mono); color: var(--text-dim); margin: 8px 0 2px; }
+    .ladder { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .ladder li { display: grid; grid-template-columns: 34px 90px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 8px;
+      border-radius: 8px; border: 1px solid var(--line); font-size: 14px; }
+    .ladder li .ord { font: 700 13px var(--mono); text-align: center; border-radius: 50%; width: 26px; height: 26px; line-height: 26px;
+      background: var(--bg); color: var(--text-dim); }
+    .ladder li.on { border-color: var(--c, var(--accent)); background: color-mix(in srgb, var(--c, var(--accent)) 14%, transparent); }
+    .ladder li.on .ord { background: var(--c, var(--accent)); color: #0d1117; }
+    .ladder li.hot { outline: 2px solid var(--warn); }
+    .ladder .lname { font: 700 13px var(--mono); }
+    @media (max-width: 520px) { .ladder li { grid-template-columns: 30px minmax(0, 1fr); } .ladder li .ltest { grid-column: 1 / -1; } }
+    .w-out { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.45 var(--mono); background: var(--bg); border: 1px solid var(--line);
+      border-radius: 8px; padding: 8px 10px; margin: 6px 0; color: var(--text-dim); max-height: 300px; overflow: auto; }
+    .w-msg { min-height: 1.5em; font-size: 14.5px; }
+    .w-msg.good { color: var(--ok); } .w-msg.bad { color: var(--censor); }
+    .gallery { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
+    .gallery .card { margin: 0; padding: 12px 14px; border-left: 4px solid var(--c, var(--accent)); }
+    .gallery h4 { margin: 0 0 4px; font-size: 15px; }
+    .gallery p { margin: 4px 0; font-size: 14px; }
+    .gallery details summary { cursor: pointer; font-size: 13.5px; color: var(--accent); min-height: 32px; }
+    .logcard dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+    .logcard dt { font-weight: 700; font-size: 14px; }
+    .logcard dd { margin: 0; font-size: 14.5px; }
+    @media (max-width: 560px) { .logcard dl { grid-template-columns: 1fr; } .logcard dd { margin-bottom: 6px; } }
+    .worked-step { border-left: 3px solid var(--accent); padding-left: 12px; margin: 14px 0; }
+    .worked-step > b:first-child { color: var(--accent); }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L40 · Ch 10 · Troubleshooting method &amp; break-fix lab · ~90 min (30 reading + 60 hands-on)</span>
+  <h1>Troubleshooting method &amp; the break-fix lab</h1>
+  <p class="lede">Every bench you built in this course gets broken on purpose. A script hides one of 17 real faults (a wrong mask, a
+    routing loop, a DHCP server handing out the wrong gateway, an MTU black hole, an expired certificate…) and hands you a trouble ticket with symptoms only.
+    You solve it with the same 7-step method lesson L43 used for censorship, and the script tells you when it's really fixed.
+    The question we keep asking: <b>which single test tells these causes apart?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>apply</b> the 7 troubleshooting steps to an ordinary network fault, and write the log for step 7</li>
+        <li><b>choose</b> a strategy: top-down, bottom-up, divide-and-conquer or follow-the-path, from the symptom</li>
+        <li><b>tell apart</b> 8 causes of "the website doesn't open" with one distinguishing test each</li>
+        <li><b>diagnose and fix</b> the general networking issues of Network+ 5.5: addressing, VLAN, STP/storm, routing loops, asymmetric
+          routing, MTU, DNS, DHCP exhaustion and bad DHCP options, ACLs, NAT, certificates and time</li>
+        <li><b>solve</b> random hidden faults in the break-fix lab and prove the fix with <code>check</code></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>labs/bench/breakfix.sh</code> (new in this lesson) on top of the existing benches</li>
+        <li><code>ping</code>, <code>traceroute</code>, <code>ip addr/route/neigh/link</code>, <code>arping</code>, <code>bridge</code>, <code>tcpdump</code></li>
+        <li><code>dig</code>, <code>dhclient</code>, <code>nft</code>, <code>tc</code>, <code>ncat</code>, <code>openssl s_client</code></li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="L38-linux-toolkit.html">L38 · The Linux network toolkit</a> (every tool, by layer) and
+          <a href="L39-physical-faults.html">L39 · Physical faults</a> (cables, counters, duplex)</li>
+        <li><a href="05-hands-on.html#method">L43 · Diagnose a block</a>: the 7 steps, first taught for censorship</li>
+        <li>the benches from <a href="L11-subnetting.html">L11</a>, <a href="L02-what-is-a-network.html">L02</a>, <a href="L08-switches.html">L08</a>,
+          <a href="L15-routing.html">L15</a>, <a href="L22-dns.html">L22</a>, <a href="L12-dhcp.html">L12</a>, <a href="L33-firewalls.html">L33</a>,
+          <a href="L14-nat.html">L14</a>, <a href="L23-tls-certificates.html">L23</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">the loop, the strategies, the look-alikes, the gallery</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <b>Symptom</b>: what someone notices ("the site won't open"). <b>Root cause</b>: the one thing that, once fixed, makes the symptom go away.
+    <b>Theory of probable cause</b>: your best guess, stated so it can be tested. <b>Escalate</b>: hand the problem to someone with more access
+    or knowledge, with your notes. <b>Baseline</b>: what "normal" looked like before (<a href="L36-monitoring.html">L36</a>). <b>Scope</b> of a problem: who and what is affected
+    (one host? one VLAN? everyone?). <b>Known-good</b>: a working machine or config to compare with. <b>Black hole</b>: a place where packets
+    vanish without any error coming back. <b>PMTUD</b> (Path MTU Discovery): how a sender learns the smallest MTU on a path, from ICMP
+    "fragmentation needed" messages. <b>rp_filter</b>: Linux's reverse-path filter, which drops packets arriving on the "wrong" interface.
+    <b>Scope exhaustion</b>: a DHCP pool with no free addresses left. <b>DHCP option</b>: an extra setting the server hands out with the address, e.g. option 3 = router (default gateway), option 6 = DNS servers.
+    <b>Clock skew</b>: two clocks that disagree.
+  </div>
+
+  <h3 id="method">1 · The 7 steps, one more time (recap)</h3>
+  <p>Lesson <a href="05-hands-on.html#method">L43</a> taught these steps for proving <i>which</i> censorship technique blocks a site. Here is the
+    same loop, applied to the most ordinary ticket in the world: <b>"h3 can ping its router but nothing beyond it."</b></p>
+  <div class="loop-grid">
+    <svg id="loop-svg" viewBox="0 0 330 330" role="img" aria-label="A circle of seven steps. 1 identify the problem, 2 establish a theory of probable cause, 3 test the theory, 4 plan of action, 5 implement or escalate, 6 verify full functionality, 7 document. A dashed arrow from step 3 goes back to step 2 when the theory is wrong, and one from step 5 points out to escalate.">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#9aa7b4"/></marker></defs>
+      <circle cx="165" cy="165" r="112" fill="none" stroke="#30363d" stroke-width="2"/>
+      <g id="loop-nodes" font-family="sans-serif" font-size="11" text-anchor="middle"></g>
+      <path d="M232 205 Q190 190 205 128" fill="none" stroke="#d29922" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+      <text x="165" y="160" font-size="10" fill="#d29922" text-anchor="middle" font-family="sans-serif">wrong theory?</text>
+      <text x="165" y="173" font-size="10" fill="#d29922" text-anchor="middle" font-family="sans-serif">back to 2</text>
+      <text x="165" y="20" font-size="11" fill="#9aa7b4" text-anchor="middle" font-family="sans-serif">CompTIA Network+ 5.1</text>
+    </svg>
+    <div><p>The circle is the loop every ticket follows. The scene below walks the ticket through it: each step you open lights its
+      number here. Steps 1–3 can repeat (a wrong theory sends you back to 2), and step 5 can mean <b>escalate</b> instead of fix.
+      Press <b>Next ▶</b> in the scene.</p>
+      <p class="muted">The <code>ip route</code> / <code>ip neigh</code> output in step 3 is real (the <code>wrong-gateway</code> card in the <a href="#gallery">gallery</a>); the packets are drawn to show the idea.</p></div>
+  </div>
+  <div id="method-scene"></div>
+
+  <h3 id="strategies">2 · Where to start: four strategies on the layer ladder</h3>
+  <p>Step 2 says "consider multiple approaches". These are the four you'll use. Pick a <b>symptom</b>, then a <b>strategy</b>: the ladder
+    shows the order you'd test the layers in, and the orange outline marks where this symptom's cause usually hides.</p>
+  <div class="w-box" id="strategy-widget">
+    <div class="w-label">Symptom</div>
+    <div class="w-row" id="sym-buttons" role="group" aria-label="Symptoms"></div>
+    <div class="w-label">Strategy</div>
+    <div class="w-row" id="strat-buttons" role="group" aria-label="Strategies"></div>
+    <ol class="ladder" id="ladder" aria-label="OSI layers in test order"></ol>
+    <p class="w-msg" id="strat-msg" aria-live="polite"></p>
+  </div>
+  <div class="if-then">
+    <div class="card"><strong>Top-down (start at L7)</strong> when one application fails and others work: "the site won't open, but chat works".
+      You save time by not checking cables that are obviously fine.</div>
+    <div class="card"><strong>Bottom-up (start at L1)</strong> when nothing works, or after physical changes ("we moved desks"). Link lights,
+      carrier and counters first (<a href="L39-physical-faults.html">L39</a>).</div>
+    <div class="card"><strong>Divide and conquer (start in the middle, L3)</strong> when you have no idea: one <code>ping</code> to the target
+      splits the stack in two. Works → look up (L4–L7); fails → look down (L1–L3).</div>
+    <div class="card"><strong>Follow the path</strong> when the problem is somewhere between two ends: test hop by hop
+      (<code>traceroute</code>, <code>mtr</code>, a ping to each router), then both directions. Also: <b>compare with a known-good</b> host,
+      and <b>swap one component</b> at a time.</div>
+  </div>
+
+  <h3 id="lookalikes">3 · Same symptom, different causes</h3>
+  <p>"I can't open the website" has dozens of causes. Eight of them live in this lab. Each has <b>one test</b> that proves it and rules
+    out the others. Click a cause to see its test and the <b>real output</b> captured from a break-fix run; or press 🎲 for a mystery
+    output and guess the cause.</p>
+  <div class="w-box" id="lookalike-widget">
+    <div class="w-row" id="cause-buttons" role="group" aria-label="Causes"></div>
+    <div class="w-row"><button type="button" id="mystery-btn">🎲 Mystery output: which cause?</button></div>
+    <p class="w-msg" id="cause-msg" aria-live="polite">Pick a cause.</p>
+    <div class="w-label" id="cause-cmd-label">The distinguishing test</div>
+    <pre class="w-out" id="cause-out">…</pre>
+  </div>
+
+  <h3 id="gallery">4 · Fault gallery: real symptoms from break-fix runs</h3>
+  <p>Every card is one fault <code>breakfix.sh</code> can hide. The output under each card was captured on this machine (2026-11-17) right after
+    the fault was injected. Filter by family. (Reading every card before the challenge is fine: the puzzle is which one <i>you</i> get.)</p>
+  <div class="w-row" id="gallery-filter" role="group" aria-label="Fault families"></div>
+  <div class="gallery" id="gallery-grid"></div>
+
+  <h3 id="catalogue">5 · The rest of the Network+ 5.5 list, and how to narrow the scope</h3>
+  <p>Some issues from the exam list aren't in the lab (they need real hardware or many users). Here they are, with the one-line test:</p>
+  <div class="table-scroll"><table>
+    <tr><th>Issue</th><th>Looks like</th><th>Test</th><th>Where taught</th></tr>
+    <tr><td>Collisions</td><td>slow half-duplex links, late collisions</td><td><code>ip -s link</code> (<code>collsns</code>), <code>ethtool -S</code></td><td><a href="L39-physical-faults.html">L39</a>, <a href="L06-ethernet-mac.html">L06</a></td></tr>
+    <tr><td>Duplicate MAC</td><td>the switch's MAC table flaps between two ports</td><td><code>bridge fdb show</code> twice, compare ports</td><td><a href="L08-switches.html">L08</a></td></tr>
+    <tr><td>Multicast flooding</td><td>every port gets a video stream nobody asked for</td><td><code>tcpdump -e ether multicast</code>; IGMP snooping (<code>ip link … type bridge mcast_snooping 1</code>)</td><td><a href="L08-switches.html">L08</a></td></tr>
+    <tr><td>Switching loop without storm</td><td>MAC flapping, high CPU on switches</td><td><code>bridge fdb</code>, STP state (<code>bridge link</code>)</td><td>this lesson, <a href="L08-switches.html">L08</a></td></tr>
+    <tr><td>BYOD</td><td>a personal device doesn't get on the network, or brings malware/rogue services</td><td>NAC logs, DHCP fingerprints, <code>arp -a</code> for unknown MACs</td><td><a href="L33-firewalls.html">L33</a>, <a href="L35-policies.html">L35</a></td></tr>
+    <tr><td>Licensing</td><td>a feature stops working on a date, or after N users</td><td>the device's license status page (<code>show license</code>), logs</td><td><a href="L35-policies.html">L35</a></td></tr>
+    <tr><td>Performance (latency, jitter, bandwidth)</td><td>"slow" with no errors</td><td><code>ping -c 100</code> (mdev), <code>iperf3</code>, <code>tc -s</code></td><td><a href="L37-qos-shaping.html">L37</a></td></tr>
+    <tr><td>Blocked ports</td><td>one service fails, others work</td><td><code>ncat -zv H P</code>: TIMEOUT = dropped, refused = RST</td><td>this lesson, <a href="L33-firewalls.html">L33</a></td></tr>
+  </table></div>
+  <div class="callout why">
+    <strong>Narrowing the scope (the book's "tips")</strong>
+    <b>One user or many?</b> One user → their device (workstation side). Everyone → the server, a shared service (DNS, DHCP) or the path.
+    <b>Hardware or software?</b> Errors in counters, LEDs off, a cable swap fixes it → hardware. A config, an update or a certificate → software.
+    <b>Workstation vs server</b>: test from a second client (known-good). If it fails too, it isn't the first client.
+    <b>Which segment?</b> Test from each side of each router (divide the path). <b>Client vs server vs path</b>: run the same test from the
+    client, from the server itself (<code>curl localhost</code>), and from a point in the middle. <b>What changed?</b> The change log
+    (<a href="L35-policies.html">L35</a>) solves more tickets than any tool. <b>One problem at a time</b>: two symptoms may have two causes.
+  </div>
+
+  <h3 id="log">6 · The troubleshooting log (step 7, filled from a real run)</h3>
+  <p>Step 7 is the step everyone skips. A good log lets the next person (or you, in six months) fix the same ticket in one minute. This one
+    was written for the DNS ticket solved in ④.</p>
+  <div class="card logcard" id="log-filled">
+    <dl>
+      <dt>Ticket</dt><dd>client: "www.lab.test is down" · 2026-11-17 · dns bench</dd>
+      <dt>1 · Identify</dt><dd>Lookups time out (<code>dig</code>: "no servers could be reached"). Resolver 10.22.0.53 answers ping. Scope: every lab.test name, from the client.</dd>
+      <dt>2 · Theory</dt><dd>The resolver can't reach whoever is authoritative for lab.test (wrong forwarder, or ns1 down).</dd>
+      <dt>3 · Test</dt><dd><code>dig @10.22.0.1 www.lab.test</code> → 10.22.0.80: ns1 is fine. Resolver log: "forwarded www.lab.test to 10.22.0.99". Confirmed.</dd>
+      <dt>4 · Plan</dt><dd>Point the forwarder back at ns1 (10.22.0.1). Effect: the resolver restarts, its cache is lost (fine). Rollback: <code>forward-to 10.22.0.99</code>.</dd>
+      <dt>5 · Implement</dt><dd><code>breakfix.sh bench forward-to ns1</code></dd>
+      <dt>6 · Verify</dt><dd><code>dig +short www.lab.test</code> → 10.22.0.80 through the normal resolver; <code>check</code> → PASS. Prevent: put the resolver config in git (L35) so a migration can't leave a stale forwarder.</dd>
+      <dt>7 · Document</dt><dd>This entry. Lesson learned: when DNS "is down", ask the authoritative server directly first; it splits resolver vs zone in one command.</dd>
+    </dl>
+  </div>
+  <p>A blank template to copy for your own tickets:</p>
+  <div class="term"><pre class="out">TICKET   who / when / what they saw (exact words):
+SCOPE    one host · one VLAN · everyone ·  since when:          what changed:
+1 IDENTIFY  symptoms + commands run + real output:
+2 THEORY    "I think X, because Y":
+3 TEST      command → result → confirmed / rejected (→ new theory or escalate):
+4 PLAN      the change · side effects · rollback:
+5 DO        exact commands (or escalated to whom, with this log):
+6 VERIFY    the user's original test passes · preventive measure:
+7 DOCUMENT  root cause in one line · lesson learned:</pre></div>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 Memory hook: the doctor's visit</strong>
+    <svg class="hook-svg" viewBox="0 0 640 120" role="img" aria-label="Seven boxes in a row like a doctor's visit: listen, think, test, plan, treat, follow up, write the chart.">
+      <g font-family="sans-serif" font-size="12" text-anchor="middle" fill="#e6edf3" id="hook-boxes"></g>
+    </svg>
+    <ol>
+      <li><b>Listen</b> (identify): "where does it hurt, since when, what did you change?"</li>
+      <li><b>Think</b> (theory): the common causes first ("question the obvious").</li>
+      <li><b>Test</b>: a blood test, not a guess. Wrong? Back to thinking.</li>
+      <li><b>Plan</b>: the treatment and its side effects.</li>
+      <li><b>Treat</b> (implement) or <b>refer</b> to a specialist (escalate).</li>
+      <li><b>Follow up</b> (verify): is the patient really well, not just quieter?</li>
+      <li><b>Write the chart</b> (document): the next doctor reads it.</li>
+    </ol>
+    <p style="margin:.4em 0 0">A doctor who prescribes before testing is guessing. So is an admin who reboots first.</p>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">a method beats guessing, and every fault has a history</span></h2>
+  <ul class="timeline">
+    <li class="l7">1965 Kepner-Tregoe problem analysis</li>
+    <li class="l3">1990 PMTUD (RFC 1191)</li>
+    <li class="l2">1990 STP (IEEE 802.1D)</li>
+    <li class="l7">1997 DHCP (RFC 2131)</li>
+    <li class="l3">2000 PMTU black holes (RFC 2923)</li>
+    <li class="l3">2004 strict/loose uRPF (RFC 3704)</li>
+    <li class="l3">2008 IPv4 conflict detection (RFC 5227)</li>
+    <li class="l7">2010 NTPv4 (RFC 5905)</li>
+    <li class="censor">2025 47-day certificates (CA/B SC-081)</li>
+  </ul>
+
+  <div class="card origin l7" id="why-method">
+    <h3>📖 A written troubleshooting method <span class="year">1965 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Under pressure, people jump to the first cause they think of, change three things at once, and can't say afterwards what fixed it, so the fault returns.</dd>
+      <dt>🔧 Fix</dt><dd>Structured problem analysis: Kepner and Tregoe's <i>The Rational Manager</i> (1965) separated "describe the problem", "find possible causes", "test the most probable" and "verify". IT service frameworks (ITIL's problem management) and vendor courses adopted the same loop; CompTIA Network+ objective 5.1 writes it as 7 steps.</dd>
+      <dt>🌍 Used today</dt><dd>Help desks and NOCs (ticket templates mirror the steps), incident post-mortems at cloud providers, and censorship researchers (L43) who must prove which technique blocks a site.</dd>
+      <dt>🚫 NOT for</dt><dd>It isn't a script you follow blindly: "it works now" is not step 6 (verify the <i>user's</i> test and the whole system) and not step 7 (document). And it doesn't replace monitoring (<a href="L36-monitoring.html">L36</a>): without a baseline you can't tell "broken" from "always like this".</dd>
+    </dl>
+    <p class="source">Sources: Kepner &amp; Tregoe, <i>The Rational Manager</i> (McGraw-Hill, 1965) · <a href="https://www.comptia.org/certifications/network">CompTIA Network+</a> (N10-008 exam objectives, 5.1)</p>
+  </div>
+
+  <div class="card origin l3" id="why-pmtud">
+    <h3>📖 PMTU discovery and its black holes <span class="year">1990 → 2000 → 2007</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Fragmenting packets in routers is slow and fragile. Hosts needed a way to learn the smallest MTU on a path.</dd>
+      <dt>🔧 Fix</dt><dd>RFC 1191 (Mogul &amp; Deering, 1990): send with the Don't Fragment bit; a router that can't forward replies with ICMP "fragmentation needed" and the next-hop MTU.</dd>
+      <dt>🌍 Used today</dt><dd>Every TCP connection on Linux, Windows and macOS. Tunnels and VPNs (WireGuard, PPPoE, GRE) shrink the MTU, so PMTUD matters most there.</dd>
+      <dt>🚫 NOT for</dt><dd>It only works if the ICMP gets back. RFC 2923 (2000) named the failure: firewalls that "block all ICMP" create <b>PMTU black holes</b>: small packets pass, big ones vanish. Later fixes: MSS clamping, and probing without ICMP (PLPMTUD, RFC 4821, 2007; RFC 8899 for datagrams). Our <code>mtu-blackhole</code> fault is exactly RFC 2923's case.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1191">RFC 1191</a> · <a href="https://www.rfc-editor.org/rfc/rfc2923">RFC 2923</a> · <a href="https://www.rfc-editor.org/rfc/rfc4821">RFC 4821</a> · <a href="https://www.rfc-editor.org/rfc/rfc8899">RFC 8899</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-urpf">
+    <h3>📖 Reverse-path filtering vs asymmetric routing <span class="year">2000 → 2004</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Attackers forge source addresses (spoofing) for floods and reflection attacks (L32).</dd>
+      <dt>🔧 Fix</dt><dd>Ingress filtering (BCP 38, RFC 2827, 2000), and RFC 3704 (2004), which defines <b>strict</b> uRPF (the packet must arrive on the interface you'd use to reply) and <b>loose</b> (the source just has to be routable). Linux implements both as <code>rp_filter</code> 1 and 2.</dd>
+      <dt>🌍 Used today</dt><dd>ISP edges, Linux hosts and routers (Fedora defaults to loose, 2), cloud VPC routers.</dd>
+      <dt>🚫 NOT for</dt><dd>Strict mode breaks legitimate <b>asymmetric routing</b>. The kernel docs say it plainly: "If using asymmetric routing or other complicated routing, then loose mode is recommended." Our <code>asymmetric-path</code> fault is that sentence.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2827">RFC 2827</a> · <a href="https://www.rfc-editor.org/rfc/rfc3704">RFC 3704</a> · <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl (rp_filter)</a></p>
+  </div>
+
+  <div class="card origin l2" id="why-stp">
+    <h3>📖 Loops, storms and STP <span class="year">1985 → 1990</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Redundant cables between switches make loops. Ethernet frames have no TTL, so one broadcast circulates forever (a broadcast storm), and MAC tables flap.</dd>
+      <dt>🔧 Fix</dt><dd>Radia Perlman's spanning tree algorithm (1985), standardised as IEEE 802.1D (1990), later RSTP (802.1w) and MSTP (802.1s): block just enough ports to make a tree.</dd>
+      <dt>🌍 Used today</dt><dd>Every managed switch; plus storm control, BPDU guard and loop guard on access ports.</dd>
+      <dt>🚫 NOT for</dt><dd>STP doesn't help if it's turned off, or on a cheap unmanaged switch, which is how "a spare cable" takes down an office. Our <code>broadcast-storm</code> fault. (L08 covers STP in depth.)</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://standards.ieee.org/ieee/802.1D/3387/">IEEE 802.1D</a> · Perlman, "An algorithm for distributed computation of a spanning tree in an extended LAN", ACM SIGCOMM 1985 · <a href="L08-switches.html">L08</a></p>
+  </div>
+
+  <div class="card origin l7" id="why-dhcp">
+    <h3>📖 DHCP, its options and its pool <span class="year">1997 → 2008</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Typing addresses by hand produces wrong masks, wrong gateways and <b>duplicate IPs</b>.</dd>
+      <dt>🔧 Fix</dt><dd>DHCP (RFC 2131, 1997) leases addresses from a pool. RFC 5227 (2008) added IPv4 Address Conflict Detection (ARP probes before using an address; <code>arping -D</code> does the same by hand).</dd>
+      <dt>🌍 Used today</dt><dd>Every home router, office and phone network. One server configures hundreds of hosts, so one typo in its options reaches all of them at their next renewal.</dd>
+      <dt>🚫 NOT for</dt><dd>DHCP trusts its server completely: a client installs whatever router and DNS options it is given, so a wrong option on the one real server breaks every client that renews (our <code>dhcp-bad-option</code>); old leases keep working until they renew, which makes it look random. DHCP also has no authentication, so unauthorised servers are a known risk; switches defend with DHCP snooping (concept and defences in <a href="L12-dhcp.html">L12</a>). A pool is finite: too many devices or long leases exhaust it (<code>dhcp-exhaustion</code>). And Linux doesn't run conflict detection for static addresses by default, so a duplicate IP stays silent (<code>duplicate-ip</code>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc2131">RFC 2131</a> · <a href="https://www.rfc-editor.org/rfc/rfc5227">RFC 5227</a> · <code>man arping</code> (-D) · <a href="L12-dhcp.html">L12</a></p>
+  </div>
+
+  <div class="card origin censor" id="why-time">
+    <h3>📖 Time, certificates and "your connection isn't private" <span class="year">1985 → 2010 → 2029</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>A certificate is only valid between two dates (notBefore, notAfter: RFC 5280), and the client judges them by <b>its own clock</b>.</dd>
+      <dt>🔧 Fix</dt><dd>NTP (David Mills, first RFC 958 in 1985; NTPv4 is RFC 5905, 2010) keeps clocks within milliseconds. Automated renewal (ACME, RFC 8555) keeps certificates fresh.</dd>
+      <dt>🌍 Used today</dt><dd>Every TLS connection. Lifetimes are shrinking: CA/Browser Forum ballot SC-081 (April 2025) cuts the maximum from 398 days, starting March 2026, down to 47 days by March 2029. Renewal must be automatic.</dd>
+      <dt>🚫 NOT for</dt><dd>A wrong clock looks exactly like a bad certificate: "expired" or "not yet valid". Check <b>both</b> before you re-issue anything (our <code>cert-expired</code> vs <code>clock-skew</code>). Logs from machines with skewed clocks can't be lined up either (<a href="L36-monitoring.html">L36</a>).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5280">RFC 5280</a> §4.1.2.5 · <a href="https://www.rfc-editor.org/rfc/rfc958">RFC 958</a> · <a href="https://www.rfc-editor.org/rfc/rfc5905">RFC 5905</a> · <a href="https://www.rfc-editor.org/rfc/rfc8555">RFC 8555</a> · <a href="https://cabforum.org/2025/04/11/ballot-sc081v3-introduce-schedule-of-reducing-validity-and-data-reuse-periods/">CA/B Forum SC-081</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every answer explained</span></h2>
+  <div id="lesson-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">three worked tickets, then yours</span></h2>
+
+  <div class="callout warn">
+    <strong>⚠ Safety first</strong>
+    The break-fix lab only touches lab namespaces: every bench runs inside its own rootless holder (<code>unshare -rnm</code>, see
+    <a href="L00-lab-bench.html">L00</a>), with no internet and its own private <code>/run</code>, so DHCP and DNS helpers can't write to your real
+    <code>/etc/resolv.conf</code> (checked before and after every run here). No <code>sudo</code>. <code>breakfix.sh down</code> stops every process
+    the benches started <b>by PID</b> (it finds them through the holder's user namespace, never by name). The broadcast storm is slowed by a
+    10 ms delay on the loop cable so it can't burn a CPU core. All output below was captured on this machine (Fedora 43, kernel 7.3,
+    iproute2, dnsmasq, ISC dhclient, nftables, ncat, OpenSSL 3.5) on 2026-11-17. MAC addresses are the random ones veth cables get.
+  </div>
+
+  <h3 id="tool-breakfix">🛠 Tool tour · <code>breakfix.sh</code>: the ticket machine</h3>
+  <div class="term">
+    <pre class="cmd">cd packet-lab
+B=labs/bench/breakfix.sh
+$B list</pre>
+    <pre class="out">Faults this lab can hide (17). Which one you got is the puzzle:
+  wrong-mask
+  wrong-gateway
+  duplicate-ip
+  vlan-mismatch
+  broadcast-storm
+  routing-loop
+  missing-route
+  asymmetric-path
+  mtu-blackhole
+  lossy-link
+  dns-forwarder
+  dhcp-exhaustion
+  dhcp-bad-option
+  firewall-block
+  port-forward
+  cert-expired
+  clock-skew</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>new [--seed N]</code></td><td>end any old ticket, pick a fault at random (same seed = same fault, so a friend can get your ticket), build its bench quietly, hide the fault, print the ticket</td></tr>
+    <tr><td><code>exec NS CMD…</code></td><td>run any real tool inside a namespace of the current bench (<code>exec h1 traceroute -n 10.2.0.10</code>)</td></tr>
+    <tr><td><code>bench ARGS…</code></td><td>any command of the bench script itself: <code>bench status</code>, <code>bench dig …</code>, <code>bench try pc web 80</code>, <code>bench log</code>…</td></tr>
+    <tr><td><code>hint [N]</code></td><td>three hints per fault, each narrower: first the layer and tool, then what to compare, then almost the answer</td></tr>
+    <tr><td><code>check</code></td><td>tests the <b>symptom</b> from the ticket (not "did you type my command"): any correct fix passes. Exit 0 = fixed. Some shortcuts are refused: flushing the whole firewall isn't a fix</td></tr>
+    <tr><td><code>reveal</code></td><td>the fault, its cause and the exact fix commands (one per line, prefixed <code>fix:</code>)</td></tr>
+    <tr><td><code>tls-get</code> · <code>tls-restart</code> · <code>clock</code></td><td>for the TLS tickets: connect from hostA like a browser (<code>openssl s_client</code>), reload the server's certificate, show or sync hostA's clock</td></tr>
+    <tr><td><code>down</code></td><td>stop everything, by PID; safe to run twice</td></tr>
+    <tr><td><code>new --fault NAME</code></td><td>instructor/test mode: a named fault. The worked examples below use it so you know which fault they show</td></tr>
+  </table>
+  <p class="muted">Which bench a fault uses, and the fault text, live in <code>breakfix.sh</code>. Reading it is allowed, but it's the same as <code>reveal</code>.
+    The bench logs that would name the fault ("✗ wrong mask on h2") go to <code>build.log</code> in the state folder, not your screen.</p>
+
+  <h3 id="worked">🏗 Worked examples · three tickets, seven steps each, real output</h3>
+
+  <h4 id="worked-dns">Worked ticket A · "www.lab.test is down!" (strategy: top-down)</h4>
+  <div class="term">
+    <pre class="cmd">$B new --fault dns-forwarder</pre>
+    <pre class="out">[breakfix] building the dns bench and hiding one fault in it…
+┌─ TROUBLE TICKET ────────────────────────────────────────────────────────────────
+│ client says: "www.lab.test is down!" The web team says the server is fine.
+└─────────────────────────────────────────────────────────────────────────────────
+dns bench (lesson L22): client 10.22.0.10 asks resolver 10.22.0.53,
+  which forwards lab.test to the authoritative server ns1 10.22.0.1 (ns2 10.22.0.2 is a secondary)
+
+Work it with the 7 steps (L40). Your tools:  breakfix.sh exec NS CMD…  ·  breakfix.sh bench …
+Stuck?  breakfix.sh hint     Fixed?  breakfix.sh check     Give up?  breakfix.sh reveal</pre>
+  </div>
+  <div class="worked-step"><b>1 · Identify.</b> Reproduce the user's complaint at layer 7 first (top-down: an application fails, the web team says the server is up).
+    <div class="term">
+      <pre class="cmd">$B bench dig +time=2 +tries=1 www.lab.test
+$B exec client getent hosts www.lab.test
+$B exec client ping -c 1 -W 1 10.22.0.53</pre>
+      <pre class="out">;; communications error to 10.22.0.53#53: <mark>timed out</mark>
+
+; &lt;&lt;&gt;&gt; DiG 9.18.51-dev &lt;&lt;&gt;&gt; +time=2 +tries=1 www.lab.test
+;; global options: +cmd
+;; no servers could be reached
+                                      ← getent printed nothing: the name doesn't resolve
+PING 10.22.0.53 (10.22.0.53) 56(84) bytes of data.
+64 bytes from 10.22.0.53: icmp_seq=1 ttl=64 time=0.087 ms
+…                                     ← trimmed: ping statistics, <mark>1 received</mark></pre>
+    </div>
+    <table class="parts">
+      <tr><td><code>+time=2 +tries=1</code></td><td>wait 2 s, one try: fail fast instead of dig's default 3 × 5 s</td></tr>
+      <tr><td><code>getent hosts</code></td><td>asks the way every program asks (resolv.conf, /etc/hosts): the user's real view</td></tr>
+    </table>
+    <p>Symptom: names don't resolve, but the resolver is reachable. So L1–L3 to the resolver are fine.</p></div>
+  <div class="worked-step"><b>2 · Theory.</b> "The resolver can't reach whoever is authoritative for lab.test." (Other theories kept in reserve: ns1 is down; the zone is broken.)</div>
+  <div class="worked-step"><b>3 · Test.</b> Ask the authoritative server directly, skipping the resolver. Then read the resolver's log.
+    <div class="term">
+      <pre class="cmd">$B bench dig +short @10.22.0.1 www.lab.test
+$B bench log resolver 6</pre>
+      <pre class="out">10.22.0.80
+dnsmasq: 7 10.22.0.10/32787 query[A] www.lab.test from 10.22.0.10
+dnsmasq: 7 10.22.0.10/32787 forwarded www.lab.test to <mark class="leak">10.22.0.99</mark>
+dnsmasq: 8 10.22.0.10/33833 query[A] www.lab.test.lab.test from 10.22.0.10
+dnsmasq: 8 10.22.0.10/33833 forwarded www.lab.test.lab.test to 10.22.0.99
+dnsmasq: 9 10.22.0.10/33833 query[A] www.lab.test.lab.test from 10.22.0.10
+dnsmasq: 9 10.22.0.10/33833 forwarded www.lab.test.lab.test to 10.22.0.99</pre>
+    </div>
+    <p>ns1 answers (the zone is fine). The resolver forwards to 10.22.0.99, which isn't on the map. Theory confirmed. (The
+      <code>www.lab.test.lab.test</code> lines are <code>getent</code> trying the search domain after the first name failed.)</p></div>
+  <div class="worked-step"><b>4 · Plan.</b> Point the forwarder back to ns1. Side effect: the resolver restarts and its cache empties (harmless). Rollback: <code>forward-to 10.22.0.99</code>.</div>
+  <div class="worked-step"><b>5 · Implement.</b>
+    <div class="term">
+      <pre class="cmd">$B bench forward-to ns1</pre>
+      <pre class="out">[dns] resolver: stopping dnsmasq pid 705271
+[dns] resolver: dnsmasq.conf for a caching resolver, lab.test -&gt; 10.22.0.1
+[dns] resolver: ip netns exec resolver dnsmasq --no-daemon --conf-file=/run/dns-lab/resolver.conf &amp;
+[dns] resolver: running (pid 713695)</pre>
+    </div></div>
+  <div class="worked-step"><b>6 · Verify.</b> Run the <b>user's</b> test again, through the normal resolver, then the script's check.
+    <div class="term">
+      <pre class="cmd">$B bench dig +short www.lab.test
+$B check</pre>
+      <pre class="out">10.22.0.80
+<mark>PASS</mark>: www.lab.test resolves to 10.22.0.80 through the client's normal resolver</pre>
+    </div></div>
+  <div class="worked-step"><b>7 · Document.</b> The filled log in <a href="#log">① §6</a> is this ticket.</div>
+
+  <h4 id="worked-mtu">Worked ticket B · "small works, big downloads hang" (strategy: divide and conquer, by size)</h4>
+  <div class="term">
+    <pre class="cmd">$B new --fault mtu-blackhole</pre>
+    <pre class="out">[breakfix] building the chain bench and hiding one fault in it…
+┌─ TROUBLE TICKET ────────────────────────────────────────────────────────────────
+│ Pings between h1 and h2 work, and small requests too. But downloading a file from h2 (port 9000) to h1 hangs: exec h1 ncat --recv-only 10.2.0.10 9000 | wc -c never reaches 300000.
+└─────────────────────────────────────────────────────────────────────────────────
+chain bench (lesson L15): h1 10.1.0.10 - r1 - r2 - r3 - h2 10.2.0.10
+  links 10.0.12.0/24 (r1-r2) and 10.0.23.0/24 (r2-r3); after some changes, maybe a r1-r3 link 10.0.13.0/24
+…                                     ← trimmed: the same three help lines as ticket A</pre>
+  </div>
+  <p><b>Watch it first:</b> the same ticket on the chain bench, step by step. Every number in the scene is from the real run printed below it.</p>
+  <div id="mtu-scene"></div>
+  <div class="worked-step"><b>1 · Identify.</b>
+    <div class="term">
+      <pre class="cmd">$B exec h1 ping -c 2 -W 1 10.2.0.10
+$B exec h1 sh -c 'timeout 5 ncat --recv-only 10.2.0.10 9000 | wc -c'</pre>
+      <pre class="out">64 bytes from 10.2.0.10: icmp_seq=1 ttl=61 time=0.194 ms
+64 bytes from 10.2.0.10: icmp_seq=2 ttl=61 time=0.107 ms
+…                                     ← trimmed: 0% packet loss
+<mark class="leak">0</mark></pre>
+    </div>
+    <table class="parts">
+      <tr><td><code>sh -c '… | wc -c'</code></td><td>run the pipe inside h1 (a pipe outside <code>exec</code> would run on your real machine)</td></tr>
+      <tr><td><code>timeout 5</code></td><td>give up after 5 s, so a hang becomes a number: 0 bytes arrived</td></tr>
+    </table>
+    <p>L3 works (ping), the TCP connection opens, yet not one byte of data arrives. The big difference between ping and data: <b>size</b>.</p></div>
+  <div class="worked-step"><b>2 · Theory.</b> "Full-size packets from h2 die somewhere on the path, and h2 is never told." (A PMTU black hole, RFC 2923.)</div>
+  <div class="worked-step"><b>3 · Test.</b> Divide by size: 1472 bytes of ping data + 28 header bytes = a full 1500-byte packet, then 1400. <code>-M do</code> sets Don't Fragment.
+    <div class="term">
+      <pre class="cmd">$B exec h2 ping -c 2 -W 1 -M do -s 1472 10.1.0.10
+$B exec h2 ping -c 2 -W 1 -M do -s 1372 10.1.0.10
+$B exec r2 ip link show dev to-r1
+$B exec r3 nft list ruleset</pre>
+      <pre class="out">PING 10.1.0.10 (10.1.0.10) 1472(1500) bytes of data.
+
+--- 10.1.0.10 ping statistics ---
+2 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 1048ms
+
+PING 10.1.0.10 (10.1.0.10) 1372(1400) bytes of data.
+1380 bytes from 10.1.0.10: icmp_seq=1 ttl=61 time=0.056 ms
+1380 bytes from 10.1.0.10: icmp_seq=2 ttl=61 time=0.099 ms
+…                                     ← trimmed: 0% packet loss
+5: to-r1@if6: &lt;BROADCAST,MULTICAST,UP,LOWER_UP&gt; <mark>mtu 1400</mark> qdisc noqueue state UP mode DEFAULT group default qlen 1000
+    link/ether 02:15:00:12:00:02 brd ff:ff:ff:ff:ff:ff link-netns r1
+table inet hardening {
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		<mark class="leak">icmp type destination-unreachable counter packets 10 bytes 5760 drop</mark> comment "security hardening: no ICMP unreachables"
+	}
+}</pre>
+    </div>
+    <p>1500 vanishes <i>silently</i> (no "Frag needed" line), 1400 passes. r2's link toward r1 has MTU 1400, and r3, between r2 and h2, drops
+      every ICMP "destination unreachable", including "fragmentation needed". The counter (10 packets) proves it's been eating them. Confirmed.</p></div>
+  <div class="worked-step"><b>4 · Plan.</b> Options: (a) restore MTU 1500 on the r1–r2 link (may be impossible if it's a tunnel); (b) clamp TCP MSS on a router (fixes TCP only);
+    (c) stop dropping ICMP unreachables, which RFC 2923 says breaks PMTUD. Choose (c): it fixes the cause for every protocol. Rollback: reload the table.</div>
+  <div class="worked-step"><b>5 · Implement.</b>
+    <div class="term"><pre class="cmd">$B exec r3 nft delete table inet hardening</pre><pre class="out">                                      ← no output: nft is silent on success</pre></div></div>
+  <div class="worked-step"><b>6 · Verify.</b> Now the big ping should get a <i>reply from r2</i> telling h2 the right size, and the download must complete.
+    <div class="term">
+      <pre class="cmd">$B exec h2 ping -c 2 -W 1 -M do -s 1472 10.1.0.10
+$B exec h1 sh -c 'timeout 5 ncat --recv-only 10.2.0.10 9000 | wc -c'
+$B check</pre>
+      <pre class="out">PING 10.1.0.10 (10.1.0.10) 1472(1500) bytes of data.
+From 10.0.23.2 icmp_seq=1 <mark>Frag needed and DF set (mtu = 1400)</mark>
+ping: sendmsg: Message too long
+…                                     ← trimmed: statistics
+<mark>300000</mark>
+<mark>PASS</mark>: the whole 300000-byte download arrived</pre>
+    </div>
+    <p>The ping still "fails", and that's correct: h2's kernel now <b>knows</b> the path MTU is 1400 ("Message too long" on the second
+      try comes from h2 itself). TCP uses that to send smaller segments, so the download completes.</p></div>
+  <div class="worked-step"><b>7 · Document.</b> Root cause: ICMP unreachables dropped on r3 + 1400-byte link = PMTU black hole. Lesson: never "block all ICMP"; allow at least type 3 code 4 (and ICMPv6 type 2, RFC 4890).</div>
+
+  <h4 id="worked-dhcp">Worked ticket C · "new laptop can't leave the LAN" (strategy: follow the protocol, compare with a known-good)</h4>
+  <div class="term">
+    <pre class="cmd">$B new --fault dhcp-bad-option</pre>
+    <pre class="out">[breakfix] building the dhcp bench and hiding one fault in it…
+┌─ TROUBLE TICKET ────────────────────────────────────────────────────────────────
+│ After last night's DHCP config change, the new laptop c3 gets an address and can reach srv, but not the company server 198.51.100.10. c1 (leased yesterday) still can.
+└─────────────────────────────────────────────────────────────────────────────────
+dhcp bench (lesson L12): switch sw, DHCP server srv 10.12.0.1 (pool 10.12.0.100-150); srv is also
+  the LAN's router to the company server 198.51.100.10. Clients c1 c2 c3 use DHCP
+  (bench get/release CLIENT · bench leases · bench log · breakfix.sh dhcp-restart = restart dnsmasq with its current config)
+…                                     ← trimmed: help lines</pre>
+  </div>
+  <div class="worked-step"><b>1 · Identify.</b> Reproduce, then compare the broken client (c3) with a known-good one (c1) that got its settings from the same server.
+    <div class="term">
+      <pre class="cmd">$B exec c3 ping -c 1 -W 1 10.12.0.1
+$B exec c3 ping -c 2 -W 1 198.51.100.10
+$B exec c3 ip route
+$B exec c1 ip route
+$B exec c3 ip neigh</pre>
+      <pre class="out">64 bytes from 10.12.0.1: icmp_seq=1 ttl=64 time=0.113 ms
+…                                     ← trimmed: statistics, 1 received
+--- 198.51.100.10 ping statistics ---
+2 packets transmitted, 0 received, <mark class="leak">100% packet loss</mark>, time 1011ms
+default via <mark class="leak">10.12.0.254</mark> dev eth0
+10.12.0.0/24 dev eth0 proto kernel scope link src 10.12.0.105
+default via <mark>10.12.0.1</mark> dev eth0
+10.12.0.0/24 dev eth0 proto kernel scope link src 10.12.0.141
+10.12.0.1 dev eth0 lladdr a2:47:bc:2b:0a:7c REACHABLE
+10.12.0.254 dev eth0 <mark class="leak">INCOMPLETE</mark></pre>
+    </div>
+    <p>Same LAN, same server, different default gateways. c3's gateway 10.12.0.254 never answers ARP. Scope: clients that leased <i>after</i> the change.</p></div>
+  <div class="worked-step"><b>2 · Theory.</b> "The DHCP server now hands out a wrong router (option 3)." (Question the obvious, ask what changed: the ticket names a config change. A typo on c3 alone is the other theory, but c3 didn't configure itself.)</div>
+  <div class="worked-step"><b>3 · Test.</b> Follow the protocol: renew c3 and read exactly what the server sends (dnsmasq's <code>log-dhcp</code> lists every option), then the server's config.
+    <div class="term">
+      <pre class="cmd">$B bench release c3
+$B bench get c3
+$B bench log 12
+$B exec srv grep dhcp-option /run/dhcp-lab/dnsmasq.conf</pre>
+      <pre class="out">…                                     ← trimmed: release line, Listening/Sending lines
+DHCPDISCOVER on eth0 to 255.255.255.255 port 67 interval 4 (xid=0x7d356a47)
+DHCPOFFER of 10.12.0.105 from <mark>10.12.0.1</mark>
+DHCPREQUEST for 10.12.0.105 on eth0 to 255.255.255.255 port 67 (xid=0x7d356a47)
+DHCPACK of 10.12.0.105 from 10.12.0.1 (xid=0x7d356a47)
+…                                     ← trimmed: systemd messages from dhclient-script (no systemd in a namespace)
+bound to 10.12.0.105 -- renewal in 18548 seconds.
+eth0@if9         UP             10.12.0.105/24
+dnsmasq-dhcp: 2100652615 sent size:  4 option: 54 server-identifier  10.12.0.1
+dnsmasq-dhcp: 2100652615 sent size:  4 option: 51 lease-time  12h
+…                                     ← trimmed: T1, T2, netmask, broadcast, hostname, mtu, ntp, domain
+dnsmasq-dhcp: 2100652615 sent size:  4 option:  6 dns-server  10.12.0.1
+dnsmasq-dhcp: 2100652615 sent size:  4 option:  3 router  <mark class="leak">10.12.0.254</mark>
+dhcp-option=tag:lan-a,option:router,<mark class="leak">10.12.0.254</mark>
+dhcp-option=tag:lan-b,option:router,10.12.1.1
+dhcp-option=option:dns-server,10.12.0.1
+dhcp-option=option:domain-name,lab.test
+dhcp-option=option:ntp-server,10.12.0.1
+dhcp-option=option:mtu,1500</pre>
+    </div>
+    <p>The ACK comes from the one real server (10.12.0.1), and it really sends <code>router 10.12.0.254</code>; the config line says the same. Confirmed.
+      (The DNS option 6 is right, so names would resolve; only the way off the LAN is broken.)</p></div>
+  <div class="worked-step"><b>4 · Plan.</b> Fix the server's config (router = 10.12.0.1, the server itself), restart dnsmasq, renew c3. Effects: running clients keep their leases;
+    anyone who renewed since the change gets the right gateway at the next renewal (or now, with release/get). Rollback: the old line, from the change record (L35).</div>
+  <div class="worked-step"><b>5 · Implement</b> and <b>6 · Verify</b>.
+    <div class="term">
+      <pre class="cmd">$B exec srv sed -i 's/option:router,10.12.0.254/option:router,10.12.0.1/' /run/dhcp-lab/dnsmasq.conf
+$B dhcp-restart
+$B bench release c3
+$B bench get c3
+$B exec c3 ip route
+$B exec c3 ping -c 1 -W 1 198.51.100.10
+$B check</pre>
+      <pre class="out">[breakfix] dnsmasq restarted on srv with 6 dhcp-option lines from its config
+…                                     ← trimmed: release, DORA lines (the same as above)
+bound to 10.12.0.105 -- renewal in 16923 seconds.
+eth0@if9         UP             10.12.0.105/24
+default via <mark>10.12.0.1</mark> dev eth0
+10.12.0.0/24 dev eth0 proto kernel scope link src 10.12.0.105
+64 bytes from 198.51.100.10: icmp_seq=1 ttl=64 time=0.039 ms
+…                                     ← trimmed: statistics, 0% packet loss
+<mark>PASS</mark>: the server hands out the right router, and c3 and c1 reach 198.51.100.10</pre>
+    </div>
+    <table class="parts">
+      <tr><td><code>sed -i 's/A/B/' FILE</code></td><td>edit the file in place: replace the wrong router address with the right one (the lab's config lives in the bench's private <code>/run</code>)</td></tr>
+      <tr><td><code>dhcp-restart</code></td><td>restart dnsmasq with its current config file, like <code>systemctl restart dnsmasq</code> on a real server</td></tr>
+    </table>
+    <p><code>check</code> also reads the server's config: fixing c3 by hand (<code>ip route replace</code>) is a workaround, not a fix, because the next client would get the bad option again.</p></div>
+  <div class="worked-step"><b>7 · Document.</b> Root cause: DHCP option 3 typo (.254 instead of .1) in last night's change. Lesson: after any DHCP change, renew one test client and
+    compare its <code>ip route</code> and resolv.conf with the expected values before closing the change.</div>
+
+  <h3 id="build">🏗 Your challenge · solve five random tickets</h3>
+  <ol>
+    <li><code>$B new</code> (random) or <code>$B new --seed N</code> (pick any number; trade seeds with a friend). Read the ticket. Copy the blank log from <a href="#log">① §6</a>.</li>
+    <li>Steps 1–3: gather symptoms with <code>$B exec …</code> and <code>$B bench …</code>. State a theory before every test. Use <code>$B hint</code> only after two failed theories.</li>
+    <li>Steps 4–5: write the plan and rollback, then make the change yourself (any correct fix counts).</li>
+    <li>Step 6: <code>$B check</code>. <code>NOT YET</code> → back to step 2. <code>PASS</code> → step 7: finish the log.</li>
+    <li>Repeat 5 times, then <code>$B down</code>.</li>
+  </ol>
+  <div class="term">
+    <pre class="cmd">$B new
+$B check</pre>
+    <pre class="out">[breakfix] seed ‹hidden› (replay this exact ticket with: breakfix.sh new --seed ‹hidden›)
+…                                     ← trimmed on purpose: the ticket would spoil one seed
+NOT YET: …</pre>
+  </div>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Ticket 1 solved, <code>check</code> → PASS, 7-step log written</label></li>
+    <li><label><input type="checkbox"> Ticket 2 solved, log written (did you state a theory <i>before</i> each test?)</label></li>
+    <li><label><input type="checkbox"> Ticket 3 solved, log written (did step 6 use the <i>user's</i> test, not just yours?)</label></li>
+    <li><label><input type="checkbox"> Ticket 4 solved with at most one hint</label></li>
+    <li><label><input type="checkbox"> Ticket 5 solved with no hints; the strategy you chose is named in the log</label></li>
+    <li><label><input type="checkbox"> <code>$B down</code> run; <code>md5sum /etc/resolv.conf</code> matches what it was before you started</label></li>
+  </ul>
+
+  <h4 id="if-then">If you see X, it means Y: one card per fault family (no seeds spoiled)</h4>
+  <div class="if-then">
+    <div class="card"><strong>Addressing: some destinations work, others don't, from ONE host</strong> Compare <code>ip -4 addr</code> (prefix length!) and
+      <code>ip route</code> with the map. <code>ip route get DEST</code> says whether the host thinks DEST is local. <code>ip neigh</code> showing
+      <code>INCOMPLETE</code>/<code>FAILED</code> = ARP for someone who never answers (a wrong mask or a gateway that doesn't exist). Two MACs
+      in <code>arping</code> replies = two hosts with one IP.</div>
+    <div class="card"><strong>Switching: link UP, address right, but ARP never completes</strong> The hosts are fine; look at the switch.
+      <code>bridge vlan show</code> (which VLAN is each port in?), <code>bridge link</code> (STP states), <code>bridge fdb</code> (a MAC
+      jumping between ports = a loop or a duplicate MAC). Counters rising with nobody sending (<code>ip -s link</code> twice) = a storm.</div>
+    <div class="card"><strong>Routing: ping prints an ICMP error, or traceroute goes in circles</strong> "Time to live exceeded" + repeating
+      hops = a routing loop. "Destination Net Unreachable" from a router = that router has no route. Silence after the last hop = look at the
+      return path: traceroute from the <b>other</b> end too, and check <code>rp_filter</code>. The error only shows sometimes? Routers rate-limit
+      ICMP errors (<code>icmp_ratelimit</code>, 1000 ms by default): wait a few seconds and ping again.</div>
+    <div class="card"><strong>Path and link: small things work, big or many things don't</strong> Ping with <code>-M do -s 1472</code> vs
+      <code>-s 1372</code>: silence only for the big one = an MTU black hole (look for an ICMP-dropping filter and a smaller-MTU link). Loss in
+      <code>ping -c 50 -i 0.05</code> = a bad link: ping each hop the same way; loss starts after the bad one. Look at <code>tc qdisc</code>,
+      <code>ip -s link</code> errors, and <a href="L39-physical-faults.html">L39</a>.</div>
+    <div class="card"><strong>Services: an address or a name is missing, the network is fine</strong> DNS: ask the authoritative server
+      directly (<code>dig @ns</code>), then the resolver's log. DHCP: <code>dhclient -v</code> shows every DISCOVER/OFFER and <b>who</b> offered;
+      the server's log (<code>log-dhcp</code>) lists every option it sent; "no address available" = the pool is full. New clients broken, old ones fine = compare what the server hands out <b>now</b> (router, DNS) with the old leases, then fix the server's config, not each client.</div>
+    <div class="card"><strong>Filtering: one service fails from one place, works from another</strong> <code>try</code>/<code>ncat</code>:
+      TIMEOUT (dropped) = a filter rule; "refused" (RST) = reachable but nothing listens there (or a NAT rule points to the wrong port).
+      Read rules top to bottom (<code>nft list ruleset</code>), watch which <b>counter</b> moves while you test. Deleting the whole ruleset isn't a fix.</div>
+    <div class="card"><strong>TLS and time: "connection isn't private"</strong> <code>tls-get</code> names the error. "certificate has expired"
+      or "not yet valid": compare <code>openssl x509 -noout -dates</code> with <b>both</b> clocks (<code>$B clock</code>) before re-issuing anything.
+      A hostname mismatch or "unable to get local issuer" would be a different family (L23).</div>
+    <div class="card"><strong><code>check</code> says NOT YET but you're sure it's fixed</strong> Read the line after NOT YET: it tests the
+      ticket's symptom. Leases and ARP caches remember old answers (<code>bench release</code> + <code>bench get</code>,
+      <code>ip neigh flush all</code>); STP needs ~10 s to settle; a firewall you flushed entirely is rejected on purpose.</div>
+    <div class="card"><strong>"the bench is not up" or a build error</strong> Run <code>$B down</code> then <code>$B new</code> again. A missing tool
+      (dnsmasq, dhclient, ncat, arping, openssl) shows in the error; install it (<code>sudo dnf install …</code>) or pick another seed.</div>
+  </div>
+
+  <h3 id="cisco">🔷 Cisco view (optional): the same questions in IOS</h3>
+  <p>L40 isn't one of the Cisco-heavy lessons, so there's no Packet Tracer build here. But tickets in real offices are often worked on
+    Cisco gear, and the exam mixes both. This table maps the Linux commands you just used to the IOS commands that answer the same question.
+    The IOS side is from Cisco's documentation, not run on this machine. Packet Tracer needs a NetAcad account; access from Iran is
+    unconfirmed (Cisco lists Iran as embargoed); install notes: <a href="L00-lab-bench.html#install-emulators">L00</a>.</p>
+  <div class="table-scroll"><table>
+    <tr><th>Question</th><th>Linux (this lab)</th><th>Cisco IOS</th></tr>
+    <tr><td>Addresses and link state</td><td><code>ip -br addr</code> · <code>ip -s link</code></td><td><code>show ip interface brief</code> · <code>show interfaces</code></td></tr>
+    <tr><td>Routing table / one lookup</td><td><code>ip route</code> · <code>ip route get D</code></td><td><code>show ip route</code> · <code>show ip route D</code></td></tr>
+    <tr><td>ARP / MAC table</td><td><code>ip neigh</code> · <code>bridge fdb</code></td><td><code>show ip arp</code> · <code>show mac address-table</code></td></tr>
+    <tr><td>VLANs / STP</td><td><code>bridge vlan show</code> · <code>bridge link</code></td><td><code>show vlan brief</code> · <code>show spanning-tree</code></td></tr>
+    <tr><td>Path</td><td><code>ping -M do -s N</code> · <code>traceroute -n</code></td><td><code>ping D size N df-bit</code> · <code>traceroute D</code></td></tr>
+    <tr><td>DHCP</td><td>dnsmasq log · <code>dhclient -v</code></td><td><code>show ip dhcp binding</code> · <code>show ip dhcp pool</code> · <code>show ip dhcp snooping</code></td></tr>
+    <tr><td>Filters and NAT</td><td><code>nft list ruleset</code> (counters)</td><td><code>show access-lists</code> (match counts) · <code>show ip nat translations</code></td></tr>
+    <tr><td>Time</td><td><code>chronyc tracking</code> · <code>date -u</code></td><td><code>show ntp status</code> · <code>show clock</code></td></tr>
+    <tr><td>Watch it happen</td><td><code>tcpdump</code></td><td><code>debug ip packet</code> (careful in production) · Packet Tracer Simulation Mode</td></tr>
+  </table></div>
+
+  <!-- ═════════════════════════════ FOOTER ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: troubleshooting</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The 7 steps (N10-008 5.1)</h3>
+        <ul>
+          <li>1 Identify: gather info, question users, symptoms, what changed, duplicate it, one problem at a time</li>
+          <li>2 Theory: question the obvious; top-down / bottom-up / divide-and-conquer</li>
+          <li>3 Test: confirmed → next steps; not → new theory or escalate</li>
+          <li>4 Plan + effects · 5 Implement or escalate</li>
+          <li>6 Verify full functionality + preventive measures</li>
+          <li>7 Document findings, actions, outcomes, lessons</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Strategies</h3>
+        <ul>
+          <li>top-down: one app fails · bottom-up: nothing works / physical change</li>
+          <li>divide: one <code>ping</code> in the middle (L3) · follow the path: hop by hop, both directions</li>
+          <li>compare with known-good · swap one thing at a time</li>
+          <li>scope: one user → client; everyone → server/service/path</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Fingerprints</h3>
+        <ul>
+          <li><code>INCOMPLETE</code> neigh → mask or gateway · 2 MACs in arping → duplicate IP</li>
+          <li>TTL exceeded + repeating hops → loop · Net Unreachable → missing route</li>
+          <li>silent after hop N, one direction → asymmetric + rp_filter</li>
+          <li>1472 silent, 1372 ok → MTU black hole · loss % → bad link</li>
+          <li>dig @auth works, resolver doesn't → resolver/forwarder</li>
+          <li>"no address available" → pool full · new leases broken, old fine → bad DHCP option</li>
+          <li>TIMEOUT → filter · refused → nothing listening / wrong DNAT port</li>
+          <li>expired / not yet valid → compare cert dates with BOTH clocks</li>
+        </ul>
+      </div>
+      <div>
+        <h3>breakfix.sh</h3>
+        <ul>
+          <li><code>new [--seed N]</code> · <code>ticket</code> · <code>hint</code> · <code>check</code> · <code>reveal</code> · <code>down</code></li>
+          <li><code>exec NS CMD…</code> · <code>bench ARGS…</code> (status, dig, try, log, get, release…)</li>
+          <li><code>tls-get</code> · <code>tls-restart</code> · <code>clock [sync]</code></li>
+          <li>log: ticket · scope · 1–7 · root cause in one line</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc2923">RFC 2923</a> (PMTU black holes) · <a href="https://www.rfc-editor.org/rfc/rfc3704">RFC 3704</a> (uRPF) ·
+    <a href="https://www.rfc-editor.org/rfc/rfc5227">RFC 5227</a> (address conflicts) · <a href="https://docs.kernel.org/networking/ip-sysctl.html">Linux ip-sysctl</a> ·
+    <code>man ip-route</code>, <code>man arping</code>, <code>man dhclient</code>, <code>man nft</code>, <code>man tc-netem</code>, <code>man openssl-s_client</code>, <code>man 7 time_namespaces</code> ·
+    the source of <code>labs/bench/breakfix.sh</code> (after you've solved the five tickets)
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L39-physical-faults.html"><small>← previous</small>L39 · Physical faults &amp; hardware tools</a>
+    <a href="03-censor-toolbox.html"><small>next →</small>L41 · The censor's toolbox</a>
+  </div>
+</main>
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+PacketLab.markCurrentNav();
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+
+/* ── ① §1: the 7-step loop (SVG nodes) + a scene for an ordinary ticket (each step lights the loop) ── */
+const STEP_NAMES = ["Identify", "Theory", "Test", "Plan", "Fix / escalate", "Verify", "Document"];
+const loopNodes = document.getElementById("loop-nodes");
+const NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs, text) {
+  const node = document.createElementNS(NS, tag);
+  Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+STEP_NAMES.forEach((name, i) => {
+  const angle = -Math.PI / 2 + (i * 2 * Math.PI) / 7;
+  const x = 165 + 112 * Math.cos(angle), y = 165 + 112 * Math.sin(angle);
+  const group = svgEl("g", { "data-step": i });
+  group.appendChild(svgEl("circle", { cx: x, cy: y, r: 26, fill: "#171e26", stroke: "#58a6ff", "stroke-width": 2 }));
+  group.appendChild(svgEl("text", { x, y: y - 3, fill: "#58a6ff", "font-weight": 700, "font-size": 14 }, String(i + 1)));
+  const words = name.split(" / ");
+  words.forEach((w, j) => group.appendChild(svgEl("text", { x, y: y + 10 + j * 10, fill: "#e6edf3", "font-size": 9 }, w + (j < words.length - 1 ? " /" : ""))));
+  loopNodes.appendChild(group);
+});
+function lightLoop(index) {
+  loopNodes.querySelectorAll("g").forEach((g) => {
+    const on = Number(g.dataset.step) === index;
+    g.querySelector("circle").setAttribute("fill", on ? "#58a6ff" : "#171e26");
+    g.querySelectorAll("text").forEach((t) => t.setAttribute("fill", on ? "#0d1117" : (t.getAttribute("font-size") == "14" ? "#58a6ff" : "#e6edf3")));
+  });
+}
+const GALLERY_OUTPUT = { kind: "measured", text: "ip route + ip neigh, breakfix.sh, 17 Nov 2026" };
+const SKETCH = { kind: "illustrative", text: "packets drawn, not captured" };
+PacketLab.createScene(document.getElementById("method-scene"), {
+  censorLabel: "What a capture sees",
+  title: "Host h3 (10.20.0.100), its router r (10.20.0.97) and host h1 (10.20.0.10) on the other side of the router",
+  nodes: [
+    { id: "h3", kind: "laptop", label: "h3", sub: "10.20.0.100", x: 60, y: 300, compact: { x: 40, y: 340 } },
+    { id: "r", kind: "router", label: "Router r", sub: ".97", x: 270, y: 220, compact: { x: 180, y: 220 } },
+    { id: "h1", kind: "server", label: "h1", sub: "10.20.0.10", x: 480, y: 300, compact: { x: 320, y: 340 } },
+  ],
+  links: [["h3", "r"], ["r", "h1"]],
+  metrics: [
+    { id: "router", label: "ping router" },
+    { id: "remote", label: "ping h1" },
+    { id: "gw", label: "h3's gateway" },
+  ],
+  onStep: (step, index) => lightLoop(index),
+  steps: [
+    { title: "1 · Identify the problem", short: "Identify", badge: SKETCH, highlight: ["h3"],
+      text: "<p>Question the user (\"since when? what changed?\"), reproduce it yourself: <code>ping 10.20.0.10</code> from h3 fails, <code>ping 10.20.0.97</code> (the router) works. Scope: only h3, only off-LAN destinations. One problem at a time.</p>",
+      censor: "a capture on h3's cable shows h3's pings to the router answered, and ARP requests for .98 going unanswered.",
+      packets: [{ from: "h3", to: "r", layers: [["IP → .97", "l3"], ["ICMP echo", "l4"]] },
+                { from: "r", to: "h3", layers: [["IP → .100", "l3"], ["ICMP reply", "l4"]] }],
+      metrics: { router: "works", remote: { value: "fails", tone: "censor" }, gw: "?" },
+      changed: [["+", "the ticket: \"h3 can ping its router but nothing beyond it\""]] },
+    { title: "2 · Establish a theory of probable cause", short: "Theory", badge: SKETCH,
+      text: "<p>Question the obvious first. Local works, remote doesn't → <b>the way out</b> is wrong: the default gateway, or the router's route back. Theory: \"h3's default gateway is wrong.\" Strategy: divide and conquer at L3.</p>",
+      censor: "nothing new: a theory lives in your head, not on the wire.",
+      notes: { h3: "theory: wrong gateway?" },
+      changed: [["+", "theory: h3's default gateway is wrong"]] },
+    { title: "3 · Test the theory", short: "Test", badge: GALLERY_OUTPUT, highlight: ["h3", "r"],
+      text: "<p><code>ip route</code> on h3: <code>default via 10.20.0.98</code>. <code>ip neigh</code>: <code>10.20.0.98 INCOMPLETE</code>. Nobody owns .98, so every off-LAN packet waits for an ARP answer that never comes. The router hears the broadcast but .98 isn't its address, so it stays quiet. Confirmed. (Rejected? Back to step 2, or escalate.)</p>",
+      censor: "the ARP broadcast for .98 is visible to the whole LAN, unanswered.",
+      packets: [{ from: "h3", to: "r", layers: [["ARP who-has .98?", "l2"]], fate: "drop", until: "r" }],
+      metrics: { gw: { value: ".98 INCOMPLETE", tone: "censor", note: "ip neigh" } },
+      changed: [["~", "h3's gateway: ? → <code>10.20.0.98</code>, nobody answers ARP"]] },
+    { title: "4 · Establish a plan of action", short: "Plan", badge: SKETCH,
+      text: "<p>Change h3's default route to <code>10.20.0.97</code>. Effects: none for other hosts. Is it DHCP-assigned? Then fix the DHCP option too, or it comes back. Rollback: the old route.</p>",
+      censor: "nothing yet.",
+      changed: [["+", "plan: default via .97; rollback: the old route"]] },
+    { title: "5 · Implement the solution (or escalate)", short: "Fix", badge: SKETCH, highlight: ["r"],
+      text: "<p><code>ip route replace default via 10.20.0.97</code>. If you had no access to h3 (someone else's server), you'd <b>escalate</b> with your notes from steps 1–3.</p>",
+      censor: "h3 now ARPs for .97, and gets an answer.",
+      packets: [{ from: "h3", to: "r", layers: [["ARP who-has .97?", "l2"]] },
+                { from: "r", to: "h3", layers: [["ARP .97 is-at …", "l2"]] }],
+      metrics: { gw: ".97 REACHABLE" },
+      changed: [["~", "h3's gateway: .98 → <b>.97</b>"]] },
+    { title: "6 · Verify full system functionality", short: "Verify", badge: SKETCH, highlight: ["h1"],
+      text: "<p>Run the <b>user's</b> test: <code>ping 10.20.0.10</code>, and the internet address. Preventive measure: why was .98 configured? Fix the template or DHCP scope so the next host doesn't get it.</p>",
+      censor: "h3's packets now cross the router to h1 and back.",
+      packets: [{ from: "h3", to: "h1", layers: [["IP → h1", "l3"], ["ICMP echo", "l4"]] },
+                { from: "h1", to: "h3", layers: [["IP → h3", "l3"], ["ICMP reply", "l4"]] }],
+      metrics: { remote: "works" },
+      changed: [["~", "ping h1: fails → <b>works</b>"]] },
+    { kind: "recap", title: "7 · Document findings, actions, outcomes", short: "Document", badge: SKETCH,
+      text: "<p>Root cause in one line (\"h3 gateway typo .98 → .97\"), the commands, the outcome, the lesson. The log template is in <a href=\"#log\">§6</a>. This is the <code>wrong-gateway</code> fault of the break-fix lab.</p>",
+      censor: "nothing: the log is for people.",
+      changed: [["+", "log: cause, fix, test, prevention"]] },
+  ],
+});
+lightLoop(0);
+
+/* ── ④ Worked ticket B as a scene: the mtu-blackhole ticket through the 7 steps (numbers from the real run below) ── */
+const MTU_RUN = { kind: "measured", text: "breakfix.sh mtu-blackhole run, 17 Nov 2026" };
+PacketLab.createScene(document.getElementById("mtu-scene"), {
+  title: "The chain bench: h1 10.1.0.10, routers r1, r2 and r3, and h2 10.2.0.10. The r1-r2 link has MTU 1400 and r3 drops ICMP destination-unreachable",
+  nodes: [
+    { id: "h1", kind: "laptop", label: "h1", sub: "10.1.0.10", x: 40, y: 300, compact: { x: 40, y: 110 } },
+    { id: "r1", kind: "router", label: "r1", x: 180, y: 200, compact: { x: 210, y: 90 } },
+    { id: "r2", kind: "router", label: "r2", sub: "to-r1: mtu 1400", x: 320, y: 300, compact: { x: 320, y: 240 } },
+    { id: "r3", kind: "router", label: "r3", sub: "drops ICMP unreach.", x: 460, y: 200, compact: { x: 210, y: 380 } },
+    { id: "h2", kind: "server", label: "h2", sub: "10.2.0.10 :9000", x: 600, y: 300, compact: { x: 40, y: 400 } },
+  ],
+  links: [["h1", "r1"], ["r1", "r2"], ["r2", "r3"], ["r3", "h2"]],
+  metrics: [
+    { id: "ping", label: "ping h1→h2" },
+    { id: "dl", label: "Download" },
+    { id: "big", label: "1500 B, DF" },
+    { id: "icmp", label: "r3 ICMP drops" },
+  ],
+  legend: [],
+  steps: [
+    { title: "1 · Identify: ping works, the download gets 0 bytes", short: "Identify", badge: MTU_RUN,
+      text: "<p>Reproduce the ticket: <code>ping 10.2.0.10</code> from h1 works (0.194 ms), the TCP connection to port 9000 opens, but <code>ncat --recv-only … | wc -c</code> prints <b>0</b> after 5 s. The big difference between ping and data: <b>size</b>. Full-size data segments from h2 leave, and never arrive.</p>",
+      packets: [{ from: "h1", to: "h2", layers: [["IP", "l3"], ["ICMP echo 84 B", "l4"]] },
+                { from: "h2", to: "h1", layers: [["IP", "l3"], ["ICMP reply", "l4"]] },
+                { from: "h2", to: "h1", layers: [["IP 1500 DF", "l3"], ["TCP data", "l4"]], fate: "drop", until: "r2" }],
+      metrics: { ping: "0.194 ms", dl: { value: "0 bytes", tone: "censor", note: "timeout 5" }, big: "?", icmp: "?" },
+      changed: [["+", "symptom: small works, big hangs"]] },
+    { title: "2 · Theory: a PMTU black hole", short: "Theory", badge: MTU_RUN,
+      text: "<p>\"Full-size packets from h2 die somewhere on the path, and h2 is never told.\" (A PMTU black hole, RFC 2923.) Strategy: divide and conquer, <b>by size</b>.</p>",
+      notes: { h2: "is anyone telling h2?" },
+      changed: [["+", "theory: something too small on the path + a lost ICMP warning"]] },
+    { title: "3 · Test: 1500 vanishes, 1400 passes, and r3 eats the warning", short: "Test", badge: MTU_RUN, highlight: ["r2", "r3"],
+      text: "<p><code>ping -M do -s 1472</code> from h2 (a full 1500-byte packet, Don't Fragment): <b>100% loss</b>, and no \"Frag needed\" line. r2 can't send it over its 1400-byte link to r1, so it drops it and sends h2 an ICMP \"fragmentation needed\"… which r3 drops (its counter: 10 packets). <code>-s 1372</code> (1400 bytes) passes in 0.056 ms.</p>",
+      packets: [{ from: "h2", to: "h1", layers: [["IP 1500 DF", "l3"], ["ICMP echo", "l4"]], fate: "drop", until: "r2" },
+                { from: "r2", to: "h2", layers: [["ICMP frag needed mtu=1400", "l3"]], fate: "drop", until: "r3" },
+                { from: "h2", to: "h1", layers: [["IP 1400 DF", "l3"], ["ICMP echo", "l4"]] }],
+      metrics: { big: { value: "100% loss", tone: "censor", note: "silent" }, icmp: { value: "10 pkts", tone: "censor", note: "nft counter" } },
+      changed: [["+", "r2 <code>to-r1</code>: mtu 1400"], ["+", "r3: <code>icmp type destination-unreachable drop</code>"], ["~", "theory confirmed"]] },
+    { title: "4 · Plan: fix the cause, not the symptom", short: "Plan", badge: MTU_RUN,
+      text: "<p>Options: (a) restore MTU 1500 on the r1–r2 link (may be impossible if it's a tunnel); (b) clamp TCP MSS on a router (fixes TCP only); (c) stop dropping ICMP unreachables, which RFC 2923 says breaks PMTUD. Choose (c): it fixes the cause for every protocol. Rollback: reload the table.</p>",
+      notes: { r3: "plan: remove this filter" },
+      changed: [["+", "plan (c); rollback: reload the table"]] },
+    { title: "5 · Implement: delete r3's ICMP filter", short: "Fix", badge: MTU_RUN, highlight: ["r3"],
+      text: "<p><code>nft delete table inet hardening</code> on r3. nft is silent on success.</p>",
+      labels: { r3: "ICMP filter removed" },
+      metrics: { icmp: "table deleted" },
+      changed: [["-", "r3's <code>hardening</code> table"]] },
+    { title: "6 · Verify: h2 is told, and the download completes", short: "Verify", badge: MTU_RUN, highlight: ["h2"],
+      text: "<p>The big ping now gets <code>From 10.0.23.2 … Frag needed and DF set (mtu = 1400)</code>: r2's warning reaches h2. The ping still \"fails\", and that's correct: h2's kernel now knows the path MTU. TCP sends smaller segments, and <code>wc -c</code> prints <b>300000</b>. <code>check</code>: PASS.</p>",
+      packets: [{ from: "h2", to: "h1", layers: [["IP 1500 DF", "l3"], ["ICMP echo", "l4"]], fate: "drop", until: "r2" },
+                { from: "r2", to: "h2", type: "response", layers: [["ICMP frag needed mtu=1400", "l3"]] },
+                { from: "h2", to: "h1", layers: [["IP 1400", "l3"], ["TCP data", "l4"]] }],
+      metrics: { big: { value: "frag needed", note: "mtu = 1400" }, dl: "300000 bytes" },
+      changed: [["~", "download: 0 → <b>300000 bytes</b>"], ["+", "h2 learned the path MTU: 1400"]] },
+    { kind: "recap", title: "7 · Document: never \"block all ICMP\"", short: "Document", badge: MTU_RUN,
+      text: "<p>Root cause: ICMP unreachables dropped on r3 + a 1400-byte link = PMTU black hole. Lesson: allow at least ICMP type 3 code 4 (and ICMPv6 type 2, RFC 4890). The real commands and output for every step are right below.</p>",
+      keyIdea: "Small works, big hangs → test by size with <code>ping -M do -s</code>, then look for whoever eats the ICMP.",
+      changed: [["+", "log: cause, fix, test, prevention"]] },
+  ],
+});
+
+/* ── ① §2: strategies on the layer ladder ── */
+const LAYERS = [
+  { n: 7, name: "L7 App", c: "var(--l7)", test: "curl -v, dig, openssl s_client" },
+  { n: 6, name: "L6 Pres.", c: "var(--l7)", test: "TLS versions, certificates, encodings" },
+  { n: 5, name: "L5 Sess.", c: "var(--l7)", test: "sessions, logins, keep-alives" },
+  { n: 4, name: "L4 Transp.", c: "var(--l4)", test: "ncat -zv, ss -tn, nft counters" },
+  { n: 3, name: "L3 Network", c: "var(--l3)", test: "ping, ip route get, traceroute" },
+  { n: 2, name: "L2 Data link", c: "var(--l2)", test: "ip neigh, bridge fdb/vlan, arping" },
+  { n: 1, name: "L1 Physical", c: "var(--secret)", test: "ip link (carrier), ethtool, ip -s link" },
+];
+const STRATEGIES = {
+  "top-down":  { label: "⬇ Top-down", order: [7, 6, 5, 4, 3, 2, 1], why: "start where the user is: the application." },
+  "bottom-up": { label: "⬆ Bottom-up", order: [1, 2, 3, 4, 5, 6, 7], why: "start with the cable and climb." },
+  "divide":    { label: "✂ Divide & conquer", order: [3, 4, 2, 7, 1, 6, 5], why: "one ping at L3 cuts the stack in half; go up if it works, down if not." },
+  "path":      { label: "➡ Follow the path", order: [3, 2, 1, 4, 7, 6, 5], why: "L3 hop by hop (traceroute, ping each router), then the layers below and above at the hop that fails." },
+};
+const SYMPTOMS = {
+  web:   { label: "one website fails, others work", hot: [7, 6, 4], best: "top-down", causes: "DNS name, certificate, a firewall rule for that port, the server itself." },
+  none:  { label: "nothing works at all", hot: [1, 2, 3], best: "bottom-up", causes: "cable, VLAN, no address (DHCP), wrong mask." },
+  far:   { label: "LAN works, remote doesn't", hot: [3], best: "divide", causes: "wrong gateway, missing route, routing loop, NAT." },
+  big:   { label: "small works, big hangs", hot: [3, 4], best: "path", causes: "MTU black hole, a lossy link on one hop." },
+  slow:  { label: "everything is slow", hot: [1, 2, 3], best: "path", causes: "loss or duplex on one link, a broadcast storm, congestion (L37)." },
+  one:   { label: "only one host fails", hot: [3, 2], best: "divide", causes: "that host's address, mask, gateway, duplicate IP; compare with a known-good host." },
+};
+const symButtons = document.getElementById("sym-buttons"), stratButtons = document.getElementById("strat-buttons");
+let currentSymptom = "web", currentStrategy = "top-down";
+function makeToggleRow(container, items, onPick) {
+  Object.entries(items).forEach(([key, item]) => {
+    const button = document.createElement("button");
+    button.type = "button"; button.textContent = item.label; button.dataset.key = key;
+    button.addEventListener("click", () => onPick(key));
+    container.appendChild(button);
+  });
+}
+function pressOnly(container, key) { container.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.key === key))); }
+function drawLadder() {
+  const strategy = STRATEGIES[currentStrategy], symptom = SYMPTOMS[currentSymptom];
+  const ladder = document.getElementById("ladder");
+  ladder.innerHTML = "";
+  LAYERS.forEach((layer) => {
+    const li = document.createElement("li");
+    const rank = strategy.order.indexOf(layer.n) + 1;
+    li.style.setProperty("--c", layer.c);
+    if (rank <= 3) li.classList.add("on");
+    if (symptom.hot.includes(layer.n)) li.classList.add("hot");
+    li.innerHTML = `<span class="ord">${rank}</span><span class="lname">${layer.name}</span><span class="ltest">${layer.test}</span>`;
+    ladder.appendChild(li);
+  });
+  const hotRanks = symptom.hot.map((n) => strategy.order.indexOf(n) + 1);
+  const firstHit = Math.min(...hotRanks);
+  const msg = document.getElementById("strat-msg");
+  msg.className = "w-msg " + (firstHit <= 2 ? "good" : "bad");
+  msg.innerHTML = `<b>${STRATEGIES[currentStrategy].label}</b>: ${strategy.why} For "<i>${symptom.label}</i>" you reach a likely layer at test <b>#${firstHit}</b>. ` +
+    `Usual causes: ${symptom.causes} ` + (currentStrategy === symptom.best ? "✔ This is the usual best fit." : `Usual best fit: <b>${STRATEGIES[symptom.best].label}</b>.`);
+  pressOnly(symButtons, currentSymptom); pressOnly(stratButtons, currentStrategy);
+}
+makeToggleRow(symButtons, SYMPTOMS, (key) => { currentSymptom = key; drawLadder(); });
+makeToggleRow(stratButtons, STRATEGIES, (key) => { currentStrategy = key; drawLadder(); });
+drawLadder();
+
+/* ── ① §3: same symptom, different causes (outputs are REAL, from break-fix runs on 2026-11-17) ── */
+const CAUSES = [
+  { key: "mask", label: "wrong mask", cmd: "exec h2 ip route get 10.20.0.10 ; exec h2 ip neigh",
+    out: "10.20.0.10 dev eth0 src 10.20.0.70 uid 0 \n    cache \n10.20.0.65 dev eth0 lladdr 6e:3f:aa:80:78:20 REACHABLE \n10.20.0.10 dev eth0 INCOMPLETE ",
+    why: "No \"via\": h2 thinks the target is on its own wire and ARPs for it directly (INCOMPLETE). Off-subnet sites still work through the gateway, so the user says \"the internet works\"." },
+  { key: "gw", label: "wrong gateway", cmd: "exec h3 ip route ; exec h3 ip neigh",
+    out: "default via 10.20.0.98 dev eth0 \n10.20.0.96/28 dev eth0 proto kernel scope link src 10.20.0.100 \n10.20.0.98 dev eth0 INCOMPLETE ",
+    why: "The gateway itself never answers ARP. Everything off the LAN fails, everything on it works." },
+  { key: "route", label: "missing route", cmd: "exec h1 traceroute -n -m 6 -w 1 -q 1 10.2.0.10",
+    out: "traceroute to 10.2.0.10 (10.2.0.10), 6 hops max, 60 byte packets\n 1  10.1.0.1  0.059 ms !N",
+    why: "!N = the first router answered \"Destination Net Unreachable\": it has no route. A routing loop would show hops repeating instead." },
+  { key: "dns", label: "DNS (resolver)", cmd: "bench dig +time=2 +tries=1 www.lab.test ; bench dig +short @10.22.0.1 www.lab.test",
+    out: ";; communications error to 10.22.0.53#53: timed out\n\n; <<>> DiG 9.18.51-dev <<>> +time=2 +tries=1 www.lab.test\n;; global options: +cmd\n;; no servers could be reached\n10.22.0.80",
+    why: "The normal resolver times out, the authoritative server answers: the network is fine, the resolver's forwarding isn't." },
+  { key: "fw", label: "firewall rule", cmd: "bench try pc web 80 ; bench try out web 80 ; bench ping pc web",
+    out: "DROPPED (no answer at all within 2 s)\nweb: the public site in the DMZ (you asked for /)\npc -> web: ok ttl=63",
+    why: "Ping works and another zone gets the page: the path is fine, a rule drops this source + port. Silence (not RST) is a filter's signature." },
+  { key: "mtu", label: "MTU black hole", cmd: "exec h2 ping -c 2 -W 1 -M do -s 1472 10.1.0.10 ; … -s 1372 …",
+    out: "PING 10.1.0.10 (10.1.0.10) 1472(1500) bytes of data.\n\n--- 10.1.0.10 ping statistics ---\n2 packets transmitted, 0 received, 100% packet loss, time 1047ms\n\nPING 10.1.0.10 (10.1.0.10) 1372(1400) bytes of data.\n1380 bytes from 10.1.0.10: icmp_seq=1 ttl=61 time=0.071 ms\n1380 bytes from 10.1.0.10: icmp_seq=2 ttl=61 time=0.130 ms",
+    why: "Only size matters, and the big one fails silently (no \"Frag needed\"). The page starts loading and then hangs." },
+  { key: "expired", label: "expired certificate", cmd: "tls-get ; clock",
+    out: "Connecting to 10.0.0.2\ndepth=0 CN=intranet.lab\nverify error:num=10:certificate has expired\nnotAfter=Oct 18 07:49:11 2026 GMT\n…\nhostA's clock: 2026-11-17 07:49:11 UTC   (in sync)\nreal time:     2026-11-17 07:49:11 UTC",
+    why: "TCP and TLS start fine; verification fails on the date, and the clock is right. So the certificate is wrong." },
+  { key: "clock", label: "client clock wrong", cmd: "tls-get ; clock",
+    out: "Connecting to 10.0.0.2\ndepth=1 CN=Lab Company CA\nverify error:num=9:certificate is not yet valid\nnotBefore=Nov 17 07:49:13 2026 GMT\n…\nhostA's clock: 2025-10-13 07:49:13 UTC\nreal time:     2026-11-17 07:49:13 UTC",
+    why: "\"Not yet valid\" for a certificate issued today: the client lives in the past. Fix the clock (NTP), not the certificate." },
+];
+const causeButtons = document.getElementById("cause-buttons");
+const causeMsg = document.getElementById("cause-msg"), causeOut = document.getElementById("cause-out"), causeLabel = document.getElementById("cause-cmd-label");
+let mystery = null;
+function showCause(cause) {
+  causeLabel.textContent = "The distinguishing test: breakfix.sh " + cause.cmd;
+  causeOut.textContent = cause.out;
+  causeMsg.className = "w-msg"; causeMsg.textContent = cause.why;
+}
+CAUSES.forEach((cause) => {
+  const button = document.createElement("button");
+  button.type = "button"; button.textContent = cause.label; button.dataset.key = cause.key;
+  button.addEventListener("click", () => {
+    pressOnly(causeButtons, cause.key);
+    if (mystery) {
+      const right = mystery.key === cause.key;
+      causeMsg.className = "w-msg " + (right ? "good" : "bad");
+      causeMsg.textContent = right ? `✔ Right: ${mystery.label}. ${mystery.why}` : `✗ Not "${cause.label}". Look again: what does this output rule out? Pick another cause.`;
+      if (right) { causeLabel.textContent = "The distinguishing test: breakfix.sh " + mystery.cmd; mystery = null; }
+      return;
+    }
+    showCause(cause);
+  });
+  causeButtons.appendChild(button);
+});
+document.getElementById("mystery-btn").addEventListener("click", () => {
+  mystery = CAUSES[Math.floor(Math.random() * CAUSES.length)];
+  pressOnly(causeButtons, "");
+  causeLabel.textContent = "Mystery output (command hidden):";
+  causeOut.textContent = mystery.out;
+  causeMsg.className = "w-msg"; causeMsg.textContent = "Which cause produces this? Click one of the cause buttons.";
+});
+showCause(CAUSES[0]); pressOnly(causeButtons, "mask");
+
+/* ── ① §4: fault gallery (REAL symptom output, trimmed lines marked …) ── */
+const FAMILIES = {
+  addr: { label: "Addressing", c: "var(--l3)" }, sw: { label: "Switching", c: "var(--l2)" }, route: { label: "Routing", c: "var(--l3)" },
+  path: { label: "Path & link", c: "var(--l4)" }, svc: { label: "DNS & DHCP", c: "var(--l7)" }, filter: { label: "Filtering & NAT", c: "var(--censor)" },
+  tls: { label: "TLS & time", c: "var(--secret)" },
+};
+const GALLERY = [
+  { id: "wrong-mask", fam: "addr", bench: "vlsm (L11)", sym: "h2 reaches the internet but not h1 or h3.", test: "ip route get: no via, neigh INCOMPLETE",
+    out: "$ breakfix.sh exec h2 ping -c 2 -W 1 10.20.0.10\n2 packets transmitted, 0 received, 100% packet loss, time 1023ms\n$ breakfix.sh exec h2 ping -c 1 -W 1 198.51.100.1\n64 bytes from 198.51.100.1: icmp_seq=1 ttl=64 time=0.077 ms\n$ breakfix.sh exec h2 ip route get 10.20.0.10\n10.20.0.10 dev eth0 src 10.20.0.70 uid 0 \n    cache \n$ breakfix.sh exec h2 ip neigh\n10.20.0.65 dev eth0 lladdr 6e:3f:aa:80:78:20 REACHABLE \n10.20.0.10 dev eth0 INCOMPLETE " },
+  { id: "wrong-gateway", fam: "addr", bench: "vlsm (L11)", sym: "h3 pings its router, nothing beyond.", test: "ip route + ip neigh: gateway INCOMPLETE",
+    out: "$ breakfix.sh exec h3 ip route\ndefault via 10.20.0.98 dev eth0 \n10.20.0.96/28 dev eth0 proto kernel scope link src 10.20.0.100 \n$ breakfix.sh exec h3 ip neigh\n10.20.0.98 dev eth0 INCOMPLETE " },
+  { id: "duplicate-ip", fam: "addr", bench: "star (L02)", sym: "random drops for h1; h3 'down'.", test: "arping: two MACs answer one IP",
+    out: "$ breakfix.sh exec h2 arping -c 3 -I eth0 10.0.1.1\nARPING 10.0.1.1 from 10.0.1.2 eth0\nUnicast reply from 10.0.1.1 [AA:1D:60:6C:F9:65]  0.568ms\nUnicast reply from 10.0.1.1 [62:5D:20:91:19:0F]  0.588ms\nUnicast reply from 10.0.1.1 [62:5D:20:91:19:0F]  0.603ms\nUnicast reply from 10.0.1.1 [62:5D:20:91:19:0F]  0.566ms\nSent 3 probes (1 broadcast(s))\nReceived 4 response(s)" },
+  { id: "vlan-mismatch", fam: "sw", bench: "star (L02)", sym: "h3 link up, right address, reaches nobody.", test: "bridge vlan show: port3 in another VLAN",
+    out: "$ breakfix.sh exec h3 ip neigh\n10.0.1.1 dev eth0 INCOMPLETE \n$ breakfix.sh exec sw bridge vlan show\nport              vlan-id  \nbr0               1 PVID Egress Untagged\nport1             1 PVID Egress Untagged\nport2             1 PVID Egress Untagged\nport3             20 PVID Egress Untagged" },
+  { id: "broadcast-storm", fam: "sw", bench: "loop (L08)", sym: "counters race with nobody sending.", test: "ip -s link twice; tcpdump: the same frame again and again",
+    out: "$ breakfix.sh exec s1 ip -s link show to-s2      (then again 1 s later)\n    RX:  bytes packets …\n          4494     107 …\n          8862     211 …\n$ breakfix.sh exec h2 timeout 3 tcpdump -Z root -c 6 -n -e -i eth0\n02:49:53.836011 02:00:00:00:11:11 > Broadcast, ethertype ARP (0x0806), length 42: Request who-has 10.0.8.99 (Broadcast) tell 10.0.8.1, length 28\n02:49:53.836060 02:00:00:00:11:11 > Broadcast, ethertype ARP (0x0806), length 42: Request who-has 10.0.8.99 (Broadcast) tell 10.0.8.1, length 28\n02:49:53.846111 … (the same request, every 10 ms)\n6 packets captured\n198 packets received by filter" },
+  { id: "routing-loop", fam: "route", bench: "chain (L15)", sym: "h1 can't reach h2 after a router change.", test: "ping: TTL exceeded; traceroute: hops repeat",
+    out: "$ breakfix.sh exec h1 ping -c 2 -W 1 10.2.0.10\nFrom 10.0.12.2 icmp_seq=1 Time to live exceeded\nFrom 10.0.12.2 icmp_seq=2 Time to live exceeded\n$ breakfix.sh exec h1 traceroute -n -m 8 -w 1 -q 1 10.2.0.10\n 1  10.1.0.1  0.351 ms\n 2  10.0.12.2  0.269 ms\n 3  10.1.0.1  0.228 ms\n 4  10.0.12.2  0.197 ms\n …" },
+  { id: "missing-route", fam: "route", bench: "chain (L15)", sym: "h1 reaches its gateway, not h2.", test: "ping: Net Unreachable from the router; ip route",
+    out: "$ breakfix.sh exec h1 ping -c 2 -W 1 10.2.0.10\nFrom 10.1.0.1 icmp_seq=1 Destination Net Unreachable\nFrom 10.1.0.1 icmp_seq=2 Destination Net Unreachable\n$ breakfix.sh exec r1 ip route\n10.0.12.0/24 dev to-r2 proto kernel scope link src 10.0.12.1 \n10.1.0.0/24 dev to-h1 proto kernel scope link src 10.1.0.1 " },
+  { id: "asymmetric-path", fam: "route", bench: "chain (L15)", sym: "broke after a new 'shortcut' link.", test: "traceroute from BOTH ends; rp_filter",
+    out: "$ breakfix.sh exec h1 traceroute -n -w 1 -q 1 10.2.0.10\n 1  10.1.0.1  0.065 ms\n 2  10.0.12.2  0.031 ms\n 3  10.0.13.3  0.030 ms\n 4  *\n …  (stars to hop 30)\n$ breakfix.sh exec h2 traceroute -n -w 1 -q 1 10.1.0.10\n 1  10.2.0.1  0.534 ms\n 2  *\n …\n$ breakfix.sh exec r1 sysctl net.ipv4.conf.all.rp_filter\nnet.ipv4.conf.all.rp_filter = 1" },
+  { id: "mtu-blackhole", fam: "path", bench: "chain (L15)", sym: "ping fine, downloads hang.", test: "ping -M do -s 1472 silent, -s 1372 ok",
+    out: "$ breakfix.sh exec h1 sh -c 'timeout 5 ncat --recv-only 10.2.0.10 9000 | wc -c'\n0\n$ breakfix.sh exec h2 ping -c 2 -W 1 -M do -s 1472 10.1.0.10\n2 packets transmitted, 0 received, 100% packet loss, time 1047ms\n$ breakfix.sh exec r1 ip link show dev to-r2\n6: to-r2@if5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1400 qdisc noqueue state UP …" },
+  { id: "lossy-link", fam: "path", bench: "chain (L15)", sym: "'slow', calls stutter, 'ping works'.", test: "50 fast pings per hop; loss starts after the bad link",
+    out: "$ breakfix.sh exec h1 ping -q -c 50 -i 0.05 10.2.0.10\n50 packets transmitted, 33 received, 34% packet loss, time 2521ms\n$ breakfix.sh exec h1 ping -q -c 50 -i 0.05 10.0.23.2\n50 packets transmitted, 50 received, 0% packet loss, time 2512ms\n$ breakfix.sh exec h1 ping -q -c 50 -i 0.05 10.0.23.3\n50 packets transmitted, 29 received, 42% packet loss, time 2513ms\n$ breakfix.sh exec r2 tc qdisc show dev to-r3\nqdisc netem 80c8: root refcnt 17 limit 1000 loss 30% seed 5344242856157275211" },
+  { id: "dns-forwarder", fam: "svc", bench: "dns (L22)", sym: "'the site is down', server team says it's up.", test: "dig @authoritative vs the resolver; resolver log",
+    out: "$ breakfix.sh bench dig +time=2 +tries=1 www.lab.test\n;; communications error to 10.22.0.53#53: timed out\n;; no servers could be reached\n$ breakfix.sh bench dig +short @10.22.0.1 www.lab.test\n10.22.0.80\n$ breakfix.sh bench log resolver 6\ndnsmasq: using nameserver 10.22.0.99#53 for domain lab.test \n…" },
+  { id: "dhcp-exhaustion", fam: "svc", bench: "dhcp (L12)", sym: "new laptop gets no address; others fine.", test: "server log: no address available; count leases vs pool",
+    out: "$ breakfix.sh exec c3 ip -br addr\neth0@if9         UP             fe80::bc4f:afff:fe81:2ede/64 \n$ breakfix.sh bench log 8\ndnsmasq-dhcp: 3789558347 available DHCP range: 10.12.0.100 -- 10.12.0.101\ndnsmasq-dhcp: 3789558347 client provides name: c3\ndnsmasq-dhcp: 3789558347 DHCPDISCOVER(eth0) be:4f:af:81:2e:de no address available" },
+  { id: "dhcp-bad-option", fam: "svc", bench: "dhcp (L12)", sym: "after a DHCP change, new leases can't leave the LAN; old ones can.", test: "compare ip route new vs old client; server log / config option 3",
+    out: "$ breakfix.sh exec c3 ip route\ndefault via 10.12.0.254 dev eth0 \n$ breakfix.sh exec c1 ip route\ndefault via 10.12.0.1 dev eth0 \n$ breakfix.sh exec c3 ip neigh\n10.12.0.1 dev eth0 lladdr a2:47:bc:2b:0a:7c REACHABLE \n10.12.0.254 dev eth0 INCOMPLETE \n$ breakfix.sh bench log 12\n…\ndnsmasq-dhcp: 2100652615 sent size:  4 option:  6 dns-server  10.12.0.1\ndnsmasq-dhcp: 2100652615 sent size:  4 option:  3 router  10.12.0.254" },
+  { id: "firewall-block", fam: "filter", bench: "firewall (L33)", sym: "inside can't open the DMZ site, outside can.", test: "try from two zones; rule counters",
+    out: "$ breakfix.sh bench try pc web 80\nDROPPED (no answer at all within 2 s)\n$ breakfix.sh bench try out web 80\nweb: the public site in the DMZ (you asked for /)\n$ breakfix.sh exec fw nft list chain inet zones forward\n\t\tip saddr 10.0.1.0/24 ip daddr 10.0.2.10 tcp dport 80 counter packets 2 bytes 120 drop comment \"CHG-1042 temporary block\"\n…" },
+  { id: "port-forward", fam: "filter", bench: "nat (L14)", sym: "game server runs, friends can't reach it.", test: "refused from outside; DNAT target vs ss -ltn",
+    out: "$ breakfix.sh exec net ncat --recv-only -w 2 203.0.113.2 2222\nNcat: Connection refused.\n$ breakfix.sh exec h1 ss -ltn\nLISTEN 0      10           0.0.0.0:8080      0.0.0.0:*   \n$ breakfix.sh exec r nft list chain ip home_nat prerouting\n\t\tiifname \"wan0\" tcp dport 2222 counter packets 1 bytes 60 dnat to 192.168.1.11:8081" },
+  { id: "cert-expired", fam: "tls", bench: "two-hosts (L00) + openssl", sym: "'connection isn't private'.", test: "tls-get error + cert dates + both clocks",
+    out: "$ breakfix.sh tls-get\nverify error:num=10:certificate has expired\nnotAfter=Oct 18 07:49:11 2026 GMT\n$ openssl x509 -in …/tls/server.pem -noout -dates\nnotBefore=Jul 20 07:49:11 2026 GMT\nnotAfter=Oct 18 07:49:11 2026 GMT" },
+  { id: "clock-skew", fam: "tls", bench: "two-hosts (L00) + openssl", sym: "same message, cert renewed today.", test: "'not yet valid' + clock",
+    out: "$ breakfix.sh tls-get\nverify error:num=9:certificate is not yet valid\nnotBefore=Nov 17 07:49:13 2026 GMT\n$ breakfix.sh clock\nhostA's clock: 2025-10-13 07:49:13 UTC\nreal time:     2026-11-17 07:49:13 UTC" },
+];
+const galleryGrid = document.getElementById("gallery-grid"), galleryFilter = document.getElementById("gallery-filter");
+function drawGallery(family) {
+  galleryGrid.innerHTML = "";
+  GALLERY.filter((f) => family === "all" || f.fam === family).forEach((fault) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.style.setProperty("--c", FAMILIES[fault.fam].c);
+    card.innerHTML = `<h4><code>${fault.id}</code> <span class="chip">${FAMILIES[fault.fam].label}</span></h4>
+      <p><b>Ticket says:</b> ${fault.sym}</p><p><b>Proving test:</b> ${fault.test}</p><p class="muted">Bench: ${fault.bench}</p>
+      <details><summary>Real output from a break-fix run</summary><pre class="w-out"></pre></details>`;
+    card.querySelector("pre").textContent = fault.out;
+    galleryGrid.appendChild(card);
+  });
+  pressOnly(galleryFilter, family);
+}
+makeToggleRow(galleryFilter, { all: { label: "All 17" }, ...FAMILIES }, drawGallery);
+drawGallery("all");
+
+/* ── memory hook boxes ── */
+const hookBoxes = document.getElementById("hook-boxes");
+["Listen", "Think", "Test", "Plan", "Treat", "Follow up", "Chart"].forEach((word, i) => {
+  const x = 10 + i * 90;
+  hookBoxes.appendChild(svgEl("rect", { x, y: 30, width: 80, height: 54, rx: 10, fill: "#171e26", stroke: "#d29922", "stroke-width": 2 }));
+  hookBoxes.appendChild(svgEl("text", { x: x + 40, y: 52, fill: "#d29922", "font-weight": 700, "font-size": 16 }, String(i + 1)));
+  hookBoxes.appendChild(svgEl("text", { x: x + 40, y: 72 }, word));
+  if (i < 6) hookBoxes.appendChild(svgEl("text", { x: x + 85, y: 61, fill: "#9aa7b4" }, "›"));
+});
+hookBoxes.appendChild(svgEl("text", { x: 320, y: 110, fill: "#9aa7b4", "font-size": 11 }, "wrong test result? back to Think"));
+</script>
+<script>
+"use strict";
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
+  { tag: "what",
+    prompt: "In the 7-step method, what is a <b>theory of probable cause</b>?",
+    options: [
+      { text: "The fix you apply first, to see if it helps", explain: "That's changing things before testing, the guessing the method exists to stop. A theory is tested <i>before</i> anything changes (step 3)." },
+      { text: "A specific, testable statement of what you think is wrong, e.g. “h3's default gateway is wrong”", correct: true, explain: "Right. It must be specific enough that one test can confirm or reject it. If rejected, you make a new one or escalate." },
+      { text: "The list of every possible cause", explain: "Brainstorming causes helps, but a theory picks the most probable one so you can test it. Testing everything at once teaches you nothing." },
+      { text: "The final root cause written in the documentation", explain: "That's step 7's output. The theory comes in step 2 and may well be wrong." },
+    ] },
+  { tag: "why",
+    prompt: "Why does step 1 include “determine if anything has changed”?",
+    options: [
+      { text: "Because most outages follow a change: a config edit, an update, a new cable or device", correct: true, explain: "Right. The change log solves many tickets in one minute (L35). Our dhcp-bad-option ticket even says it: “after last night's DHCP config change”." },
+      { text: "To find someone to blame", explain: "Blameless questions get honest answers. The goal is the cause, not a culprit." },
+      { text: "Because CompTIA requires a change-management ticket before any test", explain: "Change management governs step 5 (implementing), not information gathering." },
+      { text: "Because changes never cause faults, so you can rule them out", explain: "The opposite: recent changes are the most likely cause." },
+    ] },
+  { tag: "how",
+    prompt: "A user says “nothing works at all” after their desk was moved. Which approach fits best?",
+    options: [
+      { text: "Top-down: start with the browser and DNS", explain: "When <i>nothing</i> works and something physical changed, starting at L7 wastes time on layers that all depend on the cable." },
+      { text: "Bottom-up: link light/carrier, then VLAN and address, then up", correct: true, explain: "Right. A moved desk means a new cable, a new switch port, maybe a new VLAN: L1–L2 first (<code>ip link</code>, <code>bridge vlan</code>, DHCP)." },
+      { text: "Divide and conquer: ping the server", explain: "Possible, but with “nothing works” the ping will fail and you'll go down anyway. Bottom-up is the direct route here." },
+      { text: "Escalate immediately", explain: "Escalate when you lack access or knowledge, not before a two-minute cable check." },
+    ] },
+  { tag: "how",
+    prompt: "h2 can reach 198.51.100.1 (the internet) but not h1 at 10.20.0.10. <code>ip route get 10.20.0.10</code> on h2 prints <code>10.20.0.10 dev eth0 src 10.20.0.70</code> with no <code>via</code>. What does that mean?",
+    options: [
+      { text: "h1 is down", explain: "Then h2 would still send via the gateway, and the route would show <code>via 10.20.0.65</code>. The missing <code>via</code> is about h2's own view." },
+      { text: "h2's mask is too wide: it thinks h1 is on its own wire and ARPs for it directly", correct: true, explain: "Right. A /24 instead of /27 makes 10.20.0.10 look local. The ARP never gets an answer (INCOMPLETE). Off-subnet addresses still use the gateway, which is why “the internet works”." },
+      { text: "The router has no route to h1", explain: "Then h2 would send to the router (<code>via</code>) and get “Destination Net Unreachable” back." },
+      { text: "A firewall is blocking ICMP", explain: "A firewall doesn't change h2's own routing decision; <code>ip route get</code> shows only the local kernel's choice." },
+    ] },
+  { tag: "where",
+    prompt: "Where does “divide and conquer” usually start, and why there?",
+    options: [
+      { text: "At layer 3, with a ping: it splits the stack in two with one command", correct: true, explain: "Right. Ping works → the problem is above (L4–L7); fails → below or at L3. It's the binary search of troubleshooting." },
+      { text: "At layer 1, because cables fail most often", explain: "That's bottom-up. Divide and conquer deliberately starts in the middle." },
+      { text: "At layer 7, because users report application problems", explain: "That's top-down." },
+      { text: "At whichever layer the last ticket was about", explain: "Habit isn't a strategy; the point is to halve the search space." },
+    ] },
+  { tag: "notfor",
+    prompt: "After your change, the user's site loads once. Is the ticket done?",
+    options: [
+      { text: "Yes: it works now, close it", explain: "“It works now” is not step 6. Maybe a cache hid the problem, maybe only one host was fixed, maybe it breaks again at the next DHCP renewal." },
+      { text: "No: verify full functionality with the user's own test, add a preventive measure, then document (steps 6 and 7)", correct: true, explain: "Right. Verify the whole system (other users? the internet too?), prevent the repeat (fix the template, add DHCP snooping…), and write it down." },
+      { text: "No: you must reboot every device first", explain: "Rebooting destroys evidence and proves nothing about the cause." },
+      { text: "Yes, but only if <code>ping</code> also works", explain: "Ping is one test. The user's complaint was the website; verify that, and the rest of the system." },
+    ] },
+  { tag: "what",
+    prompt: "Small pings and small requests work. A download stalls forever. <code>ping -M do -s 1472</code> gets no reply and <b>no error</b>; <code>-s 1372</code> works. What is this?",
+    options: [
+      { text: "A routing loop", explain: "A loop affects every packet size and prints “Time to live exceeded”." },
+      { text: "A PMTU black hole: a smaller-MTU link, and the ICMP “fragmentation needed” never gets back", correct: true, explain: "Right (RFC 2923). Big DF packets are dropped and the warning is filtered, so the sender keeps trying the same size. Fix the filter (or clamp MSS)." },
+      { text: "DNS failure", explain: "The connection was opened by address and small data passed; DNS is done." },
+      { text: "A duplex mismatch", explain: "That causes loss and slowness for all sizes (late collisions, CRC errors), not a clean size cut-off." },
+    ] },
+  { tag: "why",
+    prompt: "Why does Linux's strict reverse-path filter (rp_filter = 1) exist, even though it broke our asymmetric-path ticket?",
+    options: [
+      { text: "To speed up routing", explain: "It adds a lookup per packet; it's a security check, not an optimisation." },
+      { text: "To drop packets with spoofed source addresses (RFC 3704 strict uRPF); asymmetric routing is the known price, so loose mode is recommended there", correct: true, explain: "Right. The kernel docs: “If using asymmetric routing or other complicated routing, then loose mode is recommended.”" },
+      { text: "To stop routing loops", explain: "Loops are stopped by TTL and correct routes, not by source checks." },
+      { text: "To enforce NAT", explain: "NAT rewrites addresses; rp_filter only checks where a source address should arrive from." },
+    ] },
+  { tag: "notfor",
+    prompt: "A firewall ticket: the inside PC can't reach the DMZ web site. Which “fix” does NOT count as step 5?",
+    options: [
+      { text: "Deleting the one rule that drops it (found by its counter)", explain: "That's a precise fix of the cause, with the rest of the policy intact." },
+      { text: "Flushing the whole ruleset so everything forwards", correct: true, explain: "Right: the symptom disappears and so does all your security. A fix must not create a bigger problem (step 4 asks for the effects). <code>check</code> rejects it on purpose." },
+      { text: "Moving the allow rule above the drop rule after checking the change request", explain: "A reasonable fix if the drop rule must stay for other traffic; first match wins." },
+      { text: "Escalating to the firewall team with your notes because you have no access", explain: "Escalation is a valid step 5." },
+    ] },
+  { tag: "where",
+    prompt: "A browser says “your connection is not private: certificate is not yet valid” for a certificate issued this morning. Where do you look first?",
+    options: [
+      { text: "The client's clock", correct: true, explain: "Right. “Not yet valid” means the client thinks it's before notBefore. A dead CMOS battery or broken NTP puts a machine in the past (our clock-skew fault)." },
+      { text: "Re-issue the certificate", explain: "The certificate is fine for everyone else; a new one would fail the same way on this client." },
+      { text: "The DNS server", explain: "DNS already worked: the TLS connection reached the server." },
+      { text: "The MTU", explain: "The handshake completed far enough to verify the certificate; size isn't the problem." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran runs the office network. On Monday morning, laptops that were off all weekend get an address but can't reach the internet; the desktops that stayed on are fine. IT changed the DHCP server on Friday. Most likely cause and first fix?",
+    options: [
+      { text: "The DHCP pool is exhausted; enlarge the scope", explain: "Exhaustion gives <i>no</i> address. These laptops got one." },
+      { text: "Friday's change put a wrong router (or DNS) option on the DHCP server; fix the server's config, restart it, then renew the laptops", correct: true, explain: "Right. Fresh leases carry the new, wrong option; the desktops still hold Friday's old leases until they renew. Compare <code>ip route</code> on both kinds of machine and read the server's config. Fixing laptops by hand would break again at the next renewal." },
+      { text: "A VLAN mismatch on the laptops' ports", explain: "Then the laptops would get no DHCP answer at all, or an address from another subnet." },
+      { text: "The laptops' Wi-Fi drivers are broken", explain: "They got an address and can reach the LAN, so the link works. The pattern “new leases broken, old ones fine” points at what the server hands out." },
+    ] },
+  { tag: "scenario",
+    prompt: "Ticket: “h1 can't reach h2 since the new shortcut link.” traceroute from h1 shows r1, r2, then stars. traceroute from h2 shows r3, then stars. What's your next test (think, then reveal)?",
+    hint: "Two directions, two different paths. Where would a reply arrive, and would that router accept it?",
+    reveal: "<p>Suspect <b>asymmetric routing + strict rp_filter</b>. Capture on the router where the paths meet (<code>exec r1 tcpdump -n -i any icmp</code>): replies arrive on <code>to-r3</code> but aren't forwarded. Then <code>sysctl net.ipv4.conf.all.rp_filter</code> → 1. Fix: make the path symmetric (remove r3's shortcut route), or set loose mode (2) on r1. Verify with ping and traceroute from both ends.</p>" },
+]);
+</script>
+</body>
+</html>

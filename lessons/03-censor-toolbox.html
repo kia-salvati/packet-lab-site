@@ -1,0 +1,1024 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Censor's Toolbox</title>
+  <link rel="stylesheet" href="../assets/style.css">
+  <style>
+    :not(pre) > code { overflow-wrap: anywhere; }
+    .ladder { display: flex; align-items: flex-end; gap: 6px; height: 230px; margin: 18px 0 6px; }
+    .ladder .rung { flex: 1; border-radius: 8px 8px 0 0; padding: 8px 6px; font-size: 12.5px; line-height: 1.3;
+      background: color-mix(in srgb, var(--censor) calc(var(--h) * 0.6%), var(--bg-raised));
+      border: 1px solid var(--line); height: calc(var(--h) * 1%); display: flex; align-items: flex-start; }
+    .ladder-axis { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text-dim); }
+    /* min-width: 0 lets rungs shrink below their longest word ("whitelist") on phones;
+       without it 8 rungs force the page to ~456px and it scrolls sideways at 390px. */
+    @media (max-width: 640px) { .ladder .rung { font-size: 10px; padding: 6px 3px; min-width: 0; overflow-wrap: anywhere; } }
+    .fig svg { width: 100%; height: auto; display: block; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius); }
+    .fig figcaption { font-size: 13.5px; color: var(--text-dim); margin-top: 6px; }
+    figure.fig { margin: 12px 0; }
+    .swipe-hint { display: none; font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+    @media (max-width: 600px) {
+      figure.fig .fig-scroll { overflow-x: auto; }
+      figure.fig .fig-scroll svg { min-width: 620px; }
+      .swipe-hint { display: block; }
+    }
+    .side { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .side > * { min-width: 0; }
+    .side .card > h3:first-child { margin-top: 0; }
+    @media (max-width: 760px) { .side { grid-template-columns: 1fr; } }
+    .hook-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; }
+    @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
+    .hook-grid svg { width: 100%; height: auto; display: block; }
+    .hook-list { margin: 0; padding-left: 1.4em; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
+    .preview { border-left: 4px solid var(--censor); }
+    .preview h3 { margin-top: 0; }
+  </style>
+  <!-- packet-lab-site: pwa -->
+  <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
+  <meta name="theme-color" content="#0f1419">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+</head>
+<body class="has-cheatsheet">
+<nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
+<main>
+  <span class="lesson-tag">L41 · Ch 11 · The censor's toolbox · ~45 min (30 reading + 15 hands-on)</span>
+  <h1>The censor's toolbox</h1>
+  <p class="lede">A national firewall is a set of boxes sitting on the few cables that connect a country to the rest of the
+    internet. In Iran, nearly all international traffic passes through the state-run gateway (TIC, the Telecommunication
+    Infrastructure Company). Those boxes are not magic: they are the same <b>firewalls, DPI engines and DNS filters</b> you met in
+    <a href="L33-firewalls.html">L33</a>, bought or built and then pointed at a whole country. Here is everything they can do, from
+    cheap to expensive, and how you can tell from your own laptop which tool was used on you. The question we keep asking:
+    <b>which leak did the censor read, and what did it do to the packet: drop it, forge an answer, or slow it down?</b></p>
+
+  <div class="lesson-meta">
+    <div class="card">
+      <h3>🎯 After this lesson you can…</h3>
+      <ul>
+        <li><b>name</b> the eight censorship techniques (IP block, DNS poisoning, SNI filter, RST injection, protocol fingerprint, active probing, throttling, whitelist) and the leak each one reads</li>
+        <li><b>tell apart</b> an <b>in-path</b> box (can drop) from an <b>on-path</b> box (can only watch and inject spoofed packets)</li>
+        <li><b>explain</b> why IP spoofing makes injected DNS answers and TCP resets possible, and why nothing in IPv4 stops it</li>
+        <li><b>trace</b> each tool back to its enterprise origin (DNS filtering, IDS taps, NGFW/content filters) and say why "the same box at country scale" changes its cost</li>
+        <li><b>diagnose</b> with real tools: spot an injected DNS answer with <code>dig</code>, and tell a drop from a reset with <code>curl</code> timings</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🛠 Tools you'll use</h3>
+      <ul>
+        <li><code>dig</code> 9.18: ask a trusted resolver, then an address that runs no DNS server at all</li>
+        <li><code>curl</code> 8.15 with <code>--resolve</code> and <code>-w</code> timings: same IP, two different SNIs</li>
+        <li><code>pasta --pcap</code> + <code>tshark -r</code>: a no-sudo capture of the blocked connection</li>
+        <li><code>unshare -rn</code> + <code>nft</code> 1.1.3: a 10-line offline "censor" that drops or resets, to learn the symptoms</li>
+      </ul>
+      <h3 style="margin-top:10px">📚 Needs</h3>
+      <ul>
+        <li><a href="02-journey-to-youtube.html">L24 Journey to YouTube</a> (the six leaks: DNS, IP, port, SNI, fingerprint, size/timing; the measured <code>10.10.34.36</code>)</li>
+        <li><a href="L33-firewalls.html">L33 Firewalls, IDS &amp; hardening</a> (drop vs reject, stateful, NGFW, IDS vs IPS)</li>
+        <li>Helpful: <a href="L20-tcp-udp.html">L20 TCP &amp; UDP</a> (RST, sequence numbers), <a href="L22-dns.html">L22 DNS</a>, <a href="L37-qos-shaping.html">L37 QoS &amp; shaping</a></li>
+      </ul>
+    </div>
+  </div>
+  <ul class="step-map" aria-label="Lesson steps">
+    <li><a href="#see">① See it</a></li>
+    <li><a href="#why">② Why it exists</a></li>
+    <li><a href="#check">③ Check it</a></li>
+    <li><a href="#do">④ Do it for real</a></li>
+    <li><a href="#cheatsheet">📋 Cheat-sheet</a></li>
+  </ul>
+
+  <!-- ═════════════════════════════ ① SEE IT ═════════════════════════════ -->
+  <h2 id="see" class="step-banner"><span class="step-num">①</span> See it <span class="step-sub">eight tools, one border</span></h2>
+
+  <div class="callout why">
+    <strong>New words</strong>
+    <ul style="margin:6px 0 0;padding-left:1.2em">
+      <li><b>Censor</b> / <b>filter</b>: here, the boxes at a country's border (or inside its ISPs) that decide which traffic may pass. <b>Blocklist</b>: names or addresses that are refused. <b>Whitelist</b> (allow-list): only these may pass; everything else is refused.</li>
+      <li><b>DPI</b> (deep packet inspection): reading past the IP/TCP headers into the payload (the SNI, an HTTP Host line, the first bytes of a protocol). <b>NGFW</b> (next-generation firewall, L33): a firewall that recognises applications, users and URLs. <b>Content filter</b>: a product that blocks web pages by URL, name or category ("gambling", "social media").</li>
+      <li><b>In-path</b> (inline): the box is a link in the chain; every packet must pass <i>through</i> it, so it can <b>drop</b> packets. <b>On-path</b> (passive, a "tap"): the box gets a <i>copy</i> of the traffic; it can't stop the original, only <b>inject</b> extra packets of its own. RFC 9505 calls this a <b>machine-on-the-side</b>.</li>
+      <li><b>Injection</b>: sending a forged packet into someone else's conversation. <b>IP spoofing</b>: putting someone else's address in the <i>source</i> field of a packet you send. <b>Forged</b>: a packet that pretends to come from someone it doesn't.</li>
+      <li><b>DNS poisoning</b> / <b>DNS injection</b>: answering a DNS question with a fake address, before the real answer arrives. <b>RST injection</b>: sending a forged TCP reset so both sides think the other hung up.</li>
+      <li><b>Fingerprint</b>: the habits that identify a protocol or program (fixed first bytes, sizes, TLS options). <b>Active probing</b>: the censor connects to a suspicious server itself to see how it reacts. <b>Throttling</b>: slowing traffic down on purpose (shaping, L37).</li>
+      <li><b>Collateral damage</b>: innocent sites or users broken by a block aimed at someone else. <b>Control</b>: a test that should work (an unblocked site), so you can compare.</li>
+    </ul>
+  </div>
+
+  <div class="callout why">
+    <strong>The censor's problem is cost</strong>
+    Millions of packets per second pass through. Reading one IP address is cheap. Reassembling every TCP stream
+    and parsing TLS is expensive. Running machine learning on traffic shape costs even more. <b>Censors cut corners</b>,
+    and those corners are exactly the leaks and weaknesses each technique below depends on.
+  </div>
+
+  <h3 id="player">▶ One road, eight tools: what each one does to you</h3>
+  <p>One scene, one road out of the country: <b>you → your ISP → the border gate → abroad</b>. Two censor boxes sit on it.
+    The <b>border gate</b> is <i>in-path</i>: every packet goes through it, so it can <b>drop</b>. The <b>watcher</b> is
+    <i>on-path</i>: it hangs off a tap at the ISP and only gets <b>copies</b> (dashed line), so it can only <b>inject</b>.
+    The first step is the <b>control</b>, a site that works. Each <b>case</b> after it switches on one tool. Watch what the
+    censor reads (the <span class="chip censor">leak</span> chip names which of L24's six leaks it uses) and read the strip
+    under the picture: <b>DNS / Connect / TLS / Result</b> is what <i>you</i> see. A packet that <b>dies</b> with a ✗ was
+    dropped; a <b>red</b> packet was forged by the censor (it pretends to come from someone else).</p>
+  <div id="toolbox-scene"></div>
+  <p class="muted" style="font-size:13px">Sources: the ⏱ measured numbers (152, 142, 161 ms; the forged answer in 43 and 56 ms; the
+    RST 46 ms after the ClientHello against a 117 ms round trip; curl exit 35 after 184 ms) are from ④ tour 1 and tour 2, on this
+    machine, 16 Nov 2026. The exit codes 28 marked ✎ come from ④ tour 3's offline namespace censor. Cases marked ✎ are pictures
+    of reported behaviour, not measured here.</p>
+
+  <h3 id="on-path">🔌 In-path or on-path? Where the box sits decides what it can do</h3>
+  <figure class="fig">
+    <div class="fig-scroll">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Two diagrams. Top: an in-path box sits between the user and the internet; every packet goes through it and it can drop them. Bottom: an on-path box hangs off a tap; it receives copies and can only send forged packets, which race the real ones.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3">
+        <text x="16" y="26" font-weight="700" fill="#f85149">In-path (inline): the packet must go through the box</text>
+        <rect x="20" y="44" width="110" height="46" rx="8" fill="#141b24" stroke="#3a4350"/><text x="75" y="72" text-anchor="middle">📱 you</text>
+        <rect x="320" y="40" width="130" height="54" rx="8" fill="#3a1416" stroke="#f85149" stroke-width="2"/><text x="385" y="64" text-anchor="middle">🛂 filter</text><text x="385" y="82" text-anchor="middle" font-size="11" fill="#9aa7b4">can DROP</text>
+        <rect x="630" y="44" width="110" height="46" rx="8" fill="#141b24" stroke="#3a4350"/><text x="685" y="72" text-anchor="middle">🌍 server</text>
+        <line x1="130" y1="67" x2="320" y2="67" stroke="#58a6ff" stroke-width="3"/>
+        <line x1="450" y1="67" x2="630" y2="67" stroke="#58a6ff" stroke-width="3" stroke-dasharray="7 6"/>
+        <text x="540" y="58" text-anchor="middle" font-size="11" fill="#9aa7b4">✗ blocked packets never get here</text>
+        <text x="16" y="150" font-weight="700" fill="#e3b341">On-path (a tap, "machine-on-the-side"): the box only gets a copy</text>
+        <rect x="20" y="170" width="110" height="46" rx="8" fill="#141b24" stroke="#3a4350"/><text x="75" y="198" text-anchor="middle">📱 you</text>
+        <rect x="630" y="170" width="110" height="46" rx="8" fill="#141b24" stroke="#3a4350"/><text x="685" y="198" text-anchor="middle">🌍 server</text>
+        <line x1="130" y1="193" x2="630" y2="193" stroke="#58a6ff" stroke-width="3"/>
+        <circle cx="385" cy="193" r="6" fill="#e3b341"/>
+        <line x1="385" y1="199" x2="385" y2="236" stroke="#e3b341" stroke-width="2" stroke-dasharray="4 4"/>
+        <rect x="320" y="236" width="130" height="54" rx="8" fill="#2a2410" stroke="#e3b341" stroke-width="2"/><text x="385" y="259" text-anchor="middle">🕵️ watcher</text><text x="385" y="277" text-anchor="middle" font-size="11" fill="#9aa7b4">can only INJECT</text>
+        <path d="M320 262 C 230 262, 170 240, 130 216" fill="none" stroke="#f85149" stroke-width="2.5" marker-end="url(#arr)"/>
+        <text x="150" y="276" font-size="11" fill="#f85149">forged: "from server" RST / fake DNS</text>
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#f85149"/></marker></defs>
+      </g>
+    </svg>
+    </div>
+    <p class="swipe-hint">↔ swipe the diagram sideways to see all of it</p>
+    <figcaption>An in-path box is a gate: it can drop, delay or change packets (IP block, SNI drop, throttling, whitelist).
+      An on-path box is a listener with a megaphone: the real packets still arrive, so it must <b>win a race</b> by injecting
+      forged ones (DNS injection, RST injection). Many real systems are both.</figcaption>
+  </figure>
+  <div class="side">
+    <div class="card">
+      <h3>Why build an on-path box at all?</h3>
+      <p>Because it can't break the network. If an inline box crashes or falls behind, traffic stops (or must be let through
+        unchecked). A tap that falls behind just misses some packets. RFC 9505 notes that injection lets censors "avoid the
+        bottleneck" of inline techniques. The price: the real packets still arrive, so the forged answer must arrive <b>first</b>.</p>
+    </div>
+    <div class="card">
+      <h3>🎭 IP spoofing: how a forged packet passes as real</h3>
+      <p>An IPv4 header (RFC 791) has a source-address field that the sender simply <b>writes</b>. Nobody checks it on the way.
+        So the watcher writes <code>src = 1.1.1.1</code> on its fake DNS answer, or <code>src = server, right ports, right sequence
+        number</code> on a TCP RST (it saw them all in the copy). Your computer has no way to tell. RFC 2827 (BCP 38, 2000) asks
+        networks to drop packets with impossible source addresses, but a censor <i>is</i> the network, so it never applies to itself.</p>
+    </div>
+  </div>
+  <div class="censor-view">a censor that only <b>watches</b> still sees every leak (DNS name, IP, port, SNI, fingerprint, sizes and
+    timing). What it can't do is <i>stop</i> a packet; that's why forged answers carry the clues you'll check in ④: they arrive
+    too fast, from places that never speak DNS, or are missing details the real server always sends.</div>
+
+  <h3 id="ladder">🪜 The escalation ladder</h3>
+  <p>Censors climb this ladder only as far as they need to. When a bypass becomes popular, they climb one rung.
+    It's an arms race, and both sides are working with the same packets.</p>
+  <div class="ladder">
+    <div class="rung" style="--h:18">IP block</div>
+    <div class="rung" style="--h:26">DNS poison</div>
+    <div class="rung" style="--h:40">SNI filter</div>
+    <div class="rung" style="--h:52">RST / drop on keyword</div>
+    <div class="rung" style="--h:64">protocol fingerprint</div>
+    <div class="rung" style="--h:76">traffic shape / entropy</div>
+    <div class="rung" style="--h:88">active probing</div>
+    <div class="rung" style="--h:100">whitelist only</div>
+  </div>
+  <div class="ladder-axis"><span>cheap · precise · little collateral damage</span><span>expensive · blunt · breaks the economy</span></div>
+
+  <h3 id="iran-china">🌍 Iran vs China, as reported by researchers</h3>
+  <div class="table-scroll"><table>
+    <tr><th>Technique</th><th>Iran</th><th>China (GFW)</th></tr>
+    <tr><td>DNS injection</td><td class="yes">yes: fake answers <code>10.10.34.34/.35/.36</code> (reported [1]; <b>.36 measured here</b>, ④)</td><td class="yes">yes, answers with unrelated real IPs (reported [2])</td></tr>
+    <tr><td>SNI filtering</td><td class="yes">yes, the main method for HTTPS (reported [1][4]; <b>measured here</b>, ④)</td><td class="yes">yes (reported [3])</td></tr>
+    <tr><td>How it kills a flow</td><td>both a <b>silent drop</b> and a <b>reset</b> are reported; on this machine on 16 Nov 2026 the SNI block came back as a <b>reset</b></td><td>mostly forged <b>RST</b> packets to both ends (reported since 2006 [5])</td></tr>
+    <tr><td>Protocol blocking</td><td class="yes">a "protocol whitelister" allowing only DNS, HTTP, HTTPS on some paths (reported 2020 [6]); OpenVPN, WireGuard, Tor blocked (reported)</td><td class="yes">same, plus QUIC SNI (reported 2024)</td></tr>
+    <tr><td>Fully-encrypted traffic detection</td><td class="partial">reported in community posts, not documented in a paper</td><td class="yes">yes, documented (USENIX Security 2023 [7])</td></tr>
+    <tr><td>Active probing</td><td class="partial">reported</td><td class="yes">yes, heavily (reported)</td></tr>
+    <tr><td>Throttling</td><td class="yes">yes, especially foreign TLS/UDP during unrest (reported [1][8])</td><td class="partial">sometimes</td></tr>
+    <tr><td>Whitelist mode</td><td class="yes">yes, during shutdowns (2019, 2022 mobile shutdowns [8]), with the domestic network kept up</td><td class="no">not nationwide</td></tr>
+  </table></div>
+  <p class="muted" style="font-size:13px">Sources: [1] <a href="https://jhalderman.com/pub/papers/iran-foci13.pdf">Aryan, Aryan &amp; Halderman, FOCI 2013</a> ·
+    [2] Anonymous, "The Collateral Damage of Internet Censorship by DNS Injection", ACM SIGCOMM CCR 42(3), July 2012 ·
+    [3] <a href="https://www.rfc-editor.org/rfc/rfc9505">RFC 9505 §4.2.3, §5.2.3</a> ·
+    [4] <a href="https://ooni.org/post/2022-iran-blocks-social-media-mahsa-amini-protests/">OONI, Sept 2022</a> ·
+    [5] Clayton, Murdoch &amp; Watson, "Ignoring the Great Firewall of China", PET 2006 ·
+    [6] <a href="https://www.usenix.org/conference/foci20/presentation/bock">Bock et al., FOCI 2020</a> ·
+    [7] Wu et al., "How the Great Firewall of China Detects and Blocks Fully Encrypted Traffic", USENIX Security 2023 ·
+    [8] <a href="https://ooni.org/post/2022-iran-technical-multistakeholder-report/">OONI multi-stakeholder report on Iran, 2022</a>.
+    Behavior changes month to month: before trusting a claim, check fresh reports on
+    <a href="https://github.com/net4people/bbs/issues">net4people</a>, <a href="https://explorer.ooni.org/">OONI Explorer</a>
+    and Persian-language communities. <a href="L45-measuring-censorship.html">L45</a> teaches how to read OONI results like a researcher.</p>
+
+  <div class="memory-hook" id="memory-hook">
+    <strong>🧠 The border post with eight tools</strong>
+    <div class="hook-grid">
+      <svg viewBox="0 0 420 220" role="img" aria-label="A border post on a road. A guard at a gate with a list of banned addresses; a clerk who answers phone-book questions first; a guard reading envelope labels; a fake caller who hangs up for you; a shape-checker; an inspector who knocks on doors abroad; a slow conveyor belt; and a list of the only allowed destinations. A second watcher stands beside the road with binoculars and a megaphone.">
+        <rect x="0" y="0" width="420" height="220" rx="10" fill="#0a0e12"/>
+        <g font-family="sans-serif" font-size="10.5" fill="#e6edf3" text-anchor="middle">
+          <rect x="10" y="96" width="400" height="30" fill="#1f2630"/>
+          <text x="30" y="116" font-size="16">📱</text><text x="395" y="116" font-size="16">🌍</text>
+          <rect x="190" y="70" width="40" height="82" rx="4" fill="#3a1416" stroke="#f85149"/><text x="210" y="116" font-size="16">🛂</text>
+          <text x="60" y="30" font-size="16">📋</text><text x="60" y="46">banned addresses</text>
+          <text x="160" y="30" font-size="16">📖</text><text x="160" y="46">fake phone book</text>
+          <text x="260" y="30" font-size="16">🏷</text><text x="260" y="46">reads the label</text>
+          <text x="360" y="30" font-size="16">📞</text><text x="360" y="46">"hangs up for you"</text>
+          <text x="60" y="176" font-size="16">🔍</text><text x="60" y="192">envelope shape</text>
+          <text x="160" y="176" font-size="16">🚪</text><text x="160" y="192">knocks on the door</text>
+          <text x="260" y="176" font-size="16">🐌</text><text x="260" y="192">slow conveyor</text>
+          <text x="360" y="176" font-size="16">✅</text><text x="360" y="192">only listed places</text>
+          <text x="320" y="88" font-size="15">🔭📢</text><text x="320" y="146" font-size="10" fill="#e3b341">side watcher (on-path)</text>
+        </g>
+      </svg>
+      <ol class="hook-list">
+        <li><b>Banned-address list</b> at the gate = IP blocking (leak #2)</li>
+        <li><b>A clerk who answers your phone-book question before the real book does</b> = DNS poisoning (leak #1)</li>
+        <li><b>Reading the label on a sealed envelope</b> = SNI filtering (leak #4)</li>
+        <li><b>Someone imitating the other caller and saying "bye"</b> = RST injection (spoofing)</li>
+        <li><b>Recognising the envelope's shape</b> = protocol fingerprint (leak #5)</li>
+        <li><b>Going abroad to knock on the recipient's door</b> = active probing</li>
+        <li><b>A slow conveyor belt</b> = throttling (leak #6, size and timing)</li>
+        <li><b>"Only these addresses"</b> = whitelist mode</li>
+        <li>The guard in the gate can <b>stop</b> you (in-path); the <b>watcher beside the road</b> can only shout lies faster than the truth (on-path).</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- ═════════════════════════════ ② WHY ═════════════════════════════ -->
+  <h2 id="why" class="step-banner"><span class="step-num">②</span> Why it exists <span class="step-sub">enterprise tools, pointed at a country</span></h2>
+  <p>None of these tools was invented for national censorship. Each was built to solve an ordinary problem (a company protecting its
+    network, a school filtering the web, an ISP managing bandwidth) and then reused, at much larger scale, by governments. Knowing the
+    original job tells you its blind spots.</p>
+  <ul class="timeline">
+    <li class="l3">Sept 1981 IPv4, RFC 791: no source check</li>
+    <li class="l7">Nov 1987 DNS, RFC 1034/1035: no answer authentication</li>
+    <li class="l4">Apr 1989 Bellovin: "Security Problems in the TCP/IP Protocol Suite"</li>
+    <li class="l7">1990s web content filters for schools and offices</li>
+    <li class="l3">1998 Snort: IDS on a tap, can send RSTs</li>
+    <li class="l3">May 2000 BCP 38 (RFC 2827) anti-spoofing</li>
+    <li class="censor">2006 GFW RST injection documented</li>
+    <li class="l7">2009 "NGFW" (Gartner)</li>
+    <li class="l7">2010 DNS RPZ (ISC, BIND 9.8)</li>
+    <li class="censor">2013 Blue Coat · 2018 Sandvine devices found in censoring countries</li>
+    <li class="censor">Nov 2023 RFC 9505 survey of censorship techniques</li>
+  </ul>
+
+  <div class="card origin l7" id="why-dns-poison">
+    <h3>📖 DNS poisoning and DNS filtering <span class="year">1987 → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>DNS (RFC 1034/1035, November 1987) was built for a small, trusting network: a client sends a question over UDP
+        and accepts the <b>first</b> reply whose ID and port match. There is no signature on the answer. Anyone who can see the question
+        can answer it.</dd>
+      <dt>🔧 Fix</dt><dd>Companies and ISPs turned that weakness into a feature: a resolver that <b>lies on purpose</b> for bad names (malware,
+        phishing). ISC's <b>Response Policy Zones</b> (RPZ), announced by Paul Vixie in 2010 and shipped in BIND 9.8, let a resolver load a
+        "policy zone" of names to rewrite. Censors do the same at a resolver they run, or <i>on-path</i> by injecting an answer to any
+        resolver's question (RFC 9505 §5.1.1: "a false response is injected"). DNSSEC (RFC 4033, 2005) signs answers, but most
+        clients don't check.</dd>
+      <dt>🌍 Used today</dt><dd>Protective DNS in companies and schools (RPZ feeds, Pi-hole at home), parental controls, ISP-level
+        court-ordered blocks in many countries, and national DNS injection (Iran's <code>10.10.34.x</code>, China's unrelated real IPs).</dd>
+      <dt>🚫 NOT for</dt><dd>Enterprise DNS filtering was built for <b>your own</b> users who agree to use your resolver. It was never meant to
+        answer for a resolver you don't run. On-path injection also <b>leaks</b>: researchers found China's injected answers polluting
+        resolvers in other countries whose queries merely crossed Chinese links (SIGCOMM CCR 2012). Encrypted DNS (DoT 2016, DoH 2018,
+        L49) hides the question from the injector, so censors block the DoH servers instead (OONI saw this in Iran, Sept 2022).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc1034">RFC 1034</a> · <a href="https://www.rfc-editor.org/rfc/rfc1035">RFC 1035</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc4033">RFC 4033</a> · <a href="https://www.rfc-editor.org/rfc/rfc9505">RFC 9505 §5.1.1</a> ·
+      <a href="https://datatracker.ietf.org/doc/html/draft-vixie-dnsop-dns-rpz-00">draft-vixie-dnsop-dns-rpz</a> ·
+      <a href="https://www.isc.org/bindhistory">ISC: The history of BIND</a> ·
+      <a href="https://www.dnssec-deployment.org/2012/07/the-collateral-damage-of-internet-censorship-by-dns-injection/">"The Collateral Damage of Internet Censorship by DNS Injection" (summary)</a> ·
+      <a href="https://ooni.org/post/2022-iran-blocks-social-media-mahsa-amini-protests/">OONI, Iran 2022</a></p>
+  </div>
+
+  <div class="card origin l3" id="why-on-path">
+    <h3>🔌 On-path vs in-path devices <span class="year">1998 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Security teams wanted to <b>watch</b> traffic without risking the network: an inline device that fails takes the
+        link down with it.</dd>
+      <dt>🔧 Fix</dt><dd>Network <b>taps</b> and switch <b>SPAN/mirror ports</b> feed a copy of the traffic to a passive IDS (L33). Snort (1998)
+        could even "react" by sending TCP resets to kill a bad session it only watched: on-path enforcement. Where blocking must be
+        certain, an <b>IPS</b> sits inline instead. RFC 9505 (IRTF, November 2023) uses the names "machine-in-the-middle" (inline) and
+        "machine-on-the-side" (passive plus injection).</dd>
+      <dt>🌍 Used today</dt><dd>SOC sensors on mirror ports, inline IPS in every NGFW, lawful-intercept taps at ISPs; at country scale, China's
+        GFW is largely on-path (injects RSTs and DNS), while drops, throttling and whitelists need an in-path box.</dd>
+      <dt>🚫 NOT for</dt><dd>An on-path box was never meant to <i>guarantee</i> a block. It loses the race when the real answer comes first, and
+        it can't touch traffic it can't parse. That is why a forged RST that you simply ignore, or a DNS answer you never asked in plain text,
+        defeats it, and why censors add in-path boxes when on-path ones stop working (Clayton et al., PET 2006).</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc9505">RFC 9505 §5.2.3</a> ·
+      <a href="https://csrc.nist.gov/pubs/sp/800/94/final">NIST SP 800-94 (IDPS: passive vs inline sensors)</a> ·
+      Clayton, Murdoch &amp; Watson, "Ignoring the Great Firewall of China", PET 2006 (paper)</p>
+  </div>
+
+  <div class="card origin l4" id="why-spoofing">
+    <h3>🎭 IP spoofing, used for injected packets <span class="year">1981 → 1989 → 2010</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>IPv4 (RFC 791, September 1981) has no way to prove who sent a packet: the source address is just a field the sender
+        fills in. TCP trusts any segment with the right addresses, ports and sequence number.</dd>
+      <dt>🔧 Fix</dt><dd>It was never "fixed" in IP itself. Steven Bellovin's "Security Problems in the TCP/IP Protocol Suite" (ACM CCR, April 1989)
+        described spoofing and sequence-number attacks. RFC 2827 / BCP 38 (May 2000) asked ISPs to drop packets whose source can't be
+        from their customers. RFC 5961 (August 2010) made off-path RST attacks harder: a RST must hit the <i>exact</i> next sequence number,
+        or the receiver only sends a "challenge ACK".</dd>
+      <dt>🌍 Used today</dt><dd>Legitimately: an IPS's <code>reject with tcp reset</code> (L33) speaks for the server; load balancers and
+        anycast answer from shared addresses. Abusively: DDoS reflection attacks, and every censor's forged DNS answer and RST.</dd>
+      <dt>🚫 NOT for</dt><dd>RFC 5961 protects against <i>off-path</i> guessers. An <b>on-path</b> censor sees the real sequence numbers, so its RST
+        is perfect and no TCP rule can tell it apart. BCP 38 is not for this case either: it is applied <i>by</i> the network, and here the
+        network is the censor. Only encryption and authentication above TCP (TLS, QUIC, which protects even its own close messages) remove
+        the censor's ability to speak for the other side.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc791">RFC 791</a> · <a href="https://www.rfc-editor.org/rfc/rfc2827">RFC 2827 (BCP 38)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc5961">RFC 5961</a> · <a href="https://www.rfc-editor.org/rfc/rfc4953">RFC 4953 (TCP spoofing attacks)</a> ·
+      Bellovin, ACM SIGCOMM CCR 19(2), 1989 (paper)</p>
+  </div>
+
+  <div class="card origin l7" id="why-ngfw">
+    <h3>🧰 NGFWs, content filters and DPI boxes <span class="year">1990s → 2009 → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>Schools and companies wanted to block categories of websites; ISPs wanted to manage bandwidth (who uses
+        peer-to-peer, who streams video). Ports no longer told you the application: everything ran on 80 and 443.</dd>
+      <dt>🔧 Fix</dt><dd>URL/category <b>content filters</b> and caching proxies (1990s), then DPI "traffic management" appliances for ISPs, then
+        the <b>NGFW</b> (Gartner, October 2009): recognise the application and the hostname (SNI, Host) whatever the port, add an IPS,
+        and enforce policy by user and category (L33).</dd>
+      <dt>🌍 Used today</dt><dd>Office and school firewalls, ISP traffic shaping and parental controls (L37 is the same <code>tc</code> idea),
+        and, reported by researchers, national censorship: Citizen Lab found 61 Blue Coat ProxySG and 316 PacketShaper devices in many countries
+        including some that censor (Jan 2013), and middleboxes matching Sandvine PacketLogic blocking political sites in Egypt and Turkey (Mar 2018;
+        Sandvine disputed the report). In 2009 the WSJ reported that Nokia Siemens Networks supplied Iran with a monitoring centre; the
+        company denied it included DPI or filtering (disputed, reported).</dd>
+      <dt>🚫 NOT for</dt><dd>These products were designed for a network with <b>one owner</b>: users whose devices carry the company certificate, a
+        few thousand flows, and a helpdesk to fix false positives. At country scale the censor can't install its certificate on 80 million
+        phones, so it can't read inside TLS; it falls back to what's visible (SNI, IP, sizes, timing) and accepts collateral damage. Encrypted
+        Client Hello (ECH, L49) and protocols designed to look like allowed traffic attack exactly that gap.</dd>
+    </dl>
+    <p class="source">Sources: <a href="https://citizenlab.ca/2013/01/planet-blue-coat-mapping-global-censorship-and-surveillance-tools/">Citizen Lab, "Planet Blue Coat" (2013)</a> ·
+      <a href="https://citizenlab.ca/2018/03/bad-traffic-sandvines-packetlogic-devices-deploy-government-spyware-turkey-syria/">Citizen Lab, "Bad Traffic" (2018)</a> ·
+      <a href="https://www.internetgovernance.org/2009/06/25/second-thoughts-about-that-wall-st-journal-article-on-iran-and-dpi/">IGP: second thoughts on the 2009 WSJ Iran/DPI article</a> (disputed) ·
+      <a href="https://www.paloaltonetworks.com/blog/2009/10/next-generation-firewall-defined-by-gartner/">Gartner's 2009 NGFW note (vendor blog)</a> ·
+      <a href="https://www.rfc-editor.org/rfc/rfc9505">RFC 9505 §4.2.1</a> ("Commercial technologies are often purchased by censors")</p>
+  </div>
+
+  <div class="card origin censor" id="why-national">
+    <h3>🏛 The national firewall: the same kit at country scale <span class="year">2000s → today</span></h3>
+    <dl>
+      <dt>📜 Problem</dt><dd>(The censor's problem.) Control what millions of people can reach, through a handful of international links,
+        without breaking banks, apps and business.</dd>
+      <dt>🔧 Fix</dt><dd>Concentrate international traffic in a few gateways (Iran: TIC; China: a few backbone exchanges), put enterprise-style
+        DNS filters, DPI classifiers, IPS-style injectors and shapers on them, and climb the ladder in ① only as far as needed.</dd>
+      <dt>🌍 Used today</dt><dd>Iran (DNS injection, SNI filtering, protocol whitelisting, throttling, shutdowns: reported [1][4][6][8]),
+        China (on-path RST and DNS injection, active probing, fully-encrypted-traffic detection: reported [5][7]), and many smaller deployments
+        built from bought appliances (Citizen Lab).</dd>
+      <dt>🚫 NOT for</dt><dd>Every tool here was designed for a different job, and the seams show: on-path boxes lose races, DPI can't read
+        encrypted fields, IP blocks hit shared CDN addresses, whitelists break the economy. A censor that tries to fix one seam usually
+        opens another, which is why it's an arms race. <b>Measurement</b> (④, L43, L45) is how you find out which seam is in use today.</dd>
+    </dl>
+    <p class="source">Sources: [1]–[8] as listed under the Iran vs China table in ① · <a href="https://www.rfc-editor.org/rfc/rfc9505">RFC 9505</a></p>
+  </div>
+
+  <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions</span></h2>
+  <div id="toolbox-quiz"></div>
+
+  <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
+  <h2 id="do" class="step-banner"><span class="step-num">④</span> Do it for real <span class="step-sub">catch an injected DNS answer, and tell a drop from a reset</span></h2>
+
+  <div class="callout warn">
+    <strong>Safety first</strong>
+    The real-network tests here are tiny: four DNS questions and three HTTPS connections to big public sites, all from your own machine.
+    Don't loop them, don't scan, don't test other people's servers. From inside Iran, keep it small and quiet. The "censor" in tool tour 3 runs
+    in a private, offline network namespace; nothing leaves your computer. All output on this page was captured on this machine (Fedora 43,
+    kernel 7.3.3, dig 9.18.51, curl 8.15.0, nft 1.1.3) on 16 November 2026, on an Iranian connection. No sudo was used.
+  </div>
+
+  <h3 id="tool-dig">🛠 Tool tour 1 · <code>dig</code>: catch the forged DNS answer</h3>
+  <p>In L24 you saw <code>youtube.com</code> come back as <code>10.10.34.36</code>. Ask a trusted resolver directly, and keep the full output:
+    the details matter.</p>
+  <div class="term">
+    <pre class="cmd">dig @1.1.1.1 youtube.com</pre>
+    <pre class="out">;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 46761
+;; flags: qr rd ra ad; QUERY: 1, ANSWER: 1, AUTHORITY: 0, <mark class="leak">ADDITIONAL: 0</mark>
+
+;; QUESTION SECTION:
+;youtube.com.			IN	A
+
+;; ANSWER SECTION:
+youtube.com.		418	IN	A	<mark class="leak">10.10.34.36</mark>
+
+;; Query time: <mark>56 msec</mark>
+;; SERVER: 1.1.1.1#53(1.1.1.1) (UDP)
+;; MSG SIZE  rcvd: 45</pre>
+  </div>
+  <p class="muted" style="font-size:13px">Trimmed: the first three lines (dig's banner) and the <code>WHEN</code> line.</p>
+  <div class="term">
+    <pre class="cmd">dig @1.1.1.1 example.com</pre>
+    <pre class="out">;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 48436
+;; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, <mark>ADDITIONAL: 1</mark>
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; QUESTION SECTION:
+;example.com.			IN	A
+
+;; ANSWER SECTION:
+example.com.		117	IN	A	172.66.147.243
+example.com.		117	IN	A	104.20.23.154
+
+;; Query time: <mark>152 msec</mark>
+;; SERVER: 1.1.1.1#53(1.1.1.1) (UDP)
+;; MSG SIZE  rcvd: 72</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>@1.1.1.1</code></td><td>skip your system resolver and send the question straight to Cloudflare's public resolver. If the answer is still fake, something <i>between</i> you and 1.1.1.1 forged it.</td></tr>
+    <tr><td><code>10.10.34.36</code></td><td>a private (RFC 1918) address: no public site lives there. The forged answer reported for Iran since 2013 (<a href="L10-ipv4.html">L10</a>).</td></tr>
+    <tr><td><code>ADDITIONAL: 0</code> vs <code>1</code></td><td>dig's question carried an EDNS "OPT" record (L22). The real 1.1.1.1 echoes it back (<code>OPT PSEUDOSECTION</code>, <code>ADDITIONAL: 1</code>); the injected answer doesn't bother.</td></tr>
+    <tr><td><code>Query time 56</code> vs <code>152 msec</code></td><td>the fake answer came almost three times faster: it was made by a box near you, not by a server abroad. (One sample each, so treat it as a hint, not proof.)</td></tr>
+    <tr><td><code>418</code></td><td>the TTL. The same 418 appeared in L24's capture: injectors often use a fixed TTL, while real caches count down.</td></tr>
+  </table>
+  <p>Now the decisive test. <code>192.0.2.1</code> is a documentation address (RFC 5737, TEST-NET-1): <b>no DNS server exists there</b>, and
+    the packet should vanish. Ask it anyway, once for a blocked name and once for a control:</p>
+  <div class="term">
+    <pre class="cmd">dig @192.0.2.1 +tries=1 +time=4 youtube.com</pre>
+    <pre class="out">;; -&gt;&gt;HEADER&lt;&lt;- opcode: QUERY, status: NOERROR, id: 24323
+;; flags: qr rd ra ad; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 0
+;; ANSWER SECTION:
+youtube.com.		418	IN	A	<mark class="leak">10.10.34.36</mark>
+
+;; Query time: 43 msec
+;; SERVER: <mark class="leak">192.0.2.1#53</mark>(192.0.2.1) (UDP)</pre>
+  </div>
+  <div class="term">
+    <pre class="cmd">dig @192.0.2.1 +tries=1 +time=4 example.com</pre>
+    <pre class="out">;; communications error to 192.0.2.1#53: timed out
+;; no servers could be reached</pre>
+  </div>
+  <p class="muted" style="font-size:13px">First block trimmed to the header, answer and server lines.</p>
+  <table class="parts">
+    <tr><td><code>@192.0.2.1</code></td><td>a "resolver" that doesn't exist. Any answer from it is, by definition, forged by something on the path.</td></tr>
+    <tr><td><code>+tries=1 +time=4</code></td><td>send the question once and wait 4 seconds; keeps the test small and quick.</td></tr>
+    <tr><td>result</td><td><b>youtube.com got an answer from nobody</b> in 43 ms, with the same fake IP and TTL; <b>example.com</b> got silence, as it should. That's on-path DNS injection, proven with one packet each, and the censor has told you it matches on the <i>name</i>, whatever the destination.</td></tr>
+  </table>
+
+  <h3 id="tool-curl">🛠 Tool tour 2 · <code>curl</code> timings: same IP, two names</h3>
+  <p>To test SNI filtering we change <b>one variable</b>: connect to the <b>same</b> IP (one of example.com's Cloudflare addresses from above) but
+    put a different name in the TLS ClientHello. <code>--resolve name:443:IP</code> tells curl "for this name, use this IP" without asking DNS.</p>
+  <div class="term">
+    <pre class="cmd">W='connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s http=%{http_code}\n'
+for h in example.com www.youtube.com; do
+  echo "## $h"; curl -sS -o /dev/null -m 8 -w "$W" --resolve $h:443:104.20.23.154 https://$h/; echo "exit=$?"
+done</pre>
+    <pre class="out">## example.com
+connect=0.142521s tls=0.303865s total=0.451209s http=200
+exit=0
+## www.youtube.com
+<mark class="leak">curl: (35) Recv failure: Connection reset by peer</mark>
+connect=0.125036s tls=0.000000s total=<mark>0.183766s</mark> http=000
+exit=35</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>-sS</code></td><td>silent (no progress bar) but still show errors.</td></tr>
+    <tr><td><code>-o /dev/null</code></td><td>throw the page away; we only want the timings.</td></tr>
+    <tr><td><code>-m 8</code></td><td>give up after 8 seconds total, so a silent drop can't hang forever.</td></tr>
+    <tr><td><code>-w "$W"</code></td><td>print variables after the transfer: <code>time_connect</code> = TCP handshake done, <code>time_appconnect</code> = TLS handshake done (0 = never finished), <code>http_code</code> (000 = no HTTP reply).</td></tr>
+    <tr><td><code>--resolve h:443:104.20.23.154</code></td><td>pin the IP: both tests go to the same server, so the only difference is the SNI.</td></tr>
+    <tr><td><code>exit=35</code></td><td>curl's "SSL connect error". Together with "Connection reset by peer" it means a TCP <b>RST</b> arrived during the TLS handshake.</td></tr>
+  </table>
+  <p>The TCP handshake worked for both (≈ 0.13 s), so the IP is <b>not</b> blocked. Only the name changed, and only that connection died: SNI
+    filtering, and the flow was killed by a <b>reset</b>, not a silent drop. But who sent the RST? A capture tells us when it came
+    (<code>pasta</code> records everything a command sends, without sudo, as in L24):</p>
+  <div class="term">
+    <pre class="cmd">pasta --config-net --pcap sni-rst.pcap -- curl -sS -o /dev/null -m 8 --resolve www.youtube.com:443:104.20.23.154 https://www.youtube.com/
+tshark -r sni-rst.pcap -Y tcp -T fields -e frame.number -e frame.time_relative -e ip.src -e ip.dst -e tcp.flags.str -e tcp.len -e tls.handshake.extensions_server_name</pre>
+    <pre class="out">curl: (35) Recv failure: Connection reset by peer
+3	0.006354000	192.168.1.153	104.20.23.154	··········S·	0
+4	<mark>0.123373000</mark>	104.20.23.154	192.168.1.153	·······A··S·	0
+5	0.123414000	192.168.1.153	104.20.23.154	·······A····	0
+6	<mark>0.129725000</mark>	192.168.1.153	104.20.23.154	·······AP···	1579	<mark class="leak">www.youtube.com</mark>
+7	0.129831000	104.20.23.154	192.168.1.153	·······A····	0
+8	<mark class="leak">0.175368000</mark>	104.20.23.154	192.168.1.153	·······A·R··	0</pre>
+  </div>
+  <p class="muted" style="font-size:13px">Trimmed: pasta's IPv6 notice lines; the TTL and IP-ID columns are left out on purpose (see below).
+    The control run (<code>example.com</code>, same command) answered its ClientHello with a ServerHello after 0.149 s.</p>
+  <ul>
+    <li><b>Round trip to the server:</b> SYN (frame 3) → SYN-ACK (frame 4) took <b>117 ms</b>. The control's ServerHello came 149 ms after its ClientHello.</li>
+    <li><b>The RST came 46 ms after the ClientHello</b> (frame 6 → frame 8): faster than any reply from the real server could travel. Something
+      much closer than Cloudflare read <code>www.youtube.com</code> and forged a RST with Cloudflare's address as the source. That's IP spoofing.</li>
+    <li>The classic second clue is the RST's <b>TTL</b> or <b>IP ID</b> not matching the server's other packets. <code>pasta</code> rebuilds incoming
+      packets itself (here every packet from "the server" shows TTL 255 and IP ID 0), so it can't show that. With
+      <code>sudo tcpdump -i eno1 -w file.pcap</code> on the real interface you could compare <code>ip.ttl</code>; not run here.</li>
+  </ul>
+
+  <h3 id="tool-nft">🛠 Tool tour 3 · a 10-line censor, to learn the symptoms</h3>
+  <p>To read symptoms you need known causes. This script builds a private namespace with only <code>lo</code>, starts a web server, and adds four
+    nft rules: drop or reset, either at the <b>SYN</b> (like an IP block) or on the <b>first data</b> (like an SNI/keyword filter; here it matches
+    the bytes <code>GET</code>). Then curl tries each address.</p>
+  <div class="term">
+    <pre class="cmd">cat drop-vs-rst.sh</pre>
+    <pre class="out">ip link set lo up
+python3 -m http.server 8080 --bind 0.0.0.0 &gt;/dev/null 2&gt;&amp;1 &amp;
+SERVER_PID=$!
+sleep 1
+nft -f - &lt;&lt;'NFT'
+table inet censor {
+  chain out {
+    type filter hook output priority filter; policy accept;
+    ip daddr 127.0.0.2 tcp dport 8080 tcp flags syn drop
+    ip daddr 127.0.0.3 tcp dport 8080 tcp flags syn reject with tcp reset
+    ip daddr 127.0.0.4 tcp dport 8080 @ih,0,24 0x474554 drop
+    ip daddr 127.0.0.5 tcp dport 8080 @ih,0,24 0x474554 reject with tcp reset
+  }
+}
+NFT
+for target in 127.0.0.1 127.0.0.2 127.0.0.3 127.0.0.4 127.0.0.5; do
+  result=$(curl -sS -o /dev/null -m 5 -w ' time=%{time_total}s http=%{http_code}' "http://$target:8080/" 2&gt;&amp;1)
+  code=$?
+  echo "$target exit=$code$(echo "$result" | tr '\n' ' ')"
+done
+kill $SERVER_PID</pre>
+  </div>
+  <p class="muted" style="font-size:13px">Shown without its two comment lines.</p>
+  <div class="term">
+    <pre class="cmd">unshare -rn sh drop-vs-rst.sh</pre>
+    <pre class="out">127.0.0.1 exit=0 time=0.005070s http=200
+127.0.0.2 exit=28curl: (28) <mark>Connection timed out after 5002 milliseconds</mark>  time=5.002917s http=000
+127.0.0.3 exit=7curl: (7) <mark>Failed to connect</mark> to 127.0.0.3 port 8080 after 0 ms: Could not connect to server  time=0.000109s http=000
+127.0.0.4 exit=28curl: (28) <mark>Operation timed out after 5001 milliseconds with 0 bytes received</mark>  time=5.002057s http=000
+127.0.0.5 exit=56curl: (56) <mark class="leak">Recv failure: Connection reset by peer</mark>  time=0.000322s http=000</pre>
+  </div>
+  <table class="parts">
+    <tr><td><code>unshare -rn</code></td><td>run the script in a new user namespace (<code>-r</code>, you become "root" only inside it) with a new, empty network namespace (<code>-n</code>). No sudo, and the host's network is untouched.</td></tr>
+    <tr><td><code>hook output</code></td><td>the client and server are the same machine here, so the rules sit on the output hook (packets leaving the client).</td></tr>
+    <tr><td><code>tcp flags syn drop</code></td><td>throw away the first packet of every connection: what an IP or port block does.</td></tr>
+    <tr><td><code>reject with tcp reset</code></td><td>throw it away <i>and</i> send back a RST that pretends to come from the server (L33): the honest version of injection.</td></tr>
+    <tr><td><code>@ih,0,24 0x474554</code></td><td>"the first 3 bytes of the TCP payload are <code>GET</code>" (<code>@ih</code> = inner header = payload). A real SNI filter matches deeper inside the ClientHello; L42 builds that.</td></tr>
+    <tr><td><code>-m 5</code>, <code>exit=$code</code></td><td>give up after 5 s; save curl's exit code before the pipe hides it.</td></tr>
+  </table>
+  <p>Four different ways to fail, each with a fingerprint:</p>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>What curl printed</th><th>How long</th><th>What it means</th></tr></thead>
+    <tbody>
+      <tr><td>(28) Connection timed out</td><td data-h="How long">the full timeout</td><td data-h="Means">SYN dropped: <b>IP/port block</b> by an in-path box (or the host is down)</td></tr>
+      <tr><td>(7) Failed to connect / refused</td><td data-h="How long">≈ 1 round trip</td><td data-h="Means">RST to the SYN: port closed, or a firewall's <code>reject</code></td></tr>
+      <tr><td>(28) … with 0 bytes received</td><td data-h="How long">the full timeout, <b>after</b> a working handshake</td><td data-h="Means">data dropped: <b>SNI/keyword filter</b>, drop style</td></tr>
+      <tr><td>(56) / (35) Connection reset by peer</td><td data-h="How long">less than one round trip after the data</td><td data-h="Means">data answered with RST: <b>SNI/keyword filter</b>, reset style (the youtube.com result in tour 2)</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="build">🏗 Build scenario · diagnose three symptoms like a researcher</h3>
+  <ol>
+    <li>Pick one blocked name you're curious about and one control (<code>example.com</code>).</li>
+    <li><b>DNS:</b> <code>dig @1.1.1.1 NAME</code> and <code>dig @192.0.2.1 +tries=1 +time=4 NAME</code>. An answer from 192.0.2.1 = on-path DNS injection.</li>
+    <li><b>IP:</b> get the name's real address from somewhere that isn't poisoned (a friend abroad, an OONI measurement, or L49's DoH later) and
+      run <code>curl -m 8 -w "$W" --resolve NAME:443:IP https://NAME/</code>. If <code>connect=</code> never appears (exit 28 with no TLS), the IP is blocked.</li>
+    <li><b>SNI:</b> run the same curl, but pin the name to the <b>control's</b> IP (like tour 2). A reset or a hang only for the blocked name = SNI filtering.</li>
+    <li>Write down for each test: exit code, time, and which variable you changed. One variable per test, always with a control.</li>
+  </ol>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> <span><code>dig @1.1.1.1 youtube.com</code> → <code>10.10.34.36</code>, <code>ADDITIONAL: 0</code>, 56 ms; control example.com → 2 Cloudflare IPs, <code>ADDITIONAL: 1</code>, 152 ms</span></label></li>
+    <li><label><input type="checkbox"> <span><code>dig @192.0.2.1 youtube.com</code> answered in 43 ms; example.com timed out</span></label></li>
+    <li><label><input type="checkbox"> <span>Same IP <code>104.20.23.154</code>: example.com → <code>http=200</code>; www.youtube.com → exit 35, reset at 0.18 s, TCP connect fine</span></label></li>
+    <li><label><input type="checkbox"> <span>Capture: RST 46 ms after the ClientHello vs a 117 ms round trip → forged by a box nearer than the server</span></label></li>
+    <li><label><input type="checkbox"> <span>Namespace lab: exit codes 0 / 28 / 7 / 28 / 56 for the five targets</span></label></li>
+    <li><label><input type="checkbox"> <span><code>md5sum /etc/resolv.conf</code> unchanged before and after (here: <code>ff910c50…6d39</code> both times)</span></label></li>
+  </ul>
+  <div class="if-then">
+    <div class="card"><strong>dig shows a real-looking public IP for a blocked name</strong>
+      Not every injector uses <code>10.x</code>. China's answers are real IPs of unrelated companies. Use the 192.0.2.1 test: any answer from a
+      non-existent server is forged, whatever it contains.</div>
+    <div class="card"><strong>dig @192.0.2.1 times out for the blocked name too</strong>
+      The injector may only watch traffic to well-known resolvers, or DNS isn't the technique on your network today. Move on to the IP and SNI tests.</div>
+    <div class="card"><strong>curl hangs until <code>-m</code> with "0 bytes received"</strong>
+      The handshake worked but data was dropped: a drop-style SNI filter (or throttling so hard nothing arrives). Retry with a bigger <code>-m</code>:
+      throttling eventually delivers a few bytes, a drop never does.</div>
+    <div class="card"><strong>"Connection reset by peer" within milliseconds</strong>
+      A RST arrived faster than the server could have sent one. Compare with <code>time_connect</code>: a reset sooner than one round trip after
+      your data came from something close to you.</div>
+    <div class="card"><strong>Same test, different result an hour later</strong>
+      Normal. Censors change rules, ISPs route through different boxes, and "smart" systems block a server only after it's flagged. Record date,
+      time and ISP with every result, and repeat a few times before concluding.</div>
+    <div class="card"><strong>The control fails too</strong>
+      Then it isn't targeted filtering: your connection is down, throttled overall, or in whitelist mode. Test a domestic site to tell which.</div>
+    <div class="card"><strong><code>nft: Operation not permitted</code> in tour 3</strong>
+      You ran it outside <code>unshare -rn</code>. Inside the new user namespace you hold <code>CAP_NET_ADMIN</code> for that namespace only.</div>
+    <div class="card"><strong>TLS error "certificate" instead of a reset</strong>
+      You reached the real server: it just doesn't host that name. That means <b>no</b> SNI block happened on this path. Expected if you pin a
+      name to an unrelated IP on an unfiltered network.</div>
+  </div>
+
+  <div class="card preview" id="next-l42">
+    <h3>🔜 Next: L42 · Build your own censor</h3>
+    <p>Tool tour 3 was a taste. In <a href="L42-build-a-censor.html">L42 Build your own censor</a> you build the whole toolbox from ① on a Linux box
+      in the middle of a namespace lab: an IP block, a port block, a lying <code>dnsmasq</code> behind DNAT, an SNI match, forged resets, a
+      <code>tc</code> throttle and a protocol allow-list. You switch on one technique at a time, watch its counter climb, then go back to the client
+      and diagnose it using only the tests from this page. After that, <a href="05-hands-on.html">L43 Diagnose a block</a> runs the
+      DNS-vs-IP-vs-SNI experiment against your censor with Python labs 01–03.</p>
+  </div>
+
+  <!-- ═════════════════════════════ CHEAT-SHEET ═════════════════════════════ -->
+  <section class="cheatsheet" id="cheatsheet" aria-labelledby="cheatsheet-title">
+    <h2 id="cheatsheet-title">📋 Cheat-sheet: The censor's toolbox</h2>
+    <p class="no-print"><button type="button" id="print-cheatsheet">🖨 Print this cheat-sheet</button>
+      <span class="muted">(printing the page prints only this box)</span></p>
+    <div class="grid">
+      <div>
+        <h3>The eight tools (cheap → expensive)</h3>
+        <ul>
+          <li>IP block (#2) · DNS poison (#1) · SNI filter (#4) · RST/drop on keyword</li>
+          <li>Protocol fingerprint (#5) · traffic shape/entropy (#6) · active probing · whitelist</li>
+          <li>Each higher rung costs more and breaks more innocent traffic</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Where the box sits</h3>
+        <ul>
+          <li>In-path (inline) = can drop, delay, rewrite</li>
+          <li>On-path (tap, machine-on-the-side) = sees a copy, can only inject; must win the race</li>
+          <li>Injection needs IP spoofing: RFC 791 never checks the source; an on-path RST has perfect sequence numbers</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Diagnose</h3>
+        <ul>
+          <li><code>dig @1.1.1.1 NAME</code>: private IP, <code>ADDITIONAL: 0</code>, too fast = forged</li>
+          <li><code>dig @192.0.2.1 +tries=1 +time=4 NAME</code>: any answer = on-path injection</li>
+          <li><code>curl -m 8 -w '%{time_connect} %{time_appconnect}' --resolve NAME:443:IP</code></li>
+          <li>Same IP, change only the SNI; always run a control</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Read the failure</h3>
+        <ul>
+          <li>exit 28, no connect = SYN dropped (IP/port block)</li>
+          <li>exit 7 instantly = RST to SYN (closed / reject)</li>
+          <li>exit 28 "0 bytes received" after connect = data dropped (SNI, drop style)</li>
+          <li>exit 35/56 "reset by peer" &lt; 1 RTT after data = injected RST (SNI, reset style)</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="callout real">
+    <strong>Learn more about this lesson</strong>
+    <a href="https://www.rfc-editor.org/rfc/rfc9505">RFC 9505: A Survey of Worldwide Censorship Techniques</a> ·
+    <a href="https://jhalderman.com/pub/papers/iran-foci13.pdf">Internet Censorship in Iran: A First Look (FOCI 2013)</a> ·
+    <a href="https://www.usenix.org/conference/foci20/presentation/bock">Iran's Protocol Whitelister (FOCI 2020)</a> ·
+    "How the Great Firewall of China Detects and Blocks Fully Encrypted Traffic" (USENIX Security 2023) ·
+    <a href="https://citizenlab.ca/2013/01/planet-blue-coat-mapping-global-censorship-and-surveillance-tools/">Citizen Lab: Planet Blue Coat</a> ·
+    <a href="https://ooni.org/post/2022-iran-technical-multistakeholder-report/">OONI: Iran 2022</a> ·
+    <a href="https://github.com/net4people/bbs/issues">net4people</a> · <code>man dig</code>, <code>man curl</code> (<code>--write-out</code>, EXIT CODES), <code>man nft</code>
+  </div>
+
+  <div class="next-prev" data-course-pager>
+    <a href="L37-qos-shaping.html"><small>← previous</small>L37 · QoS &amp; shaping</a>
+    <a class="next" href="L42-build-a-censor.html"><small>next →</small>L42 · Build your own censor</a>
+  </div>
+</main>
+
+<script src="../assets/course.js"></script>
+<script src="../assets/lab.js"></script>
+<script>
+"use strict";
+PacketLab.markCurrentNav();
+/* ══════════ ① One road, eight tools: a story scene with one case per technique ══════════ */
+(function toolboxScene() {
+  const IP = ["IP", "l3"], TCP = ["TCP", "l4"];
+  const MEASURED_DIG = { kind: "measured", text: "dig, 16 Nov 2026 (④ tour 1)" };
+  const MEASURED_CURL = { kind: "measured", text: "curl -w + pasta capture, 16 Nov 2026 (④ tour 2)" };
+  const LAB_SYMPTOM = (what) => ({ kind: "illustrative", text: `picture illustrative; ${what}` });
+  const chips = (leak, where) => `<p><span class="chip censor">leak ${leak}</span> <span class="chip l3">${where}</span></p>`;
+  const FAIL = (value, note) => ({ value, tone: "censor", note });
+
+  PacketLab.createScene(document.getElementById("toolbox-scene"), {
+    title: "You, your ISP with an on-path watcher on a tap, an in-path border gate, and beyond it a resolver, a web server and a VPN server abroad; a domestic site sits inside the ISP",
+    nodes: [
+      { id: "you", kind: "laptop", label: "You", sub: "home line, Iran", x: 60, y: 330, compact: { x: 40, y: 390 } },
+      { id: "isp", kind: "isp", label: "Your ISP", sub: "Iran", x: 210, y: 250, compact: { x: 150, y: 300 } },
+      { id: "watch", kind: "censor", label: "Watcher", sub: "on-path: copies", x: 210, y: 80, compact: { x: 70, y: 170 } },
+      { id: "dom", kind: "server", label: "Domestic site", sub: "inside Iran", x: 230, y: 470, compact: { x: 150, y: 520 } },
+      { id: "gate", kind: "censor", label: "Border gate", sub: "in-path: can drop", x: 370, y: 330, compact: { x: 270, y: 400 } },
+      { id: "dns", kind: "resolver", label: "Resolver", sub: "1.1.1.1", x: 540, y: 170, compact: { x: 300, y: 200 } },
+      { id: "web", kind: "server", label: "Web server", sub: "104.20.23.154", x: 680, y: 330, compact: { x: 420, y: 330 } },
+      { id: "vpn", kind: "server", label: "VPN server", sub: "abroad", x: 560, y: 480, compact: { x: 400, y: 520 } },
+    ],
+    links: [["you", "isp"], ["isp", "gate"], ["isp", "dom"], { from: "isp", to: "watch", style: "tap" },
+            ["gate", "dns"], ["gate", "web"], ["gate", "vpn"]],
+    metrics: [
+      { id: "dns", label: "DNS", unit: "ms" },
+      { id: "connect", label: "Connect", unit: "ms" },
+      { id: "tls", label: "TLS", unit: "ms" },
+      { id: "result", label: "Result" },
+    ],
+    steps: [
+      { title: "Control: example.com works", short: "Control", show: ["you", "isp", "watch", "gate", "dns", "web"],
+        badge: MEASURED_CURL,
+        text: "<p>First, what <b>normal</b> looks like. <code>example.com</code> lives on a Cloudflare server, <code>104.20.23.154</code>. The DNS question passes the gate, and the watcher gets a copy of it. TCP opens, the ClientHello (with the name in plain text) gets a copy too, and the page comes back.</p><p>Every later case changes <b>one thing</b> against this control. That's the whole method of ④.</p>",
+        censor: "the DNS name and the SNI <code>example.com</code>, the destination IP and port. Not on any list, so both boxes let it pass.",
+        packets: [
+          { from: "you", to: "dns", type: "request", layers: [IP, ["UDP 53", "l4"], ["A? example.com", "l7"]] },
+          { from: "isp", to: "watch", type: "copy", label: "copy", parallel: true },
+          { from: "dns", to: "you", type: "response", label: "104.20.23.154" },
+          { from: "you", to: "web", type: "handshake", label: "SYN :443" },
+          { from: "web", to: "you", type: "handshake", label: "SYN-ACK" },
+          { from: "you", to: "web", type: "handshake", layers: [IP, TCP, ["ClientHello SNI: example.com", "l7"]] },
+          { from: "isp", to: "watch", type: "copy", label: "copy", parallel: true },
+          { from: "web", to: "you", type: "response", label: "🔒 200 OK" },
+        ],
+        metrics: { dns: { value: 152, note: "dig @1.1.1.1" }, connect: { value: 142, note: "curl time_connect" },
+                   tls: { value: 161, note: "appconnect − connect" }, result: { value: "200 OK", note: "exit 0 · 451 ms" } },
+        keyLabel: "🔍 What you see",
+        keyIdea: "DNS answers, TCP connects, TLS finishes, HTTP 200. Remember these numbers: every block below breaks one of them.",
+        changed: [["+", "the road: ISP, watcher on a tap, border gate, servers abroad"], ["~", "DNS 152 · Connect 142 · TLS 161 ms · 200 OK"]] },
+
+      { kind: "case", title: "Case 1 · IP blocking: the gate drops the SYN", short: "IP block", reset: true,
+        highlight: ["gate"], badge: LAB_SYMPTOM("exit 28 from ④ tour 3's namespace censor"),
+        text: chips("#2 destination IP", "in-path") + "<p>The gate has a list of banned IPs or ranges and checks every packet's destination against it. Very cheap. Your SYN to a banned address dies at the gate. Nothing comes back, so curl waits for its full timeout.</p><p><b>Weakness:</b> big sites share IPs with thousands of others (CDNs, L25), so blocking a Cloudflare IP breaks innocent sites too, and IPs change. <b>Iran (reported):</b> used for VPN servers and Meta ranges; OONI saw WhatsApp and Instagram blocked mostly by TCP/IP blocking in Sept 2022.</p>",
+        censor: "only the destination IP in the IP header (leak #2). It doesn't need to read anything else.",
+        notes: { gate: "142.250.x.x is banned ✗" },
+        packets: [
+          { from: "you", to: "web", type: "handshake", fate: "drop", layers: [IP, ["TCP SYN → 142.250.x.x", "l4"]] },
+        ],
+        metrics: { dns: "ok", connect: FAIL("timeout", "no SYN-ACK, ever"), result: FAIL("exit 28", "after the full -m wait") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "The TCP handshake never completes: curl exit 28 “Connection timed out” after the full timeout (④ tour 3).",
+        changed: [["~", "destination: an address on the gate's list"], ["~", "Connect: 142 ms → <b>timeout</b>"], ["-", "TLS and HTTP never start"]] },
+
+      { kind: "case", title: "Case 2 · DNS poisoning: the watcher answers first", short: "DNS", reset: true,
+        highlight: ["watch"], camera: { fit: ["you", "isp", "watch", "gate", "dns"] }, badge: MEASURED_DIG,
+        text: chips("#1 DNS name", "on-path (injection)") + "<p>Your question for <code>youtube.com</code> passes the gate, and the watcher reads its copy. It instantly sends a <b>forged answer</b> with 1.1.1.1 written as the source (IP spoofing). It arrives first, so your computer believes it; the real answer arrives later and is ignored.</p><p><b>Measured here:</b> 1.1.1.1 “answered” <code>10.10.34.36</code> in <b>56 ms</b> (the real example.com answer took 152). Even <code>192.0.2.1</code>, where <i>no server exists</i>, answered in <b>43 ms</b>. <b>Weakness:</b> it only works on plain DNS; encrypted DNS (DoH/DoT, L49) can't be read or forged, though it can be blocked.</p>",
+        censor: "the name in your plain-text DNS question (leak #1), plus the IDs and ports it needs to forge a matching answer.",
+        notes: { watch: "youtube.com → answer first!" },
+        packets: [
+          { from: "you", to: "dns", type: "request", layers: [IP, ["UDP 53", "l4"], ["A? youtube.com", "l7"]] },
+          { from: "isp", to: "watch", type: "copy", label: "copy", parallel: true },
+          { wait: 250 },
+          { from: "watch", to: "you", fate: "forged", layers: [IP, ["UDP", "l4"], ["youtube.com = 10.10.34.36", "censor"]] },
+          { from: "dns", to: "you", type: "response", fate: "drop", until: "you", layers: [IP, ["UDP", "l4"], ["real answer, too late", "l7"]] },
+        ],
+        metrics: { dns: FAIL(56, "forged · 43 ms from 192.0.2.1"), result: FAIL("10.10.34.36", "a private IP for a public name") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "A private or odd IP for a public name, an answer faster than the resolver could reply, and an answer even from an address with no DNS server.",
+        changed: [["~", "name: <code>example.com</code> → <code>youtube.com</code>"], ["~", "DNS: 152 → <b>56 ms</b>, with a fake answer"], ["-", "TCP and TLS go to the wrong place, or never start"]] },
+
+      { kind: "case", title: "Case 3 · SNI filtering, drop style: the gate drops the ClientHello", short: "SNI drop", reset: true,
+        highlight: ["gate"], badge: LAB_SYMPTOM("exit 28 from ④ tour 3 lab; on this line the SNI block was a reset (case 4)"),
+        text: chips("#4 SNI", "in-path (drop)") + "<p>The TCP handshake is allowed: the IP itself isn't banned. Then the ClientHello is read: the gate finds the TLS handshake (first byte <code>0x16</code>), parses to the server_name extension and matches <b>www.youtube.com</b> against its list (L23). It drops the packet. Your side hangs with “0 bytes received”.</p><p><b>Weakness:</b> it has to <i>find and parse</i> the hostname. If the hostname is encrypted (ECH, L49) or the parser is confused, the filter is blind; <a href=\"04-evasion-ideas.html\">L46 Evasion map</a> surveys those ideas. <b>Iran (reported, and measured here):</b> the main method for HTTPS.</p>",
+        censor: "the hostname in the unencrypted ClientHello (leak #4). TCP and the IP were fine.",
+        notes: { gate: "SNI www.youtube.com ✗" },
+        packets: [
+          { from: "you", to: "web", type: "handshake", label: "SYN" },
+          { from: "web", to: "you", type: "handshake", label: "SYN-ACK" },
+          { from: "you", to: "web", type: "handshake", fate: "drop", layers: [IP, TCP, ["ClientHello SNI: www.youtube.com", "l7"]] },
+        ],
+        metrics: { dns: "pinned", connect: "ok", tls: FAIL("hang", "0 bytes received"), result: FAIL("exit 28", "after the full -m wait") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "TCP connects, then a hang with “0 bytes received” only for the blocked name. The same IP works with another name.",
+        changed: [["~", "SNI: <code>example.com</code> → <code>www.youtube.com</code> (same IP)"], ["~", "TLS: 161 ms → <b>never finishes</b>"]] },
+
+      { kind: "case", title: "Case 4 · RST injection: a forged “hang up” 46 ms after the ClientHello", short: "RST", reset: true,
+        highlight: ["watch"], badge: MEASURED_CURL,
+        text: chips("#4 SNI / keywords", "on-path (injection)") + "<p>This is what this machine's line did on 16 Nov 2026. curl pinned <code>www.youtube.com</code> to the <b>same</b> Cloudflare IP as example.com. TCP connected in <b>125 ms</b>, so the IP isn't blocked. The ClientHello left, the watcher read its copy, and <b>46 ms</b> later a TCP <b>RST</b> arrived “from” Cloudflare. A round trip to Cloudflare takes <b>117 ms</b>, so no real reply could be back that soon.</p><p>TCP trusts any packet with the right addresses, ports and sequence numbers; the watcher saw them all in its copy. <b>China (reported since 2006):</b> RSTs to <i>both</i> ends are the GFW's signature move. <b>Weakness:</b> the original packet still arrives. <a href=\"L42-build-a-censor.html\">L42</a> builds this censor in a lab.</p>",
+        censor: "the same leaks as SNI filtering, plus the exact TCP ports and sequence numbers it needs to forge the reset.",
+        notes: { watch: "SNI www.youtube.com → forge RST" },
+        packets: [
+          { from: "you", to: "web", type: "handshake", label: "SYN" },
+          { from: "web", to: "you", type: "handshake", label: "SYN-ACK" },
+          { from: "you", to: "web", type: "handshake", layers: [IP, TCP, ["ClientHello SNI: www.youtube.com", "l7"]] },
+          { from: "isp", to: "watch", type: "copy", label: "copy", parallel: true },
+          { wait: 250 },
+          { from: "watch", to: "you", fate: "forged", parallel: true, layers: [["IP src 104.20.23.154", "censor"], ["TCP RST", "censor"]] },
+          { from: "watch", to: "web", fate: "forged", layers: [IP, ["TCP RST (forged)", "censor"]] },
+        ],
+        metrics: { dns: { value: "pinned", note: "curl --resolve" }, connect: { value: 125, note: "curl time_connect" },
+                   tls: FAIL(46, "then a forged RST"), result: FAIL("exit 35", "reset at 184 ms") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "“Connection reset by peer” sooner than one round trip after your data: 46 ms &lt; 117 ms, so something <b>between</b> you and the server sent it.",
+        changed: [["~", "SNI: <code>example.com</code> → <code>www.youtube.com</code> (same IP)"], ["+", "a forged RST, 46 ms after the ClientHello"], ["~", "Result: 200 OK → <b>exit 35</b> after 184 ms"]] },
+
+      { kind: "case", title: "Case 5 · Protocol fingerprint: the gate knows a WireGuard handshake", short: "Fingerprint", reset: true,
+        show: ["vpn"], highlight: ["gate", "vpn"], badge: LAB_SYMPTOM("reported behaviour, not measured here"),
+        text: chips("#3 / #5 protocol shape", "in-path") + "<p>Every protocol has habits: fixed first bytes, fixed sizes, known ports, a recognisable TLS fingerprint (<a href=\"06-fingerprints.html\">L44</a>). A WireGuard handshake always starts with type 1 and is exactly 148 bytes, so the gate recognises it and drops it, even though the content is encrypted. OpenVPN, WireGuard, IKEv2 and Tor are all easy to recognise.</p><p><b>2021+:</b> the GFW also blocks traffic that is <i>too random</i> (“fully encrypted”, USENIX Security 2023). Iran's 2020 “protocol whitelister” allowed only DNS, HTTP and HTTPS on some paths (FOCI 2020, reported). A classifier asks “what is this?”, not just “where is it going?”.</p>",
+        censor: "the port (leak #3) and the first bytes and sizes of the flow (leak #5), even when the content is encrypted.",
+        notes: { gate: "148 B, type 1 = WireGuard ✗" },
+        packets: [
+          { from: "you", to: "vpn", type: "handshake", fate: "drop", layers: [IP, ["UDP 51820", "l4"], ["WireGuard handshake 148 B", "l7"]] },
+        ],
+        metrics: { dns: "–", connect: { value: "n/a", note: "UDP: no TCP handshake" }, result: FAIL("no reply", "the tunnel never comes up") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "One protocol fails everywhere, while ordinary HTTPS to the same server works.",
+        changed: [["~", "destination: your own VPN server, protocol WireGuard"], ["~", "Result: <b>no reply</b> to the handshake"]] },
+
+      { kind: "case", title: "Case 6 · Active probing: the censor knocks on the server's door", short: "Probing", reset: true,
+        highlight: ["gate", "vpn"], camera: { fit: ["you", "isp", "gate", "vpn"] }, badge: LAB_SYMPTOM("reported behaviour, not measured here"),
+        text: chips("server behaviour", "the censor acts as a client") + "<p>Passive watching flagged an odd flow. So the censor <b>connects to the server itself</b>: it replays your first bytes or sends junk, and studies the reply. If the server reacts like a proxy (a strange timeout, no real website), its IP goes on the list, and later your own connection dies at the gate.</p><p><b>China (reported, heavily):</b> documented since 2012 against Tor and Shadowsocks. <b>Iran:</b> reported in community posts. It tests the <i>server</i>, not your packets, so it turns a suspicion into a confident block. Proxy designs that answer probes like a real website are covered in L53 (planned).</p>",
+        censor: "how your server answers a stranger: its banner, error, timing, or silence.",
+        notes: { gate: "probe → proxy-like → ban IP" },
+        packets: [
+          { from: "you", to: "vpn", type: "encrypted", label: "🔒 odd-looking flow" },
+          { from: "gate", to: "vpn", fate: "forged", layers: [IP, TCP, ["probe: replayed bytes", "censor"]] },
+          { from: "vpn", to: "gate", type: "response", layers: [IP, TCP, ["proxy-like reaction", "l7"]] },
+          { wait: 300 },
+          { from: "you", to: "vpn", type: "handshake", fate: "drop", layers: [IP, ["TCP SYN → your server", "l4"]] },
+        ],
+        metrics: { connect: FAIL("timeout", "days later, from everywhere"), result: FAIL("IP blocked", "after the probe") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "A server that worked for a few hours or days becomes unreachable by IP from everywhere in the country.",
+        changed: [["+", "the censor's own probe to your server"], ["~", "Connect: worked → <b>timeout</b> after the verdict"]] },
+
+      { kind: "case", title: "Case 7 · Throttling: nothing is blocked, it just crawls", short: "Throttle", reset: true,
+        highlight: ["gate", "web"], badge: LAB_SYMPTOM("reported behaviour; L43 measures it on the L42 bench"),
+        text: chips("#6 traffic shape", "in-path") + "<p>The handshakes succeed. Then a matched flow gets a tiny bandwidth budget or random loss: some data packets die at the gate, the rest come slowly. Video becomes unwatchable while the censor can say “it works”. Deniable and politically cheap.</p><p>It is traffic shaping (<a href=\"L37-qos-shaping.html\">L37</a>: the same <code>tc</code> ideas an ISP uses for fair sharing). <b>Iran (reported):</b> widely reported for foreign traffic, unknown TLS and UDP/QUIC, especially during unrest (FOCI 2013 measured throttling already).</p>",
+        censor: "flow sizes and timing (leak #6), the protocol, and whether the destination is foreign.",
+        notes: { gate: "foreign video: 1 in 2 dropped" },
+        packets: [
+          { from: "you", to: "web", type: "handshake", label: "TLS handshake ✓" },
+          ...[0, 1, 2, 3].flatMap((i) => [
+            { from: "web", to: "you", type: "encrypted", parallel: true, fate: i % 2 ? "drop" : undefined, layers: [IP, ["🔒 data", "secret"]] },
+            { wait: 350 },
+          ]),
+        ],
+        metrics: { dns: "ok", connect: "ok", tls: "ok", result: FAIL("crawls", "small pages load, big ones don't") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "Handshakes succeed, small pages load, large transfers crawl; a speed test to a domestic server is fine.",
+        changed: [["~", "data: delayed and partly dropped"], ["~", "Result: 200 OK → <b>crawls</b>"]] },
+
+      { kind: "case", title: "Case 8 · Whitelist: only listed (mostly domestic) places work", short: "Whitelist", reset: true,
+        show: ["dom"], highlight: ["gate", "dom"], badge: LAB_SYMPTOM("reported behaviour (2019, 2022 shutdowns)"),
+        text: chips("everything", "in-path") + "<p>Shutdown mode: instead of a blocklist, an <b>allow-list</b>. Everything foreign dies at the gate, even the control. Only approved, mostly domestic destinations still work: the “National Information Network”. No packet trick toward a foreign IP helps, because the IP itself is not allowed.</p><p><b>Iran (reported):</b> during the November 2019 shutdown and the 2022 mobile shutdowns, domestic services kept working while international access was cut. Always find out <i>which</i> mode the network is in before testing anything else; the control test in ④ tells you.</p>",
+        censor: "nothing in particular: the default is “no”, and only listed destinations pass.",
+        notes: { gate: "not on the allow-list ✗" },
+        packets: [
+          { from: "you", to: "web", type: "handshake", fate: "drop", layers: [IP, ["TCP", "l4"], ["anything foreign", "l7"]] },
+          { from: "you", to: "dom", type: "request", layers: [IP, ["TCP", "l4"], ["domestic bank / app", "l7"]] },
+          { from: "dom", to: "you", type: "response", label: "✓ works" },
+        ],
+        metrics: { connect: FAIL("timeout", "even example.com"), result: FAIL("foreign ✗", "domestic ✓") },
+        keyLabel: "🔍 What you see",
+        keyIdea: "The control (example.com) fails too, while domestic sites work.",
+        changed: [["+", "a domestic site, inside the border"], ["-", "the control fails: it isn't targeted filtering"]] },
+
+      { kind: "recap", title: "Recap: where each tool stops you", short: "Recap", reset: true,
+        highlight: ["watch", "gate"], badge: { kind: "measured", text: "control values: dig + curl, 16 Nov 2026" },
+        text: "<p>Same road, eight tools. The <b>gate</b> (in-path) stops packets: IP block, SNI drop, fingerprint, throttling, whitelist. The <b>watcher</b> (on-path) can only add packets, so it must win a race: DNS injection, RST injection. Active probing is the censor playing client.</p><p>Each tool breaks a <b>different column</b> of the strip, and that is how ④ tells them apart: one variable per test, always with a control.</p>",
+        metrics: { dns: 152, connect: 142, tls: 161, result: "200 OK" },
+        keyLabel: "🔍 The rule",
+        keyIdea: "Find the <b>first column that fails</b>: DNS lies → poisoning; Connect times out → IP block; TLS hangs or resets → SNI; everything works but slowly → throttling; even the control fails → whitelist.",
+        changed: [["-", "DNS: fake <code>10.10.34.36</code> in 43–56 ms → DNS poisoning"], ["-", "Connect: timeout, exit 28 → IP block (or a probed server)"],
+                  ["-", "TLS: hang, exit 28 → SNI drop · reset in 46 ms, exit 35 → RST injection"], ["-", "Result: crawls → throttling · control fails too → whitelist"]] },
+    ],
+  });
+})();
+
+/* ══════════ ③ Quiz ══════════ */
+PacketLab.createQuiz(document.getElementById("toolbox-quiz"), [
+  { tag: "what",
+    prompt: "What is <b>DNS poisoning</b> (DNS injection), as used by a national censor?",
+    options: [
+      { text: "Deleting a website's DNS records at its registrar so the name stops existing.",
+        explain: "That's a takedown or seizure, done at the registry/registrar. A censor can't delete <code>youtube.com</code>; it can only lie to its own users." },
+      { text: "Answering a DNS question for a blocked name with a fake address, faster than the real resolver can.", correct: true,
+        explain: "Right. Plain DNS has no signatures and the client trusts the first matching reply, so a box that sees the question can win the race with <code>10.10.34.36</code>." },
+      { text: "Slowing DNS replies down so pages load slowly.",
+        explain: "That would be throttling, aimed at DNS. Poisoning is about the <i>content</i> of the answer: a wrong address." },
+      { text: "Encrypting DNS so nobody can read the question.",
+        explain: "That's DoT/DoH (L49), the <i>defence</i> against poisoning, which is why censors block DoH servers." },
+    ] },
+  { tag: "what",
+    prompt: "What is the difference between an <b>in-path</b> and an <b>on-path</b> censorship box?",
+    options: [
+      { text: "In-path boxes are hardware; on-path boxes are software.",
+        explain: "Both can be either. The difference is where they sit in the traffic flow, not what they're made of." },
+      { text: "In-path boxes are in the censor's country; on-path boxes are abroad.",
+        explain: "Both sit on the censor's own links. \"Path\" means the route the packets take, not the geography." },
+      { text: "Packets pass <i>through</i> an in-path box, so it can drop them; an on-path box only gets a copy, so it can only inject extra (spoofed) packets.", correct: true,
+        explain: "Right. That's why on-path censors forge DNS answers and RSTs, and must win a race against the real packets. RFC 9505 calls them machine-in-the-middle vs machine-on-the-side." },
+      { text: "There is no difference; the terms mean the same thing.",
+        explain: "They differ in exactly the most important way: whether the box can stop a packet or only add one." },
+    ] },
+  { tag: "why",
+    prompt: "Why do censors start with cheap techniques like IP and DNS blocking and climb the ladder only when needed?",
+    options: [
+      { text: "Because the expensive techniques are illegal for governments.",
+        explain: "Legality isn't the limit here. The limits are cost and side effects." },
+      { text: "Because every higher rung costs more processing per packet and breaks more innocent traffic (banks, apps, business).", correct: true,
+        explain: "Right. Reading one IP is cheap; reassembling streams, classifying protocols and probing servers costs far more, and blunt rules (whitelists) damage the economy." },
+      { text: "Because higher rungs only work on IPv6.",
+        explain: "Nothing on the ladder depends on the IP version." },
+      { text: "Because cheap techniques can't be bypassed.",
+        explain: "The opposite: cheap techniques are the easiest to bypass (encrypted DNS defeats DNS poisoning). That's what forces the climb." },
+    ] },
+  { tag: "why",
+    prompt: "Why was it so easy to forge DNS answers in the first place?",
+    options: [
+      { text: "DNS (1987) was designed for a trusting network: answers aren't signed and the client accepts the first reply that matches its question.", correct: true,
+        explain: "Right. RFC 1034/1035 have no authentication of answers. DNSSEC (2005) added signatures, but most clients still don't check them." },
+      { text: "Because DNS runs over TCP, which is easy to hijack.",
+        explain: "Classic DNS uses UDP for normal questions. UDP has no handshake at all, which makes forging even easier." },
+      { text: "Because the root servers are controlled by censors.",
+        explain: "Injection happens on the path near you; it never touches the root servers." },
+      { text: "It isn't easy; it needs the website's private key.",
+        explain: "Plain DNS uses no keys at all. Only DNSSEC-validating clients would notice a forged, unsigned answer." },
+    ] },
+  { tag: "where",
+    prompt: "Where did the DPI and content-filtering technology used by national firewalls originally come from?",
+    options: [
+      { text: "It was invented by the Iranian and Chinese governments in the 2000s.",
+        explain: "Governments built big systems, but the ideas and many products came from enterprise and ISP markets first." },
+      { text: "From enterprise and ISP products: school/office web filters, IDS/IPS, NGFWs and ISP bandwidth-management appliances.", correct: true,
+        explain: "Right. Citizen Lab found Blue Coat (2013) and Sandvine-matching (2018) devices in censoring countries, and RFC 9505 notes that \"commercial technologies are often purchased by censors\"." },
+      { text: "From the original 1981 IPv4 specification.",
+        explain: "RFC 791 defines the header, not inspection. DPI came decades later." },
+      { text: "From web browsers, which block sites for users.",
+        explain: "Browsers can warn about malware sites, but DPI runs in the network, not on your device." },
+    ] },
+  { tag: "where",
+    prompt: "Where is <code>reject with tcp reset</code>, the same idea as RST injection, used legitimately every day?",
+    options: [
+      { text: "Nowhere; sending a RST for someone else is always an attack.",
+        explain: "Firewalls and IPSs do it all the time on their own networks; it's polite and saves the client a timeout." },
+      { text: "In company firewalls and IPSs (L33) that refuse a connection quickly instead of letting it time out.", correct: true,
+        explain: "Right. The firewall speaks for the server, with the server's address. A censor does the same thing for a whole country, without telling you." },
+      { text: "Only in DNS servers.",
+        explain: "RST is a TCP flag; DNS refusals use response codes like REFUSED instead." },
+      { text: "Only inside VPN tunnels.",
+        explain: "Any TCP connection can be reset; VPNs aren't special here." },
+    ] },
+  { tag: "how",
+    prompt: "An on-path censor can't drop your packets. How does it still stop your TCP connection?",
+    options: [
+      { text: "It asks the server politely to close the connection.",
+        explain: "There's no such protocol. The server never hears from the censor." },
+      { text: "It forges TCP RST packets to both ends, spoofing each side's address, with the correct ports and sequence numbers it saw in its copy.", correct: true,
+        explain: "Right. IPv4 never checks the source address, and because the censor saw the real sequence numbers, even RFC 5961's stricter rules accept its reset." },
+      { text: "It changes your computer's routing table.",
+        explain: "It has no access to your computer, only to packets on the wire." },
+      { text: "It overloads the server with traffic until it crashes.",
+        explain: "That's a DoS attack, not targeted censorship, and it would break the site for the whole world." },
+    ] },
+  { tag: "how",
+    prompt: "In ④ the TCP handshake with Cloudflare took 117 ms, but the RST arrived only 46 ms after the ClientHello. Explain in your own words what that proves.",
+    hint: "Could a packet from the real server arrive sooner than one round trip?",
+    reveal: "<p>Any reply from the real server needs at least one round trip (≈ 117 ms here): the ClientHello must travel there and the reply back. A RST after 46 ms must have been sent by something <b>much closer</b> to you that read the SNI <code>www.youtube.com</code>, then <b>spoofed</b> Cloudflare's address as the source. The control (<code>example.com</code>, same IP) got a real ServerHello after 149 ms. Same IP, different name, different result: SNI filtering with RST injection.</p>" },
+  { tag: "notfor",
+    prompt: "The source address field in the IPv4 header was NOT designed to…",
+    options: [
+      { text: "…tell the receiver where to send replies.",
+        explain: "That is exactly what it's for, and it does that job fine." },
+      { text: "…prove who really sent the packet.", correct: true,
+        explain: "Right. The sender writes it and nobody checks (RFC 791, 1981). BCP 38 (2000) asks networks to filter impossible sources, but a censor <i>is</i> the network, so its spoofed DNS answers and RSTs pass." },
+      { text: "…be read by routers.",
+        explain: "Routers can read it (for ACLs, NAT, uRPF checks); it just isn't authenticated." },
+      { text: "…hold an IPv4 address.",
+        explain: "It holds exactly one 32-bit IPv4 address." },
+    ] },
+  { tag: "notfor",
+    prompt: "An NGFW in a company can read inside HTTPS. Why can't the same product, at a national border, read inside everyone's HTTPS?",
+    options: [
+      { text: "Because national links are too slow for it.",
+        explain: "Speed is a cost problem, but even a fast box couldn't decrypt TLS without the next ingredient." },
+      { text: "Because TLS inspection needs the firewall's certificate installed on every client, which a company can do on its own devices but a state can't on 80 million phones.", correct: true,
+        explain: "Right. NGFWs were built for networks with one owner. At country scale the censor only sees what TLS leaves visible: IP, SNI, sizes, timing. That's why SNI and fingerprints are its targets." },
+      { text: "Because NGFWs only work with IPv6.",
+        explain: "NGFWs handle both IPv4 and IPv6." },
+      { text: "It can; national firewalls read all HTTPS content.",
+        explain: "Without a trusted certificate on your device, a man-in-the-middle shows a certificate error (L23). Reported national systems filter on visible metadata, not decrypted content." },
+    ] },
+  { tag: "scenario",
+    prompt: "A friend in Tehran: \"Site A <b>hangs for 20 seconds</b> then fails. Site B fails <b>instantly</b> with 'connection reset'. Same technique?\" Best reply?",
+    options: [
+      { text: "\"Yes, both are DNS poisoning.\"",
+        explain: "A poisoned DNS answer usually fails differently: the browser connects to <code>10.10.34.36</code>, or shows a name/certificate error. Check with <code>dig</code> first." },
+      { text: "\"No: A's packets are being silently <b>dropped</b> (IP block or a drop-style filter); B got a <b>forged RST</b>, which arrives fast. Run curl with <code>-w</code> timings and a control to see which step dies.\"", correct: true,
+        explain: "Right. A timeout = something threw packets away; an instant reset = something answered for the server. ④'s table maps each curl exit code and timing to a technique." },
+      { text: "\"Both sites are down; try tomorrow.\"",
+        explain: "Maybe, but a control test (same IP, different name; or a site abroad that should work) would tell you in seconds." },
+      { text: "\"It's throttling in both cases.\"",
+        explain: "Throttling slows transfers after the handshake; it doesn't produce an instant reset, and pages usually load partially." },
+    ] },
+  { tag: "scenario",
+    prompt: "You run <code>dig @192.0.2.1 +tries=1 +time=4 instagram.com</code> and get <code>10.10.34.36</code> back in 40 ms. What can you conclude?",
+    options: [
+      { text: "192.0.2.1 is an Iranian DNS server that blocks Instagram.",
+        explain: "192.0.2.1 is TEST-NET-1 (RFC 5737), reserved for documentation. No DNS server runs there." },
+      { text: "Instagram moved to 10.10.34.36.",
+        explain: "10.10.34.36 is a private (RFC 1918) address, never used by a public site. It's the reported Iranian injection answer." },
+      { text: "Something on the path saw your plain-text question for <code>instagram.com</code> and injected a forged answer with a spoofed source: on-path DNS injection that matches on the name.", correct: true,
+        explain: "Right. An answer from a server that doesn't exist must be forged. The control (<code>example.com</code> to 192.0.2.1) timed out, as it should." },
+      { text: "Your own computer's DNS cache answered.",
+        explain: "<code>dig @…</code> sends the question to that address directly, bypassing systemd-resolved's cache, and the reply shows <code>SERVER: 192.0.2.1</code>." },
+    ] },
+]);
+
+document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>
