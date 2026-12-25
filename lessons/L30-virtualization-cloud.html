@@ -429,6 +429,48 @@
         YAML with <code>podman kube play</code>, and our bench's <code>up</code> is idempotent on purpose.</p>
     </div>
   </div>
+  <p id="naas"><b>Network as a service (NaaS):</b> the same renting idea for the network itself. You order "connect these three offices and this cloud, 500 Mb/s, with a firewall" on a web page and pay monthly; the provider runs the boxes. You meet it as managed SD-WAN and as cloud backbones. <b>Not for:</b> someone who must control who can see the traffic: the provider now sits in the
+    middle of all of it.</p>
+
+  <h4 id="dynamic-inventory">Dynamic inventory: the list of machines writes itself</h4>
+  <p>An automation tool needs to know <b>which machines exist</b>. That list is the <b>inventory</b>. In an office you can type it once (<b>static</b> inventory: a text file). In a cloud, servers appear when
+    traffic grows and vanish at night, so yesterday's file is wrong today: the tool configures a server that is gone and misses the new one, which then runs without your firewall rules. A <b>dynamic
+    inventory</b> is a small program or plugin that <b>asks the source of truth at run time</b>: the cloud's API, the hypervisor, an IPAM. Here is the whole idea in ten lines, run on this machine. The CSV file stands
+    in for a cloud's API:</p>
+  <div class="term">
+    <pre class="cmd">cat running-vms.csv; cat inventory.py</pre>
+    <pre class="out">name,role,address
+web1,web,10.0.1.11
+db1,db,10.0.2.21
+#!/usr/bin/env python3
+"""Dynamic inventory: ask the source of truth which hosts exist right now, answer in Ansible's JSON shape."""
+import csv, json, pathlib
+
+groups = {"_meta": {"hostvars": {}}}
+with open(pathlib.Path(__file__).with_name("running-vms.csv")) as source:   # stands in for a cloud API or an IPAM
+    for vm in csv.DictReader(source):
+        groups.setdefault(vm["role"], {"hosts": []})["hosts"].append(vm["name"])
+        groups["_meta"]["hostvars"][vm["name"]] = {"ansible_host": vm["address"]}
+print(json.dumps(groups, indent=1))</pre>
+    <pre class="cmd">python3 inventory.py &gt; before.json
+echo 'web2,web,10.0.1.12' &gt;&gt; running-vms.csv        # the cloud starts a second web server
+python3 inventory.py &gt; after.json; diff before.json after.json</pre>
+    <pre class="out">8a9,11
+&gt;    },
+&gt;    "web2": {
+&gt;     "ansible_host": "10.0.1.12"
+14c17,18
+&lt;    "web1"
+---
+&gt;    "web1",
+&gt;    "web2"</pre>
+  </div>
+  <p>Nobody edited a host list, and <code>web2</code> is in group <code>web</code>. The rule "every host in <code>web</code> gets the web firewall rules" now covers it on the next run.
+    The groups come from a <b>label</b> (here the <code>role</code> column, in clouds a <i>tag</i>), so a machine with a missing tag is a machine nobody configures. That's the classic failure, and why teams refuse to start untagged servers.
+    <b>Where you meet it:</b> Ansible (this JSON shape is what its inventory scripts print; ready-made <i>inventory plugins</i> for the big clouds are preferred today), Prometheus finding what to monitor, Kubernetes finding Pods.
+    <b>Not for:</b> a handful of fixed routers: there a file in git is simpler and gives you a history.</p>
+  <p class="source">Source: <a href="https://docs.ansible.com/ansible/latest/inventory_guide/intro_dynamic_inventory.html">Ansible: working with dynamic inventory</a>. Ansible isn't installed here, so only the inventory program was run, on 24 December 2026.</p>
+
   <table class="tbl">
     <thead><tr><th>Connectivity option</th><th>What it is</th><th>Good</th><th>Bad</th></tr></thead>
     <tbody>
@@ -609,7 +651,7 @@
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">ten questions, every answer explained</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">thirteen questions, every answer explained</span></h2>
   <div id="cloud-quiz"></div>
 
   <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
@@ -1145,6 +1187,7 @@ OK</pre>
       <li><b>Security group</b>: instance, stateful, allow-only. <b>NACL</b>: subnet, stateless, numbered allow/deny, needs <b>ephemeral 1024–65535</b> for replies.</li>
       <li><b>VXLAN</b>: Ethernet in UDP 4789, 24-bit VNI (16 M segments), +50 bytes (MTU 1450), no encryption. RFC 7348.</li>
       <li><b>NFV</b>: network functions as software (VNFs). <b>IaC</b>: desired state in files, idempotent, plan → apply, catches drift (OpenTofu, Ansible, kube YAML).</li>
+      <li><b>Dynamic inventory</b>: the host list is asked from the cloud/IPAM at run time; groups come from tags, so an untagged server is an unmanaged one.</li>
       <li>Not automatically redundant (use several AZs) or private (provider sees traffic). Censors can act on whole cloud ranges (reported).</li>
     </ul>
     <pre>ip -d link show DEV                          # what kind of interface (veth, tap, bridge, macvlan, ipvlan, vxlan)
@@ -1408,116 +1451,146 @@ PacketLab.createQuiz(document.getElementById("cloud-quiz"), [
   { tag: "what",
     prompt: "What makes a hypervisor \"type 1\"?",
     options: [
-      { text: "It runs directly on the hardware, with no general-purpose OS underneath", correct: true,
-        explain: "Right. ESXi, Hyper-V and Xen boot on the bare machine; KVM turns the Linux kernel itself into that layer. Type 2 (VirtualBox) runs as an application on Windows, macOS or Linux." },
-      { text: "It can only run one guest at a time",
+      { text: "It runs one guest at a time, which gets all of the hardware",
         explain: "No: both types run many guests. The number refers to what sits underneath the hypervisor, not to capacity." },
-      { text: "It shares the host kernel with its guests",
+      { text: "It runs guests that all share a single kernel, that of the host",
         explain: "That describes containers, not any hypervisor. Every VM boots its own kernel." },
-      { text: "It needs no CPU support",
+      { text: "It runs without help from the CPU, all in ordinary software",
         explain: "The opposite: modern hypervisors of both types rely on VT-x / AMD-V (lscpu showed VT-x here). Before 2005 VMware worked around x86's gaps in software." },
-    ] },
+      { text: "It runs on the bare hardware, with no ordinary system under it", correct: true,
+        explain: "Right. ESXi, Hyper-V and Xen boot on the bare machine; KVM turns the Linux kernel itself into that layer. Type 2 (VirtualBox) runs as an application on Windows, macOS or Linux." } ] },
+  { tag: "notfor",
+    prompt: "You want to run programs from strangers on your server. A friend suggests containers, \"since they are isolated just like VMs\". What is the weak point?",
+    options: [
+      { text: "Containers have no limits: one of them can take all of the memory",
+        explain: "cgroups set limits for memory and CPU, as with <code>--memory 64m</code> in ④. But they don't help against a kernel bug." },
+      { text: "All containers use the host's kernel: one kernel bug can open them all", correct: true,
+        explain: "Right. A VM has its own kernel, so an attacker has to break out of the hypervisor as well. For strangers' code people use VMs or sandboxed runtimes (gVisor, Kata)." },
+      { text: "Containers see each other's processes: only VMs have separate lists",
+        explain: "Namespaces give each container its own list of processes and its own network. What they share lies underneath: the kernel." },
+      { text: "Containers need root on the host: so each one starts with full rights",
+        explain: "Rootless Podman runs them as a normal user, as you did in ④. The shared kernel remains, even then." } ] },
   { tag: "what",
     prompt: "You rent an IaaS VM for your VPN. A critical OpenSSH bug is announced. Who must patch the VM's OpenSSH?",
     options: [
-      { text: "The provider: it's their cloud",
+      { text: "The provider: with IaaS, everything in the cloud is its job",
         explain: "Only for what they run: hypervisor, hardware, building. In IaaS the guest OS is yours." },
-      { text: "You: in IaaS everything from the guest OS up is your responsibility", correct: true,
-        explain: "Right. Shared responsibility: in IaaS you own the OS, its packages, your firewall rules and your data. In PaaS/SaaS the provider would patch it." },
-      { text: "Nobody: VMs are isolated, so a bug inside one doesn't matter",
+      { text: "Nobody: a VM is isolated, so a bug inside can't do any harm",
         explain: "Isolation protects other tenants from you, not your VM from the internet. An exposed sshd is attacked directly." },
-      { text: "The hypervisor patches guests automatically",
-        explain: "A hypervisor can't see inside your filesystem or apply packages; it only provides virtual hardware." },
-    ] },
+      { text: "You: with IaaS, the guest system and all above it is your job", correct: true,
+        explain: "Right. Shared responsibility: in IaaS you own the OS, its packages, your firewall rules and your data. In PaaS/SaaS the provider would patch it." },
+      { text: "The hypervisor: it installs the updates in all of its guests",
+        explain: "A hypervisor can't see inside your filesystem or apply packages; it only provides virtual hardware." } ] },
   { tag: "why",
     prompt: "Why was VXLAN created instead of just using more VLANs?",
     options: [
-      { text: "VLAN tags are encrypted and VXLAN is faster",
-        explain: "Neither is encrypted. VXLAN is slower if anything: it adds 50 bytes to every frame." },
-      { text: "VLAN IDs are 12 bits (4094 usable) and can't cross routed networks; VXLAN has 24-bit VNIs and rides on UDP over any IP network", correct: true,
-        explain: "Right. RFC 7348 names both problems: the VLAN limit for multi-tenant clouds, and the need to carry L2 between racks joined by L3. The underlay in ④ was a routed link (192.0.2.0/24)." },
-      { text: "Switches stopped supporting 802.1Q",
+      { text: "There are only 4094 VLANs, and they end where a routed network begins", correct: true,
+        explain: "Right. RFC 7348 names both problems: VLAN IDs have 12 bits, too few for multi-tenant clouds, and L2 has to cross racks joined by L3. VXLAN has 24-bit VNIs and rides on UDP over any IP network. The underlay in ④ was a routed link (192.0.2.0/24)." },
+      { text: "VLAN tags cost speed on each switch, and VXLAN frames are much smaller",
+        explain: "The other way round: a VLAN tag has 4 bytes, and VXLAN adds 50 bytes to every frame." },
+      { text: "New switches no longer support 802.1Q, so another tag had to be found",
         explain: "Every managed switch still supports 802.1Q (L09). VXLAN usually runs alongside VLANs, often mapping a VLAN to a VNI at the edge." },
-      { text: "To hide tenants' traffic from the cloud provider",
-        explain: "The provider runs the VTEPs and sees everything inside. VXLAN separates tenants from each other, not from the provider." },
-    ] },
+      { text: "The provider could read the VLANs of its tenants, and VXLAN prevents this",
+        explain: "The provider runs the VTEPs and sees everything inside. VXLAN separates tenants from each other, not from the provider." } ] },
   { tag: "where",
     prompt: "Where does an AWS-style security group apply, compared with a network ACL?",
     options: [
-      { text: "SG on the instance's network interface; NACL at the subnet boundary", correct: true,
-        explain: "Right. In the bench the SG is nft inside web's own namespace, the NACL is nft in vr's forward hook for traffic crossing br-priv. Traffic between two instances in the same subnet never meets the NACL." },
-      { text: "Both apply at the internet gateway only",
+      { text: "Both of them at the internet gateway, one for each direction",
         explain: "No: the IGW just translates addresses. Both filters also apply to traffic that never touches the internet (web → db)." },
-      { text: "SG at the region, NACL on the hypervisor",
+      { text: "The security group at the region, the network ACL at the hypervisor",
         explain: "A region-wide firewall doesn't exist in this model; SGs belong to a VPC and attach to interfaces." },
-      { text: "NACL on the instance; SG at the subnet",
+      { text: "The security group at the subnet, the network ACL at the instance",
         explain: "Reversed. A useful hook: Security group = Specific instance; NACL = Neighbourhood (the subnet)." },
-    ] },
+      { text: "The security group at the instance, the network ACL at the subnet", correct: true,
+        explain: "Right. In the bench the SG is nft inside web's own namespace, the NACL is nft in vr's forward hook for traffic crossing br-priv. Traffic between two instances in the same subnet never meets the NACL." } ] },
+  { tag: "how",
+    prompt: "What makes a subnet in a VPC \"private\"?",
+    options: [
+      { text: "Its addresses come from a private range such as 10.0.0.0/8",
+        explain: "The public subnet has such addresses, too: 10.0.1.0/24 in our bench. What counts is where the default route points." },
+      { text: "Its traffic is encrypted, so the provider can't read it",
+        explain: "The provider runs the vSwitch and can see it. \"Private\" is only about being reachable from the internet." },
+      { text: "Its route table has no way to the internet gateway", correct: true,
+        explain: "Right: 0.0.0.0/0 points to a NAT gateway or to nothing at all. So its machines can start connections to the outside (through NAT), but nobody outside can reach them." },
+      { text: "Its network ACL denies all of the traffic that comes in",
+        explain: "Then web couldn't reach db either. A private subnet is open for the rest of the VPC, as its filters allow." } ] },
   { tag: "where",
     prompt: "Your Linux laptop is on Wi-Fi only. You want lab containers to get their own addresses on the Wi-Fi LAN. Which driver is most likely to work?",
     options: [
-      { text: "macvlan", explain: "Each child sends with its own MAC; most access points drop frames from MACs that didn't associate, so macvlan usually fails over Wi-Fi." },
-      { text: "A Linux bridge with wlp3s0 as a port", explain: "Same problem, plus most Wi-Fi drivers refuse to be bridged at all in client mode (802.11 frames carry only 3 addresses by default)." },
-      { text: "ipvlan (L2 or L3 mode)", correct: true,
+      { text: "ipvlan in L2 mode, on wlp3s0", correct: true,
         explain: "Right. ipvlan children reuse the parent's MAC (ip -n lan neigh in ④ showed the same MAC twice), so the AP sees only the laptop. DHCP may need a client-id, or use static addresses." },
-      { text: "--network host", explain: "That gives no own addresses at all: the container shares the laptop's single IP." },
-    ] },
+      { text: "macvlan in bridge mode, on wlp3s0",
+        explain: "Each child sends with its own MAC; most access points drop frames from MACs that didn't associate, so macvlan usually fails over Wi-Fi." },
+      { text: "A Linux bridge with wlp3s0 as a port",
+        explain: "Same problem, plus most Wi-Fi drivers refuse to be bridged at all in client mode (802.11 frames carry only 3 addresses by default)." },
+      { text: "<code>--network host</code> for each container",
+        explain: "That gives no own addresses at all: the container shares the laptop's single IP." } ] },
   { tag: "how",
     prompt: "With a rootless Podman bridge network, how does <code>-p 127.0.0.1:18030:8080</code> get a connection to the container?",
     options: [
-      { text: "The container's process opens port 18030 on the host directly",
+      { text: "The web server in the container opens port 18030 directly on the host as well",
         explain: "The container is in its own network namespace; it can't bind host sockets. The host socket belongs to rootlessport (ss -ltnp)." },
-      { text: "rootlessport accepts on the host and passes the connection into the rootless netns, where an nft rule DNATs it to 10.89.30.2:8080", correct: true,
-        explain: "Right: <code>ip daddr 127.0.0.1 tcp dport 18030 dnat ip to 10.89.30.2:8080</code> in table inet netavark. It's L14's port-forward; conntrack undoes it for the replies." },
-      { text: "Podman copies the container's files to the host and runs them there",
+      { text: "A helper accepts it on the host, and a DNAT rule leads it to 10.89.30.2:8080", correct: true,
+        explain: "Right. The helper is <code>rootlessport</code>; it passes the connection into the rootless netns, where the rule <code>ip daddr 127.0.0.1 tcp dport 18030 dnat ip to 10.89.30.2:8080</code> stands in table inet netavark. It's L14's port-forward; conntrack undoes it for the replies." },
+      { text: "Podman copies the container's files to the host and starts the web server there",
         explain: "No copying: the process runs where it always ran, in its namespaces. Only packets are redirected." },
-      { text: "A VXLAN tunnel carries it", explain: "No tunnel on one host: a veth pair and a bridge are enough. VXLAN is for spanning hosts." },
-    ] },
+      { text: "A VXLAN tunnel takes it from the host into the container's own private network",
+        explain: "No tunnel on one host: a veth pair and a bridge are enough. VXLAN is for spanning hosts." } ] },
   { tag: "how",
     prompt: "After <code>nacl-on</code>, <code>web → db:5432</code> fails though rule 100 allows tcp/5432 from the public subnet. Why?",
     options: [
-      { text: "The security group on web blocks it",
+      { text: "The answer from db goes to a random port of web, and no rule of the ACL lets it out", correct: true,
+        explain: "Right. The SYN passed (counter 2); the SYN-ACKs from 5432 to web's port 56346 died in 'deny all', since the outbound list allows only ports 80 and 443. A stateless filter needs an ephemeral-port rule (1024–65535) for return traffic: nacl-fix's rule 90." },
+      { text: "The security group of web has no rule for answers from db, so it throws them away",
         explain: "web's SG allows all outbound and accepts the reply as ESTABLISHED. Before nacl-on, with the same SG, the test was ok." },
-      { text: "The reply goes from 5432 to web's random port (56346), and the stateless NACL's outbound list allows only ports 80 and 443", correct: true,
-        explain: "Right. The SYN passed (counter 2); the SYN-ACKs died in 'deny all'. A stateless filter needs an ephemeral-port rule (1024–65535) for return traffic: nacl-fix's rule 90." },
-      { text: "db is in a private subnet, so nothing can reach it",
+      { text: "db is in a private subnet, and that means that no other subnet can ever reach it",
         explain: "Private means 'no route from the internet', not 'unreachable from the VPC'. web reached db before the NACL existed." },
-      { text: "NAT rewrote the port to 5433",
-        explain: "No NAT between the two subnets: db saw web's real address 10.0.1.10." },
-    ] },
+      { text: "The NAT gateway changes port 5432 on the way, so rule 100 doesn't match any more",
+        explain: "No NAT between the two subnets: db saw web's real address 10.0.1.10." } ] },
   { tag: "notfor",
     prompt: "A friend says: \"I moved my server to a big cloud, so now it's redundant and private.\" What's the honest reply?",
     options: [
-      { text: "\"Correct: clouds replicate everything and encrypt it from the provider.\"",
+      { text: "\"That's right: clouds keep copies of each VM, and the provider can't look into them\"",
         explain: "Neither happens by default. A single VM lives on one host in one AZ, and the provider controls the hypervisor and vSwitch." },
-      { text: "\"Only if you design for it: use several zones for redundancy, and assume the provider can see your traffic metadata.\"", correct: true,
+      { text: "\"Only if you plan it: use several zones, and encrypt what the provider shouldn't read\"", correct: true,
         explain: "Right. Redundancy is architecture (multi-AZ, load balancers, backups), and privacy needs your own encryption; even then the provider sees addresses, sizes and timing, like any ISP." },
-      { text: "\"Clouds are less reliable than a home server.\"",
+      { text: "\"It's private, but not redundant: clouds fail more often than a good server at home\"",
         explain: "Usually not: providers have far better power, cooling and networks. The point is that reliability isn't automatic, not that it's worse." },
-      { text: "\"It's private because it's in a VPC.\"",
-        explain: "A VPC is private from other tenants and the internet, not from the provider that implements it." },
-    ] },
+      { text: "\"It's private at least: a VPC keeps out the other tenants, the internet and the provider\"",
+        explain: "A VPC is private from other tenants and the internet, not from the provider that implements it." } ] },
   { tag: "scenario",
     prompt: "Your VPS at a foreign cloud answers fine from a test server in Germany but times out from your home and mobile in Tehran. A friend's site at the same provider also fails from Iran. Most likely?",
     options: [
-      { text: "Your VM's security group is blocking Iranian addresses",
+      { text: "Your security group blocks addresses from Iran: look through its rules for inbound traffic first",
         explain: "Possible only if you wrote such a rule, and it wouldn't explain your friend's separate server failing too." },
-      { text: "A block on the provider's address ranges (reported pattern), not your configuration; confirm with measurements from both sides before changing anything", correct: true,
-        explain: "Right. When unrelated servers in the same provider fail only from inside the country, the cause is usually upstream: prefix- or provider-level filtering. Reported in 2025–2026; measure it (L45) rather than guessing." },
-      { text: "The hypervisor crashed", explain: "Then Germany would fail too." },
-      { text: "The VPC's NAT gateway ran out of ports", explain: "A NAT gateway handles outbound connections from private subnets; your inbound tests from Germany worked." },
-    ] },
+      { text: "The hypervisor under your VM has crashed: have the provider start the VM on another host",
+        explain: "Then Germany would fail too." },
+      { text: "The NAT gateway has no free ports left: give the VM a public address of its own in the console",
+        explain: "A NAT gateway handles outbound connections from private subnets; your inbound tests from Germany worked." },
+      { text: "The provider's address ranges are blocked: measure from both sides before you change anything", correct: true,
+        explain: "Right (a reported pattern). When unrelated servers in the same provider fail only from inside the country, the cause is usually upstream: prefix- or provider-level filtering. Reported in 2025–2026; measure it (L45) rather than guessing." } ] },
   { tag: "scenario",
     prompt: "A teammate ran <code>podman run -d -p 127.0.0.1:8080:80 web</code> on a lab server. <code>curl localhost:8080</code> works on the server, but nobody else on the LAN can reach port 8080. What do you check first?",
     options: [
-      { text: "The published address: 127.0.0.1 means only the server itself can connect; republish with 0.0.0.0 (and open the host firewall) if the LAN should reach it", correct: true,
-        explain: "Right. The host IP in -p chooses which address rootlessport/pasta listens on (ss -ltnp shows 127.0.0.1:8080). That's a good safe default for labs, but it blocks LAN clients." },
-      { text: "Whether the container has a default route",
+      { text: "The container's default route: without one, it can't answer the LAN",
         explain: "Replies to localhost work, so the container's network is fine. The problem is who may connect, not where it can go." },
-      { text: "Switch the container to macvlan",
-        explain: "That would work as root on a wired LAN, but it's a much bigger change than fixing one address in -p." },
-      { text: "The VXLAN MTU", explain: "There's no VXLAN on one host, and an MTU problem would also break localhost for large pages." },
-    ] },
+      { text: "The network driver: only with macvlan can the LAN reach a container",
+        explain: "A published port is enough, whatever the driver, if it's published on an address that the LAN can reach." },
+      { text: "The address in <code>-p</code>: with 127.0.0.1 only the server itself can connect", correct: true,
+        explain: "Right. The host IP in -p chooses which address rootlessport/pasta listens on (ss -ltnp shows 127.0.0.1:8080). That's a good safe default for labs. If the LAN should reach it, publish it on 0.0.0.0 and open the host firewall." },
+      { text: "The MTU of the VXLAN tunnel: large answers don't fit through to the LAN",
+        explain: "There's no VXLAN on one host, and an MTU problem would also break localhost for large pages." } ] },
+  { tag: "scenario",
+    prompt: "At night your cloud starts ten new web servers by itself. Ansible gives all servers with the tag <code>role=web</code> their firewall rules, from a dynamic inventory. In the morning one server has no rules. What is the likely reason?",
+    options: [
+      { text: "Nobody has added it by hand to the list of hosts",
+        explain: "That's the weakness of a <i>static</i> inventory. A dynamic one asks the cloud's API at each run, so there's no list to edit." },
+      { text: "Its tag is missing, so it isn't in the group that gets the rules", correct: true,
+        explain: "Right, the classic failure: a machine with a missing tag is a machine nobody configures. That's why teams refuse to start untagged servers." },
+      { text: "The rules were already applied once, and Ansible doesn't repeat them",
+        explain: "Repeating is harmless and normal (idempotent). Each run brings all hosts of the group to the same state." },
+      { text: "The server was started after the inventory file had been written",
+        explain: "There is no file that gets old: the inventory is asked for at the start of each run, and the other nine were found, too." } ] },
 ]);
 
 document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());

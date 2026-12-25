@@ -157,7 +157,8 @@
       <li><b>SDN</b> (software-defined networking): the <b>control plane</b> (deciding) is separated from the <b>data plane</b> (forwarding) and run
         by software, often a central <b>controller</b>. <b>Northbound API</b>: apps → controller. <b>Southbound API</b>: controller → switches.</li>
       <li><b>SAN</b> (storage area network): servers see remote <i>disks</i> (blocks). <b>NAS</b>: servers see remote <i>files</i>. <b>Fibre Channel</b>,
-        <b>FCoE</b>, <b>iSCSI</b>: ways to carry SCSI disk commands across a network.</li>
+        <b>FCoE</b>, <b>iSCSI</b>: ways to carry SCSI disk commands across a network. <b>InfiniBand</b>: a separate, very fast network for clusters.
+        <b>RDMA</b>: a network card writing directly into another computer's memory.</li>
     </ul>
   </div>
 
@@ -309,6 +310,31 @@
     <div class="pstack"><h4>NAS (for contrast)</h4><div class="file">file request (open/read)</div><div class="tcp">NFS / SMB</div><div class="tcp">TCP 2049 / 445</div><div class="ip">IP · Ethernet</div>
       <p class="muted" style="font-size:12.5px;margin:6px 0 0">the storage box owns the file system; many clients can share files safely (locking). Not blocks</p></div>
   </div>
+  <h4 id="infiniband">InfiniBand: a network that isn't Ethernet at all</h4>
+  <p>In the fastest data centers there's a fourth cable type: <b>InfiniBand</b> (IB). It isn't a protocol on top of Ethernet. It has its own network cards
+    (<b>HCA</b>, host channel adapter), its own switches, its own cables and its own addresses, in the way Fibre Channel does. It joins servers to servers and
+    servers to storage.</p>
+  <ul>
+    <li><b>What problem it solves.</b> With TCP, data is copied from the program to the kernel to the network card, and the CPU works on every packet. A cluster of
+      1,000 computers solving <i>one</i> problem spends its life waiting for that. InfiniBand's trick is <b>RDMA</b> (remote direct memory access): the network
+      card writes straight into the other computer's memory. No kernel, no copy, almost no CPU: around a microsecond instead of tens of microseconds.</li>
+    <li><b>How it stays lossless.</b> A sender may only send when the receiver has said "I have room for this many blocks" (credits, like Fibre Channel). A full buffer makes
+      the sender wait; it doesn't make a switch drop. Compare Ethernet, where dropping is normal and TCP repairs it (L20).</li>
+    <li><b>Who gives out addresses.</b> One <b>subnet manager</b> discovers every switch and card, gives each port a 16-bit <b>LID</b> (local identifier) and programs
+      the paths. No ARP, no STP, no flooding. That's SDN's central controller, years before the word.</li>
+    <li><b>Where you meet it:</b> supercomputers and AI training clusters (hundreds of GPUs exchanging results after every step), some storage arrays. 400 Gb/s per
+      port (called NDR) is on sale.</li>
+    <li><b>Not for:</b> your office, your home or the internet. It's a machine-room network. The mainstream rival is <b>RoCE</b> (RDMA over Converged Ethernet): the same RDMA
+      inside UDP port <b>4791</b> on ordinary Ethernet switches that are tuned not to drop.</li>
+  </ul>
+  <div class="term"><pre class="cmd">grep -w 4791/udp /etc/services; ls /sys/class/infiniband 2&gt;&amp;1</pre>
+    <pre class="out">roce            4791/udp                # IP Routable RocE</pre></div>
+  <p class="muted">Real output, this machine, 24 December 2026. The name of RoCE's port is in the list every Linux has. The second command would name an RDMA card
+    if there were one; a normal PC has none.</p>
+  <p class="source">Sources: <a href="https://www.infinibandta.org/about-infiniband/">InfiniBand Trade Association</a> ·
+    <a href="https://docs.nvidia.com/networking/display/nvidiainfinibandsecurityoverviewandguidelines/security+in+infiniband">NVIDIA: subnet manager and LIDs</a> ·
+    <a href="https://docs.nvidia.com/doca/sdk/RDMA+over+Converged+Ethernet">NVIDIA: RoCE (UDP 4791)</a></p>
+
   <div class="censor-view"><b>Privacy:</b> plain iSCSI, NFSv3 and FCoE are <b>unencrypted</b>: a tap on a storage VLAN reads the disk contents.
     That is why storage traffic gets its own VLAN or physical network and is never exposed to the internet. (Open iSCSI and NFS ports facing
     the internet show up in scans every year.)</div>
@@ -504,7 +530,7 @@
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">eleven questions, every answer explained</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">thirteen questions, every answer explained</span></h2>
   <div id="lesson-quiz"></div>
 
   <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
@@ -1160,6 +1186,7 @@ evpn
         <ul>
           <li><b>SAN</b> = blocks (LUN) · <b>NAS</b> = files (NFS 2049, SMB 445)</li>
           <li><b>FC</b>: own lossless network, WWNs, zoning · <b>FCoE</b>: EtherType 0x8906, lossless DCB, not routable · <b>iSCSI</b>: TCP 3260, initiator → target, IQN</li>
+          <li><b>InfiniBand</b>: own cards, switches, addresses (LID from a subnet manager); RDMA = card writes into remote memory; <b>RoCE</b> = RDMA in UDP 4791</li>
           <li><code>ip link add vniN type vxlan id N dstport 4789 local VTEP nolearning</code> · <code>bridge fdb append 00:00:00:00:00:00 dev vniN dst REMOTE</code></li>
           <li><code>ip route get D ipproto udp sport P dport 4789</code> · <code>sysctl net.ipv4.fib_multipath_hash_policy=1</code></li>
           <li><code>ip nexthop add id 10 group 1/2/3 type resilient buckets N</code> · <code>ip nexthop bucket show id 10</code></li>
@@ -1659,83 +1686,124 @@ PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
   { tag: "what",
     prompt: "In a spine-leaf fabric, what is connected to what?",
     options: [
-      { text: "Every leaf to every spine; leaves don't connect to each other, spines don't connect to each other.", correct: true,
+      { text: "Every switch to every other switch, so that any two are neighbours",
+        explain: "A full mesh needs n(n−1)/2 cables and doesn't scale; spine-leaf is a mesh only between the two tiers." },
+      { text: "The leaves in one ring, the spines in a second one, and a link between them",
+        explain: "Rings give unequal path lengths and few paths; that's the opposite of the goal." },
+      { text: "Every leaf to every spine, but no leaf to a leaf and no spine to a spine", correct: true,
         explain: "Right. So any two leaves are exactly one spine apart (leaf → spine → leaf), and every spine offers an equal path." },
-      { text: "Every switch to every other switch (a full mesh).", explain: "A full mesh needs n(n−1)/2 cables and doesn't scale; spine-leaf is a mesh only between the two tiers." },
-      { text: "Leaves in a ring, spines in a ring, one link between the rings.", explain: "Rings give unequal path lengths and few paths; that's the opposite of the goal." },
-      { text: "Servers to spines, leaves to the internet.", explain: "Servers plug into leaves (top-of-rack); spines only connect leaves. The internet comes in through border leaves." },
-    ] },
+      { text: "The servers to the spines, and the leaves to the internet and to each other",
+        explain: "Servers plug into leaves (top-of-rack); spines only connect leaves. The internet comes in through border leaves." } ] },
   { tag: "why",
     prompt: "Why did data centres move from three-tier to spine-leaf?",
     options: [
-      { text: "Because spine-leaf needs fewer cables.", explain: "It usually needs more: every leaf to every spine." },
-      { text: "East-west (server-to-server) traffic came to dominate; three-tier sends it up to the core and back, with STP blocking half the links.", correct: true,
-        explain: "Right. Spine-leaf gives every pair of racks the same short path and uses all links at once with ECMP, and grows by adding boxes." },
-      { text: "Because STP was banned by IEEE.", explain: "STP (now RSTP/MSTP) is still standard and still used in campus networks." },
-      { text: "To encrypt traffic between racks.", explain: "Topology has nothing to do with encryption; neither design encrypts anything." },
-    ] },
+      { text: "Spine-leaf needs fewer cables and switches, so that it is cheaper to build",
+        explain: "It usually needs more: every leaf to every spine." },
+      { text: "Most traffic now runs from server to server, and three-tier is a detour for it", correct: true,
+        explain: "Right: east-west traffic had to climb to the core and back, with STP blocking half the links. Spine-leaf gives every pair of racks the same short path and uses all links at once with ECMP, and grows by adding boxes." },
+      { text: "Spanning Tree was taken out of the standards, and three-tier can't do without it",
+        explain: "STP (now RSTP/MSTP) is still standard and still used in campus networks." },
+      { text: "The traffic between racks had to be encrypted, and only the leaves can do this",
+        explain: "Topology has nothing to do with encryption; neither design encrypts anything." } ] },
   { tag: "how",
     prompt: "A leaf has an ECMP route to another leaf via 4 spines. A single big file download between two servers runs at the speed of ONE spine link. Why?",
     options: [
-      { text: "ECMP is broken; it should split every packet across all 4.", explain: "Per-packet spraying would reorder TCP segments; ECMP hashes per flow on purpose." },
-      { text: "The hash of the flow's header fields is the same for every packet of the flow, so the whole flow sticks to one spine.", correct: true,
-        explain: "Right. ECMP balances flows, not bytes. Many flows spread out (our bench: 9 / 15 for 24 flows); one 'elephant' flow doesn't." },
-      { text: "The other 3 spines are on standby, as in STP.", explain: "All 4 are active; other flows are using them right now." },
-      { text: "VXLAN disables ECMP.", explain: "VXLAN helps ECMP: its outer source port is a hash of the inner flow, so different inner flows take different spines." },
-    ] },
+      { text: "All packets of one flow have the same hash, so they take the same spine", correct: true,
+        explain: "Right: the hash uses the flow's header fields. ECMP balances flows, not bytes. Many flows spread out (our bench: 9 / 15 for 24 flows); one 'elephant' flow doesn't." },
+      { text: "ECMP should spread the packets over all four, so one setting is wrong",
+        explain: "Per-packet spraying would reorder TCP segments; ECMP hashes per flow on purpose." },
+      { text: "Three spines are on standby and only step in when the first one fails",
+        explain: "All 4 are active; other flows are using them right now." },
+      { text: "The VXLAN tunnel hides the flow, so ECMP can't work for this traffic",
+        explain: "VXLAN helps ECMP: its outer source port is a hash of the inner flow, so different inner flows take different spines." } ] },
   { tag: "what",
     prompt: "A leaf has 48 server ports at 25 Gb/s and 4 uplinks at 100 Gb/s. What is the oversubscription ratio?",
     options: [
-      { text: "1:1", explain: "Servers can send 48 × 25 = 1200 Gb/s; uplinks carry 4 × 100 = 400 Gb/s. Not equal." },
-      { text: "3:1", correct: true, explain: "Right: 1200 ÷ 400 = 3. If every server sends to other racks at once, each gets about a third of its port speed. Add spines to lower it." },
-      { text: "12:1", explain: "That's 48 ÷ 4, counting ports instead of bandwidth." },
-      { text: "4:1", explain: "Check the multiplication: 1200 / 400 = 3." },
-    ] },
+      { text: "1:1",
+        explain: "Servers can send 48 × 25 = 1200 Gb/s; uplinks carry 4 × 100 = 400 Gb/s. Not equal." },
+      { text: "12:1",
+        explain: "That's 48 ÷ 4, counting ports instead of bandwidth." },
+      { text: "2:1",
+        explain: "Compare what can come in with what can go out: 1200 ÷ 400 = 3, not 2." },
+      { text: "3:1", correct: true,
+        explain: "Right: 1200 ÷ 400 = 3. If every server sends to other racks at once, each gets about a third of its port speed. Add spines to lower it." } ] },
+  { tag: "where",
+    prompt: "A data centre has one strong firewall at the border, where the internet comes in. An intruder has taken over a web server and now attacks the database in the next rack. What does the firewall see of this?",
+    options: [
+      { text: "All of it: every packet between two racks goes through the border leaf first",
+        explain: "The border leaf is only for the way to the outside. Between two racks, the path is leaf → spine → leaf." },
+      { text: "Half of it: ECMP sends every second flow of the servers past the firewall",
+        explain: "ECMP spreads flows over the <i>spines</i>. All of these paths stay inside the fabric." },
+      { text: "Nothing: this traffic runs east-west, and the firewall sees north-south only", correct: true,
+        explain: "Right. From server to server it's leaf → spine → leaf, never through the border. That's why data centres added firewalls between the servers (\"micro-segmentation\", L31/L33)." },
+      { text: "Only the answers: the way back from the database is a different one",
+        explain: "The two directions may take different spines, but neither of them leaves the fabric." } ] },
   { tag: "how",
     prompt: "In our capture, the VXLAN packet from l1 to l2 had outer TTL 64, inner TTL 64, and h2 received the ping with ttl=64. Why didn't the spine decrement the TTL the server sees?",
     options: [
-      { text: "Spines don't decrement TTL.", explain: "They do, but on the outer header: the spine routes the outer IP packet from 10.0.0.11 to 10.0.0.12." },
-      { text: "The spine routed only the outer (tunnel) packet; the inner frame was carried as payload and bridged at both ends, so for the servers there was no router hop.", correct: true,
-        explain: "Right. That's what 'overlay' means: the servers think they share one LAN. ping l1 l3 in the underlay shows ttl=63 (one spine)." },
-      { text: "VXLAN resets the TTL to 64 on arrival.", explain: "Nothing rewrites the inner TTL; it was never touched." },
-      { text: "Because the bench uses IPv6 link-local addresses.", explain: "Those are only the underlay next hops; unrelated to the inner TTL." },
-    ] },
+      { text: "The spine routed the outer packet only: the inner frame was just its payload", correct: true,
+        explain: "Right. The inner frame was bridged at both ends, so for the servers there was no router hop. That's what 'overlay' means: they think they share one LAN. ping l1 l3 in the underlay shows ttl=63 (one spine)." },
+      { text: "Spines don't lower a TTL at all: they are switches, and only routers do that",
+        explain: "They do, but on the outer header: the spine routes the outer IP packet from 10.0.0.11 to 10.0.0.12." },
+      { text: "The leaf at the end sets the inner TTL back to 64 before it hands over the frame",
+        explain: "Nothing rewrites the inner TTL; it was never touched." },
+      { text: "The way over link-local IPv6 addresses doesn't count as a hop for an IPv4 packet",
+        explain: "Those are only the underlay next hops; unrelated to the inner TTL." } ] },
   { tag: "where",
     prompt: "A hosting company gives each customer a private network that must stay the same while VMs move between racks, for 50 000 customers. What fits?",
     options: [
-      { text: "One VLAN per customer, trunked to every rack.", explain: "Only 4094 VLAN IDs, and a routed spine-leaf fabric doesn't carry VLANs between racks." },
-      { text: "A VXLAN VNI (or Geneve) per customer network, with EVPN or a controller telling the VTEPs where each VM is.", correct: true,
-        explain: "Right: 24-bit VNIs allow 16 million segments over the routed fabric; EVPN (or the cloud's SDN controller) updates locations when VMs move." },
-      { text: "A separate physical switch per customer.", explain: "Impossible at that scale, and VMs couldn't move freely." },
-      { text: "NAT every customer behind one IP.", explain: "NAT hides addresses; it doesn't build private layer-2/3 networks." },
-    ] },
+      { text: "A VLAN per customer, sent on trunks to each rack where a VM might run",
+        explain: "Only 4094 VLAN IDs, and a routed spine-leaf fabric doesn't carry VLANs between racks." },
+      { text: "A VXLAN network per customer, with EVPN telling each leaf where a VM is", correct: true,
+        explain: "Right: 24-bit VNIs allow 16 million segments over the routed fabric; EVPN (or the cloud's SDN controller) updates the VTEPs when VMs move." },
+      { text: "A physical switch per customer, with cables to every rack of the building",
+        explain: "Impossible at that scale, and VMs couldn't move freely." },
+      { text: "A public IP address per customer, with all of the VMs hidden behind NAT",
+        explain: "NAT hides addresses; it doesn't build private layer-2/3 networks." } ] },
+  { tag: "how",
+    prompt: "Servers send packets of 1500 bytes. The fabric between the leaves also has an MTU of 1500, and now VXLAN is switched on. What happens to the full-size packets?",
+    options: [
+      { text: "They fit as before: the VXLAN header takes the place of the Ethernet one",
+        explain: "Nothing is replaced: the server's whole frame, with its Ethernet header, travels inside the new packet." },
+      { text: "They fit as before: the 8 bytes of the header go into unused space",
+        explain: "There is no unused space in a full packet. And it's more than the 8 bytes of VXLAN: the outer IP and UDP headers count, too." },
+      { text: "They don't fit any more: the VNI makes every packet twice as long",
+        explain: "The VNI is a number of 24 bits. The cost is fixed at 50 bytes per packet, whatever its size." },
+      { text: "They don't fit any more: the tunnel adds 50 bytes to each of them", correct: true,
+        explain: "Right: 14 (inner Ethernet) + 20 (IP) + 8 (UDP) + 8 (VXLAN). So the fabric gets a bigger MTU (our bench: 9000), or the servers a smaller one, e.g. 1450. Small packets like a ping would still pass, which makes the fault hard to spot." } ] },
   { tag: "notfor",
     prompt: "\"Our tenants are isolated by VXLAN VNIs, so their traffic is private on the fabric.\" What's wrong?",
     options: [
-      { text: "Nothing: VXLAN encrypts each VNI with its own key.", explain: "VXLAN has no encryption at all; our hex view shows the inner ping in the clear." },
-      { text: "The VNI only separates forwarding. Anyone tapping a link reads the inner frames, and anyone who can send UDP 4789 to a VTEP can inject frames: protect it with ACLs, and encrypt (IPsec/MACsec/WireGuard) if privacy matters.", correct: true,
-        explain: "Right. RFC 7348 §7 says exactly this. Isolation ≠ confidentiality." },
-      { text: "VNIs are only 12 bits, so tenants collide.", explain: "VNIs are 24 bits (16 million). VLAN IDs are 12 bits." },
-      { text: "VXLAN works only inside one rack.", explain: "Its whole point is to cross a routed fabric between racks." },
-    ] },
+      { text: "Nothing: each VNI has its own key, so only the tenant can read it",
+        explain: "VXLAN has no encryption at all; our hex view shows the inner ping in the clear." },
+      { text: "The VNI only separates: whoever taps a link can read the frames", correct: true,
+        explain: "Right, and anyone who can send UDP 4789 to a VTEP can inject frames. Protect it with ACLs, and encrypt (IPsec/MACsec/WireGuard) if privacy matters. RFC 7348 §7 says exactly this. Isolation ≠ confidentiality." },
+      { text: "The VNI has only 12 bits: two tenants may get the same number",
+        explain: "VNIs are 24 bits (16 million). VLAN IDs are 12 bits." },
+      { text: "The VNI is lost at the spine: between the racks there is no isolation",
+        explain: "The spine routes the outer packet and leaves everything inside alone, the VNI included. Crossing a routed fabric is the whole point of VXLAN." } ] },
   { tag: "what",
     prompt: "Which pair is right about SDN interfaces?",
     options: [
-      { text: "Northbound: controller → switches (OpenFlow). Southbound: apps → controller (REST).", explain: "Swapped. Picture the controller in the middle: apps above (north), switches below (south)." },
-      { text: "Northbound: apps → controller (often REST). Southbound: controller → switches (OpenFlow, NETCONF, gNMI, P4Runtime, OpFlex).", correct: true,
-        explain: "Right. And the management plane (SSH, SNMP, telemetry) sits alongside; the data plane does the forwarding." },
-      { text: "Both are the same OpenFlow session.", explain: "OpenFlow is a southbound protocol only." },
-      { text: "Northbound is the internet side, southbound the server side.", explain: "That's north-south traffic, a different idea with a confusingly similar name." },
-    ] },
+      { text: "Northbound: controller ↔ switches. Southbound: apps ↔ controller",
+        explain: "Swapped. Picture the controller in the middle: apps above (north), switches below (south)." },
+      { text: "Northbound: the way to the internet. Southbound: the way to the servers",
+        explain: "That's north-south <i>traffic</i>, a different idea with a confusingly similar name." },
+      { text: "Northbound: apps ↔ controller. Southbound: controller ↔ switches", correct: true,
+        explain: "Right. Northbound is often REST; southbound is OpenFlow, NETCONF, gNMI, P4Runtime or OpFlex. The management plane (SSH, SNMP, telemetry) sits alongside; the data plane does the forwarding." },
+      { text: "Northbound: controller ↔ spines. Southbound: controller ↔ leaves",
+        explain: "A controller programs all its switches through the same southbound API, whatever tier they are in." } ] },
   { tag: "notfor",
     prompt: "Which is a job for a SAN, not for NAS?",
     options: [
-      { text: "Ten laptops opening the same shared spreadsheet folder.", explain: "Sharing files between many clients with locking is NAS (SMB/NFS)." },
-      { text: "A database server that needs a raw disk (LUN) to put its own file system on, over Fibre Channel or iSCSI.", correct: true,
-        explain: "Right: SANs serve blocks. Two servers mounting the same LUN with an ordinary file system would corrupt it; sharing files is NAS's job." },
-      { text: "Backing up photos to a home storage box over SMB.", explain: "That's a NAS." },
-      { text: "Serving web pages.", explain: "That's a web server; storage may sit behind it, but serving HTTP isn't a storage protocol's job." },
-    ] },
+      { text: "A database server needs a raw disk for a file system of its own", correct: true,
+        explain: "Right: SANs serve blocks (a LUN), over Fibre Channel or iSCSI. Two servers mounting the same LUN with an ordinary file system would corrupt it; sharing files is NAS's job." },
+      { text: "Ten laptops work on the spreadsheets in the same shared folder",
+        explain: "Sharing files between many clients with locking is NAS (SMB/NFS)." },
+      { text: "A home computer copies its photos to a storage box over SMB",
+        explain: "That's a NAS." },
+      { text: "Three web servers read the same pictures from one directory",
+        explain: "Shared files again: NFS or SMB from a NAS. With a SAN each of them would only see blocks, and nobody would coordinate the file system." } ] },
   { tag: "scenario",
     prompt: "In our bench, pulling a spine's cables cost 0 of 78 pings, but freezing a spine (cables still up) cost 61 pings (~6 s). Your colleague says \"spine failure is hitless\". What do you tell them, and what fixes it?",
     hint: "What did the leaves notice in each case, and which timer had to expire?",
@@ -1743,12 +1811,14 @@ PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
   { tag: "scenario",
     prompt: "A friend in Tehran builds a VPN behind a cloud provider's load balancer that spreads traffic over 4 servers by ECMP. Users complain that long sessions randomly die whenever one server is restarted, even users on the other 3 servers. What's the likely cause and the fix?",
     options: [
-      { text: "The censor kills the connections on restart.", explain: "Possible in general, but the timing matches the restarts exactly, and the other servers' users weren't touched by anything external." },
-      { text: "Hash-threshold ECMP: removing one next hop re-cuts the hash space, so some flows of the surviving servers move to a server that has no state for them and get reset. Use resilient/consistent hashing (or connection tracking in the balancer).", correct: true,
-        explain: "Right: try it in the ECMP widget (red-bordered chips). Linux's <code>ip nexthop … type resilient</code> (tool tour 8) only moves the dead server's buckets; load balancers like Maglev use consistent hashing for the same reason." },
-      { text: "The servers' MTU is too small.", explain: "MTU problems break large packets all the time, not exactly at restarts." },
-      { text: "VXLAN VNIs ran out.", explain: "Nothing about VNIs here, and there are 16 million of them." },
-    ] },
+      { text: "The censor notices each restart and then cuts all the long sessions to the provider for a short while",
+        explain: "Possible in general, but the timing matches the restarts exactly, and the other servers' users weren't touched by anything external." },
+      { text: "The MTU of the servers is too small, and the full packets of a long session get lost sooner or later",
+        explain: "MTU problems break large packets all the time, not exactly at restarts." },
+      { text: "The other three servers have to take over the load, and they drop their oldest sessions to make room",
+        explain: "Servers don't do this by themselves. And the sessions die at the moment of the restart, long before any load builds up." },
+      { text: "With one server less, the hash is cut up anew, and some users land on a server that doesn't know them", correct: true,
+        explain: "Right, hash-threshold ECMP: flows of the surviving servers move, too, and get reset. The fix is resilient/consistent hashing (or connection tracking in the balancer). Try it in the ECMP widget (red-bordered chips). Linux's <code>ip nexthop … type resilient</code> (tool tour 8) only moves the dead server's buckets; load balancers like Maglev use consistent hashing for the same reason." } ] },
 ]);
 
 document.getElementById("print-cheatsheet").addEventListener("click", () => window.print());

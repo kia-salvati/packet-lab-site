@@ -61,6 +61,16 @@
     @media (max-width: 760px) { .hook-grid { grid-template-columns: 1fr; } }
     .hook-grid svg { width: 100%; height: auto; display: block; }
     .ranges text { font-family: sans-serif; }
+    .tbl { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14.5px; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+    .tbl th { color: var(--text-dim); }
+    @media (max-width: 600px) {
+      .tbl thead { display: none; }
+      .tbl tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+      .tbl td { display: block; border: 0; padding: 3px 4px; }
+      .tbl td:first-child { font-weight: 700; }
+      .tbl td[data-h]::before { content: attr(data-h) ": "; color: var(--text-dim); font-weight: 400; }
+    }
   </style>
   <!-- packet-lab-site: pwa -->
   <script>if (/^https?:$/.test(location.protocol)) { const manifest = document.createElement("link"); manifest.rel = "manifest"; manifest.href = "../manifest.webmanifest"; document.head.append(manifest); }</script>
@@ -72,7 +82,7 @@
 <body class="has-cheatsheet">
 <nav class="topbar" data-course-nav><a class="brand" href="../index.html">📦 Packet Lab</a></nav>
 <main>
-  <span class="lesson-tag">L21 · Ch 5 · Ports &amp; everyday protocols · ~110 min (45 reading + 65 hands-on)</span>
+  <span class="lesson-tag">L21 · Ch 5 · Ports &amp; everyday protocols · ~120 min (55 reading + 65 hands-on)</span>
   <h1>Ports &amp; everyday protocols</h1>
   <p class="lede">One IP address, dozens of services: web, mail, remote login, file transfer, time, names, logs, voice. A <b>port</b> number
     tells the machine which program a packet is for. In this lesson you learn the ports every network person knows by heart, what each
@@ -136,7 +146,9 @@
     <b>STARTTLS</b>: the client connects to the plaintext port and then says "let's switch to TLS" (SMTP on 587). ·
     <b>Banner</b>: the first line some servers send on connect (<code>SSH-2.0-OpenSSH_10.0</code>, <code>220 … FTP ready</code>). ·
     <b>Port scan</b>: trying many ports to see which ones answer. ·
-    <b>Credentials</b>: username + password (or key).
+    <b>Credentials</b>: username + password (or key). ·
+    <b>PBX</b>: an office's private telephone exchange. · <b>VoIP</b> (voice over IP): phone calls as IP packets. ·
+    <b>Signalling</b> / <b>media</b>: the messages that set up a call / the sound itself. · <b>Unified communications</b>: calls, chat, video and voicemail in one system.
   </div>
 
   <h3 id="building">1 · The building with numbered doors (tap a door)</h3>
@@ -196,12 +208,22 @@ syslog          514/udp
 ms-wbt-server   3389/tcp                # MS WBT Server
 ms-wbt-server   3389/udp                # MS WBT Server</pre>
   </div>
+  <div class="callout real" id="sqlnet">
+    <strong>A name that lies: Oracle's SQL*Net on TCP 1521</strong>
+    <p style="margin:.3em 0"><b>SQL*Net</b> (also written SQLnet, today <b>Oracle Net Services</b>) is how a program talks to an <b>Oracle database</b>. Databases that size sit in banks, airlines and telecoms, so you meet this port in their firewall rules.
+      A program called the <b>listener</b> waits on TCP <b>1521</b>. The client says which database it wants, by name; the listener hands the connection to that database. One door, many databases behind it. But look what the list says:</p>
+    <div class="term"><pre class="cmd">grep -wE '(1521|2483)/tcp' /etc/services</pre><pre class="out">ncube-lm        1521/tcp                # nCube License Manager
+ttc             2483/tcp                # Oracle TTC</pre></div>
+    <p style="margin:.3em 0">Port 1521 was <b>registered</b> by another company. Oracle used it anyway, and everybody followed. Oracle's own registered numbers are 2483 (plain) and <b>2484</b> (with TLS), yet 1521 is still the default. So when a scan prints
+      <code>ncube-lm</code>, think "Oracle". <b>Not for:</b> the internet. Without TLS the queries and results cross the network readable; keep it between the application server and the database.</p>
+    <p class="source">Source: <a href="https://docs.oracle.com/en/database/oracle/oracle-database/21/netrf/protocol-address-configuration.html">Oracle: protocol addresses and ports</a></p>
+  </div>
   <p class="muted">Columns: service name · port/transport · aliases · comment. Note <code>ms-wbt-server</code> is RDP's official name, and
     many entries list UDP "just in case" even when the protocol never uses UDP (the file's own header says so). Full tour in ④.</p>
 
   <h3 id="catalogue">4 · The everyday protocols: door by door</h3>
   <p>Grouped by job. <span class="tag-plain">plain</span> = everything readable on the wire; <span class="tag-enc">enc</span> = encrypted.
-    The last column is the twin to use instead (or the reason there isn't one). This is the table to know by heart; the drill in section 11 helps.</p>
+    The last column is the twin to use instead (or the reason there isn't one). This is the table to know by heart; the drill in section 12 helps.</p>
   <div class="table-scroll">
     <table class="cat" id="cat-table">
       <thead><tr><th>Port</th><th>Protocol</th><th>Transport</th><th>What it does</th><th>On the wire</th><th>Encrypted twin / note</th></tr></thead>
@@ -360,7 +382,71 @@ gre	47	GRE		# Generic Routing Encapsulation
 esp	50	ESP		# Encap Security Payload</pre>
   </div>
 
-  <h3 id="drill">11 · Port drill (practice beyond the quiz)</h3>
+  <h3 id="office-phone">11 · The office phone: who does what in a call</h3>
+  <p>The table above lists SIP, RTP, H.323 and MGCP as numbers. Now the <b>devices</b> that speak them. Think of an office with 50 desks that rents only <b>two</b> phone lines from the phone company. How can 50 people use two lines? They don't all call outside
+    at once, and most calls are from desk to desk. So the office owns a small private exchange, the <b>PBX</b> (private branch exchange). It connects desks to each other for free, and lends one of the two outside lines to whoever needs it.</p>
+  <ul>
+    <li><b>PSTN</b> (public switched telephone network): the worldwide phone network with ordinary numbers. <b>Extension</b>: a short inside number, like 102.</li>
+    <li>A <b>VoIP PBX</b> (or IP PBX) does the same job for calls that travel as IP packets. It's just a server: a box, a VM, or a cloud service. Free ones exist (Asterisk, FreePBX).</li>
+    <li>A <b>VoIP phone</b> is a small computer with a handset: it has a MAC address, gets an IP by DHCP and speaks SIP. "Softphone" = the same thing as an app.</li>
+    <li>A <b>VoIP gateway</b> translates between the two worlds: IP packets on one side, the old phone line on the other.</li>
+  </ul>
+  <p>Follow one phone through its day. The question to keep asking is: <b>which packets go through the PBX, and which don't?</b></p>
+  <div id="phone-scene"></div>
+  <p class="muted" style="font-size:13px">(A separate network only for voice and video is sometimes called a <b>medianet</b>; in practice it's a voice VLAN plus QoS.) The scene shows the usual SIP order (RFC 3261) with example addresses; it isn't a recording. The one packet that <i>was</i> sent here is below.</p>
+
+  <h4>The devices on one page</h4>
+  <table class="tbl">
+    <thead><tr><th>Device</th><th>Its job</th><th>Speaks</th><th>If it dies</th></tr></thead>
+    <tbody>
+      <tr><td>PBX (classic)</td><td data-h="Job">private exchange for analog or digital desk phones on their own wiring</td><td data-h="Speaks">phone signals, not IP</td><td data-h="Dies">no calls, but the computers don't notice</td></tr>
+      <tr><td>VoIP PBX / call server</td><td data-h="Job">knows where each extension is right now (<b>registration</b>), sets up calls, voicemail, menus ("press 1 for sales")</td><td data-h="Speaks">SIP 5060/5061 (older Cisco: SCCP 2000)</td><td data-h="Dies">no <i>new</i> calls; calls already running may go on, because the audio often goes directly</td></tr>
+      <tr><td>VoIP phone (endpoint)</td><td data-h="Job">turns voice into packets and back. Often has a mini switch inside, so the PC plugs into the phone</td><td data-h="Speaks">SIP + RTP; power by PoE, voice VLAN (<a href="L09-vlans.html#ports">L09</a>)</td><td data-h="Dies">one desk. But when the <i>switch</i> loses power, all phones die, also for emergency calls</td></tr>
+      <tr><td>VoIP gateway</td><td data-h="Job">joins IP calls to the phone network. An <b>FXO</b> port plugs into a line from the phone company; an <b>FXS</b> port feeds an old analog phone, fax or lift alarm. Big ones take a T1/E1: 23/30 calls on one cable (<a href="L28-wan.html#last-mile">L28</a>)</td><td data-h="Speaks">SIP, H.323 or MGCP on the IP side</td><td data-h="Dies">inside calls work, outside calls don't</td></tr>
+      <tr><td>SIP trunk + SBC</td><td data-h="Job">today's replacement for the phone lines: calls to the provider over IP. The <b>SBC</b> (session border controller) is the firewall that understands SIP: it hides the inside, opens only the audio ports of <i>this</i> call, solves NAT</td><td data-h="Speaks">SIP over TLS 5061, SRTP</td><td data-h="Dies">as above; keep one analog line as a backup</td></tr>
+      <tr><td>Video room system (VTC)</td><td data-h="Job">camera, screen, microphones and a <b>codec</b> box for a meeting room. The first ones ran over ISDN phone lines (standard <b>H.320</b>), then over IP (<b>H.323</b>), now mostly SIP or a cloud app over HTTPS and UDP</td><td data-h="Speaks">H.323 1720, SIP, RTP</td><td data-h="Dies">one room; a central <b>MCU</b> (it mixes many rooms) takes every meeting with it</td></tr>
+      <tr><td>Unified communications (UC)</td><td data-h="Job">one system for calls, chat, presence ("in a meeting"), video, voicemail-in-your-email. <b>UC server</b> = the brain, <b>UC devices</b> = phones, laptops, mobiles, <b>UC gateway</b> = the way to the phone network</td><td data-h="Speaks">all of the above, or one HTTPS app (Teams, Webex, Zoom)</td><td data-h="Dies">everything at once. That's the price of "unified"</td></tr>
+    </tbody>
+  </table>
+
+  <h4>How much network does one call need? A worked example</h4>
+  <p>Voice is small but impatient. With the plain phone codec <b>G.711</b> (a <b>codec</b> turns sound into bytes and back):</p>
+  <ol>
+    <li>Sound is measured 8,000 times a second, one byte each: 8,000 × 8 bits = <b>64 kb/s</b>.</li>
+    <li>A packet carries 20 ms of it: 8,000 × 0.020 = <b>160 bytes</b>. That's <b>50 packets a second</b>.</li>
+    <li>Each packet needs headers: RTP 12 + UDP 8 + IP 20 = 40 bytes, and Ethernet 18. Total 160 + 40 + 18 = <b>218 bytes</b>.</li>
+    <li>218 × 8 bits × 50 = <b>87.2 kb/s</b> in each direction. A quarter of it is headers.</li>
+  </ol>
+  <p>Thirty calls at once: 30 × 87.2 ≈ 2.6 Mb/s. Nothing for an office network. So why do calls sound bad? Because one big upload fills the queue and the small voice packets arrive <b>late</b> or unevenly (<b>jitter</b>), and a late word is a lost word: RTP doesn't resend.
+    More bandwidth doesn't fix it; <b>priority</b> does (QoS, <a href="L37-qos-shaping.html">L37</a>). Video is the opposite: one room can take several Mb/s, so there you must plan both.</p>
+
+  <h4>What a listener on the LAN reads: one real INVITE</h4>
+  <p>SIP looks like HTTP: readable lines. This INVITE was typed into a text file, sent with <code>ncat -u</code> between two namespaces on this machine and captured (24 December 2026). No phone and no PBX was involved:</p>
+  <div class="term">
+    <pre class="cmd">grep -E '^(INVITE|From|To|c=|m=|a=rtpmap:0)' invite.txt</pre>
+    <pre class="out">INVITE sip:102@10.9.0.2 SIP/2.0
+From: "Sara" &lt;sip:101@10.9.0.2&gt;;tag=1
+To: &lt;sip:102@10.9.0.2&gt;
+c=IN IP4 10.9.0.1
+m=audio 40000 RTP/AVP 0 101
+a=rtpmap:0 PCMU/8000</pre>
+    <pre class="cmd">tshark -r sip.pcap -T fields -e sip.Method -e sip.from.display.info -e sip.from.user -e sip.to.user -e sdp.connection_info.address -e sdp.media.port</pre>
+    <pre class="out">INVITE	"Sara"	101	102	<mark>10.9.0.1	40000</mark></pre>
+  </div>
+  <p>Two things to see. <b>Who calls whom</b> is in clear text, unless you use SIPS on 5061. And the last two fields say <b>"send my audio to 10.9.0.1, UDP port 40000"</b>: the audio address travels <i>inside</i> the message (this inner part is called <b>SDP</b>). That one line explains the
+    most famous VoIP fault. A NAT router changes the address on the envelope but not the one in the letter, and a firewall doesn't know that port 40000 must open. The phone <b>rings</b>, both sides pick up, and one of them hears <b>nothing</b>.</p>
+  <div class="if-then">
+    <div class="card"><strong>It rings, but there's silence in one or both directions</strong> Signalling works, media doesn't: RTP is blocked, or NAT left a private address in the SDP. Look at the <code>c=</code> and <code>m=</code> lines, then at the firewall's UDP range.</div>
+    <div class="card"><strong>Phone shows "no service" / "registering…"</strong> It can't reach the PBX: wrong voice VLAN, no DHCP option for the server address, PBX down, wrong password.</div>
+    <div class="card"><strong>Inside calls fine, outside calls fail</strong> Gateway, SIP trunk or provider. The PBX and the LAN are innocent.</div>
+    <div class="card"><strong>Robotic, choppy voice at busy hours</strong> Jitter and loss from a full queue: give RTP priority (DSCP EF, L37).</div>
+  </div>
+  <div class="censor-view">call signalling shows who called whom, when and for how long, even if the sound itself is encrypted. An operator or a national filter doesn't have to understand your call to block it: dropping UDP, or only 5060, is enough to stop classic VoIP. Apps that carry calls
+    over HTTPS-like connections exist partly for that reason.</div>
+  <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3261">RFC 3261 (SIP)</a> · <a href="https://www.rfc-editor.org/rfc/rfc5853">RFC 5853 (what SBCs do)</a> · <a href="https://www.cisco.com/c/en/us/support/docs/voice/voice-quality/7934-bwidth-consume.html">Cisco: bandwidth per call</a> (the same 87.2 kb/s) ·
+    <a href="https://www.itu.int/rec/T-REC-H.320">ITU-T H.320</a> · <a href="https://www.3cx.com/PBX/FXS-FXO/">FXS and FXO explained (3CX)</a>. Protocol origins: <a href="#why-voip">② Voice and video</a>.</p>
+
+  <h3 id="drill">12 · Port drill (practice beyond the quiz)</h3>
   <div class="widget" id="drill-widget">
     <div class="controls">
       <label>Mode <select id="drill-mode">
@@ -508,7 +594,8 @@ esp	50	ESP		# Encap Security Payload</pre>
         465 (submission over TLS). RFC 8314 (2018) says clients should prefer implicit TLS.</dd>
       <dt>🌍 Used today</dt><dd>25 between mail servers (with opportunistic STARTTLS), 587/465 from your mail app, 993 for IMAP. POP3 is rarer.</dd>
       <dt>🚫 NOT for</dt><dd>TLS here protects each hop, not the message: servers along the way can read your mail (end-to-end needs PGP/S/MIME).
-        STARTTLS between servers is often unauthenticated and can be stripped (MTA-STS, RFC 8461, and DANE were added later to fix that).</dd>
+        STARTTLS between servers is often unauthenticated and can be stripped (MTA-STS, RFC 8461, and DANE were added later to fix that). And never run an <b>open relay</b>: a mail server that accepts mail from any stranger <i>to</i> any stranger. In the 1980s that was politeness; spammers
+        find one within hours, and your address lands on every block list. A server should accept mail only <i>for</i> its own domains, or <i>from</i> users who logged in (587/465).</dd>
     </dl>
     <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc5321">RFC 5321</a> (SMTP today) · <a href="https://www.rfc-editor.org/rfc/rfc3207">RFC 3207</a> ·
       <a href="https://www.rfc-editor.org/rfc/rfc6409">RFC 6409</a> · <a href="https://www.rfc-editor.org/rfc/rfc1939">RFC 1939</a> ·
@@ -573,7 +660,7 @@ esp	50	ESP		# Encap Security Payload</pre>
     <dl>
       <dt>📜 Problem</dt><dd>Share files and printers on a LAN (<b>SMB</b>, started at IBM in the early 1980s, Microsoft's since; over NetBIOS ports 137–139,
         then "direct" on TCP <b>445</b> from Windows 2000), see a remote Windows desktop (<b>RDP</b>, Microsoft, TCP/UDP <b>3389</b>, since Windows NT 4.0
-        Terminal Server, 1998), and let applications talk to databases (MS SQL Server 1433, MySQL/MariaDB 3306, PostgreSQL 5432).</dd>
+        Terminal Server, 1998), and let applications talk to databases (MS SQL Server 1433, <b>Oracle SQL*Net 1521</b>, MySQL/MariaDB 3306, PostgreSQL 5432).</dd>
       <dt>🔧 Fix</dt><dd>SMB 3.0 (2012) added encryption; RDP uses TLS with Network Level Authentication; the databases support TLS inside their own
         protocol (it must be switched on and enforced).</dd>
       <dt>🌍 Used today</dt><dd>Windows file shares and Samba on Linux; RDP for remote work and server admin; every website has a database behind it.</dd>
@@ -597,6 +684,7 @@ esp	50	ESP		# Encap Security Payload</pre>
       <dt>🚫 NOT for</dt><dd>Plain RTP isn't private: Wireshark can play back the call (Telephony → RTP → Play Streams). SIP's changing media ports also
         fight with NAT and firewalls (that's why SBCs and STUN exist).</dd>
     </dl>
+    <p>The devices that speak these protocols (PBX, phones, gateways, video rooms) and a call step by step: <a href="#office-phone">① section 11</a>.</p>
     <p class="source">Sources: <a href="https://www.rfc-editor.org/rfc/rfc3261">RFC 3261</a> · <a href="https://www.rfc-editor.org/rfc/rfc3550">RFC 3550</a> ·
       <a href="https://www.rfc-editor.org/rfc/rfc3711">RFC 3711</a> · <a href="https://www.rfc-editor.org/rfc/rfc3435">RFC 3435</a></p>
   </div>
@@ -631,7 +719,7 @@ esp	50	ESP		# Encap Security Payload</pre>
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, every answer explained</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">13 questions, every answer explained</span></h2>
   <div id="lesson-quiz"></div>
 
   <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
@@ -1128,7 +1216,8 @@ done</pre></div>
           <li>67/68 DHCP (UDP) · 69 TFTP (UDP) · 80 HTTP · 110 POP3 · 123 NTP (UDP)</li>
           <li>143 IMAP · 161/162 SNMP (UDP) · 389 LDAP · 443 HTTPS (TCP + UDP for QUIC)</li>
           <li>445 SMB · 465 SMTPS · 514 syslog (UDP) · 587 submission · 636 LDAPS</li>
-          <li>993 IMAPS · 995 POP3S · 1433 MS SQL · 3306 MySQL · 3389 RDP</li>
+          <li>993 IMAPS · 995 POP3S · 1433 MS SQL · 1521 Oracle SQL*Net (TLS 2484) · 3306 MySQL · 3389 RDP</li>
+          <li><b>Call</b>: phone ⇄ PBX = SIP (who, ringing) · phone ⇄ phone = RTP (sound, UDP) · gateway (FXO line / FXS old phone) or SIP trunk + SBC → PSTN · G.711 = 87.2 kb/s per direction · rings but silent = RTP/NAT</li>
           <li>5060/5061 SIP · 5432 PostgreSQL · RTP: dynamic even UDP ports · MGCP 2427/2727 (UDP) · H.323 1720</li>
         </ul>
         <h3>Commands</h3>
@@ -1198,6 +1287,7 @@ const PROTOCOLS = [
   { ports: "3306", name: "MySQL", alt: ["mariadb"], tr: "TCP", enc: false, core: true, what: "MySQL / MariaDB database", twin: "TLS inside the protocol" },
   { ports: "5432", name: "PostgreSQL", alt: ["postgres", "psql"], tr: "TCP", enc: false, core: true, what: "PostgreSQL database", twin: "TLS inside the protocol (sslmode=require)" },
   { g: "Voice & video" },
+  { ports: "1521", name: "Oracle SQL*Net", alt: ["sqlnet", "sql net", "oracle", "oracle net", "tns", "oracle database"], tr: "TCP", enc: false, core: true, what: "Oracle database listener (labelled ncube-lm in /etc/services)", twin: "TCPS 2484 (TLS)" },
   { ports: "5060/5061", name: "SIP", alt: ["sips", "session initiation protocol"], tr: "UDP/TCP (5061 TLS)", enc: false, core: true, what: "Sets up and ends calls (signalling); 5061 = SIP over TLS", twin: "SIPS 5061" },
   { ports: "dynamic (even UDP; 5004)", name: "RTP", alt: ["real-time transport protocol", "rtcp"], tr: "UDP", enc: false, core: true, drill: false, what: "The audio/video itself; RTCP on the next odd port", twin: "SRTP" },
   { ports: "2427/2727", name: "MGCP", alt: ["media gateway control protocol"], tr: "UDP", enc: false, core: true, what: "Call agent controls media gateways (2427 gateway, 2727 agent)", twin: "none common (IPsec around it)" },
@@ -1357,6 +1447,55 @@ PacketLab.createScene(document.getElementById("ftp-scene"), {
 
 /* ── ① section 9: port blocking, as one scene with cases ── */
 const BLOCK_RULE = { x: "drops :22, :2222" };
+/* ── ① section 11: one office phone, from power-on to an outside call ── */
+const CALL_BADGE = { kind: "illustrative", text: "usual SIP order (RFC 3261), example numbers" };
+PacketLab.createScene(document.getElementById("phone-scene"), {
+  title: "Two office phones, 101 and 102, a VoIP PBX, a VoIP gateway and the public phone network",
+  censorLabel: "Who on the LAN sees it",
+  nodes: [
+    { id: "a", kind: "laptop", glyph: "☎", label: "Phone 101", sub: "Sara", x: 60, y: 330, compact: { x: 55, y: 380 } },
+    { id: "b", kind: "laptop", glyph: "☎", label: "Phone 102", sub: "Reza", x: 300, y: 330, compact: { x: 335, y: 380 } },
+    { id: "pbx", kind: "server", label: "VoIP PBX", sub: "knows who is where", x: 180, y: 150, compact: { x: 195, y: 215 } },
+    { id: "gw", kind: "router", label: "Gateway", sub: "IP ⇄ phone line", x: 420, y: 150, compact: { x: 335, y: 95 } },
+    { id: "pstn", kind: "cloud", label: "Phone network", sub: "PSTN", x: 600, y: 270, compact: { x: 80, y: 60 } },
+  ],
+  links: [["a", "pbx"], ["b", "pbx"], ["a", "b"], ["pbx", "gw"], ["gw", "pstn"], ["a", "gw"]],
+  metrics: [{ id: "sip", label: "SIP (setup)" }, { id: "rtp", label: "RTP (sound)" }, { id: "pbxload", label: "Sound through the PBX?" }],
+  bar: false,
+  steps: [
+    { title: "Plugged in: \"I'm 101, and I'm here\"", short: "Register", badge: CALL_BADGE, highlight: ["pbx"],
+      text: "<p>The switch gives the phone power (PoE) and puts it in the voice VLAN. DHCP gives it an address, and often the PBX's address too. Then it sends <b>REGISTER</b>. The PBX notes: <i>extension 101 = this IP</i>. It's a phone book that updates itself: move the phone to another desk and it still rings.</p>",
+      censor: "which phone is where, and its owner's name",
+      packets: [{ from: "a", to: "pbx", type: "request", label: "REGISTER 101" }, { from: "pbx", to: "a", type: "response", label: "200 OK" }, { from: "b", to: "pbx", type: "request", label: "REGISTER 102" }, { from: "pbx", to: "b", type: "response", label: "200 OK" }],
+      metrics: { sip: "registered", rtp: "none", pbxload: "–" }, changed: [["+", "PBX table: 101 and 102"]] },
+    { title: "Sara dials 102: the PBX finds Reza", short: "INVITE", badge: CALL_BADGE,
+      text: "<p>Sara's phone doesn't know Reza's address. It sends <b>INVITE 102</b> to the PBX, which looks in its table and passes it on. Reza's phone answers <b>180 Ringing</b>, and when he picks up, <b>200 OK</b>. Inside these messages each phone writes where it wants the sound.</p>",
+      censor: "101 calls 102, at this second",
+      packets: [{ from: "a", to: "b", via: ["pbx"], type: "request", label: "INVITE 102" }, { from: "b", to: "a", via: ["pbx"], type: "response", label: "180 Ringing" }, { from: "b", to: "a", via: ["pbx"], type: "response", label: "200 OK" }],
+      metrics: { sip: "call set up", rtp: "none yet" }, changed: [["+", "both phones know the other's IP and port"]] },
+    { title: "They talk: the sound takes the short way", short: "Talk", badge: CALL_BADGE,
+      text: "<p>Now 50 small <b>RTP</b> packets a second fly each way, straight from phone to phone. The PBX set up the meeting and stepped aside. (Many PBXs stay in the middle on purpose, to record or because of NAT.)</p>",
+      censor: "the sound itself, unless it's SRTP",
+      packets: [{ from: "a", to: "b", via: [], type: "packet", label: "RTP voice", parallel: true }, { from: "b", to: "a", via: [], type: "packet", label: "RTP voice", parallel: true }],
+      metrics: { rtp: "87 kb/s each way", pbxload: "no" }, keyIdea: "Signalling and sound are two different conversations, on different ports and often on different paths.", changed: [["+", "two RTP streams"]] },
+    { title: "A call to a mobile: the gateway translates", short: "Outside", badge: CALL_BADGE, highlight: ["gw"],
+      text: "<p>Sara dials a mobile number. The PBX has no such extension, so its rule says: send it to the <b>gateway</b>. The gateway takes one of the two outside lines and dials. From here on it turns RTP packets into an ordinary phone signal, and back.</p>",
+      censor: "inside: SIP and RTP. Outside: the phone company sees an ordinary call",
+      packets: [{ from: "a", to: "gw", via: ["pbx"], type: "request", label: "INVITE 0912…" }, { from: "gw", to: "pstn", type: "handshake", label: "dials" }, { from: "a", to: "gw", via: [], type: "packet", label: "RTP voice" }, { from: "gw", to: "pstn", type: "handshake", label: "phone signal" }],
+      metrics: { sip: "call set up", rtp: "phone ⇄ gateway", pbxload: "no" }, changed: [["~", "outside lines in use: 0 → <b>1 of 2</b>"]] },
+    { kind: "case", title: "Case: the outside line is cut", short: "Line cut", reset: true, badge: CALL_BADGE,
+      nodeStyles: { pstn: { state: "down" } },
+      text: "<p>Someone digs through the cable in the street. The outside call fails at the gateway. But 101 still reaches 102, because nothing of that call ever left the building.</p>",
+      packets: [{ from: "a", to: "gw", via: ["pbx"], type: "request", label: "INVITE 0912…" }, { from: "gw", to: "a", via: ["pbx"], type: "refusal", label: "503 no line" }, { from: "a", to: "b", via: ["pbx"], type: "request", label: "INVITE 102" }, { from: "b", to: "a", via: ["pbx"], type: "response", label: "200 OK" }],
+      metrics: { sip: "inside only", rtp: "inside only", pbxload: "no" }, changed: [["-", "calls to the phone network"], ["~", "desk to desk: <b>unchanged</b>"]] },
+    { kind: "case", title: "Case: a firewall between the phones blocks UDP", short: "Silence", reset: true, badge: CALL_BADGE,
+      linkStyles: { "a-b": { style: "blocked", label: "UDP ✗" } },
+      text: "<p>Signalling goes through the PBX and works: it rings, Reza picks up. The sound goes the direct way and dies. Both say \"hello? hello?\" into silence.</p>",
+      packets: [{ from: "a", to: "b", via: ["pbx"], type: "request", label: "INVITE 102" }, { from: "b", to: "a", via: ["pbx"], type: "response", label: "200 OK" }, { from: "a", to: "b", via: [], type: "packet", label: "RTP voice", fate: "drop", dieAt: 0.5 }],
+      metrics: { sip: "call set up", rtp: { value: "blocked", tone: "censor" }, pbxload: "no" }, keyIdea: "\"It rings but I hear nothing\" = SIP works, RTP doesn't.", changed: [["-", "the sound"]] },
+  ],
+});
+
 PacketLab.createScene(document.getElementById("block-scene"), {
   title: "You (hostA 10.0.0.1), a port filter on your way out, and your server (hostB 10.0.0.2)",
   nodes: [
@@ -1440,7 +1579,7 @@ PacketLab.createHexView(document.getElementById("ssh-hex"), document.getElementB
   { name: "Poly1305 tag", start: 96, end: 112, cls: "l4", meaning: "16-byte authentication tag: change one bit anywhere and the receiver rejects the packet (integrity, not just secrecy)." },
 ], "a82eedce4fb2f98263fdbe85ff8b93ce935cf456e395a398aa1814724266c98d49f2fd1fb00619b21a9281fb07cc97c686da68e344c03ede1e0f79d80f124657b3d5dd7a4bd4b4cf88d44a30689fd15b5e6532dff766ca4a1c69f4af067c743b0dd81e82f4bc4ccde322403f12b01b08", 8);
 
-/* ── ① section 11: the drill ── */
+/* ── ① section 12: the drill ── */
 (function drill() {
   const $ = (id) => document.getElementById(id);
   const norm = (s) => s.toLowerCase().replace(/[^a-z0-9/.]+/g, " ").trim();
@@ -1492,135 +1631,135 @@ PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
   { tag: "what",
     prompt: "What is a port number, exactly?",
     options: [
-      { text: "A 16-bit number in the TCP/UDP header that picks which program on the machine gets the data", correct: true,
-        explain: "Right. The IP address picks the machine (the building); the port picks the program (the door). 16 bits → 0–65535, separately for TCP and UDP." },
-      { text: "A physical socket on the back of the computer",
+      { text: "A numbered socket on the computer's case or on a switch, where a cable goes in",
         explain: "That's a hardware port (Ethernet, USB). Network ports are just numbers in a header; one cable carries traffic for thousands of them." },
-      { text: "A number that proves which protocol is being used",
+      { text: "A 16-bit number in the TCP or UDP header that picks the program on a machine", correct: true,
+        explain: "Right. The IP address picks the machine (the building); the port picks the program (the door). 16 bits → 0–65535, separately for TCP and UDP." },
+      { text: "A number in the TCP or UDP header that proves which protocol the data speaks",
         explain: "It's only a convention. Section 8 and build step 7: plain HTTP on 22 and SSH on 443 both worked." },
-      { text: "Part of the IP address, like the last octet",
-        explain: "No: ports live in the TCP/UDP header (layer 4), IP addresses in the IP header (layer 3). <code>10.0.0.2:443</code> just writes them side by side." },
-    ] },
+      { text: "The last part of an IP address, which picks one of the programs on a machine",
+        explain: "No: ports live in the TCP/UDP header (layer 4), IP addresses in the IP header (layer 3). <code>10.0.0.2:443</code> just writes them side by side." } ] },
   { tag: "what",
     prompt: "Which ranges did RFC 6335 define?",
     options: [
-      { text: "0–1023 system · 1024–49151 user (registered) · 49152–65535 dynamic/private", correct: true,
+      { text: "0–1023 system, 1024–49151 user, 49152–65535 dynamic", correct: true,
         explain: "Right. Linux additionally requires root for &lt; 1024 (<code>ip_unprivileged_port_start</code>) and picks ephemeral ports from 32768–60999." },
-      { text: "0–255 system · 256–65535 free",
+      { text: "0–255 system, 256–49151 user, 49152–65535 dynamic",
         explain: "No. 0–255 is the size of one byte; ports are 16-bit and the system range ends at 1023." },
-      { text: "0–1023 encrypted · 1024–65535 plaintext",
+      { text: "0–1023 encrypted, 1024–49151 plain, the rest dynamic",
         explain: "Encryption has nothing to do with the number: 23 (Telnet) and 22 (SSH) are neighbours." },
-      { text: "Even ports for TCP, odd ports for UDP",
-        explain: "TCP and UDP each have all 65,536 ports. (The even/odd rule you may remember is RTP = even, RTCP = next odd.)" },
-    ] },
+      { text: "0–32767 for TCP, 32768–65535 for UDP, both registered",
+        explain: "TCP and UDP each have all 65,536 ports: TCP 53 and UDP 53 are two different doors with the same number." } ] },
   { tag: "why",
     prompt: "Why was SSH created in 1995?",
     options: [
-      { text: "A password sniffer on a university network captured thousands of Telnet/rlogin logins sent in clear", correct: true,
-        explain: "Right. Tatu Ylönen at Helsinki University of Technology wrote SSH after that attack: encrypt the session and authenticate the server." },
-      { text: "Telnet was too slow for modern links",
+      { text: "Telnet had become too slow for the faster lines of the nineties",
         explain: "Speed wasn't the issue; Telnet is tiny. The problem was that everything, passwords included, was readable." },
-      { text: "To bypass national firewalls",
+      { text: "People needed a way around the first national firewalls of the time",
         explain: "Tunnelling over SSH came later as a side effect. It was built to stop eavesdropping, and its readable banner makes it easy for censors to spot." },
-      { text: "Because IPv6 needed a new remote login",
+      { text: "Telnet couldn't handle the longer addresses that came with IPv6",
         explain: "SSH has nothing to do with IPv6; it runs over TCP on either." },
-    ] },
+      { text: "Someone had captured thousands of Telnet passwords on a network", correct: true,
+        explain: "Right. Tatu Ylönen at Helsinki University of Technology wrote SSH after that attack: encrypt the session and authenticate the server." } ] },
   { tag: "why",
     prompt: "Why do mail clients use 587 or 465 instead of 25 to send mail?",
     options: [
-      { text: "25 is for servers delivering to servers; 587 (STARTTLS) and 465 (implicit TLS) are for users who log in, and many ISPs block 25 outbound", correct: true,
-        explain: "Right. RFC 6409 split submission (587) from relay (25); RFC 8314 (2018) recommends 465 with implicit TLS. Blocking 25 from homes stops infected PCs spamming." },
-      { text: "Port 25 can't carry attachments",
+      { text: "25 is for plain text only; mails with attachments must go through 587 or 465",
         explain: "SMTP on any port carries attachments (MIME). The split is about who's sending and authentication." },
-      { text: "587 is faster because it uses UDP",
+      { text: "25 is slow, since it runs over TCP; 587 and 465 use UDP and are much faster",
         explain: "All SMTP ports are TCP. Mail must arrive complete and in order." },
-      { text: "465 and 587 encrypt the mail end to end",
-        explain: "TLS protects only the hop to your mail server; servers along the way can still read the message (end-to-end needs PGP or S/MIME)." },
-    ] },
+      { text: "25 is for mail between servers; users log in on 587 or 465, with encryption", correct: true,
+        explain: "Right. 587 uses STARTTLS, 465 implicit TLS. RFC 6409 split submission (587) from relay (25); RFC 8314 (2018) recommends 465 with implicit TLS. Many ISPs block 25 from homes to stop infected PCs spamming." },
+      { text: "25 encrypts only up to the first server; 587 and 465 do it up to the reader",
+        explain: "TLS protects only the hop to your mail server; servers along the way can still read the message (end-to-end needs PGP or S/MIME)." } ] },
   { tag: "where",
     prompt: "Where would you most likely still meet TFTP (UDP 69) today?",
     options: [
-      { text: "A switch, router or IP phone fetching its config/firmware, or a PC network-booting (PXE) on a trusted LAN", correct: true,
-        explain: "Right. TFTP is tiny enough for boot ROMs and needs no login, which is also why it belongs only on a trusted LAN (DHCP options 66/67 point to it, L12)." },
-      { text: "Uploading a website to a hosting company",
+      { text: "A web designer who uploads a new website to a hosting company",
         explain: "That's SFTP (or old FTP). TFTP has no login at all; you'd never use it across the internet." },
-      { text: "Downloading files in a web browser",
+      { text: "A browser that downloads a large file from a public file server",
         explain: "Browsers use HTTP(S); they dropped even FTP support years ago." },
-      { text: "Encrypted backups between data centres",
+      { text: "A data centre that sends its nightly backups to a second location",
         explain: "TFTP has no encryption and no authentication. Backups use SSH/rsync, SFTP or TLS-based tools." },
-    ] },
+      { text: "A switch or an IP phone that loads its firmware on a trusted LAN", correct: true,
+        explain: "Right. TFTP is tiny enough for boot ROMs and needs no login, which is also why it belongs only on a trusted LAN (DHCP options 66/67 point to it, L12)." } ] },
   { tag: "where",
     prompt: "A monitoring server polls 200 switches for interface counters every minute, and the switches send alerts when a link goes down. Which ports?",
     options: [
-      { text: "SNMP: polls to UDP 161 on the switches, traps to UDP 162 on the monitoring server", correct: true,
-        explain: "Right. Use SNMPv3 (authentication + encryption): v1/v2c send the community string, effectively a password, in clear." },
-      { text: "Syslog UDP 514 both ways",
+      { text: "Syslog: UDP 514 on the switches for polls, UDP 514 on the server for alerts",
         explain: "Syslog only pushes log lines to a collector; it can't be polled for counters. (Switches often send syslog too, alongside SNMP.)" },
-      { text: "NTP UDP 123",
+      { text: "NTP: UDP 123 on the server, which gets the time and the counters of each switch",
         explain: "NTP keeps the clocks in sync (important for correlating logs), but it carries no counters." },
-      { text: "LDAP TCP 389",
-        explain: "LDAP is a user/group directory, not monitoring." },
-    ] },
+      { text: "SNMP: UDP 161 on the switches for polls, UDP 162 on the server for alerts", correct: true,
+        explain: "Right. Use SNMPv3 (authentication + encryption): v1/v2c send the community string, effectively a password, in clear." },
+      { text: "LDAP: TCP 389 on the server, a directory where each switch enters its counters",
+        explain: "LDAP is a user/group directory, not monitoring." } ] },
   { tag: "how",
     prompt: "In FTP <b>active</b> mode, who opens the data connection, and why does it often fail at home?",
     options: [
-      { text: "The server connects back to the client (from port 20); the home router's NAT/firewall drops that inbound connection", correct: true,
-        explain: "Right. That's build step 6: <code>EPRT</code>, then \"Connected 2nd connection to 10.0.0.2 port 20\"; with a SYN-drop rule, curl timed out (rc=28). Passive mode lets the client open both connections." },
-      { text: "The client opens it to port 21 again",
+      { text: "The server, from port 20: the home router drops connections from outside", correct: true,
+        explain: "Right, NAT and firewall don't expect it. That's build step 6: <code>EPRT</code>, then \"Connected 2nd connection to 10.0.0.2 port 20\"; with a SYN-drop rule, curl timed out (rc=28). Passive mode lets the client open both connections." },
+      { text: "The client, to port 21: this port is still busy with the control connection",
         explain: "21 is the control connection. Data always uses a second connection." },
-      { text: "Nobody: data goes over the control connection in active mode",
+      { text: "Nobody: the data share the control connection, and it gets a timeout then",
         explain: "FTP always uses a separate data connection; that's what makes it awkward for firewalls." },
-      { text: "The client opens it to a high port the server names in a 229 reply",
-        explain: "That's <b>passive</b> mode (EPSV/229, port 30021 in our capture)." },
-    ] },
+      { text: "The client, to a high port from a 229 reply: the router doesn't know this port",
+        explain: "That's <b>passive</b> mode (EPSV/229, port 30021 in our capture)." } ] },
   { tag: "how",
     prompt: "What's the difference between IMAPS on 993 and IMAP with STARTTLS on 143?",
     options: [
-      { text: "993 starts TLS with the first byte (implicit); 143 starts in plaintext and upgrades after the STARTTLS command", correct: true,
-        explain: "Right. STARTTLS saves a port but exposes the greeting and can be stripped by a man-in-the-middle; RFC 8314 prefers implicit TLS." },
-      { text: "993 is IMAP over UDP",
+      { text: "993 runs over UDP and is faster; 143 runs over TCP and is more reliable",
         explain: "Both are TCP. QUIC on UDP is only for HTTP/3 (and DNS-over-QUIC) here." },
-      { text: "143 is encrypted with SSH, 993 with TLS",
+      { text: "993 starts with TLS at once; 143 starts in plaintext and switches later", correct: true,
+        explain: "Right. STARTTLS saves a port but exposes the greeting and can be stripped by a man-in-the-middle; RFC 8314 prefers implicit TLS." },
+      { text: "993 is encrypted with TLS; 143 is encrypted with SSH, which is older",
         explain: "Neither uses SSH. Both end up in TLS; the difference is when TLS starts." },
-      { text: "There is none; 993 is just an alias",
-        explain: "They behave differently on the wire: on 993 the first packet is a TLS ClientHello, on 143 it's <code>* OK IMAP ready</code> in clear." },
-    ] },
+      { text: "993 is another name for 143; both start with the same line from the server",
+        explain: "They behave differently on the wire: on 993 the first packet is a TLS ClientHello, on 143 it's <code>* OK IMAP ready</code> in clear." } ] },
   { tag: "notfor",
     prompt: "Your scan shows port 443 open on a server. What does that tell you for sure?",
     options: [
-      { text: "Only that some program accepts TCP connections on 443; you must look at the bytes to know which protocol", correct: true,
-        explain: "Right. In build step 7, SSH answered on 443 and <code>curl https://</code> got \"wrong version number\". That's how tunnels hide (L51)." },
-      { text: "It's a web server using HTTPS",
+      { text: "A web server answers there, since 443 is registered for HTTPS",
         explain: "Probably, but not for sure. A port is a label; ss and tshark even mislabelled our HTTP-on-22." },
-      { text: "The traffic is encrypted",
+      { text: "Whatever is sent there is encrypted, since 443 stands for TLS",
         explain: "Plain HTTP on 443 works fine (it's just unusual). Encryption depends on the protocol, not the number." },
-      { text: "The server is in the registered range",
-        explain: "443 is in the system range (0–1023), and that still says nothing about the protocol." },
-    ] },
+      { text: "A program without root rights listens there, as on any high port",
+        explain: "443 is in the system range (0–1023), so on Linux it normally needs root. And that still says nothing about the protocol." },
+      { text: "Some program accepts TCP connections there, whatever it speaks", correct: true,
+        explain: "Right. In build step 7, SSH answered on 443 and <code>curl https://</code> got \"wrong version number\". That's how tunnels hide (L51)." } ] },
   { tag: "notfor",
     prompt: "Which of these is <b>not</b> a TCP/UDP service with a port?",
     options: [
-      { text: "IGMP", correct: true,
-        explain: "Right. IGMP is IP protocol number 2, directly on IP like ICMP (1). It manages multicast group membership and has no ports." },
       { text: "NTP",
         explain: "NTP uses UDP 123." },
       { text: "Syslog",
         explain: "Syslog uses UDP 514 (and TCP 6514 with TLS)." },
+      { text: "IGMP", correct: true,
+        explain: "Right. IGMP is IP protocol number 2, directly on IP like ICMP (1). It manages multicast group membership and has no ports." },
       { text: "MGCP",
-        explain: "MGCP uses UDP 2427 (gateways) and 2727 (call agents)." },
-    ] },
+        explain: "MGCP uses UDP 2427 (gateways) and 2727 (call agents)." } ] },
   { tag: "scenario",
     prompt: "A friend in Tehran: \"My office router's admin page is <code>http://192.168.1.1</code> and I manage it over Telnet from home through the internet. It has a password, so it's fine.\" Best reply?",
     options: [
-      { text: "\"The password crosses every network in between in clear, like <code>PASS hunter2-lab</code> in our capture. Use SSH/HTTPS, and better, reach it only through a VPN.\"", correct: true,
+      { text: "\"Everyone on the way can read the password. Use SSH, and better, only through a VPN.\"", correct: true,
         explain: "Right. Telnet and HTTP Basic leak credentials to anyone on the path (ISP, the filter, Wi-Fi neighbours). Management ports should never face the internet." },
-      { text: "\"Fine, Telnet is old but nobody knows port 23 anymore.\"",
+      { text: "\"That's fine: Telnet is so old that nobody looks for port 23 on the internet any more.\"",
         explain: "Scanners sweep the whole internet for 23 continuously (it's a favourite of IoT botnets), and anyone on the path reads it." },
-      { text: "\"Move Telnet to port 2323 and it's safe.\"",
+      { text: "\"Move Telnet to port 2323: then nobody finds it, and your password is safe there.\"",
         explain: "A different number hides nothing: the content is still plaintext, and banner grabs identify it in a second." },
-      { text: "\"Base64 in HTTP Basic protects the password.\"",
-        explain: "Base64 is an encoding anyone reverses; Wireshark shows it decoded (<code>http.authbasic → labuser:hunter2-lab</code>)." },
-    ] },
+      { text: "\"Use the web page instead of Telnet: Base64 in HTTP Basic protects the password.\"",
+        explain: "Base64 is an encoding anyone reverses; Wireshark shows it decoded (<code>http.authbasic → labuser:hunter2-lab</code>)." } ] },
+  { tag: "scenario",
+    prompt: "A new firewall goes in between the office phones and the PBX's SIP provider. Now outside calls ring and get answered, but nobody hears anything. Calls between desks are fine. Where do you look first?",
+    options: [
+      { text: "The PBX: its call server may have crashed at the moment when a call was answered",
+        explain: "A dead PBX can't make a phone ring. Desk-to-desk calls also work, and they need the PBX to start." },
+      { text: "The firewall's rules for the RTP audio, and the address and port in the INVITE", correct: true,
+        explain: "Right. Ringing and answering prove that SIP signalling (5060/5061) passes. The sound is a separate RTP stream on UDP ports chosen per call (they stand in the SDP part of the INVITE), and that's what the new firewall drops. An SBC, or a rule for the provider's RTP range, fixes it." },
+      { text: "The switch: the phones may have too little power (PoE) for the sound of a call",
+        explain: "A phone without power doesn't ring at all, and it couldn't call another desk." },
+      { text: "The firewall's rule for port 5060: the signalling of outside calls may be blocked",
+        explain: "If signalling were blocked, the call would never ring at the other end." } ] },
   { tag: "scenario",
     prompt: "Your SSH server on port 22 abroad suddenly times out from Iran, but HTTPS sites still load. You move SSH to port 443 and it works for a day, then gets slow and drops. What's the most likely story?",
     hint: "Think about what a port filter sees, and what DPI sees.",

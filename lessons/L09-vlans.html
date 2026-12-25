@@ -337,7 +337,7 @@
       <tr><td>Neighbours in the same VLAN</td><td data-h="What goes wrong">Hotel guests or tenants in one VLAN can reach each other directly.</td>
         <td data-h="Defence"><b>Private VLANs</b>: isolated ports reach only the "promiscuous" uplink (router), community ports reach their group (RFC 5517). Linux: <code>bridge link set dev P isolated on</code>.</td></tr>
       <tr><td>"VLAN = firewall" thinking</td><td data-h="What goes wrong">Once a router joins VLANs, everything routes unless you filter.</td>
-        <td data-h="Defence">ACLs / a firewall (<code>nft</code>, L21) on the router or L3 switch between VLANs.</td></tr>
+        <td data-h="Defence">ACLs / a firewall (<code>nft</code>, L33) on the router or L3 switch between VLANs.</td></tr>
     </tbody>
   </table>
   <div class="censor-view">none of this reaches a national filter: it's about who on <b>your</b> building's network can reach what. But
@@ -380,6 +380,48 @@
   <p>Measured in ④ with a ping every 0.1 s: cutting the busy cable lost <b>0 of 50</b> pings in 802.3ad mode and <b>1 of 50</b> in
     active-backup mode. Linux has 7 bonding modes; the two above are the ones to know. Modes like <code>balance-rr</code> need no
     switch support, but only 802.3ad is a standard both ends negotiate.</p>
+
+  <p><b>PAgP</b> (Port Aggregation Protocol) is Cisco's own older protocol for the same job. Modes: <code>desirable</code> asks, <code>auto</code> only answers (two <code>auto</code> ends never form a bond, just like two LACP
+    <code>passive</code> ends). It works only between Cisco devices, so LACP is the one to choose today.</p>
+
+  <h4 id="lacp-suspended">When the other side doesn't answer: a port that is up but "suspended"</h4>
+  <p>LACP is a conversation. What if only <b>one</b> end was configured? The cable is fine, the LED is green, but no LACPDU ever comes back. The switch now has to choose:</p>
+  <table class="tbl">
+    <thead><tr><th>Who</th><th>What it does with a member whose partner is silent</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>A Cisco switch</td><td data-h="Does">by default on many models it puts the port in state <b>suspended</b>: link up, but <b>no user traffic at all</b>. <code>show etherchannel summary</code> marks it <code>(s)</code> (a healthy member is
+        <code>(P)</code>), and the log says <code>suspended: LACP currently not enabled on the remote port</code></td><td data-h="Why">two separate cables that one side treats as a bond and the other doesn't can form a loop or deliver frames twice. Silence is safer</td></tr>
+      <tr><td>Linux</td><td data-h="Does">keeps <b>one</b> member working alone and leaves the others out (each gets its own Aggregator ID)</td><td data-h="Why">a server with half a bond is better than a server with no network</td></tr>
+    </tbody>
+  </table>
+  <p><b>Real run on this machine</b>: a server with a two-cable LACP bond, plugged into a "switch" that is only a plain bridge. After 130 seconds:</p>
+  <div class="term">
+    <pre class="cmd">ip netns exec srv grep -E '^Slave I|^MII|Aggregator ID|Churn State' /proc/net/bonding/bond0</pre>
+    <pre class="out">MII Status: up
+MII Polling Interval (ms): 100
+Slave Interface: up0
+MII Status: up
+Aggregator ID: 1
+Actor Churn State: none
+<mark>Partner Churn State: churned</mark>
+Slave Interface: up1
+<mark>MII Status: up</mark>
+<mark class="leak">Aggregator ID: 2</mark>
+<mark class="leak">Actor Churn State: churned</mark>
+Partner Churn State: churned</pre>
+    <pre class="cmd">ip netns exec srv ping -c 3 -i 0.2 10.9.0.2 | tail -2</pre>
+    <pre class="out">3 packets transmitted, 3 received, 0% packet loss, time 413ms
+rtt min/avg/max/mdev = 0.037/0.042/0.050/0.005 ms</pre>
+  </div>
+  <p>Read it: both cables are <code>up</code>, yet they're in <b>different aggregators</b>, so they are not one link. <b>Churned</b> means "I've waited over a minute and we still don't
+    agree". The ping works, so nobody notices that the spare cable is useless, until the first one is cut. Then the "switch" got a real LACP bond too, and eight seconds later the same
+    command said <code>Aggregator ID: 1</code> for <b>both</b> members.</p>
+  <p><b>The three "up but not working" states to keep apart:</b> <i>administratively down</i> = someone typed <code>shutdown</code>; <i>err-disabled</i> = the switch
+    punished the port (port security, BPDU guard); <i>suspended</i> = the port is waiting for its LACP partner or its settings don't match the group. <b>Fix for suspended:</b> turn on
+    LACP at the far end (<code>active</code> on at least one side), then compare speed, duplex and VLAN settings of all members.</p>
+  <p class="source">Sources: <a href="https://www.cisco.com/c/en/us/support/docs/switches/catalyst-9300-series-switches/220367-troubleshoot-etherchannels-on-catalyst-9.html">Cisco: troubleshoot EtherChannels on Catalyst 9000</a> (the log message) ·
+    Linux: run in rootless namespaces, 24 December 2026, kernel 7.3.10. The Cisco behaviour was not run here and depends on model and version
+    (<code>port-channel standalone-disable</code> is the setting that controls it).</p>
 
   <h3 id="poe">9 · PoE: the same cable carries power</h3>
   <p>Phones, Wi-Fi access points and cameras usually hang on walls and ceilings far from a socket, so the switch powers them through
@@ -549,7 +591,7 @@
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK IT ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · pick an answer and every option explains itself</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">13 questions · pick an answer and every option explains itself</span></h2>
   <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
   <div id="vlan-quiz"></div>
 
@@ -1233,6 +1275,7 @@ Po1         10,20,30,99</pre>
           <li>Native VLAN = unused ID, same both ends (or tag it); no users in VLAN 1; prune trunks</li>
           <li>Access ports hard-set (no DTP); shut unused ports; port security / 802.1X; private VLANs; ACLs between VLANs</li>
           <li>LACP: 802.3ad-2000 → 802.1AX; LACPDU to <code>01:80:c2:00:00:02</code>, type <code>0x8809</code>, 1 s / 30 s; per-flow hashing</li>
+          <li><b>suspended (s)</b> = link up, no LACP partner, no traffic (Cisco) · Linux: different <code>Aggregator ID</code>s / <code>churned</code> · fix: LACP on both ends</li>
           <li>PoE af 15.4/12.95 W · at 30/25.5 W · bt 60/51 and 90/71.3 W (switch/device)</li>
         </ul>
       </div>
@@ -1544,135 +1587,135 @@ PacketLab.createQuiz(document.getElementById("vlan-quiz"), [
   { tag: "what",
     prompt: "What does putting two groups of ports in different VLANs on one switch actually create?",
     options: [
-      { text: "Two separate broadcast domains: a broadcast (or unknown frame) from one VLAN is never delivered to the other", correct: true,
-        explain: "Right. Same box, two logical switches. In ④, h20b's capture stayed empty while h10a broadcast ARP." },
-      { text: "Two IP subnets, automatically",
+      { text: "Two IP subnets: the switch gives each group addresses of its own",
         explain: "VLANs are layer 2. You normally give each VLAN its own subnet, but you have to configure that yourself; in ④ both VLANs even used the same subnet." },
-      { text: "Encrypted channels, so the groups can't read each other's traffic",
+      { text: "Two encrypted channels: neither group can read what the other sends",
         explain: "Nothing is encrypted. A tag is 4 plain bytes; anyone on a trunk reads every frame." },
-      { text: "Faster ports",
-        explain: "Speed doesn't change. Less flooding can reduce useless traffic, but each port's bit rate is the same." },
-    ] },
+      { text: "Two broadcast domains: neither group hears the other's broadcasts", correct: true,
+        explain: "Right. Unknown frames stay inside their VLAN too. Same box, two logical switches. In ④, h20b's capture stayed empty while h10a broadcast ARP." },
+      { text: "Two collision domains: each group of ports shares one wire of its own",
+        explain: "Every port of a switch already is a collision domain of its own (L08), with or without VLANs. What VLANs split are the broadcasts." } ] },
   { tag: "how",
     prompt: "A capture on a trunk shows the bytes <code>81 00 a0 14</code> right after the source MAC. What do they say?",
     options: [
-      { text: "802.1Q tag: PCP 5, DEI 0, VLAN 20", correct: true,
-        explain: "Right. <code>81 00</code> is the TPID; <code>a0 14</code> = <code>101 0 000000010100</code>: priority 5, DEI 0, VID 0x014 = 20. This is frame 22 from ④." },
-      { text: "802.1Q tag: VLAN 160, priority 20",
+      { text: "802.1Q tag: priority 20, DEI 0, VLAN 160",
         explain: "That reads the bytes the wrong way. The first 3 bits are the priority, then 1 DEI bit, then 12 bits of VID." },
-      { text: "EtherType 0x8100 = IPv6",
+      { text: "EtherType 0x8100: an IPv6 packet follows",
         explain: "IPv6 is <code>86 dd</code>. <code>81 00</code> means \"a VLAN tag follows\"; the real EtherType comes 2 bytes later." },
-      { text: "An LACP message for bond 20",
+      { text: "Slow Protocols: an LACP message, bond 20",
         explain: "LACP uses EtherType <code>88 09</code> (Slow Protocols) to <code>01:80:c2:00:00:02</code>." },
-    ] },
+      { text: "802.1Q tag: priority 5, DEI 0, VLAN 20", correct: true,
+        explain: "Right. <code>81 00</code> is the TPID; <code>a0 14</code> = <code>101 0 000000010100</code>: priority 5, DEI 0, VID 0x014 = 20. This is frame 22 from ④." } ] },
   { tag: "what",
     prompt: "What's the difference between an access port and a trunk port?",
     options: [
-      { text: "Access: one VLAN, frames on the cable untagged, for an end device. Trunk: several VLANs, tagged (except the native one), between switches/routers", correct: true,
-        explain: "Right. Linux: <code>pvid untagged</code> = access; plain <code>vid N</code> entries = trunk. Cisco: <code>switchport mode access</code> / <code>trunk</code>." },
-      { text: "Access ports are for Wi-Fi, trunks for copper",
-        explain: "Both are about VLAN handling, on any medium. An access point is often on a trunk (one VLAN per SSID)." },
-      { text: "Trunks carry only the native VLAN",
+      { text: "An access port has one VLAN, untagged; a trunk has several and tags them", correct: true,
+        explain: "Right. A trunk joins switches and routers, and only its native VLAN goes untagged. Linux: <code>pvid untagged</code> = access; plain <code>vid N</code> entries = trunk. Cisco: <code>switchport mode access</code> / <code>trunk</code>." },
+      { text: "An access port has one VLAN and tags it; a trunk has several, untagged",
+        explain: "Swapped. With several VLANs on one cable, untagged frames couldn't be told apart, so it is the trunk that needs tags." },
+      { text: "An access port has many VLANs; a trunk has only the native one, untagged",
         explain: "The other way round: a trunk carries many VLANs; the native one is merely the one without a tag." },
-      { text: "Access ports tag frames so the PC knows its VLAN",
-        explain: "End devices normally never see tags. The switch adds them only on trunks." },
-    ] },
+      { text: "An access port tells the PC its VLAN by a tag; a trunk hides the VLAN from it",
+        explain: "End devices normally never see tags. The switch adds them only on trunks." } ] },
   { tag: "why",
     prompt: "Why did companies adopt VLANs in the first place?",
     options: [
-      { text: "To split one physical switching network into many logical LANs (departments, guests, phones) without buying and cabling separate switches, and to move people by changing a setting", correct: true,
-        explain: "Right. Smaller broadcast domains, tidier security zones, and moves without re-patching. 802.1Q (1998) made it work across vendors." },
-      { text: "Because Ethernet couldn't carry IP without a tag",
+      { text: "To carry IP over Ethernet, which didn't work before frames had a tag",
         explain: "Untagged Ethernet has carried IP since the 1980s; tags are optional." },
-      { text: "To get more than 4094 networks in a data centre",
+      { text: "To make many separate LANs out of the same switches, just by settings", correct: true,
+        explain: "Right. Departments, guests and phones get smaller broadcast domains without new switches or cables, and moving a person means changing a setting. 802.1Q (1998) made it work across vendors." },
+      { text: "To get more than 4094 separate networks inside one big data centre",
         explain: "4094 is VLANs' <i>limit</i>, and it's exactly why Q-in-Q and VXLAN were invented later." },
-      { text: "To encrypt traffic between buildings",
-        explain: "VLANs never encrypt. For that you'd use MACsec (802.1AE) or IPsec/WireGuard." },
-    ] },
+      { text: "To encrypt what the switches of two buildings send over their cable",
+        explain: "VLANs never encrypt. For that you'd use MACsec (802.1AE) or IPsec/WireGuard." } ] },
   { tag: "where",
     prompt: "An office desk has one cable: wall → IP phone → PC. Where do the phone's and the PC's frames go?",
     options: [
-      { text: "The switch port carries the data VLAN untagged (PC) and a voice VLAN tagged (phone); the phone learnt the voice VLAN ID by LLDP-MED or CDP", correct: true,
-        explain: "Right. That's step 10 in ④: <code>vid 20 pvid untagged</code> + <code>vid 30</code>. Voice usually gets PCP 5 too." },
-      { text: "Both in the same VLAN; phones don't need anything special",
-        explain: "It works, but then voice shares a broadcast domain, subnet and QoS with PCs: exactly what the voice VLAN avoids." },
-      { text: "The phone needs its own cable to the switch",
-        explain: "The point of the phone's built-in 2-port switch plus the voice VLAN is to share one cable." },
-      { text: "The PC tags its frames with the voice VLAN",
+      { text: "Both go untagged into the data VLAN, and the switch sorts out the voice",
+        explain: "The port puts every untagged frame into the same VLAN. Without a tag from the phone, the switch would treat both alike." },
+      { text: "Both go tagged into the voice VLAN, since the phone tags what passes it",
+        explain: "The phone only tags its <i>own</i> frames. It passes the PC's frames through untagged, so they land in the data VLAN." },
+      { text: "The PC tags its own for voice, and the phone's go untagged into the data VLAN",
         explain: "The PC sends untagged; only the phone tags." },
-    ] },
+      { text: "The PC's go untagged into the data VLAN, the phone tags its own for voice", correct: true,
+        explain: "Right. The phone learnt the voice VLAN ID by LLDP-MED or CDP. That's the desk port in ④: <code>vid 20 pvid untagged</code> + <code>vid 30</code>. Voice usually gets PCP 5 too." } ] },
   { tag: "where",
     prompt: "A Wi-Fi access point needs 25 W. The switch port is labelled 802.3af. What happens?",
     options: [
-      { text: "Not enough: 802.3af delivers at most 12.95 W at the device. You need 802.3at (PoE+, 25.5 W) or 802.3bt", correct: true,
-        explain: "Right. The AP may refuse to boot, reboot in a loop, or run with radios disabled. Also check the switch's total PoE budget." },
-      { text: "The switch sends 25 W anyway; af is just a label",
+      { text: "It gets its 25 W: the label only names the year of the standard",
         explain: "Classification makes the switch stick to the standard's limit; it won't exceed it." },
-      { text: "PoE can't power Wi-Fi APs at all",
+      { text: "It gets nothing: PoE is made for phones and never feeds a radio",
         explain: "Most enterprise APs are PoE-powered; that's one of PoE's main uses." },
-      { text: "It works, because PoE power depends only on cable category",
-        explain: "Cable quality affects losses and heat, but the limit is set by the PSE's standard and class." },
-    ] },
+      { text: "It gets too little: at most 12.95 W reach a device on an af port", correct: true,
+        explain: "Right. You need 802.3at (PoE+, 25.5 W) or 802.3bt. The AP may refuse to boot, reboot in a loop, or run with radios disabled. Also check the switch's total PoE budget." },
+      { text: "It gets its 25 W, as long as the cable is of a good category",
+        explain: "Cable quality affects losses and heat, but the limit is set by the PSE's standard and class." } ] },
   { tag: "notfor",
     prompt: "Your manager says: \"Guests are in VLAN 30, so they can't reach our servers in VLAN 10. We're secure.\" What's missing?",
     options: [
-      { text: "A VLAN isn't a security boundary by itself: the router or L3 switch between VLANs routes everything unless an ACL/firewall blocks it, and switches must be hardened (native VLAN, DTP off, unused ports)", correct: true,
-        explain: "Right. As soon as the guest VLAN has a gateway, it can reach every other subnet that gateway knows. Filter at the router (L21) and harden the switches." },
-      { text: "Nothing: VLANs fully separate traffic in all cases",
+      { text: "A router between the VLANs passes everything, unless a rule there blocks it", correct: true,
+        explain: "Right. As soon as the guest VLAN has a gateway, it can reach every other subnet that gateway knows. Filter at the router or L3 switch (L33) and harden the switches: native VLAN, DTP off, unused ports." },
+      { text: "Nothing: two VLANs can't reach each other, however the network is built",
         explain: "Only at layer 2, and only when configured correctly. Step 5 in ④ showed one typo merging two VLANs." },
-      { text: "VLAN 30 is too high a number; use VLAN 2",
-        explain: "The number doesn't matter for security (VLAN 1 is the one to avoid)." },
-      { text: "Guests need 802.1Q on their laptops",
-        explain: "Guests are on access ports; they never see tags." },
-    ] },
+      { text: "The guests could change their VLAN, since each laptop picks its own number",
+        explain: "Guests are on access ports, and there the switch decides: whatever arrives untagged joins the port's VLAN." },
+      { text: "The number is too high: a guest VLAN should have a lower one than the servers",
+        explain: "Guests are on access ports; they never see tags." } ] },
   { tag: "notfor",
     prompt: "Two 1 Gb/s cables are bonded with LACP between a server and a switch. One client downloads one big file over one TCP connection. Roughly how fast can it go?",
     options: [
-      { text: "About 1 Gb/s: the hash keeps one flow on one member so its packets stay in order", correct: true,
-        explain: "Right. A bond adds capacity for many flows and survives a cut; it doesn't split one flow. In ④ the single ping flow used only m1 until m1 was cut." },
-      { text: "2 Gb/s: packets alternate between the cables",
+      { text: "About 2 Gb/s: the packets alternate between the cables",
         explain: "That's <code>balance-rr</code>, which can reorder packets and isn't LACP. 802.3ad hashes per flow." },
-      { text: "0.5 Gb/s: LACP halves the speed for redundancy",
+      { text: "About 1 Gb/s: a single flow stays on one of the cables", correct: true,
+        explain: "Right. The hash keeps a flow on one member, so its packets stay in order. A bond adds capacity for many flows and survives a cut. In ④ the single ping flow used only m1 until m1 was cut." },
+      { text: "About 0.5 Gb/s: every packet is sent over both cables",
         explain: "No halving; each member runs at full speed." },
-      { text: "It depends on VLAN tags",
-        explain: "VLANs don't affect aggregate bandwidth. (VLAN ID can be part of some hashes, but one flow still uses one link.)" },
-    ] },
+      { text: "About 2 Gb/s: LACP cuts each packet into two halves",
+        explain: "LACP only agrees on which cables belong together. It never cuts packets up, and each frame crosses exactly one cable." } ] },
+  { tag: "scenario",
+    prompt: "A server has an LACP bond of two cables. Both lights are green and ping works, but <code>/proc/net/bonding/bond0</code> shows two <b>different</b> Aggregator IDs, and \"churned\". What does that mean?",
+    options: [
+      { text: "The switch doesn't answer with LACP: only one of the cables is used", correct: true,
+        explain: "Right. Linux keeps one member working and leaves the other out, so nobody notices the useless spare until the first cable is cut. A Cisco switch in this situation often \"suspends\" the port. Turn on LACP at the far end." },
+      { text: "The bond is healthy: each of the cables has a number of its own",
+        explain: "In a healthy bond both members show the <i>same</i> Aggregator ID: together they are one link." },
+      { text: "One of the cables is broken: its light is on, but it loses frames",
+        explain: "A broken cable shows up in its error counters or its MII status. Different aggregators mean that the two ends haven't agreed." },
+      { text: "The switch has blocked one cable by STP: it will open on a failure",
+        explain: "STP works on the switch and doesn't change these numbers. They show what LACP agreed with its partner, and here there is none." } ] },
   { tag: "how",
     prompt: "sw1's trunk end has native VLAN 10, sw2's end has native VLAN 20, everything else tagged. What happens to VLAN 10 traffic going from sw1 to sw2?",
     options: [
-      { text: "It leaves sw1 untagged and sw2 puts it into VLAN 20, so VLAN 10 hosts reach VLAN 20 hosts and lose their own VLAN 10 peers", correct: true,
-        explain: "Right, exactly what ④ step 5 measured: h10a ↔ h20b ok, h10a ↔ h10b broken. No error anywhere; Cisco's CDP would log a mismatch." },
-      { text: "sw2 drops it because the native VLANs differ",
+      { text: "It arrives untagged, and sw2 drops it as an error",
         explain: "A switch can't see the other end's setting in the frame: there's no tag to compare. It just applies its own PVID." },
-      { text: "The trunk goes down",
+      { text: "It never arrives, since the trunk has gone down",
         explain: "802.1Q has no check for this; the link stays up and traffic silently changes VLAN." },
-      { text: "Nothing changes, native VLANs only matter for STP",
-        explain: "They decide which VLAN every untagged frame belongs to, so they matter for all traffic." },
-    ] },
+      { text: "It arrives untagged, and sw2 puts it into VLAN 20", correct: true,
+        explain: "Right, exactly what ④ step 5 measured: h10a ↔ h20b ok, h10a ↔ h10b broken. VLAN 10 hosts reach strangers and lose their own peers. No error anywhere; Cisco's CDP would log a mismatch." },
+      { text: "It arrives with tag 10, and sw2 keeps it there",
+        explain: "VLAN 10 is native on sw1's end, so it leaves <i>without</i> a tag. Nothing in the frame says 10 any more." } ] },
   { tag: "scenario",
     prompt: "A friend runs a small office in Tehran. After a technician \"set up VLANs\", PCs in VLAN 20 (10.1.20.0/24) can't reach the printer in VLAN 10 (10.1.10.0/24), but every PC reaches others in its own VLAN. Most likely cause?",
     options: [
-      { text: "No inter-VLAN routing: nothing routes between 10.1.10.0/24 and 10.1.20.0/24 (or the PCs lack a gateway). Add an SVI/router-on-a-stick and the gateways, then allow printing in the ACL", correct: true,
-        explain: "Right. That's VLANs working as designed: separate LANs need a router (④ step 7, ttl=63). Then filter only what's needed, e.g. TCP 9100/631 to the printer." },
-      { text: "A broken cable to the printer",
+      { text: "The printer's cable is broken: it has to be replaced and tested at 1 Gb/s",
         explain: "Then VLAN 10 PCs couldn't print either. The symptom follows the VLAN boundary, not a cable." },
-      { text: "The national filter blocks printers",
+      { text: "Nothing routes between the two VLANs: they need a gateway in each subnet", correct: true,
+        explain: "Right. That's VLANs working as designed: separate LANs need a router (④ step 7, ttl=63). Add an SVI or a router on a stick, then allow only what's needed, e.g. TCP 9100/631 to the printer." },
+      { text: "The national filter blocks printing: the traffic has to go through a VPN",
         explain: "This traffic never leaves the office; the ISP never sees it." },
-      { text: "The printer needs to tag its frames with VLAN 20",
-        explain: "The printer is on an access port; making it a trunk member of both VLANs is the wrong fix. Route between them." },
-    ] },
+      { text: "The printer doesn't tag its frames with VLAN 20: it has to be a trunk port",
+        explain: "The printer is on an access port; making it a trunk member of both VLANs is the wrong fix. Route between them." } ] },
   { tag: "scenario",
     prompt: "You audit a switch. <code>bridge vlan show</code> on its trunk says <code>1 PVID Egress Untagged</code> plus tagged 10, 20; user ports are still in VLAN 1; ten ports are unused but up. Which change set is the defensive one?",
     options: [
-      { text: "Remove VLAN 1 from the trunk (or make the native an unused ID on both ends), move users out of VLAN 1, shut the unused ports, and limit MACs per port (port security / 802.1X)", correct: true,
-        explain: "Right. That removes the untagged path double-tagging relies on, stops native mismatches from mattering, and closes free sockets. Same as ④ step 6 and the Cisco view." },
-      { text: "Turn <code>vlan_filtering</code> off to simplify",
+      { text: "Turn <code>vlan_filtering</code> off, so that the list of VLANs gets shorter",
         explain: "That makes the whole bridge one flat broadcast domain, which is worse." },
-      { text: "Add VLAN 1 to every port so they can all be managed",
+      { text: "Add VLAN 1 to all of the ports, so that each can be managed in the same way",
         explain: "Spreading the default VLAN is the opposite of hardening." },
-      { text: "Nothing: as long as the trunk carries tagged 10 and 20, the untagged VLAN 1 is harmless",
+      { text: "Leave it as it is: the user VLANs 10 and 20 are tagged, and VLAN 1 is harmless",
         explain: "An untagged native VLAN shared with users is what enables double-tag hopping and silent mismatch leaks." },
-    ] },
+      { text: "Take VLAN 1 off the trunk and the user ports, and shut the unused ports", correct: true,
+        explain: "Right. That removes the untagged path double-tagging relies on, stops native mismatches from mattering, and closes free sockets. Port security or 802.1X on the user ports comes next. Same as ④ step 6 and the Cisco view." } ] },
   { tag: "why",
     prompt: "VTP saved admins from typing the same VLAN list on 50 switches. Why do many networks run it in transparent mode or turn it off?",
     hint: "What does a VTP client do when it hears an update with a higher revision number?",

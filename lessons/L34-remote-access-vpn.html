@@ -386,7 +386,7 @@
       <tr><td>RDP</td><td data-h="Travels">drawing commands + bitmaps, keyboard/mouse, clipboard, drives, sound; TLS-protected</td><td data-h="Port">TCP 3389 (+ UDP 3389 for speed)</td>
         <td data-h="Fits">Windows desktops and servers; one user per session, or many on a Remote Desktop Session Host</td>
         <td data-h="Watch out">never expose 3389 to the internet: it's scanned and brute-forced constantly; turn on NLA (log in before the session starts)</td></tr>
-      <tr><td>RD Gateway</td><td data-h="Travels">RDP wrapped in HTTPS (and DTLS)</td><td data-h="Port">TCP 443 (+ UDP 3391)</td>
+      <tr id="rd-gateway"><td>RD Gateway (Remote Desktop Gateway)</td><td data-h="Travels">RDP wrapped in HTTPS (and DTLS)</td><td data-h="Port">TCP 443 (+ UDP 3391)</td>
         <td data-h="Fits">reaching internal RDP hosts from outside through one hardened, MFA-protected door, without a VPN</td>
         <td data-h="Watch out">it's an internet-facing server: patch it; it only does RDP</td></tr>
       <tr><td>VNC (RFB)</td><td data-h="Travels">framebuffer pixels + input events</td><td data-h="Port">TCP 5900 + display number (5901 = :1)</td>
@@ -400,6 +400,20 @@
         <td data-h="Watch out">needs low latency and a lot of server capacity; if the link drops, nobody can work</td></tr>
     </tbody>
   </table>
+
+  <div class="callout why">
+    <strong>Remote Desktop Gateway, step by step</strong>
+    <p style="margin:.3em 0"><b>The problem:</b> staff at home need the Windows desktops at work. Opening 3389 to the internet invites every password-guessing robot.
+      <b>The fix:</b> one server in the DMZ (<a href="L33-firewalls.html#dmz">L33</a>) that speaks HTTPS outside and RDP inside.</p>
+    <ol style="margin:.3em 0;padding-left:1.3em">
+      <li>The RDP client opens an ordinary <b>TLS connection to port 443</b> on the gateway and checks its certificate (L23).</li>
+      <li>The user logs in <b>to the gateway</b>, with MFA. A first list says <i>who</i> may use it; a second says <i>which inner computers</i> they may reach.</li>
+      <li>Only then does the gateway open TCP 3389 to that one PC and pass the RDP bytes through the TLS tunnel.</li>
+    </ol>
+    <p style="margin:.3em 0">The inner PCs have no opening to the internet, and no VPN gives the home laptop the whole LAN. It's a reverse proxy (L25) for one protocol.
+      Microsoft built it into Windows Server as a role. The Network+ book calls it "RDP Gateway" and describes it as another company's product; the Microsoft page
+      in ② is the source for the name and the port used here.</p>
+  </div>
 
   <h3 id="oob">8 · In-band vs out-of-band management</h3>
   <figure class="fig">
@@ -641,7 +655,7 @@
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, all five kinds</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">13 questions, all five kinds</span></h2>
   <div id="vpn-quiz"></div>
 
   <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
@@ -1806,148 +1820,146 @@ PacketLab.createQuiz(document.getElementById("vpn-quiz"), [
   { tag: "what",
     prompt: "What is the difference between a site-to-site VPN and a client-to-site VPN?",
     options: [
-      { text: "Site-to-site encrypts; client-to-site doesn't",
+      { text: "Site-to-site encrypts all of the traffic, client-to-site only encrypts the login",
         explain: "No: both normally encrypt (IPsec, TLS, WireGuard). The difference is where the tunnel ends, not whether it's encrypted." },
-      { text: "Site-to-site joins whole networks through their edge routers; client-to-site joins one device that runs VPN software", correct: true,
-        explain: "Right. In site-to-site, hA and hB have no VPN software at all; rA and rB do the wrapping. In client-to-site, the laptop itself is a tunnel end." },
-      { text: "Site-to-site needs a browser; client-to-site needs an app",
+      { text: "Site-to-site joins two networks, client-to-site joins one device to a network", correct: true,
+        explain: "Right. In site-to-site, hA and hB have no VPN software at all; rA and rB do the wrapping. In client-to-site, the laptop itself runs VPN software and is a tunnel end." },
+      { text: "Site-to-site works in the browser, client-to-site needs a program on the device",
         explain: "No: a browser-only VPN is the clientless (SSL VPN portal) kind. Site-to-site needs no user software at all." },
-      { text: "Client-to-site only works over IPv6",
-        explain: "No: both work over IPv4 and IPv6. Everything in ④ was IPv4." }
-    ] },
+      { text: "Site-to-site carries IPv4 and IPv6, client-to-site was made for IPv6 only",
+        explain: "No: both work over IPv4 and IPv6. Everything in ④ was IPv4." } ] },
   { tag: "why",
     prompt: "Why was IPsec <b>tunnel mode</b> needed, when transport mode already encrypts the payload?",
     options: [
-      { text: "Transport mode is slower",
-        explain: "No: tunnel mode is actually 20 bytes bigger (154 vs 134 in ④). Speed wasn't the reason." },
-      { text: "So a gateway can protect a whole network: the private inner addresses are hidden and a routable outer header (gateway to gateway) is added", correct: true,
-        explain: "Right. hA's 10.1.0.10 can't be routed on the internet and shouldn't be visible. Tunnel mode encrypts the whole original packet and uses rA's and rB's public addresses outside." },
-      { text: "Transport mode can't use AES",
+      { text: "So that the packets get smaller, since transport mode adds a second IP header",
+        explain: "The other way round: tunnel mode has the extra IP header, so it's 20 bytes bigger (154 vs 134 in ④)." },
+      { text: "So that AES can be used, which transport mode doesn't support for its payload",
         explain: "No: both modes use the same algorithms (we used AES-GCM in both)." },
-      { text: "Tunnel mode is required for IKE to work",
-        explain: "No: IKE negotiates either mode. Transport mode is common for host-to-host and for protecting GRE or L2TP." }
-    ] },
+      { text: "So that IKE can agree on the keys, which it can't do for transport mode",
+        explain: "No: IKE negotiates either mode. Transport mode is common for host-to-host and for protecting GRE or L2TP." },
+      { text: "So that a gateway can wrap whole packets that have private addresses", correct: true,
+        explain: "Right. hA's 10.1.0.10 can't be routed on the internet and shouldn't be visible. Tunnel mode encrypts the whole original packet and uses rA's and rB's public addresses outside." } ] },
   { tag: "where",
     prompt: "A contractor must use one internal web app from their own, unmanaged laptop, for two weeks. Which remote-access type fits best?",
     options: [
-      { text: "A full-tunnel client VPN with access to the whole LAN",
+      { text: "A full-tunnel client VPN that leads into the office LAN",
         explain: "Too much: an unmanaged device joins the whole network. If it's infected, the LAN is one hop away." },
-      { text: "A clientless SSL VPN portal (or a ZTNA/reverse-proxy app) that publishes only that web app, with MFA", correct: true,
-        explain: "Right. Nothing to install, access only to the one app, over HTTPS. That's exactly what clientless portals are for." },
-      { text: "Open the app's port on the firewall to the internet",
+      { text: "A port on the firewall that leads straight to the app",
         explain: "No: then everyone on the internet can try to reach it, not only the contractor." },
-      { text: "A site-to-site tunnel to the contractor's home router",
-        explain: "No: that would join their whole home network to yours, permanently, for one person and one app." }
-    ] },
+      { text: "A web portal with MFA that publishes only this one app", correct: true,
+        explain: "Right: a clientless SSL VPN, or a ZTNA/reverse-proxy app. Nothing to install, access only to the one app, over HTTPS. That's exactly what clientless portals are for." },
+      { text: "A site-to-site tunnel to the router in the contractor's home",
+        explain: "No: that would join their whole home network to yours, permanently, for one person and one app." } ] },
+  { tag: "scenario",
+    prompt: "Staff at home need the Windows desktops at work. Somebody has opened port 3389 on the firewall for this, and the logs are full of failed logins from all over the world. What is the best replacement?",
+    options: [
+      { text: "An RD Gateway: login with MFA over HTTPS, and only then RDP to one PC", correct: true,
+        explain: "Right. The desktops have no opening to the internet any more, and the gateway's lists say who may reach which PC. A VPN with MFA would also do, but it opens more of the LAN." },
+      { text: "Another port than 3389: the robots only try the usual one",
+        explain: "Scanners try all ports and recognise RDP by its first bytes. The password is still the only lock." },
+      { text: "VNC instead of RDP: its port 5900 is less known to attackers",
+        explain: "5900 is attacked all the time, too. And classic VNC has only a short password and often no encryption." },
+      { text: "A longer time-out: after a failed login, the next try has to wait",
+        explain: "Slower guessing helps a little, but each desktop is still open to the whole internet, with any bug in RDP." } ] },
   { tag: "how",
     prompt: "In ESP tunnel mode, which of these can someone on the path between rA and rB read?",
     options: [
-      { text: "The inner source and destination (10.1.0.10 → 10.2.0.10)",
+      { text: "The addresses 10.1.0.10 and 10.2.0.10, but not what they send",
         explain: "No: in tunnel mode the whole inner packet is inside the encrypted part. tshark only showed \"ESP\" until we loaded the keys." },
-      { text: "The outer addresses, the SPI, the sequence number and the packet size", correct: true,
-        explain: "Right: 192.0.2.1 → 198.51.100.1, SPI 0xa1a1a1a1, seq 1, 2, 3 and 154 bytes. Enough to know it's IPsec, between which gateways, and how much traffic." },
-      { text: "Nothing at all, not even the addresses",
+      { text: "Nothing at all: the whole packet is encrypted, with its addresses",
         explain: "No: the outer IP header must be clear, or the ISP couldn't route the packet." },
-      { text: "The ICMP type, because ESP leaves the transport header clear",
-        explain: "No: that's AH's behaviour (everything readable). ESP encrypts from the inner packet onward." }
-    ] },
+      { text: "The type of the message (ICMP), since ESP leaves this header open",
+        explain: "No: that's AH's behaviour (everything readable). ESP encrypts from the inner packet onward." },
+      { text: "The gateways' addresses, the SPI, a counter and the size", correct: true,
+        explain: "Right: 192.0.2.1 → 198.51.100.1, SPI 0xa1a1a1a1, seq 1, 2, 3 and 154 bytes. Enough to know it's IPsec, between which gateways, and how much traffic." } ] },
   { tag: "how",
     prompt: "Put the IKEv2 exchange in order, as captured in ④.",
     options: [
-      { text: "IKE_AUTH → IKE_SA_INIT → ESP",
+      { text: "IKE_AUTH, then IKE_SA_INIT, then ESP",
         explain: "No: IKE_AUTH is encrypted, so the keys must exist first; IKE_SA_INIT creates them." },
-      { text: "IKE_SA_INIT (algorithms + Diffie-Hellman, clear) → IKE_AUTH (identities, PSK proof, first Child SA, encrypted) → ESP", correct: true,
-        explain: "Right: packets 1–2 were IKE_SA_INIT (282/290 B), 3–4 IKE_AUTH (243/235 B), then ESP. In IKEv1 terms, phase 1 plus the first phase 2 in four messages." },
-      { text: "Main mode (6 messages) → quick mode (3) → ESP",
+      { text: "IKE_SA_INIT, then IKE_AUTH, then ESP", correct: true,
+        explain: "Right: packets 1–2 were IKE_SA_INIT (282/290 B: algorithms + Diffie-Hellman, clear), 3–4 IKE_AUTH (243/235 B: identities, PSK proof, first Child SA, encrypted), then ESP. In IKEv1 terms, phase 1 plus the first phase 2 in four messages." },
+      { text: "Main mode, then quick mode, then ESP",
         explain: "That's IKEv1 (phase 1 main mode, phase 2 quick mode). Our Libreswan used IKEv2 (ikev2=yes)." },
-      { text: "ESP first, then IKE to check the keys afterwards",
-        explain: "No: ESP needs an SA (keys and SPI) before the first packet; IKE builds it. The first ping in Packet Tracer is often lost for this reason." }
-    ] },
+      { text: "ESP, then IKE_SA_INIT, then IKE_AUTH",
+        explain: "No: ESP needs an SA (keys and SPI) before the first packet; IKE builds it. The first ping in Packet Tracer is often lost for this reason." } ] },
   { tag: "notfor",
     prompt: "Why is AH almost never used through home routers or CGNAT?",
     options: [
-      { text: "AH is too slow",
+      { text: "It needs so much computing time that home routers are too slow",
         explain: "No: AH only computes an HMAC; it's cheap. The problem is what it signs." },
-      { text: "Its integrity check covers the IP addresses, which NAT rewrites, so the check fails at the other end", correct: true,
-        explain: "Right. NAT changes the source address; AH's ICV then no longer matches. ESP (optionally in UDP 4500) doesn't sign the outer header, so it survives NAT." },
-      { text: "AH needs IPv6",
+      { text: "It exists for IPv6 only, and home routers mostly do NAT for IPv4",
         explain: "No: we ran AH over IPv4 in ④ (130-byte frames)." },
-      { text: "AH encrypts the IP header so routers can't read it",
-        explain: "No: AH encrypts nothing; our payload \"lab-secr\" was readable." }
-    ] },
+      { text: "Its checksum covers the IP addresses, and NAT changes them", correct: true,
+        explain: "Right. NAT rewrites the source address; AH's keyed ICV then no longer matches at the other end. ESP (optionally in UDP 4500) doesn't sign the outer header, so it survives NAT." },
+      { text: "It encrypts the IP header, and so the router can't read the target",
+        explain: "No: AH encrypts nothing; our payload \"lab-secr\" was readable." } ] },
   { tag: "notfor",
     prompt: "Your boss says: \"We use GRE between the offices, so the traffic is secure.\" Best reply?",
     options: [
-      { text: "\"Right, GRE is encrypted with the router's key.\"",
-        explain: "No: GRE has no keys and no crypto. In ④ tshark decoded the inner ping straight through the GRE header." },
-      { text: "\"GRE only wraps packets so they can be routed; anyone on the path reads them. Run GRE inside IPsec if it must be private.\"", correct: true,
+      { text: "\"No: GRE only wraps the packets, and anyone on the way can read them. Put it inside IPsec\"", correct: true,
         explain: "Right. GRE over IPsec (or IPsec with a VTI) is the normal design: GRE for multicast and routing protocols, IPsec for secrecy and integrity." },
-      { text: "\"GRE is secure because protocol 47 is hidden from firewalls.\"",
+      { text: "\"Yes: GRE encrypts them with a key that the two routers agree on when the tunnel starts\"",
+        explain: "No: GRE has no keys and no crypto. In ④ tshark decoded the inner ping straight through the GRE header." },
+      { text: "\"Yes: GRE is protocol 47 and not TCP or UDP, so firewalls and listeners don't see it\"",
         explain: "No: protocol 47 is in every IP header, readable by any firewall or censor." },
-      { text: "\"GRE is secure if the MTU is 1476.\"",
-        explain: "No: the MTU is a side effect of the 24-byte wrapper, not a security feature." }
-    ] },
+      { text: "\"Only with an MTU of 1476: bigger packets are cut up and leave the tunnel unprotected\"",
+        explain: "No: the MTU is a side effect of the 24-byte wrapper, not a security feature." } ] },
   { tag: "scenario",
     prompt: "A friend in Tehran: \"My company's VPN (IPsec / AnyConnect) is the most secure VPN there is, so I'll use it to get past the filter.\" What do you tell them?",
     options: [
-      { text: "\"Good idea: strong encryption means the censor can't block it.\"",
+      { text: "\"Good idea: the stronger the encryption is, the less a filter can recognise. So it has no way to block such a VPN\"",
         explain: "No: strong encryption hides the content, not the protocol. A censor blocks the shape: UDP 500/4500, protocol 50, IKE's clear first message, AnyConnect's TLS fingerprint." },
-      { text: "\"Corporate VPNs use fixed, standard fingerprints; they're reportedly blocked or throttled in Iran unless registered, and using them for personal browsing may break company rules. Circumvention needs tools built to look like ordinary traffic (L51–L53).\"", correct: true,
-        explain: "Right. Corporate VPNs were designed against eavesdroppers, not against VPN blocking. The protocols that work against DPI change often: check fresh community reports, then the L52/L53 lessons." },
-      { text: "\"Use GRE instead, it has less overhead.\"",
+      { text: "\"Take GRE instead: it adds only 24 bytes to each packet, so a filter has much less to look at than with IPsec\"",
         explain: "No: GRE is unencrypted (everything readable) and protocol 47 is trivial to block." },
-      { text: "\"Switch IPsec to AH mode so it looks like normal traffic.\"",
-        explain: "No: AH is protocol 51, even more unusual, readable, and broken by NAT." }
-    ] },
+      { text: "\"It protects the content, but its handshake is easy to recognise and to block. Take tools made to look like normal traffic\"", correct: true,
+        explain: "Right (L51–L53). Corporate VPNs were designed against eavesdroppers, not against VPN blocking; they're reportedly blocked or throttled in Iran unless registered, and private use may break company rules. What works against DPI changes often: check fresh community reports." },
+      { text: "\"Switch IPsec from ESP to AH: then nothing is encrypted, and the filter takes the packets for normal traffic\"",
+        explain: "No: AH is protocol 51, even more unusual, readable, and broken by NAT." } ] },
   { tag: "scenario",
     prompt: "After turning on a full-tunnel VPN by hand (<code>ip route replace default dev wg0</code>), nothing works, not even the VPN. <code>ip route get 192.0.2.1</code> (the VPN server) says <code>dev wg0</code>. Fix?",
     options: [
-      { text: "Restart WireGuard",
+      { text: "A restart of WireGuard, so that it reads the routes again",
         explain: "Won't help: the routes stay the same, and the encrypted packets are still routed back into wg0." },
-      { text: "Add a /32 route for the VPN server via the real gateway: <code>ip route add 192.0.2.1/32 via 203.0.113.254</code>", correct: true,
-        explain: "Right. The tunnel's own packets must leave by the real interface. Longest prefix: /32 beats /0. wg-quick does this with a fwmark and a second table; OpenVPN with def1 plus a host route." },
-      { text: "Change the MTU of wg0 to 1500",
+      { text: "A bigger MTU for wg0, so that whole packets fit into it",
         explain: "No: MTU problems break big packets, not every packet. Here nothing leaves at all." },
-      { text: "Use split tunnel instead, that's the only way",
-        explain: "Split tunnel avoids the problem, but full tunnel works fine with the exception route; in ④ it did." }
-    ] },
+      { text: "A split tunnel: with a full one, the server can't be reached",
+        explain: "Split tunnel avoids the problem, but full tunnel works fine with the exception route; in ④ it did." },
+      { text: "A route for 192.0.2.1 alone, through the real gateway", correct: true,
+        explain: "Right: <code>ip route add 192.0.2.1/32 via 203.0.113.254</code>. The tunnel's own packets must leave by the real interface. Longest prefix: /32 beats /0. wg-quick does this with a fwmark and a second table; OpenVPN with def1 plus a host route." } ] },
   { tag: "how",
     prompt: "On the laptop you run <code>ssh -L 8080:10.1.0.10:80 bastion</code> and then <code>curl http://127.0.0.1:8080/</code>. Who opens the TCP connection to 10.1.0.10:80?",
     options: [
-      { text: "The laptop, directly",
-        explain: "No: the laptop has no route to 10.1.0.10 (curl failed with rc=7 before the tunnel)." },
-      { text: "The bastion (sshd on rA), after receiving the request through the SSH connection", correct: true,
+      { text: "The bastion, when the request comes out of the SSH connection", correct: true,
         explain: "Right. hA's web log showed the client as 10.1.0.1, rA's LAN address. The laptop only talked to 192.0.2.1:2222." },
-      { text: "hA connects back to the laptop",
+      { text: "The laptop itself, right after it has logged in to the bastion",
+        explain: "No: the laptop has no route to 10.1.0.10 (curl failed with rc=7 before the tunnel)." },
+      { text: "The web server: it connects back to port 8080 of the laptop",
         explain: "That would be more like -R (remote forward), where the far side listens and connections come back to you." },
-      { text: "The ISP's router",
-        explain: "No: the ISP only carried encrypted SSH packets; it saw 0 frames containing the page text." }
-    ] },
+      { text: "The provider's router, which passes the request on to the office",
+        explain: "No: the ISP only carried encrypted SSH packets; it saw 0 frames containing the page text." } ] },
   { tag: "what",
     prompt: "What is out-of-band management?",
     options: [
-      { text: "Managing devices with SSH instead of Telnet",
+      { text: "Managing devices over SSH, so that nobody on the main network can read the commands",
         explain: "No: that's secure in-band management. SSH over the production network is still in-band." },
-      { text: "Managing devices over a separate path (console server, management network, cellular modem, BMC) that works even when the production network is down", correct: true,
-        explain: "Right. If a bad ACL cuts the production network, an in-band admin is locked out; the console port still answers." },
-      { text: "Managing devices only during a maintenance window",
+      { text: "Managing devices on a separate path that still works when the main network is down", correct: true,
+        explain: "Right: a console server, a management network, a cellular modem, a BMC. If a bad ACL cuts the production network, an in-band admin is locked out; the console port still answers." },
+      { text: "Managing devices at night only, when a mistake doesn't disturb the main network",
         explain: "No: that's change management (L35), not a network path." },
-      { text: "Sending SNMP traps instead of polling",
-        explain: "No: traps vs polling is a monitoring detail (L36), still usually in-band." }
-    ] },
+      { text: "Managing devices by the messages that they send, and not by asking them again and again",
+        explain: "No: traps vs polling is a monitoring detail (L36), still usually in-band." } ] },
   { tag: "where",
     prompt: "A company wants remote staff's video calls to stop overloading the office internet link, but office servers must stay reachable. What changes?",
     options: [
-      { text: "Switch from full tunnel to split tunnel: only office prefixes go through the VPN, video calls go straight out",
-        correct: true,
-        explain: "Right, that's the classic reason for split tunnel. The trade-off: the company no longer filters or logs those devices' internet traffic, so endpoint security matters more." },
-      { text: "Switch from split tunnel to full tunnel",
+      { text: "Change to a full tunnel: then all the traffic takes the same short way",
         explain: "The opposite: full tunnel sends <i>everything</i>, video included, through the office (hairpin)." },
-      { text: "Replace the VPN with GRE",
+      { text: "Change from IPsec to GRE: without encryption, the calls need less room",
         explain: "No: GRE carries the same traffic, unencrypted. It doesn't change what goes where." },
-      { text: "Use AH instead of ESP to save bandwidth",
-        explain: "No: the saving is a few bytes per packet and you lose confidentiality. The routes decide what goes through the office." }
-    ] },
+      { text: "Change from ESP to AH: its headers are smaller, so the line has more room",
+        explain: "No: the saving is a few bytes per packet and you lose confidentiality. The routes decide what goes through the office." },
+      { text: "Change to a split tunnel: only the office prefixes go through the VPN", correct: true,
+        explain: "Right, video calls then go straight out. That's the classic reason for split tunnel. The trade-off: the company no longer filters or logs those devices' internet traffic, so endpoint security matters more." } ] },
 ]);
 </script>
 </body>

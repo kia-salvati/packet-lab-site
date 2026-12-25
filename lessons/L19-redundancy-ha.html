@@ -150,6 +150,7 @@
       <li><b>Active-active</b>: all copies carry traffic at once. <b>Active-passive</b>: one works, the other waits.</li>
       <li><b>Load balancing</b>: spreading work over several servers or links. <b>ECMP</b> (equal-cost multipath): a route with several
         next hops used together. <b>NIC teaming / bonding / link aggregation</b>: several network cards acting as one.</li>
+      <li><b>Switch stack</b>: several switches joined by special cables so they act and are managed as one switch.</li>
       <li><b>MTBF</b> (mean time between failures), <b>MTTR</b> (mean time to repair/recover), <b>RTO</b> (recovery time objective: how long
         you may be down), <b>RPO</b> (recovery point objective: how much recent data you may lose), <b>"nines"</b> (99.9 %, 99.99 %… uptime).</li>
       <li><b>Backup</b>: a separate, older copy of data you can restore. Not the same as redundancy (section 7).</li>
@@ -288,6 +289,47 @@
     several servers and stops sending to one that fails its health check. <b>Multipathing</b> also has a storage meaning: a server reaching
     its disk array (SAN, iSCSI) over two separate paths (Linux <code>dm-multipath</code>, "MPIO" on Windows), so one dead cable or switch doesn't
     take the disks away.</p>
+
+  <h4 id="see-stack">Switch stacking: several boxes, one switch</h4>
+  <p>There's a hole in the bond picture above: both cables end in <b>one</b> switch. If that switch dies, both cables die. Two separate switches
+    would fix it, but LACP only bonds cables that end in the same device. <b>Switch stacking</b> removes the contradiction: two or more switches are
+    joined at the back with special short <b>stack cables</b>, usually in a ring, and from then on they behave as <b>one</b> switch. One IP address to manage,
+    one configuration, one MAC table. A server can now put cable 1 in box 1 and cable 2 in box 2 and still make one LACP bond.</p>
+  <figure class="fig">
+    <div style="overflow-x:auto"><svg style="min-width:560px" viewBox="0 0 640 210" role="img" aria-label="Two switches, box 1 active and box 2 standby, joined by two stack cables into one logical switch with one IP. A server has one cable into each box, both in one bond. An uplink leaves each box.">
+      <g font-family="sans-serif" font-size="13" fill="#e6edf3" text-anchor="middle">
+        <rect x="190" y="18" width="250" height="174" rx="12" fill="none" stroke="#e3b341" stroke-width="2" stroke-dasharray="7 5"/>
+        <text x="315" y="38" fill="#e3b341">one logical switch · one IP</text>
+        <rect x="215" y="50" width="170" height="46" rx="8" fill="#1c2128" stroke="#b083f0" stroke-width="2.5"/><text x="300" y="70">box 1</text><text x="300" y="87" font-size="12" fill="#3fb950">active (decides)</text>
+        <rect x="215" y="130" width="170" height="46" rx="8" fill="#1c2128" stroke="#b083f0" stroke-width="2.5"/><text x="300" y="150">box 2</text><text x="300" y="167" font-size="12" fill="#d29922">standby</text>
+        <path d="M385 64 H412 V162 H385 M385 82 H400 V144 H385" fill="none" stroke="#e3b341" stroke-width="3"/>
+        <rect x="14" y="78" width="96" height="70" rx="10" fill="#1c2128" stroke="#58a6ff" stroke-width="2.5"/><text x="62" y="108">server</text><text x="62" y="127" font-size="12" fill="#9aa7b4">one bond</text>
+        <path d="M110 98 L215 73 M110 128 L215 153" stroke="#3fb950" stroke-width="4"/>
+        <text x="535" y="64" font-size="12" fill="#9aa7b4">stack cables</text><text x="535" y="80" font-size="12" fill="#9aa7b4">at the back (a ring)</text>
+        <path d="M478 68 L418 90" stroke="#9aa7b4" stroke-dasharray="4 3"/>
+        <text x="535" y="140" font-size="12" fill="#f85149">box 1 loses power?</text><text x="535" y="157" font-size="12" fill="#9aa7b4">box 2 takes over, and the</text><text x="535" y="173" font-size="12" fill="#9aa7b4">server keeps its lower cable</text>
+      </g>
+    </svg></div>
+    <figcaption>(On a phone, swipe the picture sideways.) Without the stack: two switches, two configurations, and STP (L08) blocking one of the uplinks. With it: one switch that survives losing a box.</figcaption>
+  </figure>
+  <ul>
+    <li><b>Who decides?</b> The members elect one <b>active</b> switch (older texts: <i>master</i>) and one <b>standby</b>. On Cisco's StackWise the highest
+      priority (1–15) wins, then the lowest MAC address. The active one runs the control plane; every member forwards frames.</li>
+    <li><b>How many?</b> It depends on the model. Books say "up to nine", which was true for Cisco's older 3750 and 3850 families; Cisco documents up to
+      <b>eight</b> for the current Catalyst 9300. Other vendors: Juniper Virtual Chassis, Aruba VSF.</li>
+    <li><b>Where you meet it:</b> the wiring closet of an office floor. Start with one 48-port box, add a second when the desks fill up, still one switch to manage.</li>
+    <li><b>Not for:</b> total independence. A stack shares one software image and one brain, so one bug or one upgrade can take down the whole stack.
+      Data centers often prefer <b>MLAG</b> (Cisco: vPC): two switches that keep separate brains and cooperate only for the bonds.</li>
+    <li><b>Switch clustering</b> is an older, looser Cisco idea: separate switches, ordinary cables, one address to <i>manage</i> them through. It saves
+      logins; it doesn't make one switch, so it adds no redundancy.</li>
+  </ul>
+  <p class="source">Sources: <a href="https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9300-series-switches/white-paper-c11-741468.html">Cisco: Catalyst 9300 StackWise architecture</a> ·
+    <a href="https://www.cisco.com/c/en/us/support/docs/switches/catalyst-9300-series-switches/217684-verify-and-troubleshoot-stackwise-on-cat.html">Cisco: verify StackWise (election)</a>. Not run here: stacking is switch hardware, and a Linux bridge has no equivalent.</p>
+
+  <h4 id="see-fwpair">Two firewalls: the spare must know the conversations</h4>
+  <p>A second router is easy to use as a spare: routers don't remember packets. A <b>stateful firewall</b> does (<a href="L33-firewalls.html#state">L33</a>): it has a table of every open connection. If the spare takes over with an empty table, it sees packets from the
+    middle of thousands of conversations it never heard of, and drops them. Every download, call and SSH session dies, although the failover "worked". So a firewall <b>pair</b> has a third cable between the two boxes for <b>state sync</b>: each new
+    connection is copied to the partner. Then VRRP or the vendor's version moves the address, and users notice nothing. On Linux the parts are keepalived plus <code>conntrackd</code>. (Described, not run here.)</p>
 
   <h3 id="see-nines">5 · "Nines": how much downtime is 99.9 %?</h3>
   <p>Availability is the fraction of time a service works: <code>A = uptime / (uptime + downtime)</code>. Type a percentage or a downtime;
@@ -551,7 +593,7 @@
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">eleven questions, every answer explained</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">thirteen questions, every answer explained</span></h2>
   <div id="lesson-quiz"></div>
 
   <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
@@ -1023,6 +1065,7 @@ R1(config-if-vrrp)# priority 200</pre>
           <li>Master Down = 3 × adv + (256 − prio) × adv / 256 → 3.6 s at prio 100</li>
           <li><b>HSRP</b> Cisco, RFC 2281 · UDP 1985 · 224.0.0.2 (v2 .102) · <code>0000.0c07.acXX</code> · hello 3 / hold 10 · preempt off</li>
           <li><b>GLBP</b> Cisco, active-active, up to 4 vMACs · <b>CARP</b> OpenBSD, proto 112</li>
+          <li><b>stack</b> = several switches, one brain, one IP (active + standby) · <b>MLAG/vPC</b> = two brains, shared bonds · a bond can span either</li>
           <li>no authentication: anyone on the LAN can win · Linux: <code>arp_ignore=1 arp_announce=2</code></li>
         </ul>
       </div>
@@ -1527,93 +1570,135 @@ PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
   { tag: "what",
     prompt: "In a VRRP pair, what is the <b>virtual IP</b> (VIP)?",
     options: [
-      { text: "The real address of the Master router's interface.", explain: "No: the Master has its own real address (gw1: 10.0.0.2) and holds the VIP on top. The real address is the advert's <i>source</i>." },
-      { text: "An address that belongs to whichever router is Master right now; hosts use it as their default gateway.", correct: true,
-        explain: "Right. It moves (with the virtual MAC 00:00:5e:00:01:VRID) between routers, so hosts never need reconfiguring. Our bench: 10.0.0.1." },
-      { text: "A public IP the ISP gives you for redundancy.", explain: "No: the VIP is usually a private LAN address. VRRP is purely local to one LAN segment." },
-      { text: "The multicast address 224.0.0.18.", explain: "That's where adverts are <i>sent</i>, not the protected address." },
-    ] },
+      { text: "The address of the Master's own LAN interface, set up by hand",
+        explain: "No: the Master has its own real address (gw1: 10.0.0.2) and holds the VIP on top. The real address is the advert's <i>source</i>." },
+      { text: "An address that belongs to whichever router is Master right now", correct: true,
+        explain: "Right. Hosts use it as their default gateway. It moves (with the virtual MAC 00:00:5e:00:01:VRID) between routers, so hosts never need reconfiguring. Our bench: 10.0.0.1." },
+      { text: "A public address from the provider, as a spare for the first one",
+        explain: "No: the VIP is usually a private LAN address. VRRP is purely local to one LAN segment." },
+      { text: "The multicast address to which the two routers send their adverts",
+        explain: "That's where adverts are <i>sent</i>, not the protected address." } ] },
   { tag: "why",
     prompt: "Why were HSRP and VRRP invented (1998), when a LAN could already have two routers?",
     options: [
-      { text: "To double the bandwidth of the uplink.", explain: "No: HSRP/VRRP are active-passive per group; only one router forwards for a given VIP." },
-      { text: "Hosts are configured with only one default gateway, so a second router was useless to them when the first died.", correct: true,
+      { text: "A host has only one default gateway, so the second router didn't help it", correct: true,
         explain: "Right. The fix lives in the routers: they share one gateway address, so hosts need no change and no routing protocol." },
-      { text: "To encrypt traffic between hosts and the router.", explain: "VRRP encrypts nothing; VRRPv3 doesn't even authenticate." },
-      { text: "Because DHCP couldn't hand out gateway addresses.", explain: "DHCP can (option 3), but it hands out a fixed address: that's the very thing that needs to stay up." },
-    ] },
+      { text: "Both routers should carry half of the traffic each, for a faster uplink",
+        explain: "No: HSRP/VRRP are active-passive per group; only one router forwards for a given VIP." },
+      { text: "The traffic between the hosts and their router should be encrypted",
+        explain: "VRRP encrypts nothing; VRRPv3 doesn't even authenticate." },
+      { text: "DHCP couldn't tell the hosts the address of a gateway in those days",
+        explain: "DHCP can (option 3), but it hands out a fixed address: that's the very thing that needs to stay up." } ] },
   { tag: "how",
     prompt: "gw2 has priority 100 and adverts come every 1 s. gw1 freezes silently. When does gw2 take over?",
     options: [
-      { text: "Immediately: it notices the first missing advert.", explain: "No: one lost advert could be a dropped packet. VRRP waits for three intervals plus a skew." },
-      { text: "After 3 × 1 s + (256 − 100) × 1 s / 256 ≈ 3.6 s after the last advert.", correct: true,
-        explain: "Right: the Master Down Interval. FRR showed 3600 ms; our bench lost 2.8–3.4 s, because gw1's last advert came 0–1 s before the freeze." },
-      { text: "After 10 s, the hold time.", explain: "10 s is HSRP's default hold time, not VRRP's." },
-      { text: "Never: a frozen router still has its link up, so gw2 can't tell.", explain: "Link state doesn't matter to VRRP: the missing adverts are the signal. (It's bonding's miimon that can't see a frozen peer.)" },
-    ] },
+      { text: "About 1 s after the last advert: it notices that the next one is missing",
+        explain: "No: one lost advert could be a dropped packet. VRRP waits for three intervals plus a skew." },
+      { text: "About 10 s after the last advert: this is the hold time for a neighbour",
+        explain: "10 s is HSRP's default hold time, not VRRP's." },
+      { text: "Not at all: gw1's link is still up, so gw2 can't see that it is frozen",
+        explain: "Link state doesn't matter to VRRP: the missing adverts are the signal. (It's bonding's miimon that can't see a frozen peer.)" },
+      { text: "About 3.6 s after the last advert: 3 × 1 s, plus 156 ÷ 256 of a second", correct: true,
+        explain: "Right: the Master Down Interval. FRR showed 3600 ms; our bench lost 2.8–3.4 s, because gw1's last advert came 0–1 s before the freeze." } ] },
   { tag: "how",
     prompt: "e1 has an ECMP route via ea and eb, but a single long <code>ping</code> always goes via ea. Why?",
     options: [
-      { text: "ECMP is broken: it should alternate packets.", explain: "Per-packet alternation reorders TCP, so Linux (and RFC 2991/2992) hash per flow on purpose." },
-      { text: "The kernel hashes each flow's header fields and keeps a whole flow on one path; one ping is one flow.", correct: true,
-        explain: "Right. Many flows spread (our 20 UDP flows: 9 vs 13 packets); one flow never does. With hash policy 0 even different ports don't help." },
-      { text: "eb is down.", explain: "Then <code>ip route get</code> with other source ports wouldn't pick eb, but it did (sport 40001 → eb)." },
-      { text: "ICMP can't use ECMP.", explain: "It can; an ICMP flow is hashed on its addresses and protocol, so all pings between two hosts follow one path." },
-    ] },
+      { text: "The kernel alternates per packet, so one of the routes is missing",
+        explain: "Per-packet alternation reorders TCP, so Linux (and RFC 2991/2992) hash per flow on purpose." },
+      { text: "The path via eb is down, and the kernel has taken it out of use",
+        explain: "Then <code>ip route get</code> with other source ports wouldn't pick eb, but it did (sport 40001 → eb)." },
+      { text: "The kernel picks the path per flow, and one ping is one flow", correct: true,
+        explain: "Right. It hashes each flow's header fields, so its packets stay in order. Many flows spread (our 20 UDP flows: 9 vs 13 packets); one flow never does. With hash policy 0 even different ports don't help." },
+      { text: "The kernel can only spread TCP and UDP, since ICMP has no ports",
+        explain: "It can; an ICMP flow is hashed on its addresses and protocol, so all pings between two hosts follow one path." } ] },
   { tag: "where",
     prompt: "A bank needs its payment service back within minutes after losing a data centre, with almost no lost transactions. Which site?",
     options: [
-      { text: "Cold site", explain: "Empty room with power: weeks to buy, install and restore." },
-      { text: "Warm site", explain: "Gear in place but data restored from backups: hours to days, and you lose everything since the last backup." },
-      { text: "Hot site (or active-active in two data centres / cloud regions) with live replication", correct: true,
-        explain: "Right: RTO of minutes and RPO near zero need equipment running and data replicated continuously. Most expensive option." },
-      { text: "A nightly tape backup in the same building", explain: "Same building = same fire; and nightly means up to 24 h of lost transactions (RPO)." },
-    ] },
+      { text: "A hot site: machines running, data copied all the time", correct: true,
+        explain: "Right: an RTO of minutes and an RPO near zero need equipment that runs and data that is replicated continuously (or two active data centres). It's the most expensive option." },
+      { text: "A cold site: rooms with power, machines bought when needed",
+        explain: "Empty room with power: weeks to buy, install and restore." },
+      { text: "A warm site: machines in place, data restored from backups",
+        explain: "Gear in place but data restored from backups: hours to days, and you lose everything since the last backup." },
+      { text: "A second room in the same building, with a tape every night",
+        explain: "Same building = same fire; and nightly means up to 24 h of lost transactions (RPO)." } ] },
   { tag: "what",
     prompt: "Backups run every night at 02:00. The disk dies at 17:00, and restoring takes 3 hours. What were the RPO and RTO you actually achieved?",
     options: [
-      { text: "RPO 3 h, RTO 15 h", explain: "Swapped. RPO looks back (data lost), RTO looks forward (downtime)." },
-      { text: "RPO 15 h (02:00 → 17:00 of changes lost), RTO 3 h (down until 20:00)", correct: true,
-        explain: "Right. Try it in the timeline widget. To shrink the RPO back up more often or replicate; to shrink the RTO, restore faster." },
-      { text: "RPO 24 h, RTO 24 h", explain: "24 h is the backup interval (the worst case RPO), not what happened this time." },
-      { text: "Both zero, because there was a backup", explain: "A backup bounds the loss; it doesn't make it zero." },
-    ] },
+      { text: "RPO 3 h, RTO 15 h",
+        explain: "Swapped. RPO looks back (data lost), RTO looks forward (downtime)." },
+      { text: "RPO 15 h, RTO 3 h", correct: true,
+        explain: "Right: the changes from 02:00 to 17:00 are lost, and the service is down until 20:00. Try it in the timeline widget. To shrink the RPO back up more often or replicate; to shrink the RTO, restore faster." },
+      { text: "RPO 24 h, RTO 3 h",
+        explain: "24 h is the backup interval (the worst case RPO), not what happened this time." },
+      { text: "RPO 0 h, RTO 3 h",
+        explain: "The RTO is right, but a backup bounds the loss, it doesn't make it zero. All changes since 02:00 are gone." } ] },
+  { tag: "how",
+    prompt: "Your site needs a web server (99.9 % available) <b>and</b> a database (99.9 %). A friend says: \"Two parts with 99.9 % each make 99.99 %.\" What is right?",
+    options: [
+      { text: "About 99.9 %: the site is as good as its weakest part, and both are equal",
+        explain: "It would be so if both always failed at the same moment. But they fail at different times, and each time the site is down." },
+      { text: "About 99.99 %: a second part always adds one more nine to the first one",
+        explain: "Only if either part <i>alone</i> were enough. And then two copies with 99.9 % would even give 1 − 0.001 × 0.001 = 99.9999 %." },
+      { text: "About 99.8 %: each part can stop the site, so the numbers multiply", correct: true,
+        explain: "Right: 0.999 × 0.999 = 0.998. A chain is worse than each of its parts. Only copies that can replace each other make it better." },
+      { text: "About 99.95 %: the time without service is shared between the two parts",
+        explain: "Nothing is shared: the downtimes of the two parts add up, about 0.1 % + 0.1 %." } ] },
   { tag: "notfor",
     prompt: "Your server has two mirrored disks (RAID 1) and ransomware encrypts your files. What happens?",
     options: [
-      { text: "The second disk still has the clean files.", explain: "No: the mirror copies every write, including the encryption, instantly." },
-      { text: "Both disks hold encrypted files: redundancy protects against hardware failure, not against bad changes. You need a separate, older backup.", correct: true,
-        explain: "Right: redundancy ≠ backup. Keep 3-2-1 copies, one offline or immutable, and test restores." },
-      { text: "RAID detects ransomware and blocks it.", explain: "RAID knows nothing about file contents." },
-      { text: "Only one disk is affected because RAID 1 alternates writes.", explain: "That's not RAID 1 (mirroring writes to both)." },
-    ] },
+      { text: "The second disk still holds the clean files: swap the two and restart",
+        explain: "No: the mirror copies every write, including the encryption, instantly." },
+      { text: "RAID notices that whole files change at once, and stops the writing",
+        explain: "RAID knows nothing about file contents." },
+      { text: "Every other block is still clean: RAID 1 writes to the disks in turn",
+        explain: "That's not RAID 1 (mirroring writes to both)." },
+      { text: "Both disks hold the encrypted files: only an older, separate copy helps", correct: true,
+        explain: "Right: redundancy protects against broken hardware, not against bad changes. Redundancy ≠ backup. Keep 3-2-1 copies, one offline or immutable, and test restores." } ] },
   { tag: "notfor",
     prompt: "\"VRRP keeps my LAN safe because only my two routers know the VRID.\" What's wrong?",
     options: [
-      { text: "Nothing: VRIDs are secret.", explain: "They're in every advert, in plaintext (byte 35 of our capture)." },
-      { text: "VRRPv3 has no authentication: any host can send a higher-priority advert and become everyone's gateway (man-in-the-middle).", correct: true,
-        explain: "Right (RFC 9568 §9). Protect it at layer 2: filter IP protocol 112 from host ports, trusted ports, separate VLANs." },
-      { text: "VRRP is encrypted, so attackers can't read the VRID.", explain: "VRRP encrypts nothing." },
-      { text: "Only the TTL check is needed for security.", explain: "TTL 255 only stops adverts routed from another subnet; an attacker on the same LAN sends TTL 255 too." },
-    ] },
+      { text: "Any host on the LAN can send adverts with a higher priority and become the gateway", correct: true,
+        explain: "Right (RFC 9568 §9): VRRPv3 has no authentication, so this is a ready-made man-in-the-middle. Protect it at layer 2: filter IP protocol 112 from host ports, trusted ports, separate VLANs." },
+      { text: "Little: a VRID can be guessed, but it can be kept secret if you change it now and then",
+        explain: "They're in every advert, in plaintext (byte 35 of our capture)." },
+      { text: "The adverts are encrypted, but with a key that is the same for all routers of a maker",
+        explain: "VRRP encrypts nothing. Everyone on the LAN can read the VRID in every advert." },
+      { text: "Little: the check for TTL 255 already keeps out all adverts that aren't from a router",
+        explain: "TTL 255 only stops adverts routed from another subnet; an attacker on the same LAN sends TTL 255 too." } ] },
   { tag: "how",
-    prompt: "A VPN server fails every 30 days on average and takes 1 day to replace. Roughly what is its availability, and what helps most cheaply?",
+    prompt: "Two stateful firewalls work as a pair. The first one dies, and the second takes over the address within a second. Still all SSH sessions and downloads break off. What was missing?",
     options: [
-      { text: "99.9 %; nothing to improve.", explain: "720 / (720 + 24) = 96.8 %, about 11.8 days down per year." },
-      { text: "≈ 96.8 %; cutting MTTR (a rebuild script: 1 h) gives ≈ 99.86 %, and a second independent server more still.", correct: true,
-        explain: "Right: A = MTBF / (MTBF + MTTR). Try both presets in the MTBF calculator. Faster recovery is often cheaper than more hardware." },
-      { text: "50 %, because it's up 30 days and down 1.", explain: "That's not how ratios work: 30 / 31 ≈ 96.8 %." },
-      { text: "100 %, because it comes back.", explain: "Coming back doesn't erase the day it was down." },
-    ] },
+      { text: "A gratuitous ARP: the switch still sent all frames to the first one",
+        explain: "Then nothing at all would work, not even new connections. Here the address did move within a second." },
+      { text: "State sync: the second one didn't know the open connections", correct: true,
+        explain: "Right. It sees packets from the middle of conversations it has never heard of, and drops them. So firewall pairs copy each new connection to the partner, over a third cable (on Linux: conntrackd)." },
+      { text: "Preemption: the first one should have taken the address back",
+        explain: "It is dead, so it can't. And preemption only decides who holds the address after a repair." },
+      { text: "A shorter advert time: a second is too long for a TCP connection",
+        explain: "TCP survives a gap of a second easily: it sends the lost segments again." } ] },
+  { tag: "how",
+    prompt: "A VPN server runs 30 days on average between two failures and then takes 1 day to replace. What is its availability, and what does a script do that rebuilds it in 1 hour?",
+    options: [
+      { text: "About 99.9 %, and with the script about 99.99 %",
+        explain: "99.9 % would allow 8.8 hours of downtime per year. One day in 31 makes about 11.8 days per year: 720 / 744 = 96.8 %." },
+      { text: "About 96.8 %, and the script doesn't change this",
+        explain: "It would be the same if only the number of failures counted. But the time to repair is the other half of the formula." },
+      { text: "About 96.8 %, and with the script about 99.86 %", correct: true,
+        explain: "Right: A = MTBF / (MTBF + MTTR) = 720 / (720 + 24), then 720 / (720 + 1). Try both presets in the MTBF calculator. Faster recovery is often cheaper than more hardware; a second independent server helps more still." },
+      { text: "About 3.2 %, and with the script about 0.14 %",
+        explain: "Those are the shares of time when it is <i>down</i>: 24 / 744 and 1 / 721. Availability is the rest." } ] },
   { tag: "scenario",
     prompt: "Your friend in Tehran runs two VPN servers \"for redundancy\": same hosting provider, same /24, same protocol and port. One morning both stop working at the same moment. What went wrong in the design?",
     options: [
-      { text: "Bad luck: two independent failures at once.", explain: "Possible but very unlikely. Simultaneous failures usually have one cause." },
-      { text: "The copies weren't independent: one block on the provider's range or on the protocol fingerprint hit both (a common-mode failure).", correct: true,
-        explain: "Right. Real redundancy means diversity: different providers/ASes, different transports, client-side failover (sing-box urltest, Xray balancers). A national shutdown is common-mode for every foreign server." },
-      { text: "They should have used VRRP between the servers.", explain: "VRRP shares an address on one LAN; it can't help two servers in a datacentre far away that are blocked by the same rule." },
-      { text: "Two is not enough; ten servers in the same /24 would fix it.", explain: "Ten copies with the same weakness fail together just as well." },
-    ] },
+      { text: "Nothing: two independent failures just happened at the same moment, which is bad luck",
+        explain: "Possible but very unlikely. Simultaneous failures usually have one cause." },
+      { text: "A shared address was missing: with VRRP the second one would have taken over",
+        explain: "VRRP shares an address on one LAN; it can't help two servers in a datacentre far away that are blocked by the same rule." },
+      { text: "Two servers were too few: with ten of them in this /24 some would have survived",
+        explain: "Ten copies with the same weakness fail together just as well." },
+      { text: "The two servers shared their weak points, so a single block hit both of them", correct: true,
+        explain: "Right, a common-mode failure: one rule for the provider's range, or for the protocol's fingerprint, is enough. Real redundancy means diversity: different providers/ASes, different transports, client-side failover (sing-box urltest, Xray balancers). A national shutdown is common-mode for every foreign server." } ] },
   { tag: "scenario",
     prompt: "On our bench, pulling gw1's cables cost <b>0</b> pings, but freezing gw1 cost <b>26–32</b>. A colleague concludes \"VRRP failover is instant\". What do you tell them?",
     hint: "What did the switch do with the virtual MAC in each case, and who forwarded the frames?",

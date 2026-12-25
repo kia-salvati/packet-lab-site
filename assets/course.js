@@ -109,7 +109,7 @@ window.PACKETLAB_COURSE = {
       lessons: [
         { id: "L20", title: "TCP & UDP in depth", file: "L20-tcp-udp.html", minutes: 120, needs: ["L15"], status: "new-template",
           summary: "TCP header from a real SYN, seq/ack counting, an interactive state machine and sliding window, retransmission and congestion control; UDP; RSTs; netem 200 ms + 5% loss collapses 943 MB/s to ~50 KB/s." },
-        { id: "L21", title: "Ports & everyday protocols", file: "L21-ports-protocols.html", minutes: 110, needs: ["L20"], status: "new-template",
+        { id: "L21", title: "Ports & everyday protocols", file: "L21-ports-protocols.html", minutes: 120, needs: ["L20"], status: "new-template",
           summary: "Port ranges and /etc/services, ~30 everyday protocols with their ports and encrypted twins (STARTTLS vs implicit TLS), FTP active vs passive; nine services in a namespace, a password sniffed from Telnet/FTP/HTTP but not SSH/TLS, HTTP on 22 and SSH on 443, port blocking with nft; port drill." },
         { id: "L22", title: "DNS in depth", file: "L22-dns.html", minutes: 110, needs: ["L21"], status: "new-template",
           summary: "The DNS tree, recursive vs iterative, caching/TTL, every record type, zones and transfers, the message byte by byte, DNSSEC and encrypted DNS; build your own zone + resolver and break it." },
@@ -148,11 +148,11 @@ window.PACKETLAB_COURSE = {
     summary: "CIA, threat/vulnerability/exploit/risk, CVE/CVSS, least privilege, defence in depth, zero trust; AAA with real RADIUS (Accept/Reject/accounting), TACACS+, Kerberos, LDAP/LDAPS, SSO, MFA/TOTP, risk matrix, SIEM" },
         { id: "L32", title: "Attacks on the network", file: "L32-attacks.html", minutes: 75, needs: ["L12", "L22", "L09"], status: "new-template",
     summary: "A defender's map of attacks by layer: DoS/DDoS and amplification, spoofing and poisoning, on-path, rogue devices, malware, social engineering, insider and environmental threats; how each is detected and which defence stops it, then real nft rate limits, per-source meters, uRPF and kernel counters in the L33 bench (defence only)." },
-        { id: "L33", title: "Firewalls, IDS & hardening", file: "L33-firewalls.html", minutes: 90, needs: ["L32", "L14"], status: "new-template",
+        { id: "L33", title: "Firewalls, IDS & hardening", file: "L33-firewalls.html", minutes: 115, needs: ["L32", "L14"], status: "new-template",
           summary: "Packet-filter vs stateful vs NGFW, ACLs (first match, implicit deny), DMZ zones, IDS/IPS and hardening; build a 3-zone nftables firewall with conntrack, trace, NFLOG and a tiny IDS/IPS, and see why a censor uses the same parts; optional Cisco view." },
         { id: "L34", title: "Remote access & VPN basics", file: "L34-remote-access-vpn.html", minutes: 110, needs: ["L23", "L14"], status: "new-template",
           summary: "Site-to-site, client-to-site and clientless VPNs; GRE vs IPsec ESP/AH (transport/tunnel, IKE, NAT-T) built and captured in namespaces; SSH -L/-R/-D/-J; split vs full tunnel; RDP/VNC/VDI; in-band vs out-of-band management; optional Cisco view." },
-        { id: "L35", title: "Policies, documentation & physical security", file: "L35-policies.html", minutes: 90, needs: ["L19"], status: "new-template",
+        { id: "L35", title: "Policies, documentation & physical security", file: "L35-policies.html", minutes: 105, needs: ["L19"], status: "new-template",
     summary: "Change management with rollback, IRP/DRP/BCP/SOPs, policies (password, AUP, BYOD, on/offboarding, DLP), physical/logical/wiring/rack diagrams, NDA/SLA/MOU/MSA/SOW, full/incremental/differential backups and cold/warm/hot sites, layered physical security, power/HVAC/fire/safety; document a lab from ip -j, baseline it in git, fail and roll back a change, test a tar/rsync restore." },
       ] },
 

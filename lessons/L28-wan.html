@@ -402,6 +402,22 @@
   <p class="muted" style="font-size:13px">Where the numbers come from: <code>wan.sh sdwan-watch</code> on the bench in <a href="#build">④ Build scenario</a>,
     this machine, 2026-11-17, with the netem profiles fiber, lte and lossy (30% loss, 25 ms each way). They are our teaching links, not a real ISP.</p>
 
+  <h4 id="ztp">Zero-touch provisioning: the router that sets itself up</h4>
+  <p>A company opens 200 shops. Each needs an SD-WAN edge. Sending an engineer to every shop is slow and expensive; asking a shop assistant to type router commands won't work.
+    <b>Zero-touch provisioning (ZTP)</b> means: the box is shipped from the factory <b>unconfigured</b>, someone plugs in power and internet, and it fetches everything else itself.</p>
+  <ol>
+    <li><b>Before shipping:</b> the company registers the box's serial number with its controller and attaches a template: "shop 117, voice first, these VPN keys".</li>
+    <li><b>Plugged in:</b> the box gets an address by DHCP (L12), like any laptop. It has one thing built in: where to ask. Either a fixed name at the vendor, or an address that DHCP hands out.</li>
+    <li><b>Who are you?</b> The box shows a certificate burned in at the factory. The controller checks the serial number against its list.</li>
+    <li><b>And who are <i>you</i>?</b> The box must check the controller too. Otherwise anyone on that shop's network could answer first and own the router.</li>
+    <li><b>Download:</b> software update, configuration, tunnel keys. The tunnels come up and the shop is online, in minutes.</li>
+  </ol>
+  <p><b>The standard</b> for doing this safely is <b>SZTP</b> (RFC 8572, 2019). Its rule is the interesting part: the box only accepts a configuration that comes over a connection to a
+    server it already trusts, or that is <b>signed by its owner</b>. An "ownership voucher" from the manufacturer tells the box who its owner is. DHCP can point to the server with option 143
+    (IPv4) or 136 (IPv6), but DHCP is only a hint, never proof. <b>Where you meet it:</b> SD-WAN edges, access points that find their controller, data-center switches, your home router fetching its settings from the ISP (a cousin called TR-069).
+    <b>Not for:</b> sites with no internet at first boot, and it doesn't remove the work: it moves it into the template. A mistake there reaches all 200 shops.</p>
+  <p class="source">Source: <a href="https://www.rfc-editor.org/rfc/rfc8572">RFC 8572, Secure Zero Touch Provisioning</a> (updated by RFC 9646). Not run here: it needs a vendor's box and controller.</p>
+
   <!-- 7 · cellular -->
   <h3 id="cellular">7 · Cellular: from SIM card to internet</h3>
   <p>Every mobile generation changed <b>how many phones share the air</b> (the "multiple access" method) and made the core more IP-like:</p>
@@ -598,7 +614,7 @@
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions · all five kinds + real scenarios</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">13 questions · all five kinds + real scenarios</span></h2>
   <div id="lesson-quiz"></div>
 
   <!-- ═════════════════════════════ ④ DO ═════════════════════════════ -->
@@ -1023,6 +1039,7 @@ SPOKE1# show dmvpn
           <li>MPLS ≠ encryption · GRE (proto 47) ≠ encryption</li>
           <li>DMVPN = mGRE + NHRP (+IPsec): spokes register, spoke-to-spoke on demand</li>
           <li>SD-WAN = tunnels over every link + probes + central policy</li>
+          <li>Zero-touch provisioning: plug in → DHCP → prove who you are, <b>both ways</b> → download config (SZTP, RFC 8572)</li>
         </ul>
       </div>
       <div>
@@ -1391,104 +1408,144 @@ document.getElementById("print-cheatsheet").addEventListener("click", () => wind
 
 /* ───────────── ③ Quiz ───────────── */
 /* Rotate each question's options by a fixed amount so the right answer isn't always in the same place. */
-const rotateOptions = (questions) => questions.map((q, i) => q.options
-  ? { ...q, options: q.options.slice((i * 3) % q.options.length).concat(q.options.slice(0, (i * 3) % q.options.length)) } : q);
-PacketLab.createQuiz(document.getElementById("lesson-quiz"), rotateOptions([
+PacketLab.createQuiz(document.getElementById("lesson-quiz"), [
   { tag: "what",
     prompt: "What is an MPLS label, physically?",
     options: [
-      { text: "A 4-byte entry between the Ethernet header and the IP header: 20-bit label, 3-bit traffic class, bottom-of-stack bit, 8-bit TTL", correct: true,
-        explain: "Right (RFC 3032). EtherType 0x8847 tells the receiver a label comes next; the S bit says whether another label follows." },
-      { text: "An encrypted copy of the destination IP address",
+      { text: "A number of its own, in 4 bytes between the Ethernet and the IP header", correct: true,
+        explain: "Right (RFC 3032): 20-bit label, 3-bit traffic class, bottom-of-stack bit, 8-bit TTL. EtherType 0x8847 tells the receiver a label comes next; the S bit says whether another label follows." },
+      { text: "An encrypted copy of the destination address, in front of the IP header",
         explain: "No: a label is just a number with local meaning, and the real IP header sits right behind it, unencrypted." },
-      { text: "A VLAN tag with a different name",
+      { text: "Another name for the VLAN tag, which stays the same on the whole way",
         explain: "Both are small shims, but a VLAN tag (802.1Q, L09) marks a LAN segment and is never swapped hop by hop; an MPLS label is rewritten at every router." },
-      { text: "A field inside the IP header that routers rewrite",
+      { text: "A field in the IP header, which every router overwrites with a new number",
         explain: "No: IP has no label field. MPLS adds its own header, which is why it can carry IPv4, IPv6 or even Ethernet frames." } ] },
   { tag: "how",
     prompt: "A P router receives a packet with label 200. In the bench its table says <code>200 as to 300 via inet 10.0.3.2 dev to-pe2</code>. What does it do?",
     options: [
-      { text: "Looks up the destination IP, then picks a label", explain: "That's what a <b>PE</b> does when it pushes. A P router doesn't need the IP at all (ours has no route to the customer)." },
-      { text: "Replaces 200 with 300, lowers the label TTL, sends it to 10.0.3.2 on to-pe2", correct: true,
-        explain: "Right: a swap. One exact-match lookup on a small number, no IP lookup." },
-      { text: "Removes the label and delivers the IP packet", explain: "That's a pop: the entry would have no <code>as</code> part, like pe2's <code>300 via inet 10.12.0.10</code>." },
-      { text: "Adds label 300 on top of 200 (a stack of two)", explain: "That would be a push onto a stack (used for VPNs and traffic engineering); <code>as to 300</code> replaces the top label." } ] },
+      { text: "It looks up the target's IP address and then picks label 300",
+        explain: "That's what a <b>PE</b> does when it pushes. A P router doesn't need the IP at all (ours has no route to the customer)." },
+      { text: "It takes off label 200 and delivers the IP packet to 10.0.3.2",
+        explain: "That's a pop: the entry would have no <code>as</code> part, like pe2's <code>300 via inet 10.12.0.10</code>." },
+      { text: "It puts label 300 on top of 200 and sends both on to 10.0.3.2",
+        explain: "That would be a push onto a stack (used for VPNs and traffic engineering); <code>as to 300</code> replaces the top label." },
+      { text: "It replaces 200 by 300 and sends the packet on to 10.0.3.2", correct: true,
+        explain: "Right: a swap. One exact-match lookup on a small number, no IP lookup." } ] },
   { tag: "notfor",
     prompt: "A bank says: \"Our branches use an MPLS VPN from the telecom, so our traffic is encrypted.\" What's wrong?",
     options: [
-      { text: "Nothing: VPN always means encryption", explain: "\"VPN\" in MPLS L3VPN means a <b>separate routing table</b> per customer (VRF), not encryption." },
-      { text: "MPLS separates customers' routes, but packets travel in clear: the provider, or anyone tapping its fiber, can read them", correct: true,
-        explain: "Right. That's why many companies run IPsec (or a GRE-over-IPsec / SD-WAN overlay) on top of their MPLS links." },
-      { text: "MPLS encrypts, but only the labels", explain: "Labels are not encrypted either: tcpdump printed them in ④ (<code>label 200</code>)." },
-      { text: "MPLS is encrypted only between P routers", explain: "No part of MPLS encrypts; our capture between p1 and p2 showed <code>10.11.0.10 → 10.12.0.10</code> in clear." } ] },
+      { text: "Nothing is wrong: a VPN is always encrypted, whoever it is rented from",
+        explain: "\"VPN\" in MPLS L3VPN means a <b>separate routing table</b> per customer (VRF), not encryption." },
+      { text: "MPLS only keeps the customers apart: the telecom can read every packet", correct: true,
+        explain: "Right, and so can anyone tapping its fiber: the packets travel in clear. That's why many companies run IPsec (or a GRE-over-IPsec / SD-WAN overlay) on top of their MPLS links." },
+      { text: "MPLS encrypts the labels only: the addresses inside can still be read",
+        explain: "Labels are not encrypted either: tcpdump printed them in ④ (<code>label 200</code>)." },
+      { text: "MPLS encrypts between P routers only: the way to the branches is open",
+        explain: "No part of MPLS encrypts; our capture between p1 and p2 showed <code>10.11.0.10 → 10.12.0.10</code> in clear." } ] },
   { tag: "why",
     prompt: "Why was DSL built on top of the telephone copper pair instead of new cable?",
     options: [
-      { text: "Copper is faster than fiber", explain: "It isn't: copper's usable frequency range falls fast with distance, which is why VDSL needs short loops." },
-      { text: "The copper already ran to almost every home; voice used only 0–4 kHz, so data could use the higher frequencies on the same pair", correct: true,
-        explain: "Right. Reusing existing wire is the cheapest last mile; a splitter keeps phone and data apart, and a DSLAM ends the lines at the exchange." },
-      { text: "Regulators banned new cables", explain: "Not the reason. Cost was: digging to every house is the most expensive part of any network." },
-      { text: "DSL needed the phone network's encryption", explain: "Phone lines aren't encrypted. DSL just shares the wire." } ] },
+      { text: "It carries data faster than fiber, as long as the way isn't too long",
+        explain: "It isn't: copper's usable frequency range falls fast with distance, which is why VDSL needs short loops." },
+      { text: "It was the only cable that the regulators allowed to be used for data",
+        explain: "Not the reason. Cost was: digging to every house is the most expensive part of any network." },
+      { text: "It was there already, and the voice left the higher frequencies free", correct: true,
+        explain: "Right: the copper ran to almost every home, and voice used only 0–4 kHz. Reusing existing wire is the cheapest last mile; a splitter keeps phone and data apart, and a DSLAM ends the lines at the exchange." },
+      { text: "It was encrypted already, which other cables would have had to add",
+        explain: "Phone lines aren't encrypted. DSL just shares the wire." } ] },
   { tag: "notfor",
     prompt: "A friend wants satellite internet for online gaming and picks a GEO plan with \"100 Mbit/s\". What should you tell them?",
     options: [
-      { text: "100 Mbit/s is plenty for games", explain: "Games need low <b>latency</b>, not bandwidth. Bandwidth was never the problem." },
-      { text: "GEO is 35,786 km up: four trips at light speed alone are ~480 ms, real measured ~600–700 ms RTT. A LEO service or any wired line is far better", correct: true,
-        explain: "Right. Physics sets the floor (calculator in ①); Ookla measured 683 ms median for HughesNet in Q1 2025. LEO (~550 km) is around 40–50 ms." },
-      { text: "Use a VPN to make it faster", explain: "A VPN adds a detour and overhead; it can't shorten the trip to the satellite." },
-      { text: "Turn on QoS on the home router", explain: "QoS (L37) can stop your own downloads from adding queueing delay, but it can't remove 480 ms of distance." } ] },
+      { text: "The plan is a good choice: games need a lot of bandwidth, and 100 Mbit/s is enough for several players",
+        explain: "Games need low <b>latency</b>, not bandwidth. Bandwidth was never the problem." },
+      { text: "The way to the satellite is slow only because of the detour: a VPN with a server near the game shortens it",
+        explain: "A VPN adds a detour and overhead; it can't shorten the trip to the satellite." },
+      { text: "The delay comes from the queue in the home router: with QoS for the game's packets it nearly goes away",
+        explain: "QoS (L37) can stop your own downloads from adding queueing delay, but it can't remove 480 ms of distance." },
+      { text: "The way to the satellite alone takes about half a second per ping: take a LEO service or a wired line", correct: true,
+        explain: "Right. GEO is 35,786 km up: four trips at light speed are ~480 ms. Physics sets the floor (calculator in ①); Ookla measured 683 ms median for HughesNet in Q1 2025. LEO (~550 km) is around 40–50 ms." } ] },
+  { tag: "scenario",
+    prompt: "Two neighbours complain. Sara's internet gets slow every evening, when the whole street is online. Amir's is equally slow all day long, and his house is far from the exchange. Which last miles fit?",
+    options: [
+      { text: "Sara has DSL, Amir has cable (DOCSIS)",
+        explain: "The other way round: a DSL pair isn't shared with the street, and a cable network isn't slower just because the house is far away." },
+      { text: "Sara has a T1 line, Amir has a GPON fiber",
+        explain: "A leased T1 has a fixed rate at any hour. And light in a fiber doesn't get slower over some kilometres." },
+      { text: "Sara has cable (DOCSIS), Amir has DSL", correct: true,
+        explain: "Right. On cable, everyone on one node shares the same channels, so the evening is slow. On DSL you have the copper pair to yourself, but its speed falls quickly with the distance." },
+      { text: "Sara has dial-up, Amir has a LEO satellite",
+        explain: "Dial-up is slow all day, for one user per call. And a LEO dish needs no exchange at all." } ] },
   { tag: "how",
     prompt: "In a DMVPN, spoke 1 wants to send to spoke 3 directly. How does it learn spoke 3's real address?",
     options: [
-      { text: "Every spoke has every other spoke in its config", explain: "That's a static full mesh, the thing DMVPN was made to avoid." },
-      { text: "It asks the hub with NHRP: \"which NBMA address has tunnel address 172.16.0.3?\", then builds a dynamic mGRE tunnel", correct: true,
-        explain: "Right. Spokes register their real address with the hub (the NHRP server) when they come up; the hub answers resolution requests." },
-      { text: "It broadcasts an ARP request over the internet", explain: "ARP only works on one LAN segment (L07); NHRP is the WAN version of that question." },
-      { text: "BGP sends it the address", explain: "A routing protocol tells you which tunnel address to use as next hop; NHRP turns that into the underlay address." } ] },
+      { text: "It asks the hub with NHRP which real address belongs to the tunnel address", correct: true,
+        explain: "Right. Spokes register their real (NBMA) address with the hub when they come up; the hub answers the question, and spoke 1 then builds a direct mGRE tunnel." },
+      { text: "It finds it in its own configuration, where all the other spokes are listed",
+        explain: "That's a static full mesh, the thing DMVPN was made to avoid." },
+      { text: "It asks all the spokes at once with an ARP broadcast through the tunnel",
+        explain: "ARP only works on one LAN segment (L07); NHRP is the WAN version of that question." },
+      { text: "It gets it from the hub with BGP, together with the route to spoke 3's LAN",
+        explain: "A routing protocol tells you which tunnel address to use as next hop; NHRP turns that into the underlay address." } ] },
   { tag: "what",
     prompt: "Which description fits SD-WAN best?",
     options: [
-      { text: "A faster type of fiber", explain: "SD-WAN isn't a link at all; it runs over whatever links you have." },
-      { text: "Edge devices that build tunnels over several links, measure loss/latency/jitter on each, and steer each application by a central policy", correct: true,
-        explain: "Right: overlay + probes + controller. <code>wan.sh sdwan-watch</code> is the smallest version of it." },
-      { text: "The MPLS core inside a provider", explain: "That's the provider's underlay; SD-WAN often runs over it as one of the links." },
-      { text: "A wireless standard for offices", explain: "Wi-Fi is the LAN (L26). SD-WAN is about the WAN links between sites." } ] },
+      { text: "Fiber lines whose speed can be changed by software, without a technician",
+        explain: "SD-WAN isn't a link at all; it runs over whatever links you have." },
+      { text: "Boxes that measure several links and pick one of them for each application", correct: true,
+        explain: "Right: overlay tunnels + probes for loss, latency and jitter + a central policy. <code>wan.sh sdwan-watch</code> is the smallest version of it." },
+      { text: "The core of a provider, where labels take the place of the IP addresses",
+        explain: "That's the provider's underlay; SD-WAN often runs over it as one of the links." },
+      { text: "A radio standard for offices, whose access points are managed centrally",
+        explain: "Wi-Fi is the LAN (L26). SD-WAN is about the WAN links between sites." } ] },
   { tag: "where",
     prompt: "In a 4G/5G network, where does your phone's private address get translated to a public one, and where can the operator filter every subscriber at once?",
     options: [
-      { text: "In the phone's SIM card", explain: "The SIM stores identity and keys; it doesn't route or NAT." },
-      { text: "At the base station (eNB/gNB)", explain: "The base station forwards your packets inside GTP tunnels; it doesn't see the internet side." },
-      { text: "At or just after the user-plane gateway (PGW / UPF): CGNAT and DPI sit there, in the operator's core", correct: true,
-        explain: "Right. Every packet from every phone passes those few boxes, which is why mobile is so easy to filter or shut down centrally." },
-      { text: "At the website's server", explain: "The server only sees the shared public address after CGNAT." } ] },
+      { text: "At the gateway of the operator's core, where CGNAT and DPI sit", correct: true,
+        explain: "Right: at or just after the user-plane gateway (PGW / UPF). Every packet from every phone passes those few boxes, which is why mobile is so easy to filter or shut down centrally." },
+      { text: "On the SIM card, which holds the subscriber's identity and keys",
+        explain: "The SIM stores identity and keys; it doesn't route or NAT." },
+      { text: "At the base station, where all the phones of a cell come together",
+        explain: "The base station forwards your packets inside GTP tunnels; it doesn't see the internet side." },
+      { text: "At the website's server, which only sees the shared address",
+        explain: "The server only sees the shared public address after CGNAT." } ] },
   { tag: "scenario",
     prompt: "Your cousin in Tehran says: \"Every evening at 4 pm my mobile data dies, but my mother's home VDSL still works.\" Which explanation fits the reported patterns best?",
     options: [
-      { text: "Their phone's battery saver turns off data", explain: "Possible in theory, but it wouldn't match a whole city at a fixed hour." },
-      { text: "A mobile-only curfew: the operators' cores were cut on a schedule while fixed lines stayed up, like the autumn 2022 curfews (IODA, Kentik, OONI reported)", correct: true,
-        explain: "Right. Mobile networks have a few central gateways and per-SIM identity, so they can be switched off separately from DSL/fiber." },
-      { text: "VDSL is encrypted and LTE isn't", explain: "Neither last mile is encrypted end to end; the difference is who controls the switch, not encryption." },
-      { text: "LTE always fails at rush hour", explain: "Congestion makes things slow, not fully dead at an exact time every day." } ] },
+      { text: "A setting on your phone: the battery saver switches mobile data off in the evening, and Wi-Fi stays on",
+        explain: "Possible in theory, but it wouldn't match a whole city at a fixed hour." },
+      { text: "A difference in encryption: VDSL lines are encrypted and can't be filtered, but LTE connections can",
+        explain: "Neither last mile is encrypted end to end; the difference is who controls the switch, not encryption." },
+      { text: "A curfew for mobile data: the operators' cores are switched off by the clock, fixed lines aren't", correct: true,
+        explain: "Right, like the autumn 2022 curfews (IODA, Kentik, OONI reported). Mobile networks have a few central gateways and per-SIM identity, so they can be switched off separately from DSL/fiber." },
+      { text: "A full cell: at rush hour too many phones share the air, and a fixed line has its wire for itself",
+        explain: "Congestion makes things slow, not fully dead at an exact time every day." } ] },
   { tag: "scenario",
     prompt: "The real output from ④ after the fiber went bad: <code>gre1 loss=30% rtt=50.178ms | gre2 loss=5% rtt=50.145ms -&gt; best gre2 (SWITCH from gre1)</code>. Why did it switch, even though gre2 also lost a probe?",
     options: [
-      { text: "Because gre2's RTT is 0.03 ms lower", explain: "No: the RTTs are equal for practical purposes, and the script needs a 20 ms advantage before RTT alone can move traffic." },
-      { text: "Because gre2 has less loss (5% vs 30%): loss is compared first, RTT only breaks ties", correct: true,
-        explain: "Right. One lost probe out of 20 on LTE reads as 5%; 30% on fiber hurts TCP and voice far more. Real SD-WAN weighs loss, delay and jitter per application." },
-      { text: "Because the kernel noticed gre1 was down", explain: "gre1 was never \"down\": the cable stayed plugged in. The kernel doesn't measure loss; that's why probes exist." },
-      { text: "Because SD-WAN always prefers LTE", explain: "The policy prefers gre1 (fiber); it moved back to gre1 as soon as the fiber healed (the next run in ④)." } ] },
+      { text: "The RTT is compared first, and gre2's is a bit lower",
+        explain: "No: the RTTs are equal for practical purposes, and the script needs a 20 ms advantage before RTT alone can move traffic." },
+      { text: "The kernel had noticed that the cable of gre1 was down",
+        explain: "gre1 was never \"down\": the cable stayed plugged in. The kernel doesn't measure loss; that's why probes exist." },
+      { text: "The policy prefers LTE, as long as it's working at all",
+        explain: "The policy prefers gre1 (fiber); it moved back to gre1 as soon as the fiber healed (the next run in ④)." },
+      { text: "Loss is compared first, and 5 % is better than 30 %", correct: true,
+        explain: "Right: RTT only breaks ties. One lost probe out of 20 on LTE reads as 5%; 30% on fiber hurts TCP and voice far more. Real SD-WAN weighs loss, delay and jitter per application." } ] },
   { tag: "where",
     prompt: "A smart door lock talks to its home hub on 908 MHz (US) / 868 MHz (EU) in a mesh with the light switches. Which radio is it?",
     options: [
-      { text: "Zigbee", explain: "Zigbee is also a mesh, but it uses IEEE 802.15.4, mostly on 2.4 GHz." },
-      { text: "Z-Wave", correct: true, explain: "Right: sub-GHz, a mesh with one controller; the lower frequency passes walls better than 2.4 GHz." },
-      { text: "NFC", explain: "NFC works only over a few centimetres at 13.56 MHz: tap to pay, not a home mesh." },
-      { text: "Bluetooth LE", explain: "BLE uses 2.4 GHz; some locks use it to talk to your phone, but not on 868/908 MHz." } ] },
+      { text: "Zigbee",
+        explain: "Zigbee is also a mesh, but it uses IEEE 802.15.4, mostly on 2.4 GHz." },
+      { text: "Z-Wave", correct: true,
+        explain: "Right: sub-GHz, a mesh with one controller; the lower frequency passes walls better than 2.4 GHz." },
+      { text: "NFC",
+        explain: "NFC works only over a few centimetres at 13.56 MHz: tap to pay, not a home mesh." },
+      { text: "Bluetooth LE",
+        explain: "BLE uses 2.4 GHz; some locks use it to talk to your phone, but not on 868/908 MHz." } ] },
   { tag: "how",
     prompt: "Compute it yourself: what is the minimum ping RTT through a GEO satellite directly overhead (height 35,786 km, c ≈ 300,000 km/s)? Why four trips, not two?",
     hint: "Who has to go up and down for a ping and its reply?",
     reveal: "<p>The request goes up from your dish and down to the ground station (2 × 35,786 km), the reply goes up and down again (2 × 35,786 km): 143,144 km ÷ 299,792 km/s ≈ <b>0.477 s</b>. At a low elevation the satellite is further away (about 521 ms at 25°). Real links measure 600–700 ms because of processing, queues and the path from the ground station to the server.</p>" },
-]));
+]);
 </script>
 </body>
 </html>

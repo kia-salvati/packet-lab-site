@@ -136,7 +136,7 @@
       </ul>
       <h3 style="margin-top:10px">📚 Needs</h3>
       <ul>
-        <li>L10 IPv4 addresses (classes, private ranges; being written), and <a href="L01-binary-hex.html">L01 Binary &amp; hex</a>: bits, powers of two, AND</li>
+        <li><a href="L10-ipv4.html">L10 IPv4 addresses</a> (classes, private ranges), and <a href="L01-binary-hex.html">L01 Binary &amp; hex</a>: bits, powers of two, AND</li>
         <li><a href="L07-arp.html">L07 ARP</a>: "same subnet? ARP for the host; otherwise ARP for the gateway"</li>
         <li><a href="L00-lab-bench.html">L00 Lab bench</a>: namespaces and the holder pattern</li>
       </ul>
@@ -351,6 +351,16 @@ hosts     172.16.32.1 – 172.16.47.254 → 2¹² − 2 = 4094</div>
     </div>
   </div>
 
+  <h4 id="classb-examples">Two class B examples, step by step</h4>
+  <p>People fear these because the line falls in the <b>third</b> number. The method doesn't change; only the place where you count does.</p>
+  <table class="parts">
+    <tr><td><b>172.16.100.7/18</b></td><td>mask 255.255.<b>192</b>.0 → block size 256 − 192 = <b>64</b>, counted in the third number: 0, 64, 128, 192. The address has 100 there, so it lives in the block that starts at 64.
+      Network <code>172.16.64.0</code>, next one 172.16.128.0, so broadcast <code>172.16.127.255</code>. Hosts <code>172.16.64.1</code> to <code>172.16.127.254</code>: 2<sup>14</sup> − 2 = 16,382</td></tr>
+    <tr><td><b>172.16.21.7/23</b></td><td>mask 255.255.<b>254</b>.0 → block size <b>2</b>: 0, 2, 4 … 20, 22. 21 belongs to the block that starts at 20. Network <code>172.16.20.0</code>, broadcast <code>172.16.21.255</code>, hosts <code>172.16.20.1</code> to <code>172.16.21.254</code>: 510.
+      The surprise: <code>172.16.20.255</code> and <code>172.16.21.0</code> are ordinary <b>host</b> addresses here</td></tr>
+  </table>
+  <p>Both answers were checked with Python's <code>ipaddress</code> on this machine. Try <code>ipcalc 172.16.100.7/18</code> yourself.</p>
+
   <h3 id="vlsm">7 · VLSM: cut the cake, biggest slice first</h3>
   <p>Fixed-size subnets waste space: a two-router link doesn't need 30 addresses. <b>VLSM</b> gives each subnet the size it needs. One
     rule makes it work: <b>a block must start on a multiple of its own size</b> (a /28 = 16 addresses can start at .96 or .112,
@@ -426,6 +436,20 @@ hosts     172.16.32.1 – 172.16.47.254 → 2¹² − 2 = 4094</div>
     h2 should be <code>10.20.0.70/27</code> but someone typed <code>/24</code>; then h3 gets a wrong gateway. Each <b>case</b> changes one
     thing; the strip on top shows the host's decision. Every result is from the bench run in ④.</p>
   <div id="mask-scene"></div>
+  <h4 id="four-pings">Four pings that find the broken part</h4>
+  <p>Go from the inside out. The <b>first ping that fails</b> tells you where to look. Real run in the L33 bench, from <code>pc</code>, with the cable behind the router cut on purpose (24 December 2026):</p>
+  <div class="term"><pre class="cmd">for t in 127.0.0.1 10.0.1.10 10.0.1.1 203.0.113.10; do ping -n -c 1 -W 1 $t | sed -n 2p; done</pre>
+    <pre class="out">64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.016 ms
+64 bytes from 10.0.1.10: icmp_seq=1 ttl=64 time=0.011 ms
+64 bytes from 10.0.1.1: icmp_seq=1 ttl=64 time=0.032 ms
+<mark class="leak">From 10.0.1.1 icmp_seq=1 Destination Net Unreachable</mark></pre></div>
+  <table class="parts">
+    <tr><td>1 · <code>127.0.0.1</code></td><td>fails → the computer's own network software is broken (very rare)</td></tr>
+    <tr><td>2 · my own address</td><td>fails → the address isn't really set, or the interface is off</td></tr>
+    <tr><td>3 · my gateway</td><td>fails → cable, Wi-Fi, VLAN, wrong mask or wrong gateway: the problem is on <b>this</b> LAN</td></tr>
+    <tr><td>4 · a host far away, by <b>number</b></td><td>fails → my side is fine; the router or something behind it isn't (here the router even says so itself: "Net Unreachable"). All four work but names don't? Then it's DNS (L22)</td></tr>
+  </table>
+  <p>Careful with 3 and 4: some devices don't answer pings on purpose (<a href="L16-icmp-mtu.html">L16</a>). Check <code>ip neigh</code> before you blame the gateway.</p>
   <div class="if-then">
     <div class="card"><strong>Mask too big (e.g. /24 instead of /27)</strong>The host thinks far-away addresses are neighbours and ARPs
       for them directly. Gateway and internet work; other local subnets fail, in <b>both</b> directions (the reply goes the wrong way too).</div>
@@ -579,7 +603,7 @@ hosts     172.16.32.1 – 172.16.47.254 → 2¹² − 2 = 4094</div>
   </div>
 
   <!-- ═════════════════════════════ ③ CHECK ═════════════════════════════ -->
-  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">12 questions, then unlimited practice</span></h2>
+  <h2 id="check" class="step-banner"><span class="step-num">③</span> Check it <span class="step-sub">13 questions, then unlimited practice</span></h2>
   <p>Each question is tagged with the question it trains. Wrong answers are fine; read every explanation.</p>
   <div id="subnet-quiz"></div>
 
@@ -1841,124 +1865,135 @@ PacketLab.createQuiz(document.getElementById("subnet-quiz"), [
   { tag: "what",
     prompt: "What does the <code>/26</code> in <code>192.168.10.77/26</code> mean?",
     options: [
-      { text: "The first 26 bits are the network part; the mask is 255.255.255.192", correct: true,
-        explain: "Right. 26 ones then 6 zeros: 8 + 8 + 8 + 2 → the last octet is 11000000 = 192. 6 host bits → 64 addresses, 62 usable." },
-      { text: "The subnet can hold 26 hosts",
-        explain: "No: the number counts <i>network</i> bits. Hosts come from the bits that are left: 2^(32 − 26) − 2 = 62." },
-      { text: "It's subnet number 26 of the 192.168.10.0 network",
+      { text: "The last 26 bits are the host part",
+        explain: "The other way round: the slash counts from the left. 26 network bits leave only 6 host bits: 64 addresses, 62 usable." },
+      { text: "The address is in subnet number 26",
         explain: "Subnets aren't numbered by the slash. This address sits in the second /26 (block 64 → .64–.127)." },
-      { text: "The address is valid for 26 days (a DHCP lease)",
-        explain: "Lease times live in DHCP (L12), never in the address notation." },
-    ] },
+      { text: "The first 26 bits are the network part", correct: true,
+        explain: "Right. 26 ones then 6 zeros: 8 + 8 + 8 + 2 → the last octet is 11000000 = 192. 6 host bits → 64 addresses, 62 usable." },
+      { text: "The subnet has room for 26 hosts",
+        explain: "The number counts <i>network</i> bits. Hosts come from the 6 bits that are left: 2⁶ − 2 = 62." } ] },
   { tag: "why",
     prompt: "Why was CIDR introduced in 1993?",
     options: [
-      { text: "To encrypt routing information between ISPs",
+      { text: "Providers wanted their routing information encrypted on its way",
         explain: "CIDR has nothing to do with encryption. Routing security came much later (RPKI, L18)." },
-      { text: "Class B addresses were running out and routing tables were growing too fast, because classes came in only three sizes", correct: true,
-        explain: "Right. RFC 1519: Class C (254 hosts) was too small and Class B (65,534) too large for most organisations. Any power-of-two block, announced as one prefix, fixed both." },
-      { text: "To let companies split their own network into subnets",
+      { text: "Class B was running out, and the routing tables were growing too fast", correct: true,
+        explain: "Right. RFC 1519: Class C (254 hosts) was too small and Class B (65,534) too large for most organisations. Blocks of any power-of-two size, announced as one prefix, fixed both." },
+      { text: "Companies had no way to split up their own network into subnets",
         explain: "That was subnetting, 8 years earlier (RFC 950, 1985). CIDR applied the same idea to the whole internet, including summarizing upwards." },
-      { text: "To replace IPv4 with longer addresses",
-        explain: "That's IPv6 (L13). CIDR only made better use of the existing 32 bits." },
-    ] },
+      { text: "Addresses of 32 bits were too short, so they had to become longer",
+        explain: "That's IPv6 (L13). CIDR only made better use of the existing 32 bits." } ] },
   { tag: "how",
     prompt: "What is the network address of <code>172.16.45.200/20</code>?",
     options: [
+      { text: "172.16.32.0", correct: true,
+        explain: "Right. Block 16; 45 falls in 32…47. Network 172.16.32.0, broadcast 172.16.47.255, 4,094 hosts (ipcalc agrees, ④)." },
       { text: "172.16.45.0",
         explain: "That would be true for a /24. With /20 the line falls inside the 3rd octet, so the 3rd octet changes too." },
       { text: "172.16.40.0",
         explain: "Close, but 40 isn't a multiple of the block. /20 → mask 240 in the 3rd octet → block 16: multiples 0, 16, 32, 48." },
-      { text: "172.16.32.0", correct: true,
-        explain: "Right. Block 16; 45 falls in 32…47. Network 172.16.32.0, broadcast 172.16.47.255, 4,094 hosts (ipcalc agrees, ④)." },
       { text: "172.16.0.0",
-        explain: "That's the old Class B network (/16). The /20 cuts it into 16 smaller pieces." },
-    ] },
+        explain: "That's the old Class B network (/16). The /20 cuts it into 16 smaller pieces." } ] },
   { tag: "how",
     prompt: "Why do VLSM plans assign the <b>biggest</b> subnets first?",
     options: [
-      { text: "Because routers read the routing table from the biggest subnet down",
+      { text: "Routers go through their table from the biggest subnet to the smallest",
         explain: "Routers pick the <i>longest</i> matching prefix (L15), regardless of table order. The order matters for the plan, not the router." },
-      { text: "Each block must start on a multiple of its own size; when sizes shrink as you go, the next free address is always on a boundary, so nothing is wasted", correct: true,
-        explain: "Right. 64 → 32 → 16 → 4: each start (.0, .64, .96, .112) is automatically a multiple of the next size. Small-first leaves ragged gaps (① §7)." },
-      { text: "Big subnets need lower numbers to be reachable from the internet",
+      { text: "Only the low addresses of a block can be reached from the internet",
         explain: "Position inside a block changes nothing about reachability; that depends on routing and NAT." },
-      { text: "Because the biggest subnet must always be subnet zero",
+      { text: "The biggest subnet has to be subnet zero, or its broadcast won't work",
         explain: "Any aligned position works. Biggest-first is just the order that never creates gaps." },
-    ] },
+      { text: "The next free address then always fits as the start of the next block", correct: true,
+        explain: "Right. Each block must start on a multiple of its own size. 64 → 32 → 16 → 4: each start (.0, .64, .96, .112) is automatically a multiple of the next size. Small-first leaves ragged gaps (① §7)." } ] },
+  { tag: "how",
+    prompt: "A LAN needs addresses for 30 PCs <b>and</b> for the router. What is the smallest subnet that fits?",
+    options: [
+      { text: "/27, with 32 usable addresses",
+        explain: "A /27 has 32 addresses, but the first names the network and the last is the broadcast. 30 are left, and you need 31." },
+      { text: "/28, with 30 usable addresses",
+        explain: "A /28 has only 4 host bits: 2⁴ − 2 = 14 usable addresses. 30 is the number for a /27." },
+      { text: "/26, with 62 usable addresses", correct: true,
+        explain: "Right. 30 PCs and the router's own address make 31. A /27 has 2⁵ − 2 = 30 usable ones: one too few." },
+      { text: "/25, with 62 usable addresses",
+        explain: "A /25 would work, but it has 2⁷ − 2 = 126 usable addresses. There is a smaller one that fits." } ] },
   { tag: "what",
     prompt: "Which statement about /31 and /32 is true?",
     options: [
-      { text: "A /31 has 2 − 2 = 0 usable hosts, so it's useless",
+      { text: "A /31 has no usable address, since the formula gives 2 − 2 = 0",
         explain: "That's the general formula, but RFC 3021 (2000) makes /31 special: on a point-to-point link both addresses are usable, there's no broadcast." },
-      { text: "/31 gives two usable addresses for a router-to-router link; /32 is a single address, used for loopbacks and host routes", correct: true,
-        explain: "Right. Linux even skips the broadcast entry for a /31 (④). A /32 on <code>lo</code> gives a router a stable identity (L17)." },
-      { text: "A /32 is a network of 32 hosts",
+      { text: "A /32 has 32 addresses, of which 30 can be given to hosts",
         explain: "/32 means all 32 bits are network bits: zero host bits, one address. 32 hosts would need a /27 (30 usable)." },
-      { text: "/31 and /32 are only valid in IPv6",
+      { text: "A /32 is only allowed in IPv6, where it names a single host",
         explain: "Both are normal IPv4. IPv6 has its own equivalents (/127 links, /128 hosts, L13)." },
-    ] },
+      { text: "A /31 has two usable addresses, for a link between two routers", correct: true,
+        explain: "Right (RFC 3021). There's no broadcast, and Linux even skips the entry for it (④). A /32 is a single address, used for loopbacks and host routes (L17)." } ] },
   { tag: "where",
     prompt: "Where would you most likely find a /30 or /31?",
     options: [
-      { text: "Your home Wi-Fi", explain: "A home LAN has phones, laptops, TVs: it's usually a /24 (192.168.1.0/24), 254 hosts." },
-      { text: "On the link between two routers, e.g. your ISP's router and its next hop", correct: true,
+      { text: "In a home, for the phones and laptops on Wi-Fi",
+        explain: "A home LAN has phones, laptops, TVs: it's usually a /24 (192.168.1.0/24), 254 hosts." },
+      { text: "Between two routers, for example of your ISP", correct: true,
         explain: "Right. A link has exactly two ends, so 2 usable addresses are enough. ISPs and data centres use thousands of them." },
-      { text: "A cloud VPC holding hundreds of servers", explain: "That needs a large prefix like /16 or /20, cut into /24-ish subnets." },
-      { text: "As the block a regional registry gives an ISP", explain: "Registries give ISPs big blocks (/22 and larger for IPv4); /30 is far too small." },
-    ] },
+      { text: "In a cloud VPC, for a few hundred servers",
+        explain: "That needs a large prefix like /16 or /20, cut into /24-ish subnets." },
+      { text: "At a registry, as the block it gives to an ISP",
+        explain: "Registries give ISPs big blocks (/22 and larger for IPv4); /30 is far too small." } ] },
   { tag: "notfor",
     prompt: "A colleague says: \"Guests are on 10.20.0.64/27 and the office is on 10.20.0.0/26, so guests can't reach office PCs.\" What's wrong?",
     options: [
-      { text: "Nothing: different subnets can never talk to each other",
+      { text: "The router between the subnets passes it on, unless a rule there forbids it", correct: true,
+        explain: "Right. A mask decides <i>where</i> packets go, not <i>whether</i> they're allowed. Isolation needs a firewall (nftables, L33), ACLs or separate VRFs." },
+      { text: "Nothing: hosts in different subnets can't talk, whatever stands between them",
         explain: "They can, through a router. That's exactly what the ④ bench does: h2 (/27) pings h1 (/26) through r." },
-      { text: "A mask decides <i>where</i> packets go, not <i>whether</i> they're allowed; the router forwards between them unless a firewall rule or ACL blocks it", correct: true,
-        explain: "Right. Subnets are for addressing and broadcast size. Isolation needs a firewall (nftables, L33), ACLs or separate VRFs." },
-      { text: "The /27 is too small to hold guests",
+      { text: "The /27 has too few addresses: the guests would take those of the office",
         explain: "30 hosts may be fine for guests; size isn't the security question here." },
-      { text: "/27 and /26 can't exist in the same /24",
-        explain: "They can, that's VLSM. They just mustn't overlap (.0–.63 and .64–.95 don't)." },
-    ] },
+      { text: "The two masks differ: a /26 and a /27 can't both be cut from the same /24",
+        explain: "They can, that's VLSM. They just mustn't overlap (.0–.63 and .64–.95 don't)." } ] },
   { tag: "notfor",
     prompt: "What is a summary route (e.g. <code>192.168.4.0/22</code>) NOT good at?",
     options: [
-      { text: "Saving space in routing tables", explain: "That's exactly what it's good at: one line instead of four." },
-      { text: "Telling the rest of the network that one of the summarized subnets is down; traffic keeps flowing to the summarizing router and dies there", correct: true,
-        explain: "Right. The summary hides detail: if 192.168.6.0/24 disappears, the /22 still matches. That's a black hole. It also hides flapping, which is the good side." },
-      { text: "Covering exactly four aligned /24s", explain: "Four aligned blocks (4, 5, 6, 7) are precisely what a /22 covers." },
-      { text: "Working with classless routing protocols", explain: "Summaries are a classless feature; OSPF and BGP summarize on purpose." },
-    ] },
+      { text: "Saving lines in the routing tables of the routers that are further away",
+        explain: "That's exactly what it's good at: one line instead of four." },
+      { text: "Showing the others that one of the networks inside it has gone down", correct: true,
+        explain: "Right. The summary hides detail: if 192.168.6.0/24 disappears, the /22 still matches, and its traffic dies at the summarizing router. That's a black hole." },
+      { text: "Covering four neighbouring /24s that start on a multiple of four",
+        explain: "Four aligned blocks (4, 5, 6, 7) are precisely what a /22 covers." },
+      { text: "Working together with protocols that send a mask with every route",
+        explain: "Summaries are a classless feature; OSPF and BGP summarize on purpose." } ] },
   { tag: "how",
     prompt: "Two LANs, <code>172.16.1.0/24</code> and <code>172.16.2.0/24</code>, sit on opposite sides of a router R3, connected by 10.0.x.0/30 links, and all routers run RIP version 1. What goes wrong?",
     options: [
-      { text: "Nothing, RIP handles any subnet",
+      { text: "Nothing: each side announces its own /24, and R3 picks the longer prefix",
         explain: "RIP-1 sends no masks. Across the 10.x links it can only advertise the class network 172.16.0.0." },
-      { text: "Both edge routers advertise \"172.16.0.0\" (the classful summary), so R3 can't tell which side holds which /24 and sends some traffic the wrong way", correct: true,
-        explain: "Right. That's a discontiguous network. Fix: a classless protocol (RIPv2/OSPF) with auto-summary off, or renumber so 172.16 isn't split." },
-      { text: "The /30 links are too small for RIP",
+      { text: "The /30 links have only two hosts, and RIP needs a third one to work",
         explain: "RIP doesn't care about link size; /30 links are normal." },
-      { text: "172.16.x.x is private, so routers refuse to route it",
+      { text: "172.16.x.x is private, and a router refuses to pass on private addresses",
         explain: "Private addresses route fine inside an organisation; they just aren't routed on the public internet (L10)." },
-    ] },
+      { text: "Both sides announce \"172.16.0.0\", and R3 can't tell which has which /24", correct: true,
+        explain: "Right. RIP-1 sends no masks, so only the class network crosses the 10.x links. That's a discontiguous network, and some traffic goes the wrong way. Fix: a classless protocol (RIPv2/OSPF) with auto-summary off, or renumber so 172.16 isn't split." } ] },
   { tag: "scenario",
     prompt: "On the ④ bench, h2 is set to <code>10.20.0.70/24</code> instead of <code>/27</code>. It pings its gateway and 198.51.100.1 fine, but not 10.20.0.10. Why?",
     options: [
-      { text: "The router is blocking h2",
+      { text: "The router notices the wrong mask and drops the packets of h2",
         explain: "The router has no firewall rules, and it forwards h2's internet traffic fine. Look at h2's own decision." },
-      { text: "With /24, h2 thinks 10.20.0.10 is on its own wire, so it ARPs for it directly; nobody on LAN B owns that address, so nothing is sent", correct: true,
-        explain: "Right. <code>ip route get 10.20.0.10</code> shows no <code>via</code>, <code>ip neigh</code> shows INCOMPLETE, and tcpdump shows unanswered who-has. 198.51.100.1 is outside the /24, so it still goes to the gateway." },
-      { text: "h1 is switched off", explain: "h3 and h4 can still ping h1. The problem moves with h2's mask, not with h1." },
-      { text: "The gateway address is wrong", explain: "Then the internet wouldn't work either. Gateway problems break everything off-subnet, a mask problem only part of it." },
-    ] },
+      { text: "h1 gets the packets, but its answers go to another host",
+        explain: "The packets never get as far as h1: h2 can't even put them into a frame, because its ARP for 10.20.0.10 stays unanswered." },
+      { text: "h2 takes 10.20.0.10 for a neighbour and doesn't use the router", correct: true,
+        explain: "Right. It ARPs for it directly, and nobody on LAN B owns that address. <code>ip route get 10.20.0.10</code> shows no <code>via</code>, <code>ip neigh</code> shows INCOMPLETE. 198.51.100.1 is outside the /24, so it still goes to the gateway." },
+      { text: "h2 uses the wrong gateway, so its packets leave on another LAN",
+        explain: "Then the internet wouldn't work either. Gateway problems break everything off-subnet, a mask problem only part of it." } ] },
   { tag: "scenario",
     prompt: "A friend in Tehran set a static IP to dodge a flaky DHCP server: <code>192.168.1.50/24</code>, gateway <code>192.168.1.254</code>. The printer at 192.168.1.20 works, but no website loads, not even by IP. The router's label says 192.168.1.1. Best diagnosis?",
     options: [
-      { text: "Internet filtering: the sites are blocked", explain: "Filtering wouldn't stop <i>every</i> site, including by IP. And everything local works, which points at the gateway." },
-      { text: "Wrong mask: it should be /16", explain: "/24 matches the router's 192.168.1.0/24 LAN. The local printer working proves the mask is OK." },
-      { text: "Wrong default gateway: .254 doesn't exist, so everything off the LAN dies; set it to 192.168.1.1", correct: true,
+      { text: "The gateway is wrong: nobody has .254, it must be 192.168.1.1", correct: true,
         explain: "Right. Same subnet works, everything else fails: the classic wrong-gateway pattern. <code>ip neigh</code> would show 192.168.1.254 INCOMPLETE (like h3 in ④)." },
-      { text: "DNS is broken", explain: "DNS would break names, but the friend tried IPs too. And DNS needs the gateway to reach the resolver anyway." },
-    ] },
+      { text: "The filter is at work: it blocks these sites by name and by IP",
+        explain: "Filtering wouldn't stop <i>every</i> site, including by IP. And everything local works, which points at the gateway." },
+      { text: "The mask is wrong: with a /16 the laptop would find the router",
+        explain: "/24 matches the router's 192.168.1.0/24 LAN. The local printer working proves the mask is OK." },
+      { text: "The DNS server is wrong: without names no website can be loaded",
+        explain: "DNS would break names, but the friend tried IPs too. And DNS needs the gateway to reach the resolver anyway." } ] },
   { tag: "how",
     prompt: "Summarize <code>172.16.8.0/24</code> … <code>172.16.15.0/24</code> (eight networks) into one route. Show it with bits.",
     hint: "Write 8 and 15 in binary. How many leading bits of the third octet do all eight share?",

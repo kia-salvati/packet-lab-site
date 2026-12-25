@@ -10,7 +10,7 @@
  *   everything else cache-first: the cache, else the network (and keep what came back)
  *   offline + not cached  → redirect to the cached course index
  */
-const CACHE_VERSION = "3aa55d9f170a";
+const CACHE_VERSION = "24e457ecd8aa";
 const PRECACHE_URLS = [
   "./",
   "assets/course.js",
